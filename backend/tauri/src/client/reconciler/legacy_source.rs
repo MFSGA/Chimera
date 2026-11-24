@@ -14,8 +14,8 @@ use struct_patch::Patch;
 /// checked Core mailbox. Never report pending checked work as an inline apply.
 pub(in crate::client) struct ApplicationPatchResult {
     pub(in crate::client) degradations: Vec<crate::client::runtime::Degradation>,
-    /// Exact CAS version associated with the ACKed checked bytes.
-    pub(in crate::client) checked_version: Option<u64>,
+    /// Durable CAS version already delivered to the sole Reconciler.
+    pub(in crate::client) notified_version: Option<u64>,
 }
 
 /// Use ref checked-source handoff only for an isolated local-host runtime
@@ -264,21 +264,30 @@ impl CoreLifecycleWorkflow {
         patch: ChimeraAppConfigPatch,
         service_connected: bool,
     ) -> anyhow::Result<ApplicationPatchResult> {
+        let canonical = self.canonical_convergence_session();
         if !crate::client::application_workflow::impact::application_patch_requires_reconcile(
             &patch,
             service_connected,
-        ) {
+        ) && !(canonical && patch.enable_service_mode.is_some())
+        {
             self.application.patch_typed(patch).await?;
             return Ok(ApplicationPatchResult {
                 degradations: Vec::new(),
-                checked_version: None,
+                notified_version: None,
             });
         }
+
+        #[cfg(not(test))]
+        anyhow::ensure!(
+            canonical,
+            "Application runtime commit requires the canonical Reconciler"
+        );
 
         let previous = self.application.get().await?;
         // Unlike the old single-domain fence, ref reconciles the complete
         // committed runtime target. Track Clash and Profiles as well so an
         // overlapping domain commit cannot be claimed as a successful Apply.
+        #[cfg(test)]
         let expected_sources = self.committed_runtime_source_versions();
         let use_checked = self.checked_gate.get().is_some()
             && checked_application_patch_eligible(&patch, &previous.state, service_connected);
@@ -288,7 +297,7 @@ impl CoreLifecycleWorkflow {
 
         // The ref check ACKs *exact* prepared bytes with the one Core owner.
         // For an eligible local-host update we will notify CheckedSourceCommitted
-        // after durable CAS; all host switch paths retain their old apply.
+        // after durable CAS; host changes request a fresh ownership plan.
         let checked_request = self
             .check_application_candidate(candidate.clone(), service_connected, use_checked)
             .await?;
@@ -346,43 +355,67 @@ impl CoreLifecycleWorkflow {
             // Do not run the legacy inline reconcile on this same version.
             return Ok(ApplicationPatchResult {
                 degradations: Vec::new(),
-                checked_version: Some(committed_version),
+                notified_version: Some(committed_version),
             });
         }
 
-        // Source publication is complete. Ref's committed-target reconciler
-        // always consumes the latest version; until the full actor is ported,
-        // fence this compatibility apply before and after CoreLifecycle work.
-        // Failure to read the source after commit is deferred, not rolled back.
-        let degradation = crate::client::reconciler::committed::apply_committed(
-            "application",
-            committed_version,
-            || async { self.application.get().await.map(|latest| latest.version) },
-            || {
-                crate::client::reconciler::committed::apply_with_dependency_fence(
-                    crate::client::reconciler::committed::SourceDomain::Application,
-                    expected_sources,
-                    || async { self.committed_runtime_source_versions() },
-                    || self.reconcile_application(candidate, service_connected),
-                )
-            },
-        )
-        .await;
-        if let Some(degradation) = degradation {
-            tracing::warn!(
-                code = %degradation.code,
-                message = %degradation.message,
-                "application source committed; runtime reconcile deferred"
-            );
-            Ok(ApplicationPatchResult {
-                degradations: vec![degradation],
-                checked_version: None,
-            })
-        } else {
-            Ok(ApplicationPatchResult {
+        if canonical {
+            // Host changes cannot authorize an ApplyChecked on the old
+            // selected owner. Publish the durable version to ref S2/S3/S4;
+            // that actor will re-observe the actual owner and latest source.
+            self.checked_gate
+                .get()
+                .expect("canonical session has CandidateCheck")
+                .committed_for_reconcile(
+                    chimera_contracts::mutation::ConfigDomain::Application,
+                    chimera_core::state::Version::new(committed_version),
+                );
+            return Ok(ApplicationPatchResult {
                 degradations: Vec::new(),
-                checked_version: None,
-            })
+                notified_version: Some(committed_version),
+            });
+        }
+
+        #[cfg(not(test))]
+        return Err(anyhow::anyhow!(
+            "Application runtime commit requires the canonical Reconciler"
+        ));
+        #[cfg(test)]
+        {
+            // Source publication is complete. Ref's committed-target reconciler
+            // always consumes the latest version; until the full actor is ported,
+            // fence this compatibility apply before and after CoreLifecycle work.
+            // Failure to read the source after commit is deferred, not rolled back.
+            let degradation = crate::client::reconciler::committed::apply_committed(
+                "application",
+                committed_version,
+                || async { self.application.get().await.map(|latest| latest.version) },
+                || {
+                    crate::client::reconciler::committed::apply_with_dependency_fence(
+                        crate::client::reconciler::committed::SourceDomain::Application,
+                        expected_sources,
+                        || async { self.committed_runtime_source_versions() },
+                        || self.reconcile_application(candidate, service_connected),
+                    )
+                },
+            )
+            .await;
+            if let Some(degradation) = degradation {
+                tracing::warn!(
+                    code = %degradation.code,
+                    message = %degradation.message,
+                    "application source committed; runtime reconcile deferred"
+                );
+                Ok(ApplicationPatchResult {
+                    degradations: vec![degradation],
+                    notified_version: None,
+                })
+            } else {
+                Ok(ApplicationPatchResult {
+                    degradations: Vec::new(),
+                    notified_version: None,
+                })
+            }
         }
     }
 
@@ -421,8 +454,8 @@ impl CoreLifecycleWorkflow {
                     .map(Some)
                     .map_err(anyhow::Error::new);
             }
-            // Core selection and Service mode still use legacy postcommit
-            // transitions; avoid an orphaned Checked inbox entry for them.
+            // Core selection and Service mode require a fresh ownership
+            // plan; avoid an orphaned direct Checked inbox entry.
             return gate
                 .validate_only(candidate)
                 .await
@@ -452,6 +485,7 @@ impl CoreLifecycleWorkflow {
         .map_err(anyhow::Error::new)
     }
 
+    #[cfg(test)]
     pub(in crate::client) async fn reconcile_application(
         &self,
         app: ChimeraAppConfig,
@@ -484,19 +518,43 @@ impl CoreLifecycleWorkflow {
     pub(in crate::client) async fn reconcile_application_after_service_release(
         &self,
         app: ChimeraAppConfig,
+        expected_target: Option<&str>,
     ) -> anyhow::Result<()> {
         // The earlier rejected Service candidate is not the Local fallback's
         // terminal; a second admitted Core command must supersede its verdict.
         self.prepared_outcome.lock().take();
+        use crate::client::reconciler::attempt::{
+            CommittedTargetAdvanced, OwnershipTransitionPending,
+        };
+        if let Some(expected) = expected_target
+            && self.startup_target_identity().await? != expected
+        {
+            return Err(CommittedTargetAdvanced.into());
+        }
         let clash = self.clash.get()?;
+        #[cfg(test)]
         if self.profiles.is_none() {
+            if let Some(target) = expected_target {
+                self.progress
+                    .lock()
+                    .stage(target.to_owned(), ExecutionHost::Local);
+            }
             return self
                 .core
                 .reconcile_after_service_release(clash, app.core)
                 .await;
         }
+        #[cfg(not(test))]
+        anyhow::ensure!(
+            self.canonical_convergence_session(),
+            "Service release requires the canonical Reconciler"
+        );
         let (target, app, clash, profiles, staged_content) =
             self.capture_reconcile_committed_target(app, clash).await?;
+
+        if expected_target.is_some_and(|expected| expected != target) {
+            return Err(CommittedTargetAdvanced.into());
+        }
 
         if self.checked_gate.get().is_some()
             && let Some(authority) = self.source_authority.as_ref()
@@ -539,6 +597,20 @@ impl CoreLifecycleWorkflow {
                 });
         }
 
+        if self.canonical_convergence_session() {
+            return Err(OwnershipTransitionPending::waiting(
+                "Service release lost the canonical preparation or source authority",
+            )
+            .into());
+        }
+
+        #[cfg(not(test))]
+        return Err(OwnershipTransitionPending::waiting(
+            "Service release requires prepared runtime admission",
+        )
+        .into());
+
+        #[cfg(test)]
         self.core
             .reconcile_profiles_after_service_release(
                 clash,
@@ -589,39 +661,98 @@ impl CoreLifecycleWorkflow {
         if inputs.checked_target_key()? != expected_digest {
             return Ok(());
         }
-        let (app, clash, profiles, profile_content) =
-            inputs.clone().into_parts().map_err(|error| {
-                anyhow::Error::new(
+        if self.canonical_convergence_session() {
+            use crate::client::reconciler::{
+                attempt::OwnershipTransitionPending, proof::host_for, startup::CommittedRound,
+            };
+            use chimera_core::client::reconciler::plan::Trigger;
+
+            // Deferred retries never revive an intentionally stopped owner.
+            // The mailbox has already admitted Running intent; re-observe the
+            // actual host here before planning a retry.
+            let status = self.core.status().await?;
+            if !matches!(status.state, chimera_ipc::api::status::CoreState::Running) {
+                return Err(OwnershipTransitionPending::waiting(
+                    "deferred Profile retry awaits a running Core",
+                )
+                .into());
+            }
+            let host = host_for(status.run_type);
+            match self
+                .planned_committed_round(expected_digest, host, Trigger::Retry)
+                .await?
+            {
+                CommittedRound::Settled(result) => result,
+                CommittedRound::Apply => {
+                    self.progress
+                        .lock()
+                        .allow(expected_digest, host, Trigger::Retry)?;
+                    self.progress.lock().stage(expected_digest.to_owned(), host);
+                    self.try_reconcile_deferred_prepared(
+                        expected_digest,
+                        &inputs.app,
+                        &inputs.clash,
+                        status.run_type,
+                    )
+                    .await
+                    .unwrap_or_else(|| {
+                        Err(OwnershipTransitionPending::waiting(
+                            "deferred Profile retry lost its selected owner or source proof",
+                        )
+                        .into())
+                    })
+                }
+                CommittedRound::LegacyRecovery => Err(OwnershipTransitionPending::waiting(
+                    "deferred Profile retry requires a canonical S4 plan",
+                )
+                .into()),
+            }?;
+            return Ok(());
+        }
+        #[cfg(not(test))]
+        return Err(
+            crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
+                "deferred Profile retry requires the installed CandidateCheck",
+            )
+            .into(),
+        );
+
+        #[cfg(test)]
+        {
+            let (app, clash, profiles, profile_content) =
+                inputs.clone().into_parts().map_err(|error| {
+                    anyhow::Error::new(
                     crate::client::application_workflow::mutation::RuntimeCheckFailure::
                         candidate_unavailable(error.to_string()),
                 )
-            })?;
-        let target_core = app.core;
-        let run_type = crate::core::RunType::classify(
-            app.enable_service_mode,
-            crate::core::service::ipc::get_ipc_state().is_connected(),
-        );
-        self.core
-            .validate_profile_runtime(
-                clash.clone(),
-                target_core,
-                run_type,
-                profiles.clone(),
-                app.clone(),
-                profile_content.clone(),
-            )
-            .await?;
-        self.core
-            .reconcile_profiles(
-                clash,
-                target_core,
-                run_type,
-                profiles,
-                app,
-                profile_content,
-                Some(expected_digest.to_owned()),
-            )
-            .await
+                })?;
+            let target_core = app.core;
+            let run_type = crate::core::RunType::classify(
+                app.enable_service_mode,
+                crate::core::service::ipc::get_ipc_state().is_connected(),
+            );
+            self.core
+                .validate_profile_runtime(
+                    clash.clone(),
+                    target_core,
+                    run_type,
+                    profiles.clone(),
+                    app.clone(),
+                    profile_content.clone(),
+                )
+                .await?;
+            self.core
+                .reconcile_profiles(
+                    clash,
+                    target_core,
+                    run_type,
+                    profiles,
+                    app,
+                    profile_content,
+                    Some(expected_digest.to_owned()),
+                )
+                .await
+        }
     }
 
     #[cfg(test)]

@@ -13,19 +13,24 @@ use std::{
 #[cfg(test)]
 use crate::client::reconciler::apply::checked_mode_effect_can_finish;
 #[cfg(test)]
-use crate::client::reconciler::checked::{CheckedRuntimeInbox, MAX_CHECKED_PENDING};
+use crate::client::reconciler::checked::{
+    CheckedRuntimeInbox, CheckedSelection, MAX_CHECKED_PENDING,
+};
 use crate::client::reconciler::{
-    checked::{CheckedRuntimeCandidate, CheckedSelection},
+    checked::CheckedRuntimeCandidate,
     committed::{SourceDomain, SourceVersions},
     release::ReleaseObservation,
     status::ReconcilerStatus,
-    workflow::{
-        CheckedSourceNoticeKind, RuntimeAdmission, RuntimeReconcilerState,
-        checked_mode_effect_deferred, committed_target_advanced, deferred_mode_effect_degradation,
-        runtime_trigger, source_committed_during_round,
-    },
+    workflow::{RuntimeAdmission, RuntimeReconcilerState, runtime_trigger},
 };
-use chimera_core::client::reconciler::plan::RunIntent;
+use chimera_core::client::reconciler::{
+    completion::{
+        CompletionFence, HandoffContinuation, RebuildAction, checked_clash_notice,
+        rebuild_after_completion, refresh_effect_ports,
+    },
+    plan::RunIntent,
+    source_dispatch::{SourceAction, SourceDispatch, SourceDispatchFacts},
+};
 use ractor::{Actor, ActorProcessingErr, ActorRef, RpcReplyPort, rpc::CallResult};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -58,36 +63,6 @@ type OperationId = u64;
 pub(in crate::client) struct CompletedLifecycleOperation {
     pub(in crate::client) result: anyhow::Result<()>,
     pub(in crate::client) report: StartupReport,
-}
-
-/// An obsolete Checked apply can have changed the actual Core process while
-/// another Source committed. Do not publish its stale port binding as the
-/// current desired Effects state; the sole Actor must first reconcile latest.
-/// Service/Shutdown observations remain independent of runtime convergence.
-fn refresh_effect_ports(
-    reconciled: bool,
-    service_observed: bool,
-    shutdown: bool,
-    source_advanced: bool,
-) -> bool {
-    (service_observed || shutdown) || (reconciled && !source_advanced)
-}
-
-fn checked_clash_notice(
-    checked_clash: bool,
-    result: &anyhow::Result<()>,
-    verified_running: bool,
-) -> Option<Result<(), String>> {
-    checked_clash.then(|| {
-        result
-            .as_ref()
-            .map_err(|error| format!("{error:#}"))
-            .and_then(|_| {
-                verified_running.then_some(()).ok_or_else(|| {
-                    "Clash source committed, but active Core apply was not verified".into()
-                })
-            })
-    })
 }
 
 fn completed_from_startup_report(report: StartupReport) -> CompletedLifecycleOperation {
@@ -498,6 +473,77 @@ struct ActiveOperation {
 }
 
 impl RuntimeReconcilerMailbox {
+    fn source_dispatch_facts(&self) -> SourceDispatchFacts {
+        SourceDispatchFacts {
+            shutting_down: self.shutting_down,
+            uncertain: self.uncertain,
+            startup_owner_unproven: self.startup_owner_unproven
+                || self.startup_owner_unproven_shared.load(Ordering::Acquire),
+            owner_transition_pending: self.owner_transition_pending(),
+            queue_full: self.pending.len() >= MAX_PENDING,
+            authority_available: self.source_authority.is_some(),
+        }
+    }
+
+    fn enqueue_checked_source(
+        &mut self,
+        checked: CheckedRuntimeCandidate,
+        domain: SourceDomain,
+        version: u64,
+        authority: Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>,
+        reply: Option<RpcReplyPort<anyhow::Result<()>>>,
+    ) {
+        let id = self.allocate_operation_id();
+        self.pending.push_back(Request {
+            command: Command::ApplyChecked {
+                prepared: checked.prepared,
+                core_spec: checked.core_spec,
+                domain,
+                version,
+                authority,
+                interrupt_mode: checked.interrupt_mode,
+            },
+            response: Response { id, reply },
+            deferred_retry: None,
+        });
+    }
+
+    fn apply_source_dispatch(
+        &mut self,
+        myself: &ActorRef<Message>,
+        domain: SourceDomain,
+        version: u64,
+        dispatch: SourceDispatch,
+    ) {
+        if dispatch.observe_source_only {
+            self.reconciler
+                .send_modify(|status| status.observe_source_only(domain, version));
+        }
+        match dispatch.action {
+            SourceAction::None => {}
+            SourceAction::MarkDirty => self.mark_runtime_dirty(myself),
+            SourceAction::RecoverStartup => self.request_startup_recovery(myself),
+            SourceAction::ReplanAfterHandoff => {
+                self.replan_retained_source_on_service_change(myself)
+            }
+            SourceAction::ApplyChecked(checked) => {
+                // Source dispatch and enqueue are synchronous in the same
+                // mailbox turn: the authority cannot disappear between them.
+                let authority = self
+                    .source_authority
+                    .as_ref()
+                    .expect("dispatch requires source authority")
+                    .clone();
+                self.enqueue_checked_source(checked, domain, version, authority, None);
+            }
+        }
+        if let Some(degradation) = dispatch.degradation {
+            self.reconciler
+                .send_modify(|status| status.record_system_degradation(degradation));
+            self.publish_maintenance();
+        }
+    }
+
     fn allocate_operation_id(&self) -> OperationId {
         self.next_id.fetch_add(1, Ordering::Relaxed)
     }
@@ -1395,11 +1441,9 @@ impl Actor for RuntimeReconcilerActor {
         });
         match message {
             Message::AbortChecked { domain, request } => {
-                let count = if let Some(request) = request.as_deref() {
-                    state.runtime.checked.discard_request(domain, request)
-                } else {
-                    state.runtime.checked.discard_domain(domain)
-                };
+                let count = state
+                    .runtime
+                    .abort_checked_candidate(domain, request.as_deref());
                 tracing::debug!(
                     ?domain,
                     ?request,
@@ -1423,13 +1467,8 @@ impl Actor for RuntimeReconcilerActor {
                 // Unlike a bare cast, this acknowledgement proves that the
                 // owner actually retained the exact document and digest.
                 // Do not let a closed or uncertain owner authorize a commit.
-                let result = if state.shutting_down || state.uncertain {
-                    Err(Arc::new(
-                        chimera_contracts::runtime_error::RuntimeError::ShuttingDown,
-                    ))
-                } else {
-                    state.runtime.checked.accept(checked)
-                };
+                let facts = state.source_dispatch_facts();
+                let result = state.runtime.admit_checked_candidate(checked, facts);
                 let _ = reply.send(result);
             }
             #[cfg(test)]
@@ -1560,39 +1599,24 @@ impl Actor for RuntimeReconcilerActor {
                 reconciled,
             } => {
                 if state.active.as_ref().map(|operation| operation.response.id) == Some(id) {
-                    // Source messages can be handled between the worker's
-                    // final authoritative read and this completion. Detect
-                    // that queued notification race *before* settling Effects
-                    // or claiming latest-source convergence.
-                    let superseded_in_mailbox = state.active.as_ref().is_some_and(|active| {
-                        source_committed_during_round(
-                            active.trigger,
-                            &active.observed_sources,
-                            &state.runtime.seen_sources,
-                        )
-                    });
-                    let result = if superseded_in_mailbox && result.is_ok() {
-                        Err(anyhow::Error::new(
-                            crate::client::reconciler::attempt::CommittedTargetAdvanced,
-                        )
-                        .context("new committed source notice arrived during the Core operation"))
-                    } else {
-                        result
-                    };
-                    // Mailbox source advancement wins even if the earlier
-                    // Core command already failed. Otherwise its refusal
-                    // could poison a newer committed source's next retry.
-                    let source_advanced =
-                        superseded_in_mailbox || committed_target_advanced(&result);
-                    // Consume the Core's genuine terminal once. The source
-                    // notification fence below still decides whether this
-                    // observed result can settle the current target.
+                    let active = state
+                        .active
+                        .as_ref()
+                        .expect("matched active lifecycle operation");
+                    let CompletionFence {
+                        result,
+                        source_advanced,
+                        final_uncertain,
+                    } = CompletionFence::observe(
+                        result,
+                        active.trigger,
+                        &active.observed_sources,
+                        &state.runtime.seen_sources,
+                        state.uncertain,
+                        workflow_panicked,
+                        lower_outcome_uncertain,
+                    );
                     let prepared_outcome = workflow.lifecycle().take_prepared_outcome();
-                    // The lower Core can become uncertain independently of
-                    // Result<()>; it must override any apparent Core success
-                    // in both Attempt and Conclusion terminal classification.
-                    let final_uncertain =
-                        state.uncertain || workflow_panicked || lower_outcome_uncertain;
                     // A Checked worker may have promoted applied_selection
                     // after its second authoritative read, while the Actor
                     // already accepted a newer source notice. Completed is
@@ -1651,12 +1675,7 @@ impl Actor for RuntimeReconcilerActor {
                     )
                     .await;
                     let verified_running = round.verified_running;
-                    if round.connection_effect_observed {
-                        state.runtime.connection_interruption_maintenance = round
-                            .connection_degradation
-                            .as_ref()
-                            .map(|degradation| degradation.message.clone());
-                    }
+                    state.runtime.observe_round_connection(&round);
                     // Legacy SetConfig UI messages describe the outcome of
                     // Core refresh, not source persistence. Checked Clash
                     // follows the same semantics once the Actor settles it.
@@ -1681,18 +1700,12 @@ impl Actor for RuntimeReconcilerActor {
                     state.workflow = Some(workflow);
                     if service_endpoint_recovery {
                         state.service_recovery_inflight = false;
-                        state.runtime.service_recovery_maintenance =
-                            result.as_ref().err().map(|error| {
-                                format!("Service endpoint recovery is pending: {error:#}")
-                            });
                     }
-                    if active.trigger == "ServiceReadiness" {
-                        state.runtime.service_handoff_maintenance = result
-                            .as_ref()
-                            .err()
-                            .map(|error| format!("Service owner handoff is pending: {error:#}"));
-                    }
-                    if service_endpoint_recovery || active.trigger == "ServiceReadiness" {
+                    if state.runtime.observe_host_completion(
+                        active.trigger,
+                        service_endpoint_recovery,
+                        &result,
+                    ) {
                         state.publish_maintenance();
                     }
                     state.startup_owner_unproven = startup_owner_unproven;
@@ -1762,46 +1775,11 @@ impl Actor for RuntimeReconcilerActor {
                     }
 
                     let failed = result.is_err();
-                    let needs_owner_handoff = result
-                        .as_ref()
-                        .err()
-                        .and_then(|error| {
-                            error.downcast_ref::<crate::client::reconciler::attempt::OwnershipTransitionPending>()
-                        })
-                        .is_some_and(|pending| pending.plan.is_some());
-                    if matches!(
+                    if state.runtime.observe_completion_maintenance(
                         active.trigger,
-                        "SourceCommitted" | "Retry" | "Start" | "CoreChanged"
-                    ) && needs_owner_handoff
-                    {
-                        // The S2 decision was made inside the latest-source
-                        // round. The single Actor queues its existing leased
-                        // FollowService command; retain a one-shot S3/S4
-                        // continuation even if no new source notification arrives.
-                        state.runtime.source_after_handoff = true;
-                    }
-
-                    if let Some(error) = result.as_ref().err().and_then(|error| {
-                        error.downcast_ref::<crate::client::reconciler::attempt::ServiceFallbackDeferred>()
-                    }) {
-                        state.runtime.service_handoff_maintenance = Some(error.to_string());
-                        state.publish_maintenance();
-                    } else if reconciled
-                        && result.is_ok()
-                        && state.runtime.service_handoff_maintenance
-                            .as_deref()
-                            .is_some_and(|reason| reason.starts_with("Service-to-Local fallback"))
-                    {
-                        state.runtime.service_handoff_maintenance = None;
-                        state.publish_maintenance();
-                    }
-                    if active.trigger == "ServiceRelease" {
-                        state.runtime.service_release_debt.finish(
-                            result
-                                .as_ref()
-                                .map(|_| ())
-                                .map_err(|error| format!("{error:#}")),
-                        );
+                        reconciled,
+                        &result,
+                    ) {
                         state.publish_maintenance();
                     }
                     round.settle(
@@ -1865,27 +1843,25 @@ impl Actor for RuntimeReconcilerActor {
 
                     #[cfg(feature = "e2e")]
                     tracing::warn!(target: "chimera::e2e_core_mailbox", stage = "completed_retry_settled", "CoreLifecycle completion stage");
-                    if (retry_reconcile_on_failure && failed || source_advanced)
-                        && !state.uncertain
-                        && !state.shutting_down
-                    {
-                        // A source superseded in flight is a *source*
-                        // reconciliation, not a user Retry of obsolete bytes.
-                        // Preserve the intent across an outstanding S2 lease
-                        // and use the existing one-owner ReconcileSource path.
-                        if source_advanced {
-                            state.runtime.source_dirty = true;
-                        }
+                    if state.runtime.retry_completed_source(
+                        retry_reconcile_on_failure,
+                        failed,
+                        source_advanced,
+                        state.uncertain,
+                        state.shutting_down,
+                    ) {
                         state.mark_runtime_dirty(&myself);
                     }
-                    if request_runtime_rebuild && !state.shutting_down {
-                        if state.startup_owner_unproven
-                            || state.startup_owner_unproven_shared.load(Ordering::Acquire)
-                        {
-                            if !state.uncertain {
-                                state.request_startup_recovery(&myself);
-                            }
-                        } else {
+                    match rebuild_after_completion(
+                        request_runtime_rebuild,
+                        state.shutting_down,
+                        state.startup_owner_unproven
+                            || state.startup_owner_unproven_shared.load(Ordering::Acquire),
+                        state.uncertain,
+                    ) {
+                        RebuildAction::None => {}
+                        RebuildAction::RecoverStartup => state.request_startup_recovery(&myself),
+                        RebuildAction::ScheduleRuntime => {
                             let deferred = state
                                 .workflow
                                 .as_ref()
@@ -1907,36 +1883,19 @@ impl Actor for RuntimeReconcilerActor {
                     }
                     state.follow_service().await;
                     state.rearm_deferred_dirty_after_owner(&myself);
-                    // A failed S2 owner move retains the committed-source
-                    // continuation. It may be repaired by a later startup
-                    // recovery or explicit Start, not only FollowService.
-                    // Consume it only after a successful verified runtime
-                    // round, with a re-established and certain owner; the
-                    // fresh S2/S3/S4 round must re-read durable sources.
-                    if state.runtime.source_after_handoff
-                        && reconciled
-                        && !failed
-                        && verified_running
-                        && !state.uncertain
-                        && !state.startup_owner_unproven
-                        && !state.startup_owner_unproven_shared.load(Ordering::Acquire)
-                        && state.runtime.run_intent == RunIntent::Running
-                        && !state.shutting_down
-                    {
-                        state.runtime.source_after_handoff = false;
-                        if active.trigger == "SourceCommitted" {
-                            // A new latest-source round has *already* passed
-                            // S2 and proved the current target. Do not enqueue
-                            // an identical third round or leave a stale lease
-                            // maintenance warning after external recovery.
-                            state.runtime.service_handoff_maintenance = None;
-                            state.publish_maintenance();
-                        } else {
-                            // A successful Start, FollowService or startup
-                            // recovery needs one new committed-source round.
-                            state.runtime.source_dirty = true;
-                            state.mark_runtime_dirty(&myself);
-                        }
+                    match state.runtime.complete_handoff(
+                        active.trigger,
+                        reconciled,
+                        failed,
+                        verified_running,
+                        state.uncertain,
+                        state.startup_owner_unproven
+                            || state.startup_owner_unproven_shared.load(Ordering::Acquire),
+                        state.shutting_down,
+                    ) {
+                        HandoffContinuation::None => {}
+                        HandoffContinuation::ClearMaintenance => state.publish_maintenance(),
+                        HandoffContinuation::MarkDirty => state.mark_runtime_dirty(&myself),
                     }
                     state
                         .schedule_service_release(active.trigger == "Retry")
@@ -2043,206 +2002,29 @@ impl Actor for RuntimeReconcilerActor {
                 reconcile_requested,
                 startup_recovery_required,
             } => {
-                // Domain owners have already published their source versions.
-                // Profiles source commits request the one CoreLifecycle runtime
-                // round; legacy inline domains pass false to avoid a second apply.
-                // Always load the latest source, not the notification payload.
-                state.runtime.seen_sources.observe(domain, version);
-                if !reconcile_requested || state.runtime.run_intent == RunIntent::Stopped {
-                    state.reconciler.send_modify(|status| {
-                        status.observe_source_only(domain, version);
-                    });
-                }
-                if reconcile_requested
-                    && state.runtime.run_intent == RunIntent::Running
-                    && !state.uncertain
-                    && !state.shutting_down
-                {
-                    if startup_recovery_required
-                        || state.startup_owner_unproven
-                        || state.startup_owner_unproven_shared.load(Ordering::Acquire)
-                        || state.owner_transition_pending()
-                    {
-                        // Ref's source commit stays durable even when S2 must
-                        // recover the initial owner first. Coalesce concurrent
-                        // commits behind ONE latest-source continuation;
-                        // successful verified Startup recovery will consume it.
-                        state.runtime.source_after_handoff = true;
-                        if state.startup_owner_unproven
-                            || state.startup_owner_unproven_shared.load(Ordering::Acquire)
-                        {
-                            state.request_startup_recovery(&myself);
-                        } else if !state.owner_transition_pending() {
-                            // The externally requested recovery may have
-                            // settled before this source message was read.
-                            // Replan through S2 rather than dropping its
-                            // durable apply intent.
-                            state.replan_retained_source_on_service_change(&myself);
-                        }
-                    } else {
-                        state.runtime.source_dirty = true;
-                        state.mark_runtime_dirty(&myself);
-                    }
-                }
+                let facts = state.source_dispatch_facts();
+                let dispatch = state.runtime.dispatch_source_committed(
+                    domain,
+                    version,
+                    reconcile_requested,
+                    startup_recovery_required,
+                    facts,
+                );
+                state.apply_source_dispatch(&myself, domain, version, dispatch);
             }
             Message::CheckedSourceCommitted {
                 domain,
                 version,
                 request,
             } => {
-                // This is a distinct source notification from the legacy
-                // SourceCommitted variant: a checked receipt must either be
-                // consumed by this single command queue or explicitly
-                // deferred; never run its prepared bytes *and* a legacy build.
-                let notice =
-                    state
-                        .runtime
-                        .observe_checked_source(domain, version, request.as_deref());
-                let previous = notice.previous;
-                let mode_requested = notice.mode_requested;
-                let mut checked_dispatched = false;
-                state.reconciler.send_modify(|status| {
-                    status.observe_source_only(domain, version);
-                });
-                if notice.kind == CheckedSourceNoticeKind::Duplicate {
-                    tracing::debug!(?domain, version, "duplicate checked commit ignored");
-                } else if notice.kind == CheckedSourceNoticeKind::Stale {
-                    if state.runtime.run_intent == RunIntent::Running
-                        && !state.uncertain
-                        && !state.shutting_down
-                    {
-                        if state.startup_owner_unproven
-                            || state.startup_owner_unproven_shared.load(Ordering::Acquire)
-                            || state.owner_transition_pending()
-                        {
-                            state.runtime.source_after_handoff = true;
-                            if state.startup_owner_unproven
-                                || state.startup_owner_unproven_shared.load(Ordering::Acquire)
-                            {
-                                state.request_startup_recovery(&myself);
-                            } else {
-                                state.replan_retained_source_on_service_change(&myself);
-                            }
-                        } else {
-                            state.runtime.source_dirty = true;
-                            state.mark_runtime_dirty(&myself);
-                        }
-                    }
-                    tracing::debug!(
-                        ?domain,
-                        version,
-                        ?previous,
-                        "stale checked receipt requires latest source recovery"
-                    );
-                } else if notice.kind == CheckedSourceNoticeKind::Superseded {
-                    tracing::debug!(
-                        ?domain,
-                        version,
-                        "ignoring superseded checked source notice"
-                    );
-                } else if state.runtime.run_intent == RunIntent::Stopped || state.shutting_down {
-                    tracing::debug!(
-                        ?domain,
-                        version,
-                        "checked commit observed while runtime stopped"
-                    );
-                } else if state.uncertain {
-                    tracing::warn!(
-                        ?domain,
-                        version,
-                        "checked commit deferred: Core outcome uncertain"
-                    );
-                } else if state.startup_owner_unproven
-                    || state.startup_owner_unproven_shared.load(Ordering::Acquire)
-                    || state.owner_transition_pending()
-                {
-                    // A durable source is not discarded while S2 owns the
-                    // Core; let the existing single-owner recovery replan the
-                    // latest committed target after the host is proven.
-                    state.runtime.source_after_handoff = true;
-                    if state.startup_owner_unproven
-                        || state.startup_owner_unproven_shared.load(Ordering::Acquire)
-                    {
-                        state.request_startup_recovery(&myself);
-                    } else {
-                        state.replan_retained_source_on_service_change(&myself);
-                    }
-                } else if state.pending.len() >= MAX_PENDING {
-                    // No lossy background cast: keep a latest-source dirty
-                    // intent with the only Core owner until queue capacity
-                    // frees up. Never submit a candidate outside this Actor.
-                    state.runtime.source_dirty = true;
-                    state.mark_runtime_dirty(&myself);
-                } else if let Some(authority) = state.source_authority.as_ref().cloned() {
-                    let (selection, checked) = state
-                        .runtime
-                        .checked
-                        .select_committed(domain, request.as_deref());
-                    match (selection, checked) {
-                        (
-                            CheckedSelection::Matched,
-                            Some(CheckedRuntimeCandidate {
-                                prepared,
-                                core_spec,
-                                interrupt_mode,
-                                ..
-                            }),
-                        ) => {
-                            checked_dispatched = true;
-                            let id = state.allocate_operation_id();
-                            state.pending.push_back(Request {
-                                command: Command::ApplyChecked {
-                                    prepared,
-                                    core_spec,
-                                    domain,
-                                    version,
-                                    authority,
-                                    interrupt_mode,
-                                },
-                                response: Response { id, reply: None },
-                                deferred_retry: None,
-                            });
-                        }
-                        (selection, _) => {
-                            // No proof which of several same-domain checks
-                            // became durable: do not guess from FIFO order.
-                            // Keep unrelated-domain candidates, and let the
-                            // *same* Core owner rebuild the latest source.
-                            tracing::debug!(
-                                ?domain,
-                                ?selection,
-                                "checked source requires latest-target recovery"
-                            );
-                            state.runtime.source_dirty = true;
-                            state.mark_runtime_dirty(&myself);
-                        }
-                    }
-                } else {
-                    // No authoritative reader: an ACKed checked candidate
-                    // must not become a Core submission. Retain it and
-                    // request a latest-source recovery in the same owner.
-                    state.runtime.source_dirty = true;
-                    state.mark_runtime_dirty(&myself);
-                }
-                if checked_mode_effect_deferred(
-                    previous,
+                let facts = state.source_dispatch_facts();
+                let dispatch = state.runtime.dispatch_checked_source(
+                    domain,
                     version,
-                    mode_requested,
-                    checked_dispatched,
-                    state.runtime.run_intent == RunIntent::Running && !state.shutting_down,
-                ) {
-                    // The old/recovery ReconcileSource may rebuild current
-                    // bytes, but has no guaranteed old Core API/replaced
-                    // result. Preserve the non-retryable one-shot effect debt
-                    // visibly instead of marking the interruption complete.
-                    let degradation = deferred_mode_effect_degradation(version);
-                    state.runtime.connection_interruption_maintenance =
-                        Some(degradation.message.clone());
-                    state.reconciler.send_modify(|status| {
-                        status.record_system_degradation(degradation);
-                    });
-                    state.publish_maintenance();
-                }
+                    request.as_deref(),
+                    facts,
+                );
+                state.apply_source_dispatch(&myself, domain, version, dispatch);
             }
             Message::ApplyCheckedCommitted {
                 domain,
@@ -2251,51 +2033,16 @@ impl Actor for RuntimeReconcilerActor {
                 authority,
                 reply,
             } => {
-                // Explicit target dispatch is valid only for the uniquely
-                // matching candidate in the specified source domain. Other
-                // checked candidates remain cached, never overwritten.
-                let valid = !state.shutting_down
-                    && !state.uncertain
-                    && state.runtime.run_intent == RunIntent::Running
-                    && !state.startup_owner_unproven
-                    && !state.startup_owner_unproven_shared.load(Ordering::Acquire)
-                    && !state.owner_transition_pending()
-                    && state.runtime.seen_sources.version(domain) == Some(version)
-                    && state
-                        .runtime
-                        .checked
-                        .matching_count(domain, Some(target.as_str()))
-                        == 1;
-                if !valid || state.pending.len() >= MAX_PENDING {
+                let facts = state.source_dispatch_facts();
+                if let Some(checked) = state
+                    .runtime
+                    .take_explicit_checked(domain, version, &target, facts)
+                {
+                    state.enqueue_checked_source(checked, domain, version, authority, Some(reply));
+                } else {
                     let _ = reply.send(Err(anyhow::anyhow!(
                         "checked candidate has no matching committed source or Core owner"
                     )));
-                } else {
-                    let (selection, checked) =
-                        state.runtime.checked.take_unique(domain, Some(&target));
-                    debug_assert_eq!(selection, CheckedSelection::Matched);
-                    let CheckedRuntimeCandidate {
-                        prepared,
-                        core_spec,
-                        interrupt_mode,
-                        ..
-                    } = checked.expect("uniquely matching checked candidate");
-                    let id = state.allocate_operation_id();
-                    state.pending.push_back(Request {
-                        command: Command::ApplyChecked {
-                            prepared,
-                            core_spec,
-                            domain,
-                            version,
-                            authority,
-                            interrupt_mode,
-                        },
-                        response: Response {
-                            id,
-                            reply: Some(reply),
-                        },
-                        deferred_retry: None,
-                    });
                 }
             }
             Message::RuntimeDirty => {
