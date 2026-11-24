@@ -157,7 +157,7 @@ fn is_source_only_application_patch(command: &Command) -> bool {
             service_connected,
             ..
         }
-            if !crate::client::application_workflow::impact::application_patch_requires_reconcile(
+            if !chimera_core::state::mutation::impact::application_patch_requires_reconcile(
                 patch,
                 *service_connected,
             )
@@ -1147,7 +1147,7 @@ impl RuntimeReconcilerMailbox {
                 service_connected,
                 ..
             }
-                if crate::client::application_workflow::impact::application_patch_requires_reconcile(
+                if chimera_core::state::mutation::impact::application_patch_requires_reconcile(
                     patch,
                     *service_connected,
                 )
@@ -3360,6 +3360,16 @@ impl RuntimeReconcilerClient {
             ClientInner::Actor { status, .. } => status.lock().clone(),
             #[cfg(test)]
             ClientInner::Direct { .. } => CoreLifecycleStatus::default(),
+        }
+    }
+
+    pub(crate) fn subscribe_reconciler(
+        &self,
+    ) -> Option<tokio::sync::watch::Receiver<ReconcilerStatus>> {
+        match self.0.as_ref() {
+            ClientInner::Actor { reconciler, .. } => Some(reconciler.clone()),
+            #[cfg(test)]
+            ClientInner::Direct { .. } => None,
         }
     }
 

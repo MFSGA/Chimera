@@ -150,6 +150,38 @@ pub async fn get_profiles(
     Ok((*profiles).clone())
 }
 
+/// Detailed read for the trusted local desktop, not the broadcast event.
+#[tauri::command]
+#[specta::specta]
+pub fn get_configuration_status(
+    client: State<'_, ChimeraClient>,
+) -> chimera_core::client::configuration::ConfigurationStatus {
+    client.configuration_status()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_configuration_status_summary(
+    client: State<'_, ChimeraClient>,
+) -> chimera_core::client::configuration_observation::ConfigurationStatusSummary {
+    (&client.configuration_status()).into()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn retry_configuration_runtime(client: State<'_, ChimeraClient>) -> Result<()> {
+    Ok(client.retry_configuration_runtime().await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn retry_configuration_effect(
+    client: State<'_, ChimeraClient>,
+    kind: chimera_core::client::configuration::EffectKind,
+) -> Result<()> {
+    Ok(client.retry_configuration_effect(kind)?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn get_profile_sync_status(
@@ -1414,8 +1446,7 @@ pub async fn get_runtime_config(
     let state = client.promoted_runtime_snapshot();
     match state.as_ref() {
         Some(state) => {
-            let yaml_value = serde_yaml::to_value(&state.config)?;
-            let json_value = serde_json::to_value(&yaml_value).map_err(anyhow::Error::from)?;
+            let json_value = state.config_json()?;
             let wrapped: Any<serde_json::Value> =
                 serde_json::from_value(json_value).map_err(anyhow::Error::from)?;
             Ok(Some(wrapped))
@@ -1434,8 +1465,7 @@ pub async fn get_runtime_yaml(client: State<'_, ChimeraClient>) -> Result<String
         )
     })?;
 
-    Ok(serde_yaml::to_string(&state.config)
-        .context("failed to serialize runtime configuration to YAML")?)
+    Ok(state.runtime_yaml().to_owned())
 }
 
 #[tauri::command]
