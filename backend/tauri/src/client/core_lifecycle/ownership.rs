@@ -57,6 +57,18 @@ impl chimera_core::client::reconciler::startup_executor::StartupHost for CoreLif
     fn canonical_convergence_session(&self) -> bool {
         CoreLifecycleWorkflow::canonical_convergence_session(self)
     }
+    fn progress(
+        &self,
+    ) -> &parking_lot::Mutex<chimera_core::client::reconciler::state::RuntimeProgress> {
+        self.convergence_progress()
+    }
+    async fn fallback_after_service_refusal(
+        &self,
+        target: &str,
+        refusal: anyhow::Error,
+    ) -> anyhow::Result<()> {
+        CoreLifecycleWorkflow::fallback_after_service_refusal(self, target, refusal).await
+    }
     async fn startup_service_command_settled(&self) -> bool {
         CoreLifecycleWorkflow::startup_service_command_settled(self).await
     }
@@ -91,8 +103,14 @@ impl chimera_core::client::reconciler::startup_executor::StartupHost for CoreLif
     async fn startup_reconcile_application_after_service_release(
         &self,
         app: chimera_config::application::ChimeraAppConfig,
+        expected_target: Option<&str>,
     ) -> anyhow::Result<()> {
-        CoreLifecycleWorkflow::startup_reconcile_application_after_service_release(self, app).await
+        CoreLifecycleWorkflow::startup_reconcile_application_after_service_release(
+            self,
+            app,
+            expected_target,
+        )
+        .await
     }
     fn service_recovery_blocks_handoff(&self) -> bool {
         CoreLifecycleWorkflow::service_recovery_blocks_handoff(self)

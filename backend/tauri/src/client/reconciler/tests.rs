@@ -20,6 +20,10 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::*;
 use crate::{config::chimera::ClashCore, core::RunType};
+use chimera_core::client::reconciler::workflow::checked_mode_effect_deferred;
+use chimera_core::client::reconciler::workflow::{
+    committed_target_advanced, source_committed_during_round,
+};
 
 #[test]
 fn service_status_tracks_ready_generation_without_changing_ipc_fields() {
@@ -11004,6 +11008,13 @@ impl crate::client::reconciler::check::CheckedCandidatePort for UnusedPreparedIn
     ) {
         panic!("legacy prepared apply cannot publish a source")
     }
+    fn source_requires_reconcile(
+        &self,
+        _: chimera_contracts::mutation::ConfigDomain,
+        _: chimera_core::state::Version,
+    ) {
+        panic!("legacy prepared apply cannot publish a source")
+    }
     fn abort_uncommitted(&self, _: chimera_contracts::mutation::ConfigDomain) {}
     async fn checked_for_request(
         &self,
@@ -11464,8 +11475,23 @@ async fn service_release_selects_local_before_one_prepared_core_apply() {
     .with_source_authority(Some(authority.clone()));
     workflow.install_checked_gate(gate).unwrap();
 
+    let stale = workflow
+        .startup_reconcile_application_after_service_release(
+            app.clone(),
+            Some("previous-refused-source"),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        stale
+            .downcast_ref::<crate::client::reconciler::attempt::CommittedTargetAdvanced>()
+            .is_some()
+    );
+    assert_eq!(inner.submissions.load(AtomicOrdering::Acquire), 0);
+    assert_eq!(core.handbacks.load(AtomicOrdering::Acquire), 0);
+
     let failure = workflow
-        .startup_reconcile_application_after_service_release(app.clone())
+        .startup_reconcile_application_after_service_release(app.clone(), Some(&target))
         .await
         .unwrap_err();
     assert!(
@@ -11481,7 +11507,7 @@ async fn service_release_selects_local_before_one_prepared_core_apply() {
     // source must abort before selecting or mutating the Local owner.
     authority.current.lock().unwrap().2 = "a-newer-committed-target".into();
     let advanced = workflow
-        .startup_reconcile_application_after_service_release(app.clone())
+        .startup_reconcile_application_after_service_release(app.clone(), Some(&target))
         .await
         .unwrap_err();
     assert!(
@@ -11495,7 +11521,7 @@ async fn service_release_selects_local_before_one_prepared_core_apply() {
     authority.current.lock().unwrap().2 = target.clone();
     core.block_handoff.store(false, AtomicOrdering::Release);
     workflow
-        .startup_reconcile_application_after_service_release(app)
+        .startup_reconcile_application_after_service_release(app, Some(&target))
         .await
         .expect("a released Service owner must hand back before submitting prepared bytes");
     assert_eq!(core.handbacks.load(AtomicOrdering::Acquire), 1);

@@ -36,6 +36,9 @@ pub trait CheckedCandidatePort: Send + Sync + 'static {
         core_spec: chimera_core_manager::CoreSpec,
     ) -> Result<(), Arc<RuntimeError>>;
     fn source_committed(&self, domain: ConfigDomain, version: Version);
+    /// A validated durable source requiring a fresh ownership plan, not a
+    /// receipt authorizing direct submission to the currently selected host.
+    fn source_requires_reconcile(&self, domain: ConfigDomain, version: Version);
     fn source_only_committed(&self, _domain: ConfigDomain, _version: Version) {}
     /// Failed source CAS after an ACK must not leave a permanent proposal.
     /// Until the ref operation token travels through every source actor,
@@ -229,15 +232,27 @@ impl CandidateCheck {
         &self,
         inputs: super::inputs::RuntimeInputs,
     ) -> anyhow::Result<super::check_record::CheckRecord> {
-        use super::check_record::{CheckRecord, RuntimeCheckFailure};
+        use super::check_record::RuntimeCheckFailure;
         let (prepared, core_spec) = self
             .prepare_profile_tcc_candidate(inputs)
             .await
             .map_err(|error| RuntimeCheckFailure::candidate_unavailable(error.to_string()))?;
+        self.validate_prepared_profile(&prepared, &core_spec).await
+    }
+
+    /// Validate an already built strict Profile product without enqueuing
+    /// another source operation. Deferred committed retries submit this exact
+    /// candidate after the S4 source and owner fences.
+    async fn validate_prepared_profile(
+        &self,
+        prepared: &PreparedRuntime,
+        core_spec: &chimera_core_manager::CoreSpec,
+    ) -> anyhow::Result<super::check_record::CheckRecord> {
+        use super::check_record::{CheckRecord, RuntimeCheckFailure};
         match self
             .validator
             .check(RuntimeCheckRequest {
-                core_spec,
+                core_spec: core_spec.clone(),
                 intent: &prepared.intent,
             })
             .await
@@ -310,6 +325,48 @@ impl CandidateCheck {
         .await
     }
 
+    /// Deferred Profile retry is a committed round, not a new Profile TCC.
+    /// It owes a strict advisory check; retain the exact checked product
+    /// rather than discarding it and constructing another runtime revision.
+    pub async fn prepare_deferred_committed_candidate(
+        &self,
+        app: ChimeraAppConfig,
+        clash: ClashConfig,
+        expected_target: &str,
+        previous: Option<&super::committed::Selection>,
+    ) -> anyhow::Result<(
+        super::apply::PreparedCandidate,
+        chimera_core_manager::CoreSpec,
+    )> {
+        use super::{
+            attempt::CommittedTargetAdvanced, check_record::RuntimeCheckFailure,
+            committed::Selection,
+        };
+        let inputs = self
+            .preparation
+            .capture_committed_inputs(app, clash)
+            .await
+            .1;
+        if inputs.target_key().as_deref() != Some(expected_target) {
+            return Err(CommittedTargetAdvanced.into());
+        }
+        let selection = Selection::of(&inputs);
+        let interruption = selection.interruption(previous, &inputs.clash);
+        let (runtime, spec) = self
+            .prepare_profile_tcc_candidate(inputs)
+            .await
+            .map_err(|error| RuntimeCheckFailure::candidate_unavailable(error.to_string()))?;
+        self.validate_prepared_profile(&runtime, &spec).await?;
+        Ok((
+            super::apply::PreparedCandidate {
+                runtime,
+                selection,
+                interruption,
+            },
+            spec,
+        ))
+    }
+
     /// Backward-compatible fixture API. Production consumes the full
     /// PreparedCandidate, rather than losing its selection/effect policy.
     #[cfg(any(test, feature = "test-support"))]
@@ -372,6 +429,10 @@ impl CandidateCheck {
     pub fn committed_with_receipt(&self, domain: ConfigDomain, version: Version, request: String) {
         self.workflow
             .source_committed_for_request(domain, version, request);
+    }
+
+    pub fn committed_for_reconcile(&self, domain: ConfigDomain, version: Version) {
+        self.workflow.source_requires_reconcile(domain, version);
     }
 
     pub fn abort_with_receipt(&self, domain: ConfigDomain, request: String) {
@@ -525,6 +586,7 @@ mod tests {
         checked: Mutex<Vec<PreparedRuntime>>,
         domains: Mutex<Vec<ConfigDomain>>,
         committed: Mutex<Vec<(ConfigDomain, Version)>>,
+        reconcile: Mutex<Vec<(ConfigDomain, Version)>>,
         reject: bool,
     }
 
@@ -547,6 +609,9 @@ mod tests {
 
         fn source_committed(&self, domain: ConfigDomain, version: Version) {
             self.committed.lock().unwrap().push((domain, version));
+        }
+        fn source_requires_reconcile(&self, domain: ConfigDomain, version: Version) {
+            self.reconcile.lock().unwrap().push((domain, version));
         }
         fn abort_uncommitted(&self, _domain: ConfigDomain) {}
         async fn checked_for_request(
@@ -904,6 +969,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn deferred_retry_retains_one_strict_checked_candidate_and_never_enqueues() {
+        let app = ChimeraAppConfig::default();
+        let clash = ClashConfig::default();
+        let target = RuntimeInputs {
+            app: app.clone(),
+            clash: clash.clone(),
+            profiles: Arc::new(Profiles::default()),
+            content: FrozenProfileContent::default(),
+        }
+        .checked_target_key()
+        .unwrap();
+        let (gate, builder, validator, inbox) = gate(RuntimeCheckOutcome::Passed, false).await;
+        let (candidate, _) = gate
+            .prepare_deferred_committed_candidate(app.clone(), clash.clone(), &target, None)
+            .await
+            .unwrap();
+        assert_eq!(candidate.runtime.target.as_deref(), Some(target.as_str()));
+        assert_eq!(
+            builder.prepared.lock().unwrap().as_slice(),
+            &[(true, target.clone())]
+        );
+        assert_eq!(validator.checked.lock().unwrap().len(), 1);
+        assert_eq!(
+            candidate.runtime.intent.config_text.as_bytes(),
+            candidate.runtime.snapshot.product_bytes()
+        );
+        assert!(inbox.checked.lock().unwrap().is_empty());
+        assert!(inbox.committed.lock().unwrap().is_empty());
+        let stale = gate
+            .prepare_deferred_committed_candidate(app, clash, "stale", None)
+            .await;
+        assert!(
+            stale
+                .err()
+                .unwrap()
+                .downcast_ref::<super::super::attempt::CommittedTargetAdvanced>()
+                .is_some()
+        );
+        assert_eq!(builder.prepared.lock().unwrap().len(), 1);
+        assert_eq!(validator.checked.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn deferred_retry_rejection_retains_typed_check_failure() {
+        let app = ChimeraAppConfig::default();
+        let clash = ClashConfig::default();
+        let target = RuntimeInputs {
+            app: app.clone(),
+            clash: clash.clone(),
+            profiles: Arc::new(Profiles::default()),
+            content: FrozenProfileContent::default(),
+        }
+        .checked_target_key()
+        .unwrap();
+        let (gate, builder, validator, inbox) = gate(
+            RuntimeCheckOutcome::Rejected {
+                kind: Some(CoreErrorKind::ConfigCheckFailed),
+                message: "rejected fixture".into(),
+            },
+            false,
+        )
+        .await;
+        let error = gate
+            .prepare_deferred_committed_candidate(app, clash, &target, None)
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            error
+                .downcast_ref::<super::super::check_record::RuntimeCheckFailure>()
+                .is_some()
+        );
+        assert_eq!(
+            builder.prepared.lock().unwrap().as_slice(),
+            &[(true, target)]
+        );
+        assert_eq!(validator.checked.lock().unwrap().len(), 1);
+        assert!(inbox.checked.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn committed_s4_candidate_carries_frozen_mode_selection_and_interruption() {
         use crate::client::reconciler::{
             committed::{Selection, SelectionChange},
@@ -1025,6 +1171,35 @@ mod tests {
             inbox.domains.lock().unwrap().as_slice(),
             &[ConfigDomain::Clash]
         );
+    }
+
+    #[tokio::test]
+    async fn application_host_change_publishes_only_fresh_reconcile_after_validation() {
+        let (gate, builder, validator, inbox) = gate(RuntimeCheckOutcome::Passed, false).await;
+        let candidate = RuntimeCandidate {
+            change: DomainChange::Application {
+                candidate: Arc::new(ChimeraAppConfig {
+                    enable_service_mode: true,
+                    ..Default::default()
+                }),
+            },
+            staged: Default::default(),
+        };
+        gate.validate_only(candidate).await.unwrap();
+        assert_eq!(builder.prepared.lock().unwrap().len(), 1);
+        assert_eq!(validator.checked.lock().unwrap().len(), 1);
+        assert!(inbox.checked.lock().unwrap().is_empty());
+        assert!(inbox.committed.lock().unwrap().is_empty());
+        assert!(inbox.reconcile.lock().unwrap().is_empty());
+
+        // The source owner invokes this only after its durable CAS.
+        gate.committed_for_reconcile(ConfigDomain::Application, Version::new(7));
+        assert_eq!(
+            *inbox.reconcile.lock().unwrap(),
+            vec![(ConfigDomain::Application, Version::new(7))]
+        );
+        assert!(inbox.checked.lock().unwrap().is_empty());
+        assert!(inbox.committed.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -782,3 +782,41 @@ cargo clippy --manifest-path backend/Cargo.toml --all-targets --all-features
 - 分支 ref-alignment/runtime-convergence-next-20261124，基线 6e80390ddea3f698565f829e78e164b6ffac8e71，ref 375af2770f7928395c9db18998c17e3880d432ea。共享 preparation 的 runtime_local_ipc 与 prepared_runtime_from_snapshot 统一构造精确字节 intent、真实 Clash 控制通道策略、候选端口与目标身份。旧 typed source 普通 reconcile 也必须得到已证实的 routing owner 与 source target，使用同一 PreparedRuntime 进行 advisory check、reconcile_prepared_settlement、receipt 确认和 derived product publication；不再由旧 TCC 混合函数执行普通提交。无 typed source 的路径保持拒绝。
 - Profile Try 改为独立 try_prepared_profile，仅接收 PreparedRuntime、CoreSpec、operation identity 与 expected owner；删除 optional prepared/source 混合分支。保留原 TCC held-file / Confirm / Cancel、typed refusal、uncertain outcome、exact bytes / digest 检查，并补充 CoreSpec kind fence。旧 host-transition 调度与 deferred retry 上层入口尚在，仍可发起独立 advisory build，后续迁移其 source/owner admission 至 ref Reconciler；本切片不声称所有 legacy 调度已移除。
 - L2。macOS workspace all-features/all-targets offline cargo check、LocalRuntime 21/21（新增实际 ordinary prepared check/reconcile 端口、拒绝时零提交、相同 check/submit/product 字节回归）、Reconciler Actor 161/161、rustfmt、diff--check。未运行全 workspace 测试、真实 Core/Service 或 GUI E2E。保留已有明确 HostUnsupported advisory 行为；不更改 IPC schema。回滚撤销本切片。
+
+### DIFF-REF-DEFERRED-PREPARED-RETRY：延迟 Profile 收敛统一候选
+
+- 基线 505231afaa25535f0a546c99db3e780e00e19fc8，ref 375af2770f7928395c9db18998c17e3880d432ea。生产 deferred retry 使用已提交目标的 S2/S3/S4 plan、同一 CandidateCheck 的严格 preparation 和 advisory validator、已准备候选的 S4 提交及前后 source/owner fence；不再先检查再重建另一份产品。旧独立 Profile validator 从 Tauri adapter、Facade、LocalRuntime 删除；legacy fixtures 的 port fallback 仅测试路径使用。
+- 目标已过期不再执行旧目标；未观测到 Running Core 或 ownership proof 时等待，不绕过 planner。保留原有 deferred retry budget、typed check rejection/unavailable 和事务边界。Application host switch/Service release 及旧 TCC 调度尚未完全替换；本切片未修改其主机切换逻辑。
+- L2。macOS shared CandidateCheck 16/16（新增严格一次构建/一次检查、过期目标不构建、拒绝保留 typed failure），workspace all-features/all-targets offline cargo check、rustfmt、diff--check；未重跑全 workspace、Tauri actor suite 或 GUI E2E。未更改 IPC schema。
+
+### DIFF-REF-APPLICATION-SOURCE-CONVERGENCE：Application 提交与主机收敛分离
+
+- 基线 076684bef718e365d840cc71b92e76429fa9b969，ref 375af2770f7928395c9db18998c17e3880d432ea。生产 Application host/core/runtime 配置变更严格预检、CAS 后直接通知唯一 Reconciler 的 SourceCommitted，按最新 source/owner 进入 S2/S3/S4，不在配置提交函数中调用旧 inline reconcile。新 source_requires_reconcile 通知与已 ACK 的 Checked receipt 明确区分，避免误用另一请求的候选；保留 isolated enhancement 的既有 checked path。Service mode 请求即使 daemon 未连接也由 canonical planner 决定，缺失 canonical session 在写入前拒绝。旧 inline postcommit apply 仅保留给测试 fixture。
+- 保存与生效分离，已通知的 durable CAS version 不再由 UI 重发，mutation receipt 对尚待收敛的 runtime 返回 Pending，保留既有 OS-effect/legacy mirror 逻辑。原 Service release、startup fallback 与显式 Profile 调度仍需进一步迁移；不声明完整 ref actor 替换。
+- L2。macOS CandidateCheck 17/17（新增预检不通知、已提交版本仅触发 fresh reconcile 的回归）、Reconciler Actor 161/161、workspace all-features/all-targets offline cargo check、rustfmt、diff--check。未运行完整 workspace、真实 Service/Local 主机切换及 GUI E2E；新增测试验证通知边界而非完整真实主机切换。
+
+### DIFF-REF-STARTUP-RELEASE-OWNER：共享 Service 释放与失败目标身份
+
+- 基线 master 7c5a2599d7109a2ba33b06267e718dc1c183a3d7（v0.29.1）；迁移分支原 1dee373569098a6f032f165e266d9e7758c3d01f 的八个提交已签名 rebase 至该基线，无冲突，ref 仍为 375af2770f7928395c9db18998c17e3880d432ea。
+- Service 实例条件退役、结果不确定检查和释放后重新观察迁入 shared core_lifecycle::ownership::release_service_owner；Tauri 仅提供 Core port 和 Service evidence。Startup/Service fallback 不再允许生产环境回到 inline runtime 构建提交；缺少 canonical preparation/authority 时返回等待。Service fallback 跨 lease 再验证 stopped-owner 与原提交目标；首次启动和恢复均在释放前保留原失败目标、readiness generation，Local 接管前拒绝已过期目标。仍保留已有 leased host transition 与 test-only fixture 入口，尚未完全替换 StartupExecutor/Actor 调度。
+- L2。macOS workspace all-features/all-targets offline cargo check、Reconciler Actor 161/161（包含过期失败目标时零 Local 接管/零 Core 提交断言）、rustfmt、diff--check；未执行完整 workspace、真实 Service/Local 切换或 GUI E2E。
+
+### DIFF-REF-SHARED-COMMITTED-ROUND：共享 S2/S3/S4 执行模块
+
+- 基线 65a6c52003228ab3d86768f9a55a56abb0c4155e，master 7c5a2599，ref 375af277。将 Tauri startup.rs 中完整 planned_committed_round 及 S3 停止执行装配迁入 chimera-core/client/reconciler/committed_round.rs，复用已有 StartupHost、RuntimeProgress、CoreLifecyclePort、共享 decision/proof/ownership；原 Tauri 方法仅委托，不新增状态、revision session 或 actor。保持原 S2 Facts 样本、S3 bounded replan、S4 source fence 与 Service fallback 语义。本轮为既有 ref-shaped 执行器的归属迁移，并非逐字复制 ref 的整个 Actor。
+- L2。macOS workspace all-features/all-targets offline cargo check，Reconciler Actor 161/161，rustfmt、diff--check。初次编译缺少 CoreLifecyclePort trait import，补齐后通过。未运行完整 workspace、真实主机切换或 GUI E2E。剩余 Tauri startup adapter/fallback、prepared apply 和 Actor 调度继续迁移。
+
+### DIFF-REF-SHARED-APPLY-EXECUTOR：共享 Prepared Apply 执行模块
+
+- 基线 609d5a0c708d2ea61f2e7f1a681aa87a42be9a5d，master 7c5a2599，ref 375af277。将 Checked runtime apply、普通/严格 deferred prepared apply、实际 Core 提交 terminal 映射及 connection effect staging 的执行体迁入 chimera-core/client/reconciler/apply_executor.rs。ApplyHost 继承同一 StartupHost，使用现有 CoreLifecyclePort、RuntimeProgress、CandidateCheck 和 RuntimeSourceAuthority；Tauri 保留 host adapter、调用入口和测试，未新增 actor 或产品发布者。保留既有 source/receipt/Service generation fences 和 rollback/unknown 语义。本切片为既有 ref-shaped 执行体归属迁移，不等同于整套 ref Actor 源码替换。
+- L2。macOS workspace all-features/all-targets offline cargo check，Tauri client::reconciler:: 全部 196/196，rustfmt、diff--check；未执行完整 workspace、真实 Service 切换或 GUI E2E。
+
+### DIFF-REF-SHARED-SOURCE-DISPATCH：共享 Reconciler 源消息处理
+
+- 基线 48a7c54d813bac36c2ec8dc4359afcc2004f0c84，master 7c5a2599，ref 375af277。Checked admission/abort、SourceCommitted、CheckedSourceCommitted、显式 checked target dispatch 的生产状态决策迁入 chimera-core/client/reconciler/source_dispatch.rs。复用同一 RuntimeReconcilerState 与 bounded checked inbox；Tauri mailbox 仅同步采集事实、执行返回的调度动作、入队、RPC reply 和 watch publication。保留 source version 单调性、停止意图、owner handoff continuation、queue backpressure、单次 mode effect degradation；没有第二 actor 或额外 runtime state。本轮不宣称完整复制 ref Actor，Completed 归并、timer/command 调度仍在 Tauri。
+- L2。macOS workspace all-features/all-targets offline cargo check，共享 source_dispatch 3/3，Tauri reconciler 196/196，rustfmt、diff--check。初次 all-targets 检查发现测试通过父模块间接导入旧 helper，改为直接导入共享 helper 后通过。未执行全 workspace 测试、真实主机切换或 GUI E2E。
+
+### DIFF-REF-SHARED-COMPLETION：共享 Reconciler 完成状态决策
+
+- 基线 b16fa030444cd8ea2bae8552dd82a97d0b693f7c，master 7c5a2599，ref 375af277。将 Completed 的源版本 fence、Core outcome uncertainty、连接中断维护状态、Service handoff/release/recovery debt、最新目标重试和 handoff continuation 决策迁入 chimera-core/client/reconciler/completion.rs。复用现有 Round::observe/settle、RuntimeReconcilerState 和 attempt/status；Tauri 保留 task join、RPC、实际 timer、Service watch 与宿主通知。无第二 actor、无 IPC schema 修改。本轮为 ref-shaped 完成状态执行的归属迁移，不是完整逐字替换 ref Actor。
+- L2。macOS workspace all-features/all-targets offline cargo check，共享 completion 3/3，Tauri reconciler 196/196，rustfmt、diff--check。未执行全 workspace 测试、真实 Service/Local 切换或 GUI E2E。
