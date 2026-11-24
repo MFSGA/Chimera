@@ -11,19 +11,18 @@ use chimera_config::{
     application::ChimeraAppConfig, clash::config::ClashConfig,
     runtime::executor::ProfileContentSource,
 };
+use chimera_core::client::{
+    reconciler::adapters::CoreCheckValidator,
+    runtime_build::{CoreSpecResolver, RuntimeBuildService},
+};
 use chimera_state_engine::StateSnapshot;
 
 use super::{
-    adapters::CoreCheckValidator,
     check::{self, CandidateCheck, CheckedCandidatePort},
     ports::{RuntimeValidatorPort, ScriptRunnerFactory},
 };
 use crate::{
-    client::{
-        ports::RuntimePreparationSession,
-        runtime::RuntimePaths,
-        runtime_build::{CoreSpecResolver, RuntimeBuildService},
-    },
+    client::{ports::RuntimePreparationSession, runtime::RuntimePaths},
     state::mutation::ProfileContentReader,
 };
 
