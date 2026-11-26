@@ -185,3 +185,135 @@ async fn response_encoding_failure_keeps_committed_receipts() {
     );
     assert!(!format!("{records:?}").contains(SECRET));
 }
+
+#[test]
+fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known() {
+    let commands = register_commands(RESOURCES, inventory::iter::<CommandEntry>).unwrap();
+    let linked: Vec<_> = commands
+        .values()
+        .filter(|c| c.handler.is_some())
+        .map(|c| c.metadata.name)
+        .collect();
+    assert_eq!(linked.len(), 69);
+    for name in [
+        "activate_profile",
+        "clash_api_delete_connections",
+        "clash_api_flush_dns_cache",
+        "clash_api_flush_fake_ip_cache",
+        "clash_api_get_configs",
+        "clash_api_get_group_delay",
+        "clash_api_get_providers_proxies",
+        "clash_api_get_providers_rules",
+        "clash_api_get_rules",
+        "clash_api_get_settings",
+        "clash_api_get_version",
+        "clash_api_healthcheck_proxy_provider",
+        "clash_api_query_dns",
+        "clash_api_update_providers_rules",
+        "clear_proxy_fixed",
+        "clear_storage",
+        "create_profile",
+        "create_profile_folder",
+        "create_proxy_group_folder",
+        "delete_profile",
+        "enhance_profiles",
+        "get_all_storage_items",
+        "get_app_config",
+        "get_app_settings",
+        "get_clash_config",
+        "get_clash_info",
+        "get_clash_settings",
+        "get_config_features",
+        "get_core_status",
+        "get_core_status_summary",
+        "get_hotkey_functions",
+        "get_hotkeys",
+        "get_profile_sync_logs",
+        "get_profile_sync_runs",
+        "get_profile_sync_runs_summary",
+        "get_profile_sync_status",
+        "get_profile_sync_status_summary",
+        "get_profiles",
+        "get_profiles_listing",
+        "get_proxies",
+        "get_proxy_group_icons",
+        "get_service_status_summary",
+        "get_storage_item",
+        "import_profile",
+        "mutate_proxies",
+        "patch_app_config",
+        "patch_clash_config",
+        "patch_clash_system_config",
+        "patch_profile_metadata",
+        "patch_remote_profile_options",
+        "patch_system_settings",
+        "probe_direct_egress",
+        "read_profile_file",
+        "remove_storage_item",
+        "reorder_profile",
+        "reorder_profiles_by_list",
+        "replace_profile_definition",
+        "retry_configuration_runtime",
+        "rpc_describe",
+        "save_profile_file",
+        "select_proxy",
+        "set_global_transforms",
+        "set_profile_layout",
+        "set_profile_valid_fields",
+        "set_proxy_group_layout",
+        "set_storage_item",
+        "status_service",
+        "update_profile",
+        "update_proxy_provider",
+    ] {
+        assert!(linked.contains(&name));
+        assert!(commands[name].linked(RpcTarget::Desktop));
+    }
+    for name in [
+        "activate_profile",
+        "clear_proxy_fixed",
+        "create_profile",
+        "create_profile_folder",
+        "create_proxy_group_folder",
+        "delete_profile",
+        "import_profile",
+        "patch_profile_metadata",
+        "patch_remote_profile_options",
+        "reorder_profile",
+        "reorder_profiles_by_list",
+        "replace_profile_definition",
+        "save_profile_file",
+        "select_proxy",
+        "set_global_transforms",
+        "set_profile_layout",
+        "set_profile_valid_fields",
+        "set_proxy_group_layout",
+        "update_profile",
+    ] {
+        let metadata = commands[name].metadata();
+        assert_eq!(
+            metadata.permission.access,
+            chimera_contracts::auth::Access::Write
+        );
+    }
+    assert!(!commands["get_runtime_config"].linked(RpcTarget::Desktop));
+    assert_eq!(
+        commands["get_runtime_config"]
+            .neutral_handler(RpcTarget::Desktop)
+            .unwrap_err()
+            .kind,
+        "unsupported"
+    );
+    let entries = inventory::iter::<CommandEntry>
+        .into_iter()
+        .collect::<Vec<_>>();
+    let repeated = [entries[0], entries[0]];
+    assert!(matches!(
+        register_commands(RESOURCES, repeated),
+        Err(SetupError::RegisterCommand { .. })
+    ));
+    assert!(matches!(
+        register_commands([], [entries[0]]),
+        Err(SetupError::UndeclaredCommand { .. })
+    ));
+}

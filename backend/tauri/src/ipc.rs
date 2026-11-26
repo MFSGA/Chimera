@@ -1,8 +1,4 @@
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    path::PathBuf,
-    result::Result as StdResult,
-};
+use std::{collections::HashMap, path::PathBuf, result::Result as StdResult};
 
 use anyhow::{Context, anyhow};
 use indexmap::IndexMap;
@@ -169,8 +165,13 @@ pub fn get_configuration_status_summary(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn retry_configuration_runtime(client: State<'_, ChimeraClient>) -> Result<()> {
-    Ok(client.retry_configuration_runtime().await?)
+pub async fn retry_configuration_runtime(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<()> {
+    Ok(client
+        .retry_configuration_runtime_rpc(window.label())
+        .await?)
 }
 
 #[tauri::command]
@@ -835,43 +836,10 @@ pub async fn cleanup_processes(app_handle: AppHandle) -> Result {
     Ok(())
 }
 
-const WEB_STORAGE_KEY_PREFIX: &str = "web:";
-
-/// Keys written by frontend releases before web storage was namespaced.
-/// Keep this list narrow so storage commands never treat internal keys as UI data.
-const LEGACY_WEB_STORAGE_KEYS: &[&str] = &["connections_table_columns", "dashboard-widget-configs"];
-
-fn web_key(key: &str) -> String {
-    format!("{WEB_STORAGE_KEY_PREFIX}{key}")
-}
-
-fn is_legacy_web_storage_key(key: &str) -> bool {
-    LEGACY_WEB_STORAGE_KEYS.contains(&key)
-}
-
-fn get_web_storage_item(
-    storage: &Storage,
-    key: &str,
-) -> Result<crate::core::storage::StorageItem<String>> {
-    let namespaced_key = web_key(key);
-    if is_legacy_web_storage_key(key) {
-        Ok(storage.get_item_with_fallback(&namespaced_key, key)?)
-    } else {
-        Ok(storage.get_item(namespaced_key)?)
-    }
-}
-
-fn remove_web_storage_item(
-    storage: &Storage,
-    key: &str,
-) -> Result<crate::core::storage::StorageRevision> {
-    let namespaced_key = web_key(key);
-    if is_legacy_web_storage_key(key) {
-        Ok(storage.remove_item_with_fallback(namespaced_key, key)?)
-    } else {
-        Ok(storage.remove_item(namespaced_key)?)
-    }
-}
+use chimera_core::storage::frontend::{
+    clear_frontend_storage, frontend_storage_entries, get_web_storage_item,
+    remove_web_storage_item, set_web_storage_item,
+};
 
 pub mod service {
     use super::{ChimeraClient, Result, State};
@@ -1044,8 +1012,15 @@ pub async fn get_native_proxies(
 #[specta::specta]
 pub async fn get_proxy_group_icons(
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<IndexMap<clash_api::ProxyName, String>> {
-    Ok(client.clash_proxy_group_icons().await?)
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "get_proxy_group_icons",
+            serde_json::json!({}),
+        )
+        .await?)
 }
 
 #[tauri::command]
@@ -1327,9 +1302,14 @@ pub async fn delete_profile(
 pub async fn read_profile_file(
     client: State<'_, ChimeraClient>,
     uid: ProfileUid,
+    window: tauri::Window,
 ) -> Result<String> {
     Ok(client
-        .read_profile_file(chimera_config::profile::ProfileId(uid))
+        .call_shared_rpc(
+            window.label(),
+            "read_profile_file",
+            serde_json::json!({"uid": uid}),
+        )
         .await?)
 }
 
@@ -1366,7 +1346,7 @@ pub fn get_storage_item(
     crate::e2e_test::fail_storage_operation("get_storage_item", &key)?;
 
     let storage = app_handle.state::<Storage>();
-    get_web_storage_item(&storage, &key)
+    Ok(get_web_storage_item(&storage, &key)?)
 }
 
 #[tauri::command]
@@ -1381,11 +1361,12 @@ pub fn set_storage_item(
     crate::e2e_test::fail_storage_operation("set_storage_item", &key)?;
 
     let storage = app_handle.state::<Storage>();
-    let key = web_key(&key);
-    match expected_revision {
-        Some(expected) => Ok(storage.set_item_if_revision(key, &value, expected)?),
-        None => Ok(storage.set_item(key, &value)?),
-    }
+    Ok(set_web_storage_item(
+        &storage,
+        &key,
+        &value,
+        expected_revision,
+    )?)
 }
 
 #[tauri::command]
@@ -1395,7 +1376,7 @@ pub fn remove_storage_item(
     key: String,
 ) -> Result<crate::core::storage::StorageRevision> {
     let storage = app_handle.state::<Storage>();
-    remove_web_storage_item(&storage, &key)
+    Ok(remove_web_storage_item(&storage, &key)?)
 }
 
 #[tauri::command]
@@ -1525,56 +1506,7 @@ pub mod uwp {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-pub struct StorageEntry {
-    pub key: String,
-    /// Raw JSON-encoded value string.
-    pub value: String,
-}
-
-fn frontend_storage_entries(items: &[(String, String)]) -> Vec<StorageEntry> {
-    let mut entries = BTreeMap::new();
-    for (raw_key, value) in items {
-        if let Some(key) = raw_key.strip_prefix(WEB_STORAGE_KEY_PREFIX) {
-            entries.insert(key.to_owned(), value.clone());
-        }
-    }
-    for key in LEGACY_WEB_STORAGE_KEYS {
-        if !entries.contains_key(*key) {
-            if let Some((_, value)) = items.iter().find(|(raw_key, _)| raw_key.as_str() == *key) {
-                entries.insert((*key).to_owned(), value.clone());
-            }
-        }
-    }
-    entries
-        .into_iter()
-        .map(|(key, value)| StorageEntry { key, value })
-        .collect()
-}
-
-fn frontend_storage_keys(items: &[(String, String)]) -> Vec<String> {
-    let mut keys: BTreeSet<String> = items
-        .iter()
-        .filter_map(|(raw_key, _)| {
-            raw_key
-                .strip_prefix(WEB_STORAGE_KEY_PREFIX)
-                .map(str::to_owned)
-        })
-        .collect();
-    for key in LEGACY_WEB_STORAGE_KEYS {
-        if items.iter().any(|(raw_key, _)| raw_key.as_str() == *key) {
-            keys.insert((*key).to_owned());
-        }
-    }
-    keys.into_iter().collect()
-}
-
-fn clear_frontend_storage(storage: &Storage) -> Result {
-    for key in frontend_storage_keys(&storage.get_all()?) {
-        remove_web_storage_item(storage, &key)?;
-    }
-    Ok(())
-}
+pub use chimera_core::storage::frontend::StorageEntry;
 
 /// Debug: returns namespaced frontend KV entries and the known pre-namespace UI keys.
 /// Internal storage entries used by other subsystems are excluded.
@@ -1592,7 +1524,7 @@ pub fn get_all_storage_items(app_handle: AppHandle) -> Result<Vec<StorageEntry>>
 #[specta::specta]
 pub fn clear_storage(app_handle: AppHandle) -> Result {
     let storage = app_handle.state::<Storage>();
-    clear_frontend_storage(&storage)
+    Ok(clear_frontend_storage(&storage)?)
 }
 
 #[tauri::command]
@@ -1802,16 +1734,30 @@ pub fn unsubscribe_clash_connection_details(
 #[specta::specta]
 pub async fn clash_api_get_configs(
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<clash::api::ClashApiConfig> {
-    Ok(client.clash_configs().await?)
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_get_configs",
+            serde_json::json!({}),
+        )
+        .await?)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn clash_api_get_version(
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<clash::api::ClashVersion> {
-    Ok(client.clash_version().await?)
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_get_version",
+            serde_json::json!({}),
+        )
+        .await?)
 }
 
 #[tauri::command]
@@ -1820,34 +1766,71 @@ pub async fn clash_api_query_dns(
     name: String,
     record_type: String,
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<clash_api::DnsResponse> {
-    Ok(client.clash_api_query_dns(name, record_type).await?)
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_query_dns",
+            serde_json::json!({"name": name, "recordType": record_type}),
+        )
+        .await?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn clash_api_flush_dns_cache(client: State<'_, ChimeraClient>) -> Result {
-    Ok(client.clash_api_flush_dns_cache().await?)
+pub async fn clash_api_flush_dns_cache(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_flush_dns_cache",
+            serde_json::json!({}),
+        )
+        .await?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn clash_api_flush_fake_ip_cache(client: State<'_, ChimeraClient>) -> Result {
-    Ok(client.clash_api_flush_fake_ip_cache().await?)
+pub async fn clash_api_flush_fake_ip_cache(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_flush_fake_ip_cache",
+            serde_json::json!({}),
+        )
+        .await?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn clash_api_get_rules(client: State<'_, ChimeraClient>) -> Result<clash::api::RulesRes> {
-    Ok(client.clash_rules().await?)
+pub async fn clash_api_get_rules(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<clash::api::RulesRes> {
+    Ok(client
+        .call_shared_rpc(window.label(), "clash_api_get_rules", serde_json::json!({}))
+        .await?)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn clash_api_get_providers_rules(
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<clash::api::ProvidersRulesRes> {
-    Ok(client.clash_rule_providers().await?)
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_get_providers_rules",
+            serde_json::json!({}),
+        )
+        .await?)
 }
 
 #[tauri::command]
@@ -1855,8 +1838,15 @@ pub async fn clash_api_get_providers_rules(
 pub async fn clash_api_update_providers_rules(
     client: State<'_, ChimeraClient>,
     name: String,
+    window: tauri::Window,
 ) -> Result<()> {
-    Ok(client.update_clash_rule_provider(name).await?)
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_update_providers_rules",
+            serde_json::json!({"name": name}),
+        )
+        .await?)
 }
 
 #[tauri::command]
@@ -1869,8 +1859,18 @@ pub async fn clash_api_get_providers_proxies(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn update_proxy_provider(client: State<'_, ChimeraClient>, name: String) -> Result<()> {
-    Ok(client.update_proxy_provider(name).await?)
+pub async fn update_proxy_provider(
+    client: State<'_, ChimeraClient>,
+    name: String,
+    window: tauri::Window,
+) -> Result<()> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "update_proxy_provider",
+            serde_json::json!({"name": name}),
+        )
+        .await?)
 }
 
 #[tauri::command]
@@ -1944,8 +1944,15 @@ pub async fn test_native_proxy_group_delay(
 pub async fn clash_api_delete_connections(
     id: Option<String>,
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<()> {
-    Ok(client.close_clash_connections(id).await?)
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_delete_connections",
+            serde_json::json!({"id": id}),
+        )
+        .await?)
 }
 
 #[tauri::command]
