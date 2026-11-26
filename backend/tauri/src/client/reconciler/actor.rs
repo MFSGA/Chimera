@@ -4,7 +4,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64},
     },
     time::Duration,
 };
@@ -13,31 +13,26 @@ use std::{
 use crate::client::reconciler::apply::checked_mode_effect_can_finish;
 #[cfg(test)]
 use crate::client::reconciler::checked::{
-    CheckedRuntimeInbox, CheckedSelection, MAX_CHECKED_PENDING,
-};
-use crate::client::reconciler::{
-    checked::CheckedRuntimeCandidate,
-    committed::{SourceDomain, SourceVersions},
-    status::ReconcilerStatus,
-    workflow::{RuntimeAdmission, RuntimeReconcilerState},
+    CheckedRuntimeCandidate, CheckedRuntimeInbox, CheckedSelection, MAX_CHECKED_PENDING,
 };
 #[cfg(test)]
-use chimera_core::client::reconciler::worker::{WorkerResult, run_lifecycle};
+use crate::client::reconciler::committed::SourceVersions;
+use crate::client::reconciler::{committed::SourceDomain, status::ReconcilerStatus};
+use chimera_core::client::reconciler::worker::{WorkerEvidence, WorkerWorkflow};
+#[cfg(test)]
 use chimera_core::client::reconciler::{
-    completion::{
-        CompletionFence, HandoffContinuation, RebuildAction, checked_clash_notice,
-        rebuild_after_completion, refresh_effect_ports,
-    },
-    dispatch::{RoundDispatch, is_source_only_application_patch, prepare_round, request_kind},
-    plan::RunIntent,
-    service_evidence::{service_followup_evidence_changed, startup_recovery_evidence_changed},
-    source_dispatch::{SourceAction, SourceDispatch, SourceDispatchFacts},
-    worker::{
-        WorkerCompletion, WorkerEvidence, WorkerWorkflow, schedule_startup_recovery,
-        spawn_service_recovery_lease, spawn_startup_retry_lease, spawn_worker,
-    },
+    completion::checked_clash_notice, plan::RunIntent, workflow::RuntimeReconcilerState,
 };
-use ractor::{Actor, ActorProcessingErr, ActorRef, RpcReplyPort, rpc::CallResult};
+#[cfg(test)]
+use chimera_core::client::reconciler::{
+    completion::refresh_effect_ports,
+    worker::{WorkerResult, run_lifecycle},
+};
+use ractor::Actor;
+#[cfg(test)]
+use ractor::{ActorProcessingErr, rpc::CallResult};
+#[cfg(test)]
+use std::sync::atomic::Ordering;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 #[cfg(test)]
@@ -46,10 +41,12 @@ use crate::client::application_workflow::{
     workflow::ProfileRuntime,
 };
 #[cfg(test)]
-use crate::client::core_lifecycle::{BinaryInstallProgress, LegacyServiceBridge};
+use crate::client::core_lifecycle::{
+    BinaryInstallProgress, LegacyServiceBridge, ServiceTransitionLease,
+};
 use crate::client::core_lifecycle::{
     Command, CoreLifecyclePort, CoreLifecycleWorkflow, CoreStatusSnapshot, PreparedCoreBinary,
-    RuntimeTransformDiagnostics, ServiceLifecyclePort, ServiceTransitionLease, ports, workflow,
+    RuntimeTransformDiagnostics, ServiceLifecyclePort, ports, workflow,
 };
 use crate::client::{
     ChimeraClient, application::ApplicationClient, application_workflow::startup::StartupReport,
@@ -58,15 +55,18 @@ use crate::client::{
 };
 
 #[cfg(test)]
-use chimera_core::client::reconciler::mailbox::MAX_PENDING;
+use chimera_core::client::reconciler::{
+    dispatch::is_source_only_application_patch,
+    mailbox::{MAX_PENDING, OperationId, Response},
+    service_evidence::{service_followup_evidence_changed, startup_recovery_evidence_changed},
+};
 
+#[cfg(test)]
 use chimera_core::client::core_lifecycle::RECOVERY_INTERVAL;
 use chimera_core::client::reconciler::worker::CALL_WAIT;
 
-use chimera_core::client::reconciler::mailbox::{
-    ActiveOperation, AdmissionFailure, DIRTY_WINDOW, DirtyTick, Mailbox, MailboxTimers,
-    OperationId, Response, ShutdownAdmission, replay_shutdown,
-};
+#[cfg(test)]
+use chimera_core::client::reconciler::mailbox::{DIRTY_WINDOW, DirtyTick, Mailbox, MailboxTimers};
 
 pub use chimera_core::client::app_lifecycle::CompletedLifecycleOperation;
 
@@ -154,10 +154,11 @@ pub use chimera_core::client::reconciler::mailbox::{
     CoreLifecycleOperationResult, CoreLifecycleStatus,
 };
 
-use chimera_core::actor_v2::{
-    service_policy::{ServicePhase, ServiceRestartPolicySnapshot},
-    service_status::{ServiceHostStatus, ServiceHostWatch},
-};
+#[cfg(test)]
+use chimera_core::actor_v2::service_policy::ServicePhase;
+#[cfg(test)]
+use chimera_core::actor_v2::service_policy::ServiceRestartPolicySnapshot;
+use chimera_core::actor_v2::service_status::{ServiceHostStatus, ServiceHostWatch};
 
 // OS-specific runtime ownership evidence enters the core through an input.
 #[cfg(test)]
@@ -166,166 +167,295 @@ fn classify_service_probe(info: chimera_ipc::types::StatusInfo<'static>) -> Serv
     ServiceHostStatus::from_probe(info, owned)
 }
 
-enum Message {
-    /// Pinned ref RuntimeReconciler::Message::Checked, kept in the existing
-    /// single CoreLifecycle mailbox until its prepared-apply path is ported.
-    Checked {
-        checked: CheckedRuntimeCandidate,
-        reply: RpcReplyPort<Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>>>,
-    },
-    /// A checked candidate was never persisted; revoke its domain before
-    /// the next durable SourceCommitted can consume stale uncommitted bytes.
-    AbortChecked {
-        domain: SourceDomain,
-        request: Option<String>,
-    },
-    /// Install the single production ref CandidateCheck on the existing
-    /// lifecycle workflow before any Application source mutation can run.
-    InstallCandidateGate {
-        gate: Arc<crate::client::reconciler::check::CandidateCheck>,
-        reply: RpcReplyPort<anyhow::Result<()>>,
-    },
-    #[cfg(test)]
-    ConnectApplicationWorkflow {
-        workflow: ApplicationWorkflow,
-        reply: RpcReplyPort<anyhow::Result<()>>,
-        registered: Option<tokio::sync::oneshot::Sender<()>>,
-    },
-    Request(Request),
-    Completed {
-        completion: WorkerCompletion<ApplicationWorkflow>,
-    },
-    #[cfg(test)]
-    ProbeService {
-        reply: RpcReplyPort<anyhow::Result<ServiceHostStatus>>,
-    },
-    ObserveService {
-        info: chimera_ipc::types::StatusInfo<'static>,
-    },
-    ServiceReadiness,
-    ServiceProbeFailed,
-    ServiceRecoveryTick,
-    ServiceRecoveryLeaseFailed,
-    RecoverCore,
-    /// Ref RuntimeGate::committed: observe the durable source version.
-    /// Profiles requests run a latest-target reconciliation here, while
-    /// already-applied legacy domains may only record their source version.
-    SourceCommitted {
-        domain: SourceDomain,
-        version: u64,
-        reconcile_requested: bool,
-        /// The caller already observed a ref Service generation / owner that
-        /// requires Startup recovery. Retain the durable runtime intent while
-        /// that single owner is being re-established.
-        startup_recovery_required: bool,
-    },
-    /// Ref RuntimeGate::committed for an already Checked product. Unlike the
-    /// old SourceCommitted route, this must NEVER schedule an independent
-    /// legacy build for a candidate it successfully consumes.
-    CheckedSourceCommitted {
-        domain: SourceDomain,
-        version: u64,
-        request: Option<String>,
-    },
-    RuntimeDirty,
-    DirtyTick,
-    /// A committed checked value can only be dispatched from the sole Owner
-    /// mailbox after observing the matching source version. Not connected to
-    /// the production Source Gate until the authoritative latest-target read
-    /// is also integrated.
-    ApplyCheckedCommitted {
-        domain: SourceDomain,
-        version: u64,
-        target: String,
-        authority: Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>,
-        reply: RpcReplyPort<anyhow::Result<()>>,
-    },
-    #[cfg(test)]
-    ReadSourceVersionsForTest {
-        reply: RpcReplyPort<SourceVersions>,
-    },
-    #[cfg(test)]
-    ReadCheckedForTest {
-        reply: RpcReplyPort<Option<(Option<String>, String, Vec<u8>)>>,
-    },
-    #[cfg(test)]
-    ReadAppliedSelectionForTest {
-        reply: RpcReplyPort<Option<crate::client::reconciler::committed::Selection>>,
-    },
-    StartupRecoveryFinished {
-        succeeded: bool,
-    },
-    StartupRetryDue {
-        identity: String,
-    },
-    StartupRetryLeaseFailed {
-        identity: String,
-        reason: String,
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+type ProxyHandle = crate::client::system_proxy::SystemProxyClient;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+type ProxyHandle = ();
+type Message = chimera_core::client::reconciler::client::Message<ApplicationWorkflow, ProxyHandle>;
+type ActorClient =
+    chimera_core::client::reconciler::client::ActorClient<ApplicationWorkflow, ProxyHandle>;
+
+type RuntimeReconcilerMailbox =
+    chimera_core::client::reconciler::actor_state::RuntimeReconcilerMailbox<
+        ApplicationWorkflow,
+        ProxyHandle,
+    >;
+
+#[async_trait::async_trait]
+impl chimera_core::client::reconciler::actor_state::MailboxWorkflow<ProxyHandle>
+    for ApplicationWorkflow
+{
+    type Lifecycle = CoreLifecycleWorkflow;
+    fn lifecycle(&self) -> &Self::Lifecycle {
+        ApplicationWorkflow::lifecycle(self)
+    }
+    fn progress(&self) -> &chimera_core::client::reconciler::workflow_progress::WorkflowProgress {
+        ApplicationWorkflow::progress(self)
+    }
+    fn progress_mut(
+        &mut self,
+    ) -> &mut chimera_core::client::reconciler::workflow_progress::WorkflowProgress {
+        ApplicationWorkflow::progress_mut(self)
+    }
+    fn recovery_command_allowed(&self, command: &Command) -> bool {
+        ApplicationWorkflow::recovery_command_allowed(self, command)
+    }
+    fn legacy_runtime_owned(info: &chimera_ipc::types::StatusInfo<'_>) -> bool {
+        crate::core::service::is_service_runtime_owned(info)
+    }
+    async fn service_release_observation(
+        &self,
+    ) -> chimera_core::client::reconciler::release::ReleaseObservation {
+        self.lifecycle().service_release_observation().await
+    }
+    fn reject_workflow_command(command: &mut Command, error: &anyhow::Error) {
         #[cfg(test)]
-        observer: Option<tokio::sync::oneshot::Sender<()>>,
-    },
+        if let Command::ProfileMutation(mutation) = command {
+            let message = error.to_string();
+            mutation.answer(
+                crate::client::application_workflow::mutation::TryAck::Failed(message.clone()),
+            );
+            mutation.settle(Err(message));
+        }
+        #[cfg(not(test))]
+        let _ = (command, error);
+    }
+    fn admit_workflow_command(&self, command: &Command) -> anyhow::Result<()> {
+        #[cfg(test)]
+        if matches!(command, Command::ProfileMutation(_)) && !self.mutation_connected() {
+            anyhow::bail!("application workflow is not connected");
+        }
+        #[cfg(not(test))]
+        let _ = command;
+        Ok(())
+    }
+    fn lifecycle_handle(&self) -> Arc<Self::Lifecycle> {
+        ApplicationWorkflow::lifecycle_handle(self)
+    }
+    fn install_candidate_gate(
+        &self,
+        gate: Arc<chimera_core::client::reconciler::check::CandidateCheck>,
+    ) -> anyhow::Result<()> {
+        self.lifecycle().install_checked_gate(gate)
+    }
+    fn legacy_service_connected() -> bool {
+        crate::core::service::ipc::get_ipc_state().is_connected()
+    }
+    fn checked_clash_notice(notice: Result<(), String>) {
+        #[cfg(not(test))]
+        crate::core::handle::Handle::notice_message(&crate::core::handle::Message::SetConfig(
+            notice,
+        ));
+        #[cfg(test)]
+        let _ = notice;
+    }
+    fn take_prepared_outcome(
+        &self,
+    ) -> Option<chimera_core::client::reconciler::mutation::ApplyOutcome> {
+        self.lifecycle().take_prepared_outcome()
+    }
+    fn take_checked_connection_effect(
+        &self,
+    ) -> Option<chimera_core::client::reconciler::apply::CheckedConnectionEffect> {
+        self.lifecycle().take_checked_connection_effect()
+    }
+    async fn effect_port_binding(
+        &self,
+    ) -> Option<chimera_config::runtime::executor::ResolvedPortBindings> {
+        self.lifecycle().effect_port_binding().await
+    }
+    fn runtime_bound(
+        &self,
+        ports: Option<chimera_config::runtime::executor::ResolvedPortBindings>,
+    ) {
+        ApplicationWorkflow::runtime_bound(self, ports);
+    }
+    async fn service_endpoint_recovery_due(&self) -> bool {
+        ApplicationWorkflow::service_endpoint_recovery_due(self).await
+    }
     #[cfg(test)]
-    ArmStartupRetryLeaseFailureObserver {
-        observer: tokio::sync::oneshot::Sender<()>,
-        reply: RpcReplyPort<anyhow::Result<()>>,
-    },
-    #[cfg(test)]
-    ReadStartupRetryScheduleForTest {
-        reply: RpcReplyPort<Option<(String, tokio::time::Instant)>>,
-    },
-    #[cfg(test)]
-    SeedUnresolvedApplicationAttemptForTest {
-        reply: RpcReplyPort<anyhow::Result<chimera_core_manager::OperationId>>,
-    },
-    #[cfg(test)]
-    SeedUnresolvedSourceDecisionForTest {
-        decision: chimera_core::state::DecisionHandle,
-        reply: RpcReplyPort<anyhow::Result<chimera_core_manager::OperationId>>,
-    },
-    #[cfg(test)]
-    SeedUnresolvedAttemptWithDeferredRetryForTest {
-        decision: chimera_core::state::DecisionHandle,
-        reply: RpcReplyPort<anyhow::Result<(chimera_core_manager::OperationId, String)>>,
-    },
-    #[cfg(test)]
-    SeedUnresolvedCommittedTargetForTest {
-        decision: chimera_core::state::DecisionHandle,
-        reply: RpcReplyPort<anyhow::Result<chimera_core_manager::OperationId>>,
-    },
-    #[cfg(test)]
-    ReadApplicationRecoveryStateForTest {
-        reply: RpcReplyPort<(
-            Option<(chimera_core_manager::OperationId, bool)>,
-            Option<(String, tokio::time::Instant)>,
-            Option<(u8, u32)>,
-        )>,
-    },
-    DeferredRetry {
-        digest: String,
-    },
-    ReadStartupReport {
-        reply: RpcReplyPort<Option<StartupReport>>,
-    },
-}
+    async fn handle_test_message(
+        message: Message,
+        state: &mut RuntimeReconcilerMailbox,
+    ) -> Result<bool, ActorProcessingErr> {
+        match message {
+            Message::ConnectApplicationWorkflow {
+                workflow: incoming,
+                reply,
+                registered,
+            } => {
+                let validation = if state.mailbox.shutting_down {
+                    Err(anyhow::anyhow!("core lifecycle is shutting down"))
+                } else if state.pending_mutation_connection.is_some()
+                    || state
+                        .workflow
+                        .as_ref()
+                        .is_some_and(ApplicationWorkflow::mutation_connected)
+                {
+                    Err(anyhow::anyhow!("application workflow is already connected"))
+                } else if state.workflow.is_none() && !reply.is_closed() {
+                    state.pending_mutation_connection = Some((incoming, reply));
+                    if let Some(registered) = registered {
+                        let _ = registered.send(());
+                    }
+                    return Ok(false);
+                } else if let Some(workflow) = state.workflow.as_ref() {
+                    workflow.validate_mutation_connection(&incoming)
+                } else {
+                    Err(anyhow::anyhow!("core lifecycle workflow is unavailable"))
+                };
+                if let Some(registered) = registered {
+                    let _ = registered.send(());
+                }
+                match validation {
+                    Ok(()) => {
+                        if reply.send(Ok(())).is_ok() {
+                            state
+                                .workflow
+                                .as_mut()
+                                .expect("validated workflow remains available")
+                                .attach_mutation_workflow(incoming)
+                                .expect("validated application workflow connection attaches");
+                        }
+                    }
+                    Err(error) => {
+                        let _ = reply.send(Err(error));
+                    }
+                }
+            }
+            Message::ProbeService { reply } => {
+                let _ = reply.send(state.refresh_service_status().await);
+            }
+            Message::ReadSourceVersionsForTest { reply } => {
+                let _ = reply.send(state.runtime.seen_sources.clone());
+            }
+            Message::ReadAppliedSelectionForTest { reply } => {
+                let selection = state
+                    .workflow
+                    .as_ref()
+                    .and_then(|workflow| workflow.lifecycle().applied_selection_for_tests());
+                let _ = reply.send(selection);
+            }
+            Message::ReadCheckedForTest { reply } => {
+                let _ = reply.send(state.runtime.checked.first().map(|checked| {
+                    (
+                        checked.prepared.target.clone(),
+                        checked.prepared.intent.digest.clone(),
+                        checked.prepared.snapshot.product_bytes().to_vec(),
+                    )
+                }));
+            }
+            Message::ArmStartupRetryLeaseFailureObserver { observer, reply } => {
+                if state.startup_retry_lease_failure_observer.is_some() {
+                    let _ = reply.send(Err(anyhow::anyhow!(
+                        "a startup retry lease failure observer is already armed"
+                    )));
+                } else {
+                    state.startup_retry_lease_failure_observer = Some(observer);
+                    let _ = reply.send(Ok(()));
+                }
+            }
+            Message::ReadStartupRetryScheduleForTest { reply } => {
+                let schedule = state
+                    .workflow
+                    .as_ref()
+                    .and_then(ApplicationWorkflow::startup_retry_schedule);
+                let _ = reply.send(schedule);
+            }
+            Message::SeedUnresolvedApplicationAttemptForTest { reply } => {
+                let result = state
+                    .workflow
+                    .as_mut()
+                    .map(ApplicationWorkflow::seed_unresolved_lifecycle_attempt_for_tests);
+                let _ = reply.send(
+                    result.ok_or_else(|| anyhow::anyhow!("application workflow is unavailable")),
+                );
+            }
+            Message::SeedUnresolvedSourceDecisionForTest { decision, reply } => {
+                let result = state
+                    .workflow
+                    .as_mut()
+                    .map(|workflow| workflow.seed_unresolved_source_decision_for_tests(decision));
+                let _ = reply.send(
+                    result.ok_or_else(|| anyhow::anyhow!("application workflow is unavailable")),
+                );
+            }
+            Message::SeedUnresolvedAttemptWithDeferredRetryForTest { decision, reply } => {
+                let result = state.workflow.as_mut().map(|workflow| {
+                    workflow.seed_unresolved_attempt_with_deferred_retry_for_tests(decision)
+                });
+                let result =
+                    result.ok_or_else(|| anyhow::anyhow!("application workflow is unavailable"));
+                if let Ok((_, digest)) = &result {
+                    let id = state.mailbox.allocate_operation_id();
+                    state.mailbox.pending.push_back(Request {
+                        command: Command::RetryDeferredProfiles {
+                            digest: digest.clone(),
+                        },
+                        response: Response { id, reply: None },
+                        deferred_retry: Some(digest.clone()),
+                    });
+                }
+                let _ = reply.send(result);
+            }
+            Message::SeedUnresolvedCommittedTargetForTest { decision, reply } => {
+                let result = state
+                    .workflow
+                    .as_mut()
+                    .map(|workflow| workflow.seed_unresolved_committed_target_for_tests(decision));
+                let _ = reply.send(
+                    result.ok_or_else(|| anyhow::anyhow!("application workflow is unavailable")),
+                );
+            }
+            Message::ReadApplicationRecoveryStateForTest { reply } => {
+                let state = state.workflow.as_ref().map_or(
+                    (None, None, None),
+                    ApplicationWorkflow::recovery_state_for_tests,
+                );
+                let _ = reply.send(state);
+            }
 
-struct RuntimeReconcilerActor;
-
-struct RuntimeReconcilerMailbox {
-    mailbox: Mailbox<Command>,
-    timers: MailboxTimers<Message>,
-    reconciler: tokio::sync::watch::Sender<ReconcilerStatus>,
-    workflow: Option<ApplicationWorkflow>,
+            _ => {
+                return Err(
+                    anyhow::anyhow!("unexpected production message in test adapter").into(),
+                );
+            }
+        }
+        Ok(true)
+    }
     #[cfg(test)]
-    pending_mutation_connection: Option<(ApplicationWorkflow, RpcReplyPort<anyhow::Result<()>>)>,
-    pending_startup_retry_lease_failures: VecDeque<(String, String)>,
-    #[cfg(test)]
-    startup_retry_lease_failure_observer: Option<tokio::sync::oneshot::Sender<()>>,
-    service_status: ServiceHostWatch,
-    service: Arc<dyn ServiceLifecyclePort>,
-    runtime: RuntimeReconcilerState,
-    source_authority: Option<Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>>,
-    service_recovery_inflight: bool,
-    startup_recovery_pending: Arc<AtomicBool>,
+    fn restore_pending_connection(state: &mut RuntimeReconcilerMailbox) {
+        if let Some((incoming, reply)) = state.pending_mutation_connection.take() {
+            let validation = if state.mailbox.shutting_down {
+                Err(anyhow::anyhow!("core lifecycle is shutting down"))
+            } else if reply.is_closed() {
+                Err(anyhow::anyhow!(
+                    "application workflow connection was cancelled before attachment"
+                ))
+            } else {
+                state
+                    .workflow
+                    .as_ref()
+                    .expect("completed workflow was restored")
+                    .validate_mutation_connection(&incoming)
+            };
+            match validation {
+                Ok(()) => {
+                    if reply.send(Ok(())).is_ok() {
+                        state
+                            .workflow
+                            .as_mut()
+                            .expect("completed workflow was restored")
+                            .attach_mutation_workflow(incoming)
+                            .expect("validated application workflow connection attaches");
+                    }
+                }
+                Err(error) => {
+                    let _ = reply.send(Err(error));
+                }
+            }
+        }
+    }
 }
 
 fn record_startup_retry_lease_failure(
@@ -352,1446 +482,16 @@ fn apply_pending_startup_retry_lease_failures(
     );
 }
 
-struct RuntimeReconcilerArgs {
-    reconciler: tokio::sync::watch::Sender<ReconcilerStatus>,
-    workflow: ApplicationWorkflow,
-    next_id: Arc<AtomicU64>,
-    status: Arc<parking_lot::Mutex<CoreLifecycleStatus>>,
-    service_status: ServiceHostWatch,
-    service: Arc<dyn ServiceLifecyclePort>,
-    source_authority: Option<Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>>,
-    startup_owner_unproven_shared: Arc<AtomicBool>,
-    startup_recovery_pending: Arc<AtomicBool>,
-}
-
+type RuntimeReconcilerArgs =
+    chimera_core::client::reconciler::actor::RuntimeReconcilerArgs<ApplicationWorkflow>;
+type RuntimeReconcilerActor = chimera_core::client::reconciler::actor::RuntimeReconcilerActor<
+    ApplicationWorkflow,
+    ProxyHandle,
+>;
 type Request = chimera_core::client::reconciler::mailbox::Request<Command>;
 
-impl RuntimeReconcilerMailbox {
-    fn source_dispatch_facts(&self) -> SourceDispatchFacts {
-        SourceDispatchFacts {
-            shutting_down: self.mailbox.shutting_down,
-            uncertain: self.mailbox.uncertain,
-            startup_owner_unproven: self.mailbox.startup_owner_unproven
-                || self
-                    .mailbox
-                    .startup_owner_unproven_shared
-                    .load(Ordering::Acquire),
-            owner_transition_pending: self.owner_transition_pending(),
-            queue_full: self.mailbox.queue_full(),
-            authority_available: self.source_authority.is_some(),
-        }
-    }
-
-    fn apply_source_dispatch(
-        &mut self,
-        myself: &ActorRef<Message>,
-        domain: SourceDomain,
-        version: u64,
-        dispatch: SourceDispatch,
-    ) {
-        if dispatch.observe_source_only {
-            self.reconciler
-                .send_modify(|status| status.observe_source_only(domain, version));
-        }
-        match dispatch.action {
-            SourceAction::None => {}
-            SourceAction::MarkDirty => self.mark_runtime_dirty(myself),
-            SourceAction::RecoverStartup => self.request_startup_recovery(myself),
-            SourceAction::ReplanAfterHandoff => {
-                self.replan_retained_source_on_service_change(myself)
-            }
-            SourceAction::ApplyChecked(checked) => {
-                // Source dispatch and enqueue are synchronous in the same
-                // mailbox turn: the authority cannot disappear between them.
-                let authority = self
-                    .source_authority
-                    .as_ref()
-                    .expect("dispatch requires source authority")
-                    .clone();
-                self.mailbox
-                    .enqueue_checked_source(checked, domain, version, authority, None);
-            }
-        }
-        if let Some(degradation) = dispatch.degradation {
-            self.reconciler
-                .send_modify(|status| status.record_system_degradation(degradation));
-            self.publish_maintenance();
-        }
-    }
-
-    /// Ref ServiceActor is the sole production publisher of daemon phase,
-    /// retry attempts, and readiness generation. The legacy watch is updated
-    /// only for injected compatibility ports that have no actor owner.
-    fn publishes_legacy_service_status(&self) -> bool {
-        self.service.actor_status().is_none()
-    }
-
-    fn publish_service_status(&self, info: chimera_ipc::types::StatusInfo<'static>) {
-        if self.publishes_legacy_service_status() {
-            let runtime_owned = crate::core::service::is_service_runtime_owned(&info);
-            self.service_status.observe_probe(info, runtime_owned, None);
-        }
-    }
-
-    fn publish_service_status_with_policy(
-        &self,
-        info: chimera_ipc::types::StatusInfo<'static>,
-        policy: ServiceRestartPolicySnapshot,
-    ) {
-        if self.publishes_legacy_service_status() {
-            let runtime_owned = crate::core::service::is_service_runtime_owned(&info);
-            self.service_status
-                .observe_probe(info, runtime_owned, Some(policy));
-        }
-    }
-
-    fn publish_service_phase(&self, phase: ServicePhase) {
-        if self.publishes_legacy_service_status() {
-            self.service_status.publish_phase(phase);
-        }
-    }
-
-    fn publish_service_probe_failure(&self) {
-        if self.publishes_legacy_service_status() {
-            self.service_status.probe_failed();
-        }
-    }
-
-    #[cfg(test)]
-    async fn refresh_service_status(&mut self) -> anyhow::Result<ServiceHostStatus> {
-        if let Some(actor) = self.service.actor_status() {
-            return Ok(actor);
-        }
-        let workflow = self
-            .workflow
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("core lifecycle workflow is busy"))?;
-        let lifecycle = workflow.lifecycle();
-        let policy = lifecycle.service_restart_policy();
-        match lifecycle.probe_service().await {
-            Ok(info) => {
-                let runtime_owned = crate::core::service::is_service_runtime_owned(&info);
-                Ok(self
-                    .service_status
-                    .observe_probe(info, runtime_owned, Some(policy)))
-            }
-            Err(error) => {
-                self.publish_service_probe_failure();
-                Err(error)
-            }
-        }
-    }
-
-    fn mark_runtime_dirty(&mut self, myself: &ActorRef<Message>) {
-        if self
-            .runtime
-            .request_dirty_tick(self.mailbox.uncertain, self.mailbox.shutting_down)
-        {
-            self.timers
-                .after(myself, DIRTY_WINDOW, || Message::DirtyTick);
-        }
-    }
-
-    fn schedule_deferred_retry(
-        &mut self,
-        myself: &ActorRef<Message>,
-        digest: String,
-        next_attempt: tokio::time::Instant,
-    ) {
-        self.timers
-            .at(myself, next_attempt, move || Message::DeferredRetry {
-                digest,
-            });
-    }
-
-    fn reschedule_deferred_retry(
-        &mut self,
-        myself: &ActorRef<Message>,
-        digest: &str,
-        delay: Duration,
-    ) {
-        let next_attempt = self
-            .workflow
-            .as_mut()
-            .and_then(|workflow| workflow.reschedule_deferred_retry(digest, delay));
-        if let Some(next_attempt) = next_attempt {
-            self.schedule_deferred_retry(myself, digest.to_owned(), next_attempt);
-        }
-    }
-
-    fn schedule_startup_retry(
-        &mut self,
-        myself: &ActorRef<Message>,
-        identity: String,
-        next_attempt: tokio::time::Instant,
-    ) {
-        self.timers
-            .at(myself, next_attempt, move || Message::StartupRetryDue {
-                identity,
-            });
-    }
-
-    fn request_startup_recovery(&self, myself: &ActorRef<Message>) {
-        let startup_owner_unproven = self.mailbox.startup_owner_unproven_shared.clone();
-        schedule_startup_recovery(
-            myself.clone(),
-            self.mailbox.next_id.clone(),
-            self.service.clone(),
-            self.startup_recovery_pending.clone(),
-            move || startup_owner_unproven.load(Ordering::Acquire),
-            |operation_id, transition| Command::RecoverStartup {
-                operation_id,
-                transition,
-            },
-            Message::Request,
-            |succeeded| Message::StartupRecoveryFinished { succeeded },
-        );
-    }
-
-    /// A handoff failure and a degraded Service endpoint are independent
-    /// maintenance debts; keep both even when a Core round converged.
-    fn publish_maintenance(&self) {
-        let product = self.reconciler.borrow().product_publication_maintenance();
-        let reason = self.runtime.maintenance(product.as_deref());
-        self.reconciler
-            .send_modify(|status| status.set_maintenance(reason));
-    }
-
-    /// Shared S2 admission barrier. A Startup recovery worker may hold the
-    /// Service transition lease *outside* the CoreLifecycle mailbox; startup
-    /// and follow-up owner commands may also be queued behind another action.
-    /// Neither a readiness event nor a source notification can infer an
-    /// established owner before those transitions have settled.
-    fn owner_transition_pending(&self) -> bool {
-        self.mailbox
-            .owner_transition_pending(&self.startup_recovery_pending)
-    }
-
-    /// Evaluate release debt after a proven runtime round or a Service
-    /// observation. This never starts a second Core controller: the actual
-    /// daemon stop is admitted as its own serialized lifecycle command.
-    async fn schedule_service_release(&mut self, explicit_retry: bool) {
-        if !self.mailbox.release_allowed(
-            &self.runtime,
-            &self.startup_recovery_pending,
-            &self.reconciler.borrow().conclusion,
-        ) {
-            return;
-        }
-        let Some(workflow) = self.workflow.as_ref() else {
-            return;
-        };
-        let observation = workflow.lifecycle().service_release_observation().await;
-        self.mailbox
-            .observe_release(&mut self.runtime, observation, explicit_retry);
-        self.publish_maintenance();
-    }
-
-    /// A Service readiness update can itself resolve a previously blocked
-    /// S2 owner step (for example, the other daemon stopped externally). If
-    /// no leased handoff is queued, ask the *existing* source planner to check
-    /// the latest committed target again. Keep the continuation latched until
-    /// a verified round succeeds. Unreadable or still-owned Service evidence
-    /// is rejected by S2; this is not permission to start Core.
-    fn replan_retained_source_on_service_change(&mut self, myself: &ActorRef<Message>) {
-        if !self.runtime.source_after_handoff
-            || !self
-                .mailbox
-                .owner_followup_allowed(&self.runtime, &self.startup_recovery_pending)
-        {
-            return;
-        }
-        self.runtime.source_dirty = true;
-        self.mark_runtime_dirty(myself);
-    }
-
-    /// DirtyTick may have fired while an independently acquired Startup
-    /// transition lease was still outstanding. Keep its latest-target intent
-    /// rather than dropping it or submitting Core early; a successful owner
-    /// recovery or later independent Service evidence rearms one coalesced tick.
-    fn rearm_deferred_dirty_after_owner(&mut self, myself: &ActorRef<Message>) {
-        if self.runtime.dirty
-            && self
-                .mailbox
-                .owner_followup_allowed(&self.runtime, &self.startup_recovery_pending)
-        {
-            self.mark_runtime_dirty(myself);
-        }
-    }
-
-    async fn follow_service(&mut self) {
-        if !self
-            .mailbox
-            .owner_followup_allowed(&self.runtime, &self.startup_recovery_pending)
-        {
-            return;
-        }
-        let Some(workflow) = self.workflow.as_ref() else {
-            return;
-        };
-        if !workflow.service_host_change_due().await {
-            return;
-        }
-        let transition = match workflow.lifecycle().try_begin_service_transition().await {
-            Ok(transition) => transition,
-            Err(error) => {
-                tracing::debug!(%error, "Service owner follow-up deferred while a transition is active");
-                self.runtime.service_handoff_maintenance = Some(format!(
-                    "Service ownership transition is waiting for its lease: {error:#}"
-                ));
-                self.publish_maintenance();
-                return;
-            }
-        };
-        if !workflow.service_host_change_due().await {
-            return;
-        }
-        self.mailbox
-            .enqueue_follow_service(&mut self.runtime, transition);
-        self.publish_maintenance();
-    }
-
-    fn reject(&mut self, request: Request, error: anyhow::Error) {
-        #[cfg(test)]
-        let mut request = request;
-        if matches!(&request.command, Command::ServiceEndpointDown(_)) {
-            self.service_recovery_inflight = false;
-        }
-        #[cfg(test)]
-        if let Command::ProfileMutation(mutation) = &mut request.command {
-            let message = error.to_string();
-            mutation.answer(
-                crate::client::application_workflow::mutation::TryAck::Failed(message.clone()),
-            );
-            mutation.settle(Err(message));
-        }
-        if let Command::ReplaceCoreBinary(artifact) = &request.command {
-            let message = error.to_string();
-            chimera_core::client::reconciler::worker::finish_binary_progress(
-                artifact.progress.as_ref(),
-                Some(&message),
-            );
-        }
-        self.mailbox.settle(request.response, Err(error));
-    }
-
-    fn reject_pending(&mut self, myself: &ActorRef<Message>) {
-        if self.mailbox.uncertain && !self.mailbox.shutting_down {
-            self.runtime.dirty = false;
-        }
-        let workflow = self.workflow.as_ref();
-        let refused = self.mailbox.drain_refused(request_kind, |command| {
-            workflow.is_none_or(|workflow| {
-                !workflow.has_unresolved_attempt()
-                    || workflow.recovery_command_allowed(command)
-                    || matches!(command, Command::Shutdown)
-            })
-        });
-        for (request, reason) in refused {
-            if matches!(
-                reason,
-                AdmissionFailure::StartupUnproven | AdmissionFailure::ApplicationRecovery
-            ) {
-                if let Some(digest) = request.deferred_retry.as_deref() {
-                    self.reschedule_deferred_retry(myself, digest, Duration::from_secs(5));
-                }
-            }
-            self.reject(request, anyhow::anyhow!(reason.message()));
-        }
-    }
-
-    fn close(&mut self) {
-        self.timers.cancel();
-        self.runtime.checked.clear();
-        self.runtime.clear_dirty();
-        for request in self.mailbox.close() {
-            self.reject(
-                request,
-                anyhow::anyhow!(AdmissionFailure::Closing.message()),
-            );
-        }
-        self.mailbox.publish();
-    }
-
-    fn push_background(&mut self, command: Command) {
-        self.mailbox.push_background(command);
-    }
-
-    fn push_deferred_retry(&mut self, digest: String) -> bool {
-        self.mailbox.push_deferred_retry(digest)
-    }
-
-    fn drive(&mut self, myself: &ActorRef<Message>) {
-        if self.mailbox.active.is_some() {
-            self.mailbox.publish();
-            return;
-        }
-        self.reject_pending(myself);
-        let Some(request) = self.mailbox.take_next(|| Command::Shutdown) else {
-            self.mailbox.publish();
-            return;
-        };
-
-        match self
-            .runtime
-            .admit(super::workflow::admission_command(&request.command))
-        {
-            RuntimeAdmission::Run => {}
-            RuntimeAdmission::RejectStoppedChecked => {
-                self.reject(
-                    request,
-                    anyhow::anyhow!("checked runtime cannot apply while stopped"),
-                );
-                self.drive(myself);
-                return;
-            }
-            RuntimeAdmission::SkipInactive => {
-                self.mailbox.settle(request.response, Ok(()));
-                self.drive(myself);
-                return;
-            }
-            RuntimeAdmission::RejectStaleChecked => {
-                self.reject(
-                    request,
-                    anyhow::anyhow!(
-                        "checked runtime source is no longer the latest committed version"
-                    ),
-                );
-                self.drive(myself);
-                return;
-            }
-        }
-
-        let Some(mut workflow) = self.workflow.take() else {
-            tracing::error!("core lifecycle workflow missing without an active operation");
-            self.reject(
-                request,
-                anyhow::anyhow!("core lifecycle workflow unavailable"),
-            );
-            self.mailbox.publish();
-            return;
-        };
-
-        #[cfg(test)]
-        let profile_mutation = matches!(&request.command, Command::ProfileMutation(_));
-        #[cfg(test)]
-        if profile_mutation && !workflow.mutation_connected() {
-            self.workflow = Some(workflow);
-            self.reject(
-                request,
-                anyhow::anyhow!("application workflow is not connected"),
-            );
-            self.mailbox.publish();
-            return;
-        }
-
-        let id = request.response.id;
-        let observed_sources = self.runtime.seen_sources.clone();
-        self.reconciler.send_modify(|status| status.begin(id));
-        let RoundDispatch {
-            plan,
-            trigger,
-            checked_apply,
-            checked_clash,
-            service_phase,
-        } = prepare_round(&request, self.publishes_legacy_service_status());
-        let shutdown = plan.shutdown;
-        if let Some(phase) = service_phase {
-            self.publish_service_phase(phase);
-        }
-        let task = spawn_worker(myself, workflow, request.command, plan, |completion| {
-            Message::Completed { completion }
-        });
-
-        self.mailbox.active = Some(ActiveOperation {
-            response: request.response,
-            task,
-            shutdown,
-            trigger,
-            checked_clash,
-            checked_apply,
-            observed_sources,
-        });
-        self.mailbox.publish();
-    }
-}
-
-// The Windows desktop regression needs to distinguish a slow Core operation
-// from a synchronous Actor mailbox handler blocking a Checked ACK. This probe
-// is compiled only into the isolated E2E executable; it never changes admission.
-#[cfg(feature = "e2e")]
-struct E2eCoreMailboxProbe {
-    kind: &'static str,
-    started: std::time::Instant,
-}
-
-#[cfg(feature = "e2e")]
-impl E2eCoreMailboxProbe {
-    fn begin(kind: &'static str) -> Self {
-        if matches!(
-            kind,
-            "checked" | "completed" | "service_readiness" | "service_recovery_tick"
-        ) {
-            tracing::warn!(target: "chimera::e2e_core_mailbox", kind, stage = "entered", "CoreLifecycle mailbox stage");
-        }
-        Self {
-            kind,
-            started: std::time::Instant::now(),
-        }
-    }
-}
-
-#[cfg(feature = "e2e")]
-impl Drop for E2eCoreMailboxProbe {
-    fn drop(&mut self) {
-        let elapsed_ms = self.started.elapsed().as_millis();
-        if elapsed_ms >= 100 || matches!(self.kind, "checked" | "completed") {
-            tracing::warn!(target: "chimera::e2e_core_mailbox", kind = self.kind, stage = "finished", elapsed_ms = elapsed_ms as u64, "CoreLifecycle mailbox stage");
-        }
-    }
-}
-
-impl Actor for RuntimeReconcilerActor {
-    type Msg = Message;
-    type State = RuntimeReconcilerMailbox;
-    type Arguments = RuntimeReconcilerArgs;
-
-    async fn pre_start(
-        &self,
-        myself: ActorRef<Self::Msg>,
-        args: Self::Arguments,
-    ) -> Result<Self::State, ActorProcessingErr> {
-        Ok(RuntimeReconcilerMailbox {
-            mailbox: Mailbox::new(
-                args.next_id,
-                args.status,
-                args.startup_owner_unproven_shared,
-            ),
-            timers: MailboxTimers::new(&myself, RECOVERY_INTERVAL, || Message::ServiceRecoveryTick),
-            reconciler: args.reconciler,
-            workflow: Some(args.workflow),
-            #[cfg(test)]
-            pending_mutation_connection: None,
-            pending_startup_retry_lease_failures: VecDeque::new(),
-            #[cfg(test)]
-            startup_retry_lease_failure_observer: None,
-            service_status: args.service_status,
-            service: args.service,
-            runtime: RuntimeReconcilerState::default(),
-            source_authority: args.source_authority,
-            service_recovery_inflight: false,
-            startup_recovery_pending: args.startup_recovery_pending,
-        })
-    }
-
-    async fn handle(
-        &self,
-        myself: ActorRef<Self::Msg>,
-        message: Self::Msg,
-        state: &mut Self::State,
-    ) -> Result<(), ActorProcessingErr> {
-        #[cfg(feature = "e2e")]
-        let _mailbox_probe = E2eCoreMailboxProbe::begin(match &message {
-            Message::Checked { .. } => "checked",
-            Message::Completed { .. } => "completed",
-            Message::ObserveService { .. } => "observe_service",
-            Message::ServiceReadiness => "service_readiness",
-            Message::ServiceProbeFailed => "service_probe_failed",
-            Message::ServiceRecoveryTick => "service_recovery_tick",
-            Message::Request(_) => "request",
-            _ => "other",
-        });
-        match message {
-            Message::AbortChecked { domain, request } => {
-                let count = state
-                    .runtime
-                    .abort_checked_candidate(domain, request.as_deref());
-                tracing::debug!(
-                    ?domain,
-                    ?request,
-                    count,
-                    "discarded uncommitted checked candidates"
-                );
-            }
-            Message::InstallCandidateGate { gate, reply } => {
-                let result = if state.mailbox.shutting_down {
-                    Err(anyhow::anyhow!("core lifecycle is shutting down"))
-                } else {
-                    state
-                        .workflow
-                        .as_ref()
-                        .ok_or_else(|| anyhow::anyhow!("core lifecycle workflow is busy"))
-                        .and_then(|workflow| workflow.lifecycle().install_checked_gate(gate))
-                };
-                let _ = reply.send(result);
-            }
-            Message::Checked { checked, reply } => {
-                // Unlike a bare cast, this acknowledgement proves that the
-                // owner actually retained the exact document and digest.
-                // Do not let a closed or uncertain owner authorize a commit.
-                let facts = state.source_dispatch_facts();
-                let result = state.runtime.admit_checked_candidate(checked, facts);
-                let _ = reply.send(result);
-            }
-            #[cfg(test)]
-            Message::ConnectApplicationWorkflow {
-                workflow: incoming,
-                reply,
-                registered,
-            } => {
-                let validation = if state.mailbox.shutting_down {
-                    Err(anyhow::anyhow!("core lifecycle is shutting down"))
-                } else if state.pending_mutation_connection.is_some()
-                    || state
-                        .workflow
-                        .as_ref()
-                        .is_some_and(ApplicationWorkflow::mutation_connected)
-                {
-                    Err(anyhow::anyhow!("application workflow is already connected"))
-                } else if state.workflow.is_none() && !reply.is_closed() {
-                    state.pending_mutation_connection = Some((incoming, reply));
-                    if let Some(registered) = registered {
-                        let _ = registered.send(());
-                    }
-                    return Ok(());
-                } else if let Some(workflow) = state.workflow.as_ref() {
-                    workflow.validate_mutation_connection(&incoming)
-                } else {
-                    Err(anyhow::anyhow!("core lifecycle workflow is unavailable"))
-                };
-                if let Some(registered) = registered {
-                    let _ = registered.send(());
-                }
-                match validation {
-                    Ok(()) => {
-                        if reply.send(Ok(())).is_ok() {
-                            state
-                                .workflow
-                                .as_mut()
-                                .expect("validated workflow remains available")
-                                .attach_mutation_workflow(incoming)
-                                .expect("validated application workflow connection attaches");
-                        }
-                    }
-                    Err(error) => {
-                        let _ = reply.send(Err(error));
-                    }
-                }
-            }
-            Message::Request(mut request) => {
-                if matches!(&request.command, Command::ServiceEndpointDown(_)) {
-                    state.service_recovery_inflight = true;
-                }
-                let service_connected = crate::core::service::ipc::get_ipc_state().is_connected();
-                if let Command::PatchApplicationConfig {
-                    service_connected: patch_service_connected,
-                    ..
-                } = &mut request.command
-                {
-                    *patch_service_connected = service_connected;
-                }
-                if matches!(&request.command, Command::Shutdown) {
-                    match state.mailbox.shutdown_admission() {
-                        ShutdownAdmission::Replay(error) => state
-                            .mailbox
-                            .settle(request.response, replay_shutdown(&error)),
-                        ShutdownAdmission::Full => state.reject(
-                            request,
-                            anyhow::anyhow!(AdmissionFailure::TooManyShutdownWaiters.message()),
-                        ),
-                        ShutdownAdmission::Wait { first } => {
-                            state.mailbox.enqueue_shutdown_waiter(request.response);
-                            if first {
-                                state.close();
-                            }
-                        }
-                    }
-                } else if let Err(reason) =
-                    state.mailbox.admit_request(request_kind(&request.command))
-                {
-                    state.reject(request, anyhow::anyhow!(reason.message()));
-                } else {
-                    state.mailbox.pending.push_back(request);
-                }
-            }
-
-            Message::Completed { completion } => {
-                let WorkerCompletion {
-                    id,
-                    workflow,
-                    result,
-                    workflow_panicked,
-                    lower_outcome_uncertain,
-                    startup_owner_unproven,
-                    service_restart_policy,
-                    service_probe,
-                    retry_reconcile_on_failure,
-                    recover,
-                    service_endpoint_recovery,
-                    shutdown,
-                    request_runtime_rebuild,
-                    deferred_retry,
-                    reconciled,
-                } = completion;
-                if state
-                    .mailbox
-                    .active
-                    .as_ref()
-                    .map(|operation| operation.response.id)
-                    == Some(id)
-                {
-                    let active = state
-                        .mailbox
-                        .active
-                        .as_ref()
-                        .expect("matched active lifecycle operation");
-                    let CompletionFence {
-                        result,
-                        source_advanced,
-                        final_uncertain,
-                    } = CompletionFence::observe(
-                        result,
-                        active.trigger,
-                        &active.observed_sources,
-                        &state.runtime.seen_sources,
-                        state.mailbox.uncertain,
-                        workflow_panicked,
-                        lower_outcome_uncertain,
-                    );
-                    let prepared_outcome = workflow.lifecycle().take_prepared_outcome();
-                    // A Checked worker may have promoted applied_selection
-                    // after its second authoritative read, while the Actor
-                    // already accepted a newer source notice. Completed is
-                    // the final source-version fence: revoke that selection
-                    // before subsequent mode changes inspect the baseline.
-                    if source_advanced
-                        && state
-                            .mailbox
-                            .active
-                            .as_ref()
-                            .is_some_and(|active| active.checked_apply)
-                    {
-                        workflow.lifecycle().invalidate_applied_selection();
-                    }
-                    let refresh_runtime_binding = refresh_effect_ports(
-                        reconciled,
-                        service_probe.is_some(),
-                        shutdown,
-                        source_advanced,
-                    );
-                    let runtime_binding = if refresh_runtime_binding {
-                        Some(workflow.lifecycle().effect_port_binding().await)
-                    } else {
-                        None
-                    };
-                    #[cfg(feature = "e2e")]
-                    tracing::warn!(target: "chimera::e2e_core_mailbox", stage = "completed_binding_observed", "CoreLifecycle completion stage");
-                    let active = state
-                        .mailbox
-                        .active
-                        .take()
-                        .expect("matched active lifecycle operation");
-                    debug_assert_eq!(active.shutdown, shutdown);
-                    // A Completed message precedes the task's return. Keep
-                    // the workflow task owned until its JoinHandle settles;
-                    // unexpected task panics must reach Actor supervision.
-                    if let Err(error) = active.task.await
-                        && let Ok(panic) = error.try_into_panic()
-                    {
-                        std::panic::resume_unwind(panic);
-                    }
-                    #[cfg(feature = "e2e")]
-                    tracing::warn!(target: "chimera::e2e_core_mailbox", stage = "completed_worker_joined", "CoreLifecycle completion stage");
-                    let lifecycle = workflow.lifecycle();
-                    let round = chimera_core::client::reconciler::round::Round::observe(
-                        lifecycle.convergence_core(),
-                        || lifecycle.startup_target_identity(),
-                        lifecycle.convergence_progress(),
-                        lifecycle.source_authority.as_deref(),
-                        || lifecycle.take_checked_connection_effect(),
-                        &result,
-                        active.trigger,
-                        reconciled,
-                        active.checked_apply,
-                        source_advanced,
-                        final_uncertain,
-                        prepared_outcome.as_ref(),
-                    )
-                    .await;
-                    let verified_running = round.verified_running;
-                    state.runtime.observe_round_connection(&round);
-                    // Legacy SetConfig UI messages describe the outcome of
-                    // Core refresh, not source persistence. Checked Clash
-                    // follows the same semantics once the Actor settles it.
-                    if let Some(notice) =
-                        checked_clash_notice(active.checked_clash, &result, verified_running)
-                    {
-                        #[cfg(not(test))]
-                        crate::core::handle::Handle::notice_message(
-                            &crate::core::handle::Message::SetConfig(notice),
-                        );
-                        #[cfg(test)]
-                        let _ = notice;
-                    }
-                    // This belongs to the existing LocalRuntimeHost. The
-                    // status projection only records outstanding publication
-                    // debt and cannot mutate or duplicate the runtime product.
-                    let pending_product = workflow.lifecycle().pending_runtime_product_target();
-                    state.reconciler.send_modify(|status| {
-                        status.observe_product_publication(pending_product.as_deref());
-                    });
-                    state.publish_maintenance();
-                    state.workflow = Some(workflow);
-                    if service_endpoint_recovery {
-                        state.service_recovery_inflight = false;
-                    }
-                    if state.runtime.observe_host_completion(
-                        active.trigger,
-                        service_endpoint_recovery,
-                        &result,
-                    ) {
-                        state.publish_maintenance();
-                    }
-                    state.mailbox.set_owner_unproven(startup_owner_unproven);
-                    #[cfg(test)]
-                    if let Some((incoming, reply)) = state.pending_mutation_connection.take() {
-                        let validation = if state.mailbox.shutting_down {
-                            Err(anyhow::anyhow!("core lifecycle is shutting down"))
-                        } else if reply.is_closed() {
-                            Err(anyhow::anyhow!(
-                                "application workflow connection was cancelled before attachment"
-                            ))
-                        } else {
-                            state
-                                .workflow
-                                .as_ref()
-                                .expect("completed workflow was restored")
-                                .validate_mutation_connection(&incoming)
-                        };
-                        match validation {
-                            Ok(()) => {
-                                if reply.send(Ok(())).is_ok() {
-                                    state
-                                        .workflow
-                                        .as_mut()
-                                        .expect("completed workflow was restored")
-                                        .attach_mutation_workflow(incoming)
-                                        .expect(
-                                            "validated application workflow connection attaches",
-                                        );
-                                }
-                            }
-                            Err(error) => {
-                                let _ = reply.send(Err(error));
-                            }
-                        }
-                    }
-                    if let Some(ports) = runtime_binding
-                        && let Some(application_workflow) = state.workflow.as_ref()
-                    {
-                        application_workflow.runtime_bound(ports);
-                    }
-                    apply_pending_startup_retry_lease_failures(
-                        state.workflow.as_mut(),
-                        &mut state.pending_startup_retry_lease_failures,
-                    );
-                    if let Some((identity, next_attempt)) = state
-                        .workflow
-                        .as_ref()
-                        .and_then(ApplicationWorkflow::startup_retry_schedule)
-                    {
-                        state.schedule_startup_retry(&myself, identity, next_attempt);
-                    }
-                    state.mailbox.uncertain |= workflow_panicked || lower_outcome_uncertain;
-
-                    match service_probe {
-                        Some(Ok(info)) => {
-                            state.publish_service_status_with_policy(info, service_restart_policy)
-                        }
-                        Some(Err(error)) => {
-                            tracing::debug!(%error, "failed to refresh service status after mutation");
-                            state.publish_service_probe_failure();
-                        }
-                        None => {}
-                    }
-
-                    let failed = result.is_err();
-                    if state.runtime.observe_completion_maintenance(
-                        active.trigger,
-                        reconciled,
-                        &result,
-                    ) {
-                        state.publish_maintenance();
-                    }
-                    round.settle(
-                        state
-                            .workflow
-                            .as_ref()
-                            .expect("completed workflow was restored")
-                            .lifecycle()
-                            .convergence_progress(),
-                        &state.reconciler,
-                        active.response.id,
-                        active.trigger,
-                        &active.observed_sources,
-                        state.runtime.run_intent,
-                        reconciled,
-                    );
-                    let deferred_retry_error = result.as_ref().err().map(ToString::to_string);
-                    let deferred_retry_retryable = result.as_ref().err().is_some_and(
-                        crate::client::application_workflow::tcc::safe_to_retry_deferred_runtime,
-                    );
-                    let deferred_retry_waiting = result.as_ref().err().is_some_and(
-                        crate::client::application_workflow::tcc::
-                            deferred_runtime_waiting_dependency,
-                    );
-                    if shutdown {
-                        state.mailbox.complete_shutdown(active.response, result);
-                    } else {
-                        state.mailbox.settle(active.response, result);
-                    }
-
-                    if let Some(digest) = deferred_retry {
-                        if let Some(application_workflow) = state.workflow.as_mut() {
-                            if let Some(next_attempt) = application_workflow
-                                .finish_deferred_retry(
-                                    &digest,
-                                    !failed,
-                                    deferred_retry_retryable,
-                                    deferred_retry_waiting,
-                                    state.mailbox.uncertain,
-                                    deferred_retry_error,
-                                )
-                                .await
-                            {
-                                state.schedule_deferred_retry(&myself, digest, next_attempt);
-                            }
-                        }
-                    } else if reconciled && !failed {
-                        if let Some(application_workflow) = state.workflow.as_mut() {
-                            application_workflow.runtime_reconciled();
-                        }
-                    }
-
-                    #[cfg(feature = "e2e")]
-                    tracing::warn!(target: "chimera::e2e_core_mailbox", stage = "completed_retry_settled", "CoreLifecycle completion stage");
-                    if state.runtime.retry_completed_source(
-                        retry_reconcile_on_failure,
-                        failed,
-                        source_advanced,
-                        state.mailbox.uncertain,
-                        state.mailbox.shutting_down,
-                    ) {
-                        state.mark_runtime_dirty(&myself);
-                    }
-                    match rebuild_after_completion(
-                        request_runtime_rebuild,
-                        state.mailbox.shutting_down,
-                        state.mailbox.startup_owner_unproven
-                            || state
-                                .mailbox
-                                .startup_owner_unproven_shared
-                                .load(Ordering::Acquire),
-                        state.mailbox.uncertain,
-                    ) {
-                        RebuildAction::None => {}
-                        RebuildAction::RecoverStartup => state.request_startup_recovery(&myself),
-                        RebuildAction::ScheduleRuntime => {
-                            let deferred = state
-                                .workflow
-                                .as_ref()
-                                .and_then(ApplicationWorkflow::deferred_retry);
-                            if let Some((digest, next_attempt)) = deferred {
-                                state.schedule_deferred_retry(&myself, digest, next_attempt);
-                            } else {
-                                state.mark_runtime_dirty(&myself);
-                            }
-                        }
-                    }
-                    if recover && failed && !state.mailbox.uncertain && !state.mailbox.shutting_down
-                    {
-                        tracing::error!("failed to recover core; scheduling retry");
-                        state
-                            .timers
-                            .after(&myself, Duration::from_secs(5), || Message::RecoverCore);
-                    }
-                    state.follow_service().await;
-                    state.rearm_deferred_dirty_after_owner(&myself);
-                    match state.runtime.complete_handoff(
-                        active.trigger,
-                        reconciled,
-                        failed,
-                        verified_running,
-                        state.mailbox.uncertain,
-                        state.mailbox.startup_owner_unproven
-                            || state
-                                .mailbox
-                                .startup_owner_unproven_shared
-                                .load(Ordering::Acquire),
-                        state.mailbox.shutting_down,
-                    ) {
-                        HandoffContinuation::None => {}
-                        HandoffContinuation::ClearMaintenance => state.publish_maintenance(),
-                        HandoffContinuation::MarkDirty => state.mark_runtime_dirty(&myself),
-                    }
-                    state
-                        .schedule_service_release(active.trigger == "Retry")
-                        .await;
-                } else {
-                    tracing::warn!(id, "ignoring stale core lifecycle completion");
-                }
-            }
-            #[cfg(test)]
-            Message::ProbeService { reply } => {
-                let _ = reply.send(state.refresh_service_status().await);
-            }
-            Message::ReadStartupReport { reply } => {
-                let report = state
-                    .workflow
-                    .as_ref()
-                    .and_then(ApplicationWorkflow::startup_report);
-                let _ = reply.send(report);
-            }
-            Message::ObserveService { info } => {
-                state.publish_service_status(info);
-                state.follow_service().await;
-                state.replan_retained_source_on_service_change(&myself);
-                state.rearm_deferred_dirty_after_owner(&myself);
-                state.schedule_service_release(false).await;
-            }
-            Message::ServiceReadiness => {
-                state.follow_service().await;
-                state.replan_retained_source_on_service_change(&myself);
-                state.rearm_deferred_dirty_after_owner(&myself);
-                state.schedule_service_release(false).await;
-            }
-            Message::ServiceProbeFailed => {
-                state.publish_service_probe_failure();
-                state.follow_service().await;
-                state.schedule_service_release(false).await;
-            }
-            Message::ServiceRecoveryTick => {
-                let can_recover = !state.mailbox.uncertain
-                    && !state.mailbox.shutting_down
-                    && state.mailbox.idle()
-                    && !state.service_recovery_inflight;
-                let recovery_due = if can_recover {
-                    match state.workflow.as_ref() {
-                        Some(workflow) => workflow.service_endpoint_recovery_due().await,
-                        None => false,
-                    }
-                } else {
-                    false
-                };
-                if recovery_due {
-                    state.service_recovery_inflight = true;
-                    state.runtime.service_recovery_maintenance =
-                        Some("Service endpoint recovery is in progress".into());
-                    state.publish_maintenance();
-                    let service = state.service.clone();
-                    let actor = myself.clone();
-                    let operation_id = state.mailbox.allocate_operation_id();
-                    spawn_service_recovery_lease(
-                        actor,
-                        service,
-                        operation_id,
-                        Message::Request,
-                        || Message::ServiceRecoveryLeaseFailed,
-                    );
-                }
-            }
-            Message::ServiceRecoveryLeaseFailed => {
-                state.service_recovery_inflight = false;
-                state.runtime.service_recovery_maintenance =
-                    Some("Service endpoint recovery is waiting for a transition lease".into());
-                state.publish_maintenance();
-            }
-            Message::RecoverCore => {
-                if state.mailbox.uncertain || state.mailbox.shutting_down {
-                    tracing::warn!(
-                        uncertain = state.mailbox.uncertain,
-                        shutting_down = state.mailbox.shutting_down,
-                        "ignoring crash recovery because lifecycle is unavailable"
-                    );
-                } else {
-                    tracing::info!("queueing core recovery through lifecycle actor");
-                    state.push_background(Command::RecoverCore);
-                }
-            }
-            Message::SourceCommitted {
-                domain,
-                version,
-                reconcile_requested,
-                startup_recovery_required,
-            } => {
-                let facts = state.source_dispatch_facts();
-                let dispatch = state.runtime.dispatch_source_committed(
-                    domain,
-                    version,
-                    reconcile_requested,
-                    startup_recovery_required,
-                    facts,
-                );
-                state.apply_source_dispatch(&myself, domain, version, dispatch);
-            }
-            Message::CheckedSourceCommitted {
-                domain,
-                version,
-                request,
-            } => {
-                let facts = state.source_dispatch_facts();
-                let dispatch = state.runtime.dispatch_checked_source(
-                    domain,
-                    version,
-                    request.as_deref(),
-                    facts,
-                );
-                state.apply_source_dispatch(&myself, domain, version, dispatch);
-            }
-            Message::ApplyCheckedCommitted {
-                domain,
-                version,
-                target,
-                authority,
-                reply,
-            } => {
-                let facts = state.source_dispatch_facts();
-                if let Some(checked) = state
-                    .runtime
-                    .take_explicit_checked(domain, version, &target, facts)
-                {
-                    state.mailbox.enqueue_checked_source(
-                        checked,
-                        domain,
-                        version,
-                        authority,
-                        Some(reply),
-                    );
-                } else {
-                    let _ = reply.send(Err(anyhow::anyhow!(
-                        "checked candidate has no matching committed source or Core owner"
-                    )));
-                }
-            }
-            Message::RuntimeDirty => {
-                if state.runtime.run_intent == RunIntent::Stopped
-                    || state.mailbox.uncertain
-                    || state.mailbox.shutting_down
-                {
-                    tracing::debug!(
-                        ?state.runtime.run_intent,
-                        uncertain = state.mailbox.uncertain,
-                        shutting_down = state.mailbox.shutting_down,
-                        "ignoring runtime dirty signal while stopped or unavailable"
-                    );
-                } else {
-                    state.mark_runtime_dirty(&myself);
-                }
-            }
-            #[cfg(test)]
-            Message::ReadSourceVersionsForTest { reply } => {
-                let _ = reply.send(state.runtime.seen_sources.clone());
-            }
-            #[cfg(test)]
-            Message::ReadAppliedSelectionForTest { reply } => {
-                let selection = state
-                    .workflow
-                    .as_ref()
-                    .and_then(|workflow| workflow.lifecycle().applied_selection_for_tests());
-                let _ = reply.send(selection);
-            }
-            #[cfg(test)]
-            Message::ReadCheckedForTest { reply } => {
-                let _ = reply.send(state.runtime.checked.first().map(|checked| {
-                    (
-                        checked.prepared.target.clone(),
-                        checked.prepared.intent.digest.clone(),
-                        checked.prepared.snapshot.product_bytes().to_vec(),
-                    )
-                }));
-            }
-            Message::DirtyTick => {
-                let owner_transition = state.owner_transition_pending();
-                match state.runtime.dirty_tick(
-                    state.mailbox.uncertain,
-                    state.mailbox.shutting_down,
-                    owner_transition,
-                    state.mailbox.queue_full(),
-                ) {
-                    DirtyTick::None => {}
-                    DirtyTick::Reconcile => state.push_background(Command::Reconcile),
-                    DirtyTick::SourceCommitted => state.push_background(Command::ReconcileSource),
-                }
-            }
-            Message::StartupRecoveryFinished { succeeded } => {
-                if succeeded {
-                    state.replan_retained_source_on_service_change(&myself);
-                    state.rearm_deferred_dirty_after_owner(&myself);
-                }
-            }
-            Message::StartupRetryDue { identity } => {
-                // A timer armed before explicit StopCore must not take a
-                // Service transition lease after RunIntent becomes Stopped.
-                // The serialized RetryStartup command has its own stop gate,
-                // but that alone cannot undo an already acquired lease.
-                if state.runtime.run_intent == RunIntent::Running
-                    && !state.mailbox.uncertain
-                    && !state.mailbox.shutting_down
-                {
-                    if state.workflow.is_none() {
-                        state.schedule_startup_retry(
-                            &myself,
-                            identity,
-                            tokio::time::Instant::now() + DIRTY_WINDOW,
-                        );
-                    } else {
-                        let should_retry = state.workflow.as_mut().is_some_and(|workflow| {
-                            workflow.startup_retry_due(&identity)
-                                && workflow.begin_startup_retry(&identity)
-                        });
-                        if should_retry {
-                            let service = state.service.clone();
-                            let actor = myself.clone();
-                            let operation_id = state.mailbox.allocate_operation_id();
-                            #[cfg(test)]
-                            let observer = state.startup_retry_lease_failure_observer.take();
-                            spawn_startup_retry_lease(
-                                actor,
-                                service,
-                                operation_id,
-                                identity,
-                                Message::Request,
-                                move |identity, reason| Message::StartupRetryLeaseFailed {
-                                    identity,
-                                    reason,
-                                    #[cfg(test)]
-                                    observer,
-                                },
-                            );
-                        }
-                    }
-                }
-            }
-            Message::StartupRetryLeaseFailed {
-                identity,
-                reason,
-                #[cfg(test)]
-                observer,
-            } => {
-                record_startup_retry_lease_failure(
-                    state.workflow.as_mut(),
-                    &mut state.pending_startup_retry_lease_failures,
-                    identity,
-                    reason,
-                );
-                if let Some((identity, next_attempt)) = state
-                    .workflow
-                    .as_ref()
-                    .and_then(ApplicationWorkflow::startup_retry_schedule)
-                {
-                    state.schedule_startup_retry(&myself, identity, next_attempt);
-                }
-                #[cfg(test)]
-                if let Some(observer) = observer {
-                    let _ = observer.send(());
-                }
-            }
-            #[cfg(test)]
-            Message::ArmStartupRetryLeaseFailureObserver { observer, reply } => {
-                if state.startup_retry_lease_failure_observer.is_some() {
-                    let _ = reply.send(Err(anyhow::anyhow!(
-                        "a startup retry lease failure observer is already armed"
-                    )));
-                } else {
-                    state.startup_retry_lease_failure_observer = Some(observer);
-                    let _ = reply.send(Ok(()));
-                }
-            }
-            #[cfg(test)]
-            Message::ReadStartupRetryScheduleForTest { reply } => {
-                let schedule = state
-                    .workflow
-                    .as_ref()
-                    .and_then(ApplicationWorkflow::startup_retry_schedule);
-                let _ = reply.send(schedule);
-            }
-            #[cfg(test)]
-            Message::SeedUnresolvedApplicationAttemptForTest { reply } => {
-                let result = state
-                    .workflow
-                    .as_mut()
-                    .map(ApplicationWorkflow::seed_unresolved_lifecycle_attempt_for_tests);
-                let _ = reply.send(
-                    result.ok_or_else(|| anyhow::anyhow!("application workflow is unavailable")),
-                );
-            }
-            #[cfg(test)]
-            Message::SeedUnresolvedSourceDecisionForTest { decision, reply } => {
-                let result = state
-                    .workflow
-                    .as_mut()
-                    .map(|workflow| workflow.seed_unresolved_source_decision_for_tests(decision));
-                let _ = reply.send(
-                    result.ok_or_else(|| anyhow::anyhow!("application workflow is unavailable")),
-                );
-            }
-            #[cfg(test)]
-            Message::SeedUnresolvedAttemptWithDeferredRetryForTest { decision, reply } => {
-                let result = state.workflow.as_mut().map(|workflow| {
-                    workflow.seed_unresolved_attempt_with_deferred_retry_for_tests(decision)
-                });
-                let result =
-                    result.ok_or_else(|| anyhow::anyhow!("application workflow is unavailable"));
-                if let Ok((_, digest)) = &result {
-                    let id = state.mailbox.allocate_operation_id();
-                    state.mailbox.pending.push_back(Request {
-                        command: Command::RetryDeferredProfiles {
-                            digest: digest.clone(),
-                        },
-                        response: Response { id, reply: None },
-                        deferred_retry: Some(digest.clone()),
-                    });
-                }
-                let _ = reply.send(result);
-            }
-            #[cfg(test)]
-            Message::SeedUnresolvedCommittedTargetForTest { decision, reply } => {
-                let result = state
-                    .workflow
-                    .as_mut()
-                    .map(|workflow| workflow.seed_unresolved_committed_target_for_tests(decision));
-                let _ = reply.send(
-                    result.ok_or_else(|| anyhow::anyhow!("application workflow is unavailable")),
-                );
-            }
-            #[cfg(test)]
-            Message::ReadApplicationRecoveryStateForTest { reply } => {
-                let state = state.workflow.as_ref().map_or(
-                    (None, None, None),
-                    ApplicationWorkflow::recovery_state_for_tests,
-                );
-                let _ = reply.send(state);
-            }
-            Message::DeferredRetry { digest } => {
-                if state.mailbox.uncertain || state.mailbox.shutting_down {
-                    if let Some(application_workflow) = state.workflow.as_mut() {
-                        application_workflow
-                            .finish_deferred_retry(
-                                &digest,
-                                false,
-                                false,
-                                false,
-                                state.mailbox.uncertain,
-                                None,
-                            )
-                            .await;
-                    }
-                } else if state.workflow.is_none() {
-                    state.schedule_deferred_retry(
-                        &myself,
-                        digest,
-                        tokio::time::Instant::now() + DIRTY_WINDOW,
-                    );
-                } else if state.mailbox.active.is_some()
-                    || !state.mailbox.pending.is_empty()
-                    || state
-                        .workflow
-                        .as_ref()
-                        .is_some_and(ApplicationWorkflow::has_unresolved_attempt)
-                {
-                    state.reschedule_deferred_retry(&myself, &digest, Duration::from_secs(5));
-                } else {
-                    use crate::client::application_workflow::workflow::ProfileRuntime;
-
-                    let core_status = match state.workflow.as_ref() {
-                        Some(workflow) => workflow.lifecycle().core_status().await.ok(),
-                        None => None,
-                    };
-                    match core_status {
-                        Some(status)
-                            if matches!(
-                                status.state,
-                                chimera_ipc::api::status::CoreState::Running
-                            ) =>
-                        {
-                            let should_retry = state
-                                .workflow
-                                .as_mut()
-                                .is_some_and(|workflow| workflow.begin_deferred_retry(&digest));
-                            if should_retry && !state.push_deferred_retry(digest.clone()) {
-                                let next_attempt = state.workflow.as_mut().and_then(|workflow| {
-                                    workflow
-                                        .reschedule_deferred_retry(&digest, Duration::from_secs(1))
-                                });
-                                if let Some(next_attempt) = next_attempt {
-                                    state.schedule_deferred_retry(&myself, digest, next_attempt);
-                                }
-                            }
-                        }
-                        Some(_) => {
-                            if let Some(application_workflow) = state.workflow.as_mut() {
-                                application_workflow.wait_for_deferred_dependency(&digest);
-                            }
-                        }
-                        None => {
-                            let next_attempt = state.workflow.as_mut().and_then(|workflow| {
-                                workflow.reschedule_deferred_retry(&digest, Duration::from_secs(5))
-                            });
-                            if let Some(next_attempt) = next_attempt {
-                                state.schedule_deferred_retry(&myself, digest, next_attempt);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        state.drive(&myself);
-        Ok(())
-    }
-
-    async fn post_stop(
-        &self,
-        _myself: ActorRef<Self::Msg>,
-        state: &mut Self::State,
-    ) -> Result<(), ActorProcessingErr> {
-        state.timers.cancel();
-        // The workflow (and its transaction/Service lease) is moved into the
-        // active task. An unexpected Actor stop cannot drop that owner while
-        // it might still be mutating Core or committing a profile decision.
-        // The outcome is unproven because its Completed message was not
-        // handled; do not publish a successful runtime conclusion.
-        if let Some(active) = state.mailbox.active.take() {
-            state.mailbox.mark_worker_lost();
-            if let Err(error) = active.task.await {
-                match error.try_into_panic() {
-                    Ok(panic) => std::panic::resume_unwind(panic),
-                    Err(error) => tracing::warn!(%error, "core lifecycle owner task cancelled"),
-                }
-            }
-        }
-        state.runtime.checked.clear();
-        state.reconciler.send_modify(ReconcilerStatus::close);
-        Ok(())
-    }
-}
-
 enum ClientInner {
-    Actor {
-        actor_ref: ActorRef<Message>,
-        next_id: Arc<AtomicU64>,
-        status: Arc<parking_lot::Mutex<CoreLifecycleStatus>>,
-        reconciler: tokio::sync::watch::Receiver<ReconcilerStatus>,
-        service_status: tokio::sync::watch::Receiver<ServiceHostStatus>,
-        service: Arc<dyn ports::ServiceLifecyclePort>,
-        core: Arc<dyn CoreLifecyclePort>,
-        startup_owner_unproven: Arc<AtomicBool>,
-        service_failed_generation: Arc<AtomicU64>,
-        startup_recovery_pending: Arc<AtomicBool>,
-        /// The source verifier comes only from the composition root's
-        /// committed Application, Clash and Profiles snapshots plus files.
-        source_authority:
-            Option<Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>>,
-    },
+    Actor(ActorClient),
     #[cfg(test)]
     Direct {
         workflow: tokio::sync::Mutex<CoreLifecycleWorkflow>,
@@ -1987,7 +687,7 @@ impl RuntimeReconcilerClient {
         let next_id = Arc::new(AtomicU64::new(1));
         let (actor_ref, _handle) = Actor::spawn(
             None,
-            RuntimeReconcilerActor,
+            RuntimeReconcilerActor::new(),
             RuntimeReconcilerArgs {
                 reconciler: reconciler_tx,
                 workflow,
@@ -2021,7 +721,7 @@ impl RuntimeReconcilerClient {
         let service_actor_updates = service.actor_status_updates();
         #[cfg(not(test))]
         let service_followup_actor = actor_ref.clone();
-        let client = Self(Arc::new(ClientInner::Actor {
+        let client = Self(Arc::new(ClientInner::Actor(ActorClient {
             actor_ref,
             next_id,
             status,
@@ -2033,84 +733,30 @@ impl RuntimeReconcilerClient {
             service_failed_generation,
             startup_recovery_pending,
             source_authority,
-        }));
+        })));
         #[cfg(not(test))]
         {
             let recovery_client = client.clone();
-            let mut status_updates = service_status_rx.clone();
             let recovery_shutdown = shutdown.child_token();
-            tasks.spawn(async move {
-                if let Some(mut ref_updates) = service_actor_updates {
-                    // Production startup recovery observes the *same* ref
-                    // ServiceActor watch that owns readiness generation and
-                    // probe phase. CoreLifecycle's legacy watch remains only
-                    // for its not-yet-migrated workflow commands.
-                    let mut previous = crate::client::service_status::project_actor_service_status(
-                        &ref_updates.borrow_and_update(),
-                    );
-                    loop {
-                        tokio::select! {
-                            biased;
-                            _ = recovery_shutdown.cancelled() => break,
-                            changed = ref_updates.changed() => {
-                                if changed.is_err() {
-                                    break;
-                                }
-                                let current = crate::client::service_status::project_actor_service_status(
-                                    &ref_updates.borrow_and_update(),
-                                );
-                                let evidence_changed = startup_recovery_evidence_changed(
-                                    &previous,
-                                    &current,
-                                    startup_owner_unproven_signal.load(Ordering::Acquire),
-                                );
-                                let followup_changed =
-                                    service_followup_evidence_changed(&previous, &current);
-                                previous = current;
-                                if followup_changed
-                                    && service_followup_actor.cast(Message::ServiceReadiness).is_err()
-                                {
-                                    break;
-                                }
-                                if evidence_changed && recovery_client.startup_recovery_needed() {
-                                    recovery_client.request_startup_recovery();
-                                }
-                            }
+            tasks.spawn(
+                chimera_core::client::reconciler::service_observer::observe_service(
+                    service_actor_updates,
+                    service_status_rx,
+                    startup_owner_unproven_signal,
+                    recovery_shutdown,
+                    crate::client::service_status::project_actor_service_status,
+                    move || {
+                        service_followup_actor
+                            .cast(Message::ServiceReadiness)
+                            .is_ok()
+                    },
+                    move || {
+                        if recovery_client.startup_recovery_needed() {
+                            recovery_client.request_startup_recovery();
                         }
-                    }
-                } else {
-                    // Injected compatibility port without a ref ServiceActor.
-                    let mut previous = status_updates.borrow_and_update().clone();
-                    loop {
-                        tokio::select! {
-                            biased;
-                            _ = recovery_shutdown.cancelled() => break,
-                            changed = status_updates.changed() => {
-                                if changed.is_err() {
-                                    break;
-                                }
-                                let current = status_updates.borrow_and_update().clone();
-                                let evidence_changed = startup_recovery_evidence_changed(
-                                    &previous,
-                                    &current,
-                                    startup_owner_unproven_signal.load(Ordering::Acquire),
-                                );
-                                let followup_changed =
-                                    service_followup_evidence_changed(&previous, &current);
-                                previous = current;
-                                if followup_changed
-                                    && service_followup_actor.cast(Message::ServiceReadiness).is_err()
-                                {
-                                    break;
-                                }
-                                if evidence_changed && recovery_client.startup_recovery_needed() {
-                                    recovery_client.request_startup_recovery();
-                                }
-                            }
-                        }
-                    }
-                }
-            });
+                    },
+                ),
+            );
         }
         // Ref ServiceActor already published its initial daemon probe during
         // startup. No second CoreLifecycle probe/cache refresh is needed.
@@ -2158,21 +804,7 @@ impl RuntimeReconcilerClient {
         gate: Arc<crate::client::reconciler::check::CandidateCheck>,
     ) -> anyhow::Result<()> {
         match self.0.as_ref() {
-            ClientInner::Actor { actor_ref, .. } => {
-                match actor_ref
-                    .call(
-                        |reply| Message::InstallCandidateGate { gate, reply },
-                        Some(CALL_WAIT),
-                    )
-                    .await?
-                {
-                    CallResult::Success(result) => result,
-                    CallResult::Timeout => anyhow::bail!("candidate gate installation timed out"),
-                    CallResult::SenderError => {
-                        anyhow::bail!("candidate gate installation reply dropped")
-                    }
-                }
-            }
+            ClientInner::Actor(client) => client.install_candidate_gate(gate).await,
             #[cfg(test)]
             ClientInner::Direct { .. } => {
                 anyhow::bail!("production CandidateCheck requires the lifecycle actor")
@@ -2196,7 +828,7 @@ impl RuntimeReconcilerClient {
         registered: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> anyhow::Result<()> {
         match self.0.as_ref() {
-            ClientInner::Actor { actor_ref, .. } => {
+            ClientInner::Actor(ActorClient { actor_ref, .. }) => {
                 match actor_ref
                     .call(
                         |reply| Message::ConnectApplicationWorkflow {
@@ -2230,9 +862,9 @@ impl RuntimeReconcilerClient {
         request: crate::client::application_workflow::mutation::MutationRequest,
     ) -> anyhow::Result<()> {
         match self.0.as_ref() {
-            ClientInner::Actor {
+            ClientInner::Actor(ActorClient {
                 actor_ref, next_id, ..
-            } => {
+            }) => {
                 let id = next_id.fetch_add(1, Ordering::Relaxed);
                 actor_ref
                     .cast(Message::Request(Request {
@@ -2289,38 +921,7 @@ impl RuntimeReconcilerClient {
         timeout: Duration,
     ) -> anyhow::Result<()> {
         match self.0.as_ref() {
-            ClientInner::Actor {
-                actor_ref, next_id, ..
-            } => {
-                let id = next_id.fetch_add(1, Ordering::Relaxed);
-                match actor_ref
-                    .call(
-                        |reply| {
-                            Message::Request(Request {
-                                command,
-                                response: Response {
-                                    id,
-                                    reply: Some(reply),
-                                },
-                                deferred_retry: None,
-                            })
-                        },
-                        Some(timeout),
-                    )
-                    .await
-                {
-                    Ok(CallResult::Success(result)) => result,
-                    Ok(CallResult::Timeout) => anyhow::bail!(
-                        "core lifecycle operation {id} timed out; it may still be queued or running; inspect get_core_lifecycle_status before retrying"
-                    ),
-                    Ok(CallResult::SenderError) => {
-                        anyhow::bail!(
-                            "core lifecycle actor reply dropped for operation {id}; outcome is unknown"
-                        )
-                    }
-                    Err(error) => Err(error.into()),
-                }
-            }
+            ClientInner::Actor(client) => client.execute_with_timeout(command, timeout).await,
             #[cfg(test)]
             ClientInner::Direct {
                 workflow,
@@ -2340,7 +941,7 @@ impl RuntimeReconcilerClient {
     async fn startup_retry_schedule_for_tests(
         &self,
     ) -> anyhow::Result<Option<(String, tokio::time::Instant)>> {
-        let ClientInner::Actor { actor_ref, .. } = self.0.as_ref() else {
+        let ClientInner::Actor(ActorClient { actor_ref, .. }) = self.0.as_ref() else {
             anyhow::bail!("startup retry schedule test requires the lifecycle actor");
         };
         match actor_ref
@@ -2362,7 +963,7 @@ impl RuntimeReconcilerClient {
     async fn seed_unresolved_application_attempt_for_tests(
         &self,
     ) -> anyhow::Result<chimera_core_manager::OperationId> {
-        let ClientInner::Actor { actor_ref, .. } = self.0.as_ref() else {
+        let ClientInner::Actor(ActorClient { actor_ref, .. }) = self.0.as_ref() else {
             anyhow::bail!("application attempt test requires the lifecycle actor");
         };
         match actor_ref
@@ -2383,7 +984,7 @@ impl RuntimeReconcilerClient {
         &self,
         decision: chimera_core::state::DecisionHandle,
     ) -> anyhow::Result<chimera_core_manager::OperationId> {
-        let ClientInner::Actor { actor_ref, .. } = self.0.as_ref() else {
+        let ClientInner::Actor(ActorClient { actor_ref, .. }) = self.0.as_ref() else {
             anyhow::bail!("source decision test requires the lifecycle actor");
         };
         match actor_ref
@@ -2404,7 +1005,7 @@ impl RuntimeReconcilerClient {
         &self,
         decision: chimera_core::state::DecisionHandle,
     ) -> anyhow::Result<(chimera_core_manager::OperationId, String)> {
-        let ClientInner::Actor { actor_ref, .. } = self.0.as_ref() else {
+        let ClientInner::Actor(ActorClient { actor_ref, .. }) = self.0.as_ref() else {
             anyhow::bail!("deferred retry test requires the lifecycle actor");
         };
         match actor_ref
@@ -2425,7 +1026,7 @@ impl RuntimeReconcilerClient {
         &self,
         decision: chimera_core::state::DecisionHandle,
     ) -> anyhow::Result<chimera_core_manager::OperationId> {
-        let ClientInner::Actor { actor_ref, .. } = self.0.as_ref() else {
+        let ClientInner::Actor(ActorClient { actor_ref, .. }) = self.0.as_ref() else {
             anyhow::bail!("committed target test requires the lifecycle actor");
         };
         match actor_ref
@@ -2449,7 +1050,7 @@ impl RuntimeReconcilerClient {
         Option<(String, tokio::time::Instant)>,
         Option<(u8, u32)>,
     )> {
-        let ClientInner::Actor { actor_ref, .. } = self.0.as_ref() else {
+        let ClientInner::Actor(ActorClient { actor_ref, .. }) = self.0.as_ref() else {
             anyhow::bail!("application recovery test requires the lifecycle actor");
         };
         match actor_ref
@@ -2471,7 +1072,7 @@ impl RuntimeReconcilerClient {
     async fn observe_next_startup_retry_lease_failure(
         &self,
     ) -> anyhow::Result<tokio::sync::oneshot::Receiver<()>> {
-        let ClientInner::Actor { actor_ref, .. } = self.0.as_ref() else {
+        let ClientInner::Actor(ActorClient { actor_ref, .. }) = self.0.as_ref() else {
             anyhow::bail!("startup retry observer requires the lifecycle actor");
         };
         let (observer, observed) = tokio::sync::oneshot::channel();
@@ -2498,21 +1099,7 @@ impl RuntimeReconcilerClient {
 
     async fn cached_startup_report(&self) -> anyhow::Result<Option<StartupReport>> {
         match self.0.as_ref() {
-            ClientInner::Actor { actor_ref, .. } => {
-                match actor_ref
-                    .call(
-                        |reply| Message::ReadStartupReport { reply },
-                        Some(CALL_WAIT),
-                    )
-                    .await?
-                {
-                    CallResult::Success(report) => Ok(report),
-                    CallResult::Timeout => anyhow::bail!("startup report query timed out"),
-                    CallResult::SenderError => {
-                        anyhow::bail!("startup report query reply was dropped")
-                    }
-                }
-            }
+            ClientInner::Actor(client) => client.cached_startup_report().await,
             #[cfg(test)]
             ClientInner::Direct { workflow, .. } => Ok(workflow.lock().await.startup_report()),
         }
@@ -2523,116 +1110,7 @@ impl RuntimeReconcilerClient {
         timeout: Option<Duration>,
     ) -> anyhow::Result<CompletedLifecycleOperation> {
         match self.0.as_ref() {
-            ClientInner::Actor {
-                actor_ref,
-                next_id,
-                service,
-                ..
-            } => {
-                if let Some(report) = self.cached_startup_report().await? {
-                    return Ok(completed_from_startup_report(report));
-                }
-                let id = next_id.fetch_add(1, Ordering::Relaxed);
-                let transition = match service.begin_transition().await {
-                    Ok(transition) => transition,
-                    Err(error) => {
-                        let reason =
-                            format!("could not acquire the Service transition lease: {error:#}");
-                        let cache_id = next_id.fetch_add(1, Ordering::Relaxed);
-                        let _ = actor_ref
-                            .call(
-                                |reply| {
-                                    Message::Request(Request {
-                                        command: Command::CacheStartupUnsettled {
-                                            operation_id: id,
-                                            reason,
-                                        },
-                                        response: Response {
-                                            id: cache_id,
-                                            reply: Some(reply),
-                                        },
-                                        deferred_retry: None,
-                                    })
-                                },
-                                timeout,
-                            )
-                            .await?;
-                        return self
-                            .cached_startup_report()
-                            .await?
-                            .map(completed_from_startup_report)
-                            .ok_or_else(|| {
-                                anyhow::anyhow!("startup failure report was not cached")
-                            });
-                    }
-                };
-                if let Some(report) = self.cached_startup_report().await? {
-                    return Ok(completed_from_startup_report(report));
-                }
-                let result = match actor_ref
-                    .call(
-                        |reply| {
-                            Message::Request(Request {
-                                command: Command::StartupReconcile {
-                                    operation_id: id,
-                                    transition,
-                                },
-                                response: Response {
-                                    id,
-                                    reply: Some(reply),
-                                },
-                                deferred_retry: None,
-                            })
-                        },
-                        timeout,
-                    )
-                    .await
-                {
-                    Ok(CallResult::Success(result)) => result,
-                    Ok(CallResult::Timeout) => anyhow::bail!(
-                        "startup core lifecycle operation {id} timed out; it may still be queued or running"
-                    ),
-                    Ok(CallResult::SenderError) => anyhow::bail!(
-                        "startup core lifecycle actor reply dropped for operation {id}; outcome is unknown"
-                    ),
-                    Err(error) => Err(error.into()),
-                };
-                let report = match self.cached_startup_report().await? {
-                    Some(report) => report,
-                    None => {
-                        let reason = result
-                            .as_ref()
-                            .err()
-                            .map(ToString::to_string)
-                            .unwrap_or_else(|| {
-                                "startup lifecycle completed without a report".into()
-                            });
-                        let cache_id = next_id.fetch_add(1, Ordering::Relaxed);
-                        let _ = actor_ref
-                            .call(
-                                |reply| {
-                                    Message::Request(Request {
-                                        command: Command::CacheStartupUnsettled {
-                                            operation_id: id,
-                                            reason,
-                                        },
-                                        response: Response {
-                                            id: cache_id,
-                                            reply: Some(reply),
-                                        },
-                                        deferred_retry: None,
-                                    })
-                                },
-                                Some(CALL_WAIT),
-                            )
-                            .await?;
-                        self.cached_startup_report().await?.ok_or_else(|| {
-                            anyhow::anyhow!("startup failure report was not cached")
-                        })?
-                    }
-                };
-                Ok(CompletedLifecycleOperation { result, report })
-            }
+            ClientInner::Actor(client) => client.startup_reconcile_with_timeout(timeout).await,
             #[cfg(test)]
             ClientInner::Direct {
                 workflow,
@@ -2700,29 +1178,7 @@ impl RuntimeReconcilerClient {
 
     fn startup_recovery_needed(&self) -> bool {
         match self.0.as_ref() {
-            ClientInner::Actor {
-                startup_owner_unproven,
-                service_failed_generation,
-                service_status,
-                service,
-                core,
-                ..
-            } => {
-                !core.outcome_uncertain()
-                    && (startup_owner_unproven.load(Ordering::Acquire) || {
-                        let failed_generation = service_failed_generation.load(Ordering::Acquire);
-                        // The failed generation was recorded from the ref
-                        // ServiceActor during startup. Compare only with that
-                        // same Actor's generation, not CoreLifecycle's
-                        // independently incremented compatibility watch.
-                        let current = service
-                            .actor_status()
-                            .unwrap_or_else(|| service_status.borrow().clone());
-                        failed_generation != 0
-                            && current.ready_generation != failed_generation
-                            && current.phase.readiness() == Some(true)
-                    })
-            }
+            ClientInner::Actor(client) => client.startup_recovery_needed(),
             #[cfg(test)]
             ClientInner::Direct { .. } => false,
         }
@@ -2735,7 +1191,7 @@ impl RuntimeReconcilerClient {
         &self,
     ) -> Option<crate::client::ports::RuntimePreparationSession> {
         match self.0.as_ref() {
-            ClientInner::Actor { core, .. } => core.runtime_preparation_session(),
+            ClientInner::Actor(client) => client.runtime_preparation_session(),
             #[cfg(test)]
             ClientInner::Direct { core, .. } => core.runtime_preparation_session(),
         }
@@ -2743,7 +1199,7 @@ impl RuntimeReconcilerClient {
 
     pub(crate) fn status(&self) -> CoreLifecycleStatus {
         match self.0.as_ref() {
-            ClientInner::Actor { status, .. } => status.lock().clone(),
+            ClientInner::Actor(client) => client.status(),
             #[cfg(test)]
             ClientInner::Direct { .. } => CoreLifecycleStatus::default(),
         }
@@ -2753,7 +1209,7 @@ impl RuntimeReconcilerClient {
         &self,
     ) -> Option<tokio::sync::watch::Receiver<ReconcilerStatus>> {
         match self.0.as_ref() {
-            ClientInner::Actor { reconciler, .. } => Some(reconciler.clone()),
+            ClientInner::Actor(client) => Some(client.subscribe_reconciler()),
             #[cfg(test)]
             ClientInner::Direct { .. } => None,
         }
@@ -2763,7 +1219,7 @@ impl RuntimeReconcilerClient {
     /// this carries the last sampled source versions and runtime conclusion.
     pub(crate) fn reconciler_status(&self) -> ReconcilerStatus {
         match self.0.as_ref() {
-            ClientInner::Actor { reconciler, .. } => reconciler.borrow().clone(),
+            ClientInner::Actor(client) => client.reconciler_status(),
             #[cfg(test)]
             ClientInner::Direct { .. } => ReconcilerStatus::default(),
         }
@@ -2780,15 +1236,17 @@ impl RuntimeReconcilerClient {
         version: u64,
         target: String,
     ) -> anyhow::Result<()> {
-        let authority = match self.0.as_ref() {
-            ClientInner::Actor {
-                source_authority: Some(port),
-                ..
-            } => port.clone(),
-            _ => anyhow::bail!("authoritative source verification is not connected"),
-        };
-        self.submit_checked_with_authority(domain, version, target, authority)
-            .await
+        match self.0.as_ref() {
+            ClientInner::Actor(client) => {
+                client
+                    .apply_checked_committed(domain, version, target)
+                    .await
+            }
+            #[cfg(test)]
+            ClientInner::Direct { .. } => {
+                anyhow::bail!("authoritative source verification is not connected")
+            }
+        }
     }
 
     async fn submit_checked_with_authority(
@@ -2798,28 +1256,12 @@ impl RuntimeReconcilerClient {
         target: String,
         authority: Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>,
     ) -> anyhow::Result<()> {
-        let ClientInner::Actor { actor_ref, .. } = self.0.as_ref() else {
+        let ClientInner::Actor(client) = self.0.as_ref() else {
             anyhow::bail!("checked runtime apply requires the lifecycle actor");
         };
-        match actor_ref
-            .call(
-                |reply| Message::ApplyCheckedCommitted {
-                    domain,
-                    version,
-                    target,
-                    authority,
-                    reply,
-                },
-                Some(CALL_WAIT),
-            )
-            .await?
-        {
-            CallResult::Success(result) => result,
-            CallResult::Timeout => anyhow::bail!("checked runtime apply outcome is unknown"),
-            CallResult::SenderError => {
-                anyhow::bail!("checked runtime apply reply was dropped; outcome unknown")
-            }
-        }
+        client
+            .submit_checked_with_authority(domain, version, target, authority)
+            .await
     }
 
     /// The ref Source Gate always tags an ACKed candidate with its own
@@ -2865,39 +1307,13 @@ impl RuntimeReconcilerClient {
         request: Option<String>,
         interrupt_mode: bool,
     ) -> Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>> {
+        #[cfg(test)]
         use chimera_contracts::runtime_error::RuntimeError;
         match self.0.as_ref() {
-            ClientInner::Actor { actor_ref, .. } => {
-                let operation_id = chimera_core_manager::OperationId::generate();
-                match actor_ref
-                    .call(
-                        |reply| Message::Checked {
-                            checked: CheckedRuntimeCandidate {
-                                domain,
-                                request,
-                                interrupt_mode,
-                                prepared,
-                                core_spec,
-                            },
-                            reply,
-                        },
-                        None,
-                    )
+            ClientInner::Actor(client) => {
+                client
+                    .checked_candidate_inner(domain, prepared, core_spec, request, interrupt_mode)
                     .await
-                {
-                    Ok(CallResult::Success(result)) => result,
-                    // The message never entered the Actor, so no candidate
-                    // could have been accepted.
-                    Err(ractor::MessagingErr::SendErr(Message::Checked { .. })) => {
-                        Err(Arc::new(RuntimeError::ShuttingDown))
-                    }
-                    // A delivered request without an ACK may have been
-                    // accepted. Do not turn an uncertain ownership outcome
-                    // into a definitely closed owner.
-                    _ => Err(Arc::new(RuntimeError::OwnerUnresponsive {
-                        operation_id: operation_id.to_string(),
-                    })),
-                }
             }
             #[cfg(test)]
             ClientInner::Direct { .. } => Err(Arc::new(RuntimeError::ShuttingDown)),
@@ -2918,7 +1334,7 @@ impl RuntimeReconcilerClient {
     async fn applied_selection_for_tests(
         &self,
     ) -> Option<crate::client::reconciler::committed::Selection> {
-        let ClientInner::Actor { actor_ref, .. } = self.0.as_ref() else {
+        let ClientInner::Actor(ActorClient { actor_ref, .. }) = self.0.as_ref() else {
             return None;
         };
         match actor_ref
@@ -2932,7 +1348,7 @@ impl RuntimeReconcilerClient {
 
     #[cfg(test)]
     async fn checked_for_tests(&self) -> Option<(Option<String>, String, Vec<u8>)> {
-        let ClientInner::Actor { actor_ref, .. } = self.0.as_ref() else {
+        let ClientInner::Actor(ActorClient { actor_ref, .. }) = self.0.as_ref() else {
             return None;
         };
         match actor_ref
@@ -2945,18 +1361,10 @@ impl RuntimeReconcilerClient {
     }
 
     pub(crate) async fn settled(&self, domain: SourceDomain, version: u64) -> ReconcilerStatus {
-        let ClientInner::Actor { reconciler, .. } = self.0.as_ref() else {
-            return ReconcilerStatus::default();
-        };
-        let mut watch = reconciler.clone();
-        loop {
-            let current = watch.borrow_and_update().clone();
-            if current.settled_for(domain, version) {
-                return current;
-            }
-            if watch.changed().await.is_err() {
-                return watch.borrow().clone();
-            }
+        match self.0.as_ref() {
+            ClientInner::Actor(client) => client.settled(domain, version).await,
+            #[cfg(test)]
+            ClientInner::Direct { .. } => ReconcilerStatus::default(),
         }
     }
 
@@ -2978,14 +1386,7 @@ impl RuntimeReconcilerClient {
 
     fn abort_checked_inner(&self, domain: SourceDomain, request: Option<String>) {
         match self.0.as_ref() {
-            ClientInner::Actor { actor_ref, .. } => {
-                if actor_ref
-                    .cast(Message::AbortChecked { domain, request })
-                    .is_err()
-                {
-                    tracing::debug!(?domain, "checked abort skipped: Core owner is unavailable");
-                }
-            }
+            ClientInner::Actor(client) => client.abort_checked_inner(domain, request),
             #[cfg(test)]
             ClientInner::Direct { .. } => {}
         }
@@ -3014,61 +1415,23 @@ impl RuntimeReconcilerClient {
         request: Option<String>,
     ) {
         match self.0.as_ref() {
-            ClientInner::Actor { actor_ref, .. } => {
-                if actor_ref
-                    .cast(Message::CheckedSourceCommitted {
-                        domain,
-                        version,
-                        request,
-                    })
-                    .is_err()
-                {
-                    tracing::warn!(
-                        ?domain,
-                        version,
-                        "checked source notice could not reach Core owner"
-                    );
-                }
+            ClientInner::Actor(client) => {
+                client.checked_source_committed_inner(domain, version, request)
             }
             #[cfg(test)]
             ClientInner::Direct { .. } => {}
         }
     }
 
-    /// Observe a source-owned durable commit in the single lifecycle mailbox.
-    /// `reconcile_requested` asks the one runtime owner to apply the latest
-    /// committed snapshots. Already-applied legacy domains pass false.
     pub(crate) fn source_committed(
         &self,
         domain: SourceDomain,
         version: u64,
         reconcile_requested: bool,
     ) {
-        // Preserve request_runtime_rebuild's Service-generation fence: a
-        // failed startup generation may require owner recovery even when the
-        // generic "owner unproven" flag has already cleared. Reconcile must
-        // not race that host transition.
-        let recover_startup = reconcile_requested && self.startup_recovery_needed();
-        if recover_startup {
-            self.request_startup_recovery();
-        }
         match self.0.as_ref() {
-            ClientInner::Actor { actor_ref, .. } => {
-                if actor_ref
-                    .cast(Message::SourceCommitted {
-                        domain,
-                        version,
-                        reconcile_requested,
-                        startup_recovery_required: recover_startup,
-                    })
-                    .is_err()
-                {
-                    tracing::warn!(
-                        ?domain,
-                        version,
-                        "failed to notify lifecycle of source commit"
-                    );
-                }
+            ClientInner::Actor(client) => {
+                client.source_committed(domain, version, reconcile_requested)
             }
             #[cfg(test)]
             ClientInner::Direct { .. } => {}
@@ -3076,47 +1439,19 @@ impl RuntimeReconcilerClient {
     }
 
     pub(crate) fn request_runtime_rebuild(&self) {
-        if self.startup_recovery_needed() {
-            self.request_startup_recovery();
-            return;
-        }
         match self.0.as_ref() {
-            ClientInner::Actor { actor_ref, .. } => {
-                if actor_ref.cast(Message::RuntimeDirty).is_err() {
-                    tracing::warn!("failed to enqueue background runtime rebuild");
-                }
-            }
+            ClientInner::Actor(client) => client.request_runtime_rebuild(),
             #[cfg(test)]
             ClientInner::Direct { .. } => {}
         }
     }
 
     fn request_startup_recovery(&self) {
-        let (actor_ref, next_id, service, startup_recovery_pending) = match self.0.as_ref() {
-            ClientInner::Actor {
-                actor_ref,
-                next_id,
-                service,
-                startup_recovery_pending,
-                ..
-            } => (actor_ref, next_id, service, startup_recovery_pending),
+        match self.0.as_ref() {
+            ClientInner::Actor(client) => client.request_startup_recovery(),
             #[cfg(test)]
-            ClientInner::Direct { .. } => return,
-        };
-        let client = self.clone();
-        schedule_startup_recovery(
-            actor_ref.clone(),
-            next_id.clone(),
-            service.clone(),
-            startup_recovery_pending.clone(),
-            move || client.startup_recovery_needed(),
-            |operation_id, transition| Command::RecoverStartup {
-                operation_id,
-                transition,
-            },
-            Message::Request,
-            |succeeded| Message::StartupRecoveryFinished { succeeded },
-        );
+            ClientInner::Direct { .. } => {}
+        }
     }
 
     pub(in crate::client) async fn request_service_endpoint_down(&self) {
@@ -3127,49 +1462,18 @@ impl RuntimeReconcilerClient {
     where
         F: Fn() -> bool + Send + 'static,
     {
-        let (actor_ref, next_id, service) = match self.0.as_ref() {
-            ClientInner::Actor {
-                actor_ref,
-                next_id,
-                service,
-                ..
-            } => (actor_ref.clone(), next_id.clone(), service.clone()),
-            #[cfg(test)]
-            ClientInner::Direct { .. } => return,
-        };
-
-        if !still_current() {
-            return;
-        }
-
-        // Preserve the existing host-lock-before-mailbox ordering used by
-        // service transitions and TUN preflight.
-        let transition = match service.begin_transition().await {
-            Ok(transition) => transition,
-            Err(error) => {
-                tracing::warn!(%error, "failed to acquire Service transition for endpoint recovery");
-                return;
+        match self.0.as_ref() {
+            ClientInner::Actor(client) => {
+                client.request_service_endpoint_down_if(still_current).await
             }
-        };
-        if !still_current() {
-            // The Service host lock is now ours. A retired health observation
-            // must drop its lease without submitting recovery after stop/restart.
-            return;
-        }
-        let id = next_id.fetch_add(1, Ordering::Relaxed);
-        let request = Request {
-            command: Command::ServiceEndpointDown(transition),
-            response: Response { id, reply: None },
-            deferred_retry: None,
-        };
-        if actor_ref.cast(Message::Request(request)).is_err() {
-            tracing::warn!("failed to enqueue service endpoint-down recovery");
+            #[cfg(test)]
+            ClientInner::Direct { .. } => {}
         }
     }
 
     pub(in crate::client) fn service_status(&self) -> ServiceHostStatus {
         match self.0.as_ref() {
-            ClientInner::Actor { service_status, .. } => service_status.borrow().clone(),
+            ClientInner::Actor(client) => client.service_status(),
             #[cfg(test)]
             ClientInner::Direct { service_status, .. } => service_status.borrow().clone(),
         }
@@ -3179,31 +1483,25 @@ impl RuntimeReconcilerClient {
         &self,
         info: chimera_ipc::types::StatusInfo<'static>,
     ) {
-        if let ClientInner::Actor {
-            actor_ref, service, ..
-        } = self.0.as_ref()
-            && service.actor_status().is_none()
-            && actor_ref.cast(Message::ObserveService { info }).is_err()
-        {
-            tracing::debug!("failed to publish legacy service status observation");
+        match self.0.as_ref() {
+            ClientInner::Actor(client) => client.observe_service_status(info),
+            #[cfg(test)]
+            ClientInner::Direct { .. } => {}
         }
     }
 
     pub(in crate::client) fn observe_service_probe_failure(&self) {
-        if let ClientInner::Actor {
-            actor_ref, service, ..
-        } = self.0.as_ref()
-            && service.actor_status().is_none()
-            && actor_ref.cast(Message::ServiceProbeFailed).is_err()
-        {
-            tracing::debug!("failed to publish legacy service probe failure");
+        match self.0.as_ref() {
+            ClientInner::Actor(client) => client.observe_service_probe_failure(),
+            #[cfg(test)]
+            ClientInner::Direct { .. } => {}
         }
     }
 
     #[cfg(test)]
     pub(in crate::client) async fn probe_service(&self) -> anyhow::Result<ServiceHostStatus> {
         match self.0.as_ref() {
-            ClientInner::Actor { actor_ref, .. } => {
+            ClientInner::Actor(ActorClient { actor_ref, .. }) => {
                 match actor_ref
                     .call(|reply| Message::ProbeService { reply }, None)
                     .await?
@@ -3246,19 +1544,7 @@ impl RuntimeReconcilerClient {
 
     async fn recover_startup(&self) -> anyhow::Result<()> {
         match self.0.as_ref() {
-            ClientInner::Actor {
-                next_id, service, ..
-            } => {
-                // Keep host-lock-before-mailbox ordering, matching every
-                // Service transition and the initial StartupReconcile path.
-                let transition = service.begin_transition().await?;
-                let operation_id = next_id.fetch_add(1, Ordering::Relaxed);
-                self.execute(Command::RecoverStartup {
-                    operation_id,
-                    transition,
-                })
-                .await
-            }
+            ClientInner::Actor(client) => client.recover_startup().await,
             #[cfg(test)]
             ClientInner::Direct {
                 workflow,
@@ -3299,7 +1585,7 @@ impl RuntimeReconcilerClient {
 
     pub(crate) async fn core_status(&self) -> anyhow::Result<CoreStatusSnapshot> {
         match self.0.as_ref() {
-            ClientInner::Actor { core, .. } => core.status().await,
+            ClientInner::Actor(client) => client.core_status().await,
             #[cfg(test)]
             ClientInner::Direct { core, .. } => core.status().await,
         }
@@ -3319,17 +1605,23 @@ impl RuntimeReconcilerClient {
         &self,
         patch: chimera_config::application::ChimeraAppConfigPatch,
     ) -> anyhow::Result<workflow::ApplicationPatchResult> {
-        let (degradations, settled) = tokio::sync::oneshot::channel();
-        self.execute(Command::PatchApplicationConfig {
-            patch,
-            service_connected: false,
-            degradations,
-            runtime_converged: Arc::new(AtomicBool::new(true)),
-        })
-        .await?;
-        settled
-            .await
-            .map_err(|_| anyhow::anyhow!("application runtime result was not delivered"))
+        match self.0.as_ref() {
+            ClientInner::Actor(client) => client.patch_application_config(patch).await,
+            #[cfg(test)]
+            ClientInner::Direct { .. } => {
+                let (degradations, settled) = tokio::sync::oneshot::channel();
+                self.execute(Command::PatchApplicationConfig {
+                    patch,
+                    service_connected: false,
+                    degradations,
+                    runtime_converged: Arc::new(AtomicBool::new(true)),
+                })
+                .await?;
+                settled
+                    .await
+                    .map_err(|_| anyhow::anyhow!("application runtime result was not delivered"))
+            }
+        }
     }
 
     pub(in crate::client) async fn replace_core_binary(
@@ -3343,13 +1635,14 @@ impl RuntimeReconcilerClient {
     where
         F: FnOnce(Box<dyn ports::ServiceTransitionLease>) -> Command,
     {
-        let service = match self.0.as_ref() {
-            ClientInner::Actor { service, .. } => service.clone(),
+        match self.0.as_ref() {
+            ClientInner::Actor(client) => client.execute_service_command(command).await,
             #[cfg(test)]
-            ClientInner::Direct { service, .. } => service.clone(),
-        };
-        let transition = service.begin_transition().await?;
-        self.execute(command(transition)).await
+            ClientInner::Direct { service, .. } => {
+                let transition = service.begin_transition().await?;
+                self.execute(command(transition)).await
+            }
+        }
     }
 
     pub(in crate::client) async fn install_service(&self) -> anyhow::Result<()> {

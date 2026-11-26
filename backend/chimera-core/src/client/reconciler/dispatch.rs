@@ -1,11 +1,14 @@
 //! Round admission and dispatch for the single runtime mailbox.
 use super::{
     committed::SourceDomain,
-    mailbox::{Mailbox, Request, RequestKind, Response},
+    mailbox::{
+        ActiveOperation, AdmissionFailure, Mailbox, Request, RequestKind, Response,
+        ShutdownAdmission, replay_shutdown,
+    },
     plan::{Conclusion, RunIntent},
     release::ReleaseObservation,
-    worker::WorkerPlan,
-    workflow::RuntimeReconcilerState,
+    worker::{WorkerCompletion, WorkerPlan, WorkerWorkflow, spawn_worker},
+    workflow::{RuntimeAdmission, RuntimeReconcilerState},
 };
 use crate::{
     actor_v2::service_policy::ServicePhase,
@@ -49,6 +52,131 @@ pub fn request_kind<P>(command: &Command<P>) -> RequestKind {
         RequestKind::StartupOwner
     } else {
         RequestKind::Other
+    }
+}
+
+/// Ref's sole request admission, retaining the staged Chimera shutdown waiters
+/// and actual host connectivity sampled in the same mailbox turn.
+pub enum RequestAdmission<P> {
+    Accepted,
+    Close,
+    Reject(Request<Command<P>>, AdmissionFailure),
+}
+
+impl<P> Mailbox<Command<P>> {
+    pub fn receive_request(
+        &mut self,
+        mut request: Request<Command<P>>,
+        service_connected: bool,
+    ) -> RequestAdmission<P> {
+        if let Command::PatchApplicationConfig {
+            service_connected: patch_service_connected,
+            ..
+        } = &mut request.command
+        {
+            *patch_service_connected = service_connected;
+        }
+        if matches!(&request.command, Command::Shutdown) {
+            match self.shutdown_admission() {
+                ShutdownAdmission::Replay(error) => {
+                    self.settle(request.response, replay_shutdown(&error));
+                }
+                ShutdownAdmission::Full => {
+                    return RequestAdmission::Reject(
+                        request,
+                        AdmissionFailure::TooManyShutdownWaiters,
+                    );
+                }
+                ShutdownAdmission::Wait { first } => {
+                    self.enqueue_shutdown_waiter(request.response);
+                    if first {
+                        return RequestAdmission::Close;
+                    }
+                }
+            }
+        } else if let Err(reason) = self.admit_request(request_kind(&request.command)) {
+            return RequestAdmission::Reject(request, reason);
+        } else {
+            self.pending.push_back(request);
+        }
+        RequestAdmission::Accepted
+    }
+}
+
+/// Check run intent and the current committed version when a queued request
+/// reaches execution, not merely when the original caller enqueues it.
+pub enum RoundAdmission<P> {
+    Run(Request<Command<P>>),
+    Skipped,
+    Rejected(Request<Command<P>>, anyhow::Error),
+}
+
+impl<P> Mailbox<Command<P>> {
+    pub fn admit_round(
+        &self,
+        runtime: &mut RuntimeReconcilerState,
+        request: Request<Command<P>>,
+    ) -> RoundAdmission<P> {
+        use crate::client::core_lifecycle::command::admission_command;
+        match runtime.admit(admission_command(&request.command)) {
+            RuntimeAdmission::Run => RoundAdmission::Run(request),
+            RuntimeAdmission::SkipInactive => {
+                self.settle(request.response, Ok(()));
+                RoundAdmission::Skipped
+            }
+            RuntimeAdmission::RejectStoppedChecked => RoundAdmission::Rejected(
+                request,
+                anyhow::anyhow!("checked runtime cannot apply while stopped"),
+            ),
+            RuntimeAdmission::RejectStaleChecked => RoundAdmission::Rejected(
+                request,
+                anyhow::anyhow!("checked runtime source is no longer the latest committed version"),
+            ),
+        }
+    }
+
+    /// Start a round on the existing worker and retain its JoinHandle in the
+    /// same mailbox. A host phase observer is the only side effect supplied
+    /// by the composition root; no separate command execution path exists.
+    pub fn launch_round<W, M>(
+        &mut self,
+        actor: &ractor::ActorRef<M>,
+        workflow: W,
+        request: Request<Command<P>>,
+        runtime: &RuntimeReconcilerState,
+        reconciler: &tokio::sync::watch::Sender<super::status::ReconcilerStatus>,
+        publish_legacy_service: bool,
+        publish_phase: impl FnOnce(ServicePhase),
+        completed: impl FnOnce(WorkerCompletion<W>) -> M + Send + 'static,
+    ) where
+        P: Send + 'static,
+        W: WorkerWorkflow<Command<P>>,
+        M: ractor::Message,
+    {
+        let observed_sources = runtime.seen_sources.clone();
+        reconciler.send_modify(|status| status.begin(request.response.id));
+        let RoundDispatch {
+            plan,
+            trigger,
+            checked_apply,
+            checked_clash,
+            service_phase,
+        } = prepare_round(&request, publish_legacy_service);
+        let shutdown = plan.shutdown;
+        if let Some(phase) = service_phase {
+            publish_phase(phase);
+        }
+        let task = spawn_worker(actor, workflow, request.command, plan, completed);
+        self.active = Some(ActiveOperation {
+            response: request.response,
+            task,
+            shutdown,
+            trigger,
+            checked_clash,
+            checked_apply,
+            observed_sources,
+        });
+        self.publish();
     }
 }
 
@@ -313,6 +441,120 @@ impl<P> Mailbox<Command<P>> {
     }
 }
 
+/// Service follow-up holds the existing host lease before enqueueing a
+/// transition. Recheck the exact owner evidence after acquiring it.
+pub async fn follow_service<P>(
+    mailbox: &mut Mailbox<Command<P>>,
+    runtime: &mut RuntimeReconcilerState,
+    startup_recovery_pending: &AtomicBool,
+    workflow: Option<(
+        &super::workflow_progress::WorkflowProgress,
+        &impl super::startup_transaction::StartupTransactionHost,
+    )>,
+    service: &dyn crate::client::core_lifecycle::ports::ServiceLifecyclePort,
+) -> bool {
+    if !mailbox.owner_followup_allowed(runtime, startup_recovery_pending) {
+        return false;
+    }
+    let Some((progress, lifecycle)) = workflow else {
+        return false;
+    };
+    if !progress.service_host_change_due(lifecycle).await {
+        return false;
+    }
+    let transition = match service.try_begin_transition().await {
+        Ok(transition) => transition,
+        Err(error) => {
+            tracing::debug!(%error, "Service owner follow-up deferred while a transition is active");
+            runtime.service_handoff_maintenance = Some(format!(
+                "Service ownership transition is waiting for its lease: {error:#}"
+            ));
+            return true;
+        }
+    };
+    if !progress.service_host_change_due(lifecycle).await {
+        return false;
+    }
+    mailbox.enqueue_follow_service(runtime, transition);
+    true
+}
+
+/// Keep deferred Profile recovery on the original mailbox and progress owner.
+/// No timer or retry spends a budget before the current Core state is known.
+pub async fn dispatch_deferred_retry<P>(
+    mailbox: &mut Mailbox<Command<P>>,
+    workflow: Option<(
+        &mut super::workflow_progress::WorkflowProgress,
+        &dyn crate::client::core_lifecycle::ports::CoreLifecyclePort,
+    )>,
+    digest: &str,
+) -> Option<tokio::time::Instant> {
+    use std::time::Duration;
+    if mailbox.uncertain || mailbox.shutting_down {
+        if let Some((progress, _)) = workflow {
+            progress
+                .finish_deferred_retry(digest, false, false, false, mailbox.uncertain, None)
+                .await;
+        }
+        return None;
+    }
+    let Some((progress, core)) = workflow else {
+        return Some(tokio::time::Instant::now() + super::mailbox::DIRTY_WINDOW);
+    };
+    if !mailbox.idle() || progress.has_unresolved_attempt() {
+        return progress.reschedule_deferred_retry(digest, Duration::from_secs(5));
+    }
+    match core.status().await.ok() {
+        Some(status) if matches!(status.state, chimera_ipc::api::status::CoreState::Running) => {
+            if progress.begin_deferred_retry(digest)
+                && !mailbox.push_deferred_retry(digest.to_owned())
+            {
+                return progress.reschedule_deferred_retry(digest, Duration::from_secs(1));
+            }
+        }
+        Some(_) => progress.wait_for_deferred_dependency(digest),
+        None => return progress.reschedule_deferred_retry(digest, Duration::from_secs(5)),
+    }
+    None
+}
+
+/// Startup timers must not acquire a new host lease after StopCore.
+pub enum StartupRetryAdmission {
+    Ignore,
+    Reschedule(tokio::time::Instant),
+    AcquireLease,
+}
+
+pub fn admit_startup_retry<P>(
+    mailbox: &Mailbox<Command<P>>,
+    runtime: &RuntimeReconcilerState,
+    progress: Option<&mut super::workflow_progress::WorkflowProgress>,
+    identity: &str,
+) -> StartupRetryAdmission {
+    if runtime.run_intent != RunIntent::Running || mailbox.uncertain || mailbox.shutting_down {
+        return StartupRetryAdmission::Ignore;
+    }
+    let Some(progress) = progress else {
+        return StartupRetryAdmission::Reschedule(
+            tokio::time::Instant::now() + super::mailbox::DIRTY_WINDOW,
+        );
+    };
+    if progress.startup_retry_due(identity) && progress.begin_startup_retry(identity) {
+        StartupRetryAdmission::AcquireLease
+    } else {
+        StartupRetryAdmission::Ignore
+    }
+}
+
+pub fn publish_maintenance(
+    runtime: &RuntimeReconcilerState,
+    reconciler: &tokio::sync::watch::Sender<super::status::ReconcilerStatus>,
+) {
+    let product = reconciler.borrow().product_publication_maintenance();
+    let reason = runtime.maintenance(product.as_deref());
+    reconciler.send_modify(|status| status.set_maintenance(reason));
+}
+
 pub fn record_startup_retry_lease_failure(
     workflow: Option<&mut super::workflow_progress::WorkflowProgress>,
     pending: &mut std::collections::VecDeque<(String, String)>,
@@ -362,6 +604,114 @@ mod tests {
             },
             deferred_retry: None,
         }
+    }
+
+    #[test]
+    fn startup_timer_never_acquires_lease_when_stopped_or_uncertain() {
+        let mut mailbox = mailbox();
+        let mut runtime = RuntimeReconcilerState::default();
+        assert!(matches!(
+            admit_startup_retry(&mailbox, &runtime, None, "target"),
+            StartupRetryAdmission::Reschedule(_)
+        ));
+        runtime.run_intent = RunIntent::Stopped;
+        assert!(matches!(
+            admit_startup_retry(&mailbox, &runtime, None, "target"),
+            StartupRetryAdmission::Ignore
+        ));
+        runtime.run_intent = RunIntent::Running;
+        mailbox.uncertain = true;
+        assert!(matches!(
+            admit_startup_retry(&mailbox, &runtime, None, "target"),
+            StartupRetryAdmission::Ignore
+        ));
+        mailbox.uncertain = false;
+        mailbox.close();
+        assert!(matches!(
+            admit_startup_retry(&mailbox, &runtime, None, "target"),
+            StartupRetryAdmission::Ignore
+        ));
+        assert!(mailbox.pending.is_empty());
+    }
+
+    #[tokio::test]
+    async fn deferred_timer_preserves_target_while_worker_owns_workflow_but_not_after_close() {
+        let mut mailbox = mailbox();
+        assert!(
+            dispatch_deferred_retry(&mut mailbox, None, "target")
+                .await
+                .is_some()
+        );
+        mailbox.uncertain = true;
+        assert!(
+            dispatch_deferred_retry(&mut mailbox, None, "target")
+                .await
+                .is_none()
+        );
+        mailbox.uncertain = false;
+        mailbox.close();
+        assert!(
+            dispatch_deferred_retry(&mut mailbox, None, "target")
+                .await
+                .is_none()
+        );
+        assert!(mailbox.pending.is_empty());
+    }
+
+    #[test]
+    fn received_request_and_shutdown_use_same_admission_and_terminal_history() {
+        let mut mailbox = mailbox();
+        assert!(matches!(
+            mailbox.receive_request(request(Command::Reconcile), false),
+            RequestAdmission::Accepted
+        ));
+        assert_eq!(mailbox.pending.len(), 1);
+        assert!(matches!(
+            mailbox.receive_request(request(Command::Shutdown), false),
+            RequestAdmission::Close
+        ));
+        assert_eq!(mailbox.close().len(), 1);
+        assert!(matches!(
+            mailbox.receive_request(request(Command::Reconcile), false),
+            RequestAdmission::Reject(_, AdmissionFailure::Closing)
+        ));
+        let next = mailbox.take_next(|| Command::Shutdown).unwrap();
+        mailbox.finish_operation(
+            next.response,
+            true,
+            Err(anyhow::anyhow!("unconfirmed shutdown")),
+        );
+        assert!(matches!(
+            mailbox.receive_request(request(Command::Shutdown), false),
+            RequestAdmission::Accepted
+        ));
+        let status = mailbox.status.lock();
+        assert_eq!(status.completed.len(), 2);
+        assert!(
+            status
+                .completed
+                .iter()
+                .all(|result| result.error.as_deref() == Some("unconfirmed shutdown"))
+        );
+    }
+
+    #[test]
+    fn queued_reconcile_rechecks_stopped_intent_and_settles_without_worker() {
+        let mut mailbox = mailbox();
+        let mut runtime = RuntimeReconcilerState::default();
+        assert!(matches!(
+            mailbox.receive_request(request(Command::Reconcile), false),
+            RequestAdmission::Accepted
+        ));
+        runtime.run_intent = RunIntent::Stopped;
+        let next = mailbox.take_next(|| Command::Shutdown).unwrap();
+        assert!(matches!(
+            mailbox.admit_round(&mut runtime, next),
+            RoundAdmission::Skipped
+        ));
+        assert!(mailbox.active.is_none());
+        assert_eq!(mailbox.status.lock().completed.len(), 1);
+        assert!(mailbox.status.lock().completed[0].error.is_none());
     }
 
     #[test]
