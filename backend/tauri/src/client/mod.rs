@@ -128,6 +128,7 @@ fn utf8_path(path: std::path::PathBuf) -> anyhow::Result<camino::Utf8PathBuf> {
 }
 
 struct ChimeraClientInner {
+    resolved_paths: chimera_paths::PathResolver,
     storage: chimera_core::storage::Storage,
     rpc: std::sync::OnceLock<
         Result<chimera_rpc::registry::UnifiedRpc, chimera_rpc::registry::SetupError>,
@@ -201,6 +202,22 @@ impl chimera_core::client::configuration_mutations::ConfigurationMutations
             .await?
             .into_shared_configuration_outcome())
     }
+    async fn patch_overrides(
+        &self,
+        patch: chimera_config::clash::config::overrides::ClashGuardOverridesPatch,
+    ) -> anyhow::Result<chimera_contracts::runtime::MutationOutcome<()>> {
+        let client = self.client()?;
+        // Use the typed transaction, not the lossy four-field legacy IPC DTO.
+        let outcome = client
+            .patch_clash_config(chimera_config::clash::config::ClashConfigPatch {
+                overrides: patch,
+                ..Default::default()
+            })
+            .await?;
+        client.refresh_stream_log_level().await;
+        client.request_proxy_refresh();
+        Ok(outcome.into_shared_configuration_outcome())
+    }
 }
 
 impl ChimeraClient {
@@ -214,6 +231,17 @@ impl ChimeraClient {
             .get_or_init(|| {
                 UnifiedRpc::new(
                     RpcDependencies {
+                        icon_files: Some(Arc::new(crate::adapters::rpc_host::DesktopIconFiles)),
+                        core_directory: Some(Arc::new(
+                            crate::adapters::rpc_host::DesktopCoreDirectory,
+                        )),
+                        service_prompt: Some(Arc::new(
+                            crate::adapters::rpc_host::OsServiceInstallPrompt,
+                        )),
+                        paths: self.inner.resolved_paths.clone(),
+                        host_environment: chimera_rpc::ports::HostEnvironment {
+                            is_appimage: *crate::consts::IS_APPIMAGE,
+                        },
                         configuration_mutations: Some(Arc::new(DesktopConfigurationMutations(
                             Arc::downgrade(&self.inner),
                         ))),
@@ -410,11 +438,12 @@ impl ChimeraClient {
         let file_logs = owners.file_logs;
         let changelog_http = (host_adapters.changelog_http)(self_proxy_port);
         let icons = chimera_core::service::icon::IconService::new(
-            resolved_paths,
+            resolved_paths.clone(),
             host_adapters.icon_fetcher,
         );
         let client = Self::with_parts_and_typed_config(
             storage,
+            resolved_paths,
             typed,
             core_lifecycle,
             core,
@@ -554,6 +583,10 @@ impl ChimeraClient {
                 &test_profile_dir.path().join("rpc-test-storage.redb"),
             )
             .unwrap(),
+            chimera_paths::PathResolver::with_base_dirs(
+                utf8_path(paths.app_config_dir().to_path_buf()).unwrap(),
+                utf8_path(paths.app_data_dir().to_path_buf()).unwrap(),
+            ),
             typed,
             core_lifecycle,
             core,
@@ -598,6 +631,7 @@ impl ChimeraClient {
 
     fn with_parts_and_typed_config(
         storage: chimera_core::storage::Storage,
+        resolved_paths: chimera_paths::PathResolver,
         typed: TypedConfigClients,
         core_lifecycle: RuntimeReconcilerClient,
         core: Arc<dyn CoreLifecyclePort>,
@@ -663,6 +697,7 @@ impl ChimeraClient {
                 system_dns,
             });
         let inner = ChimeraClientInner {
+            resolved_paths,
             storage,
             rpc: std::sync::OnceLock::new(),
             shared,
@@ -1158,6 +1193,324 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shared_rpc_overrides_and_websocket_management_respect_resource_scope() {
+        use chimera_contracts::auth::{Access, Grant, Permissions, Principal, Resource};
+        use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
+        use chimera_rpc_protocol::{AuthContext, RpcOwner};
+        let (client, _) = recording_client(false).await;
+        let rpc = client.rpc().unwrap();
+        let caller = |resource: Resource| {
+            RpcCaller::new(
+                AuthContext::new(
+                    Principal::Token {
+                        id: "writer".into(),
+                        name: "writer".into(),
+                    },
+                    Grant::Custom(Permissions::NONE.with(resource, Access::Write)),
+                ),
+                RpcOwner::new("writer".into()),
+            )
+        };
+        let settings = caller(Resource::Settings);
+        let system = caller(Resource::System);
+        let traffic = caller(Resource::Traffic);
+        let owner = RpcCaller::desktop("test-window");
+        let before = client.inner.clash_config.snapshot();
+        let denied = rpc
+            .call(
+                RpcTransport::Http,
+                "patch_runtime_access",
+                settings.clone(),
+                serde_json::json!({"patch":{"secret":"private-test-secret"}}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(denied.kind, "forbidden");
+        for (method, who, patch) in [
+            (
+                "patch_runtime_overrides",
+                settings.clone(),
+                serde_json::json!({"ipv6":true,"secret":"private-test-secret"}),
+            ),
+            (
+                "patch_runtime_access",
+                system.clone(),
+                serde_json::json!({"allow-lan":true,"mode":"direct"}),
+            ),
+        ] {
+            assert_eq!(
+                rpc.call(
+                    RpcTransport::Http,
+                    method,
+                    who,
+                    serde_json::json!({"patch":patch})
+                )
+                .await
+                .unwrap_err()
+                .kind,
+                "invalid_params"
+            );
+        }
+        assert_eq!(client.inner.clash_config.snapshot().version, before.version);
+        let expected_ipv6 = !serde_json::to_value(&before.state.overrides).unwrap()["ipv6"]
+            .as_bool()
+            .unwrap();
+        let committed = rpc.call(RpcTransport::Http, "patch_runtime_overrides", settings,
+            serde_json::json!({"patch":{"ipv6":expected_ipv6,"log-level":"warning","unified-delay":{"kind":"unmanaged"}}})).await.unwrap();
+        assert_eq!(committed["commits"][0]["domain"], "clash");
+        let current = client.get_clash_config().unwrap();
+        assert_eq!(
+            current.overrides.log_level(),
+            chimera_config::clash::config::overrides::LogLevel::Warning
+        );
+        assert_eq!(
+            serde_json::to_value(&current.overrides).unwrap()["ipv6"],
+            expected_ipv6
+        );
+        assert_eq!(
+            serde_json::to_value(&current.overrides).unwrap()["unified-delay"]["kind"],
+            "unmanaged"
+        );
+        let access = rpc
+            .call(
+                RpcTransport::Http,
+                "patch_runtime_access",
+                system,
+                serde_json::json!({"patch":{"allow-lan":true,"secret":"private-test-secret"}}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(access["commits"][0]["domain"], "clash");
+        assert_eq!(
+            client.get_clash_config().unwrap().overrides.secret(),
+            "private-test-secret"
+        );
+        assert_eq!(
+            serde_json::to_value(&client.get_clash_config().unwrap().overrides).unwrap()["allow-lan"],
+            true
+        );
+
+        // A proxy-only writer can change the mode, but cannot change LAN/secret.
+        let proxy = caller(Resource::Proxy);
+        let before_mode = client.inner.clash_config.snapshot();
+        let before_overrides = serde_json::to_value(&before_mode.state.overrides).unwrap();
+        let mode = if before_overrides["mode"] == "direct" {
+            "rule"
+        } else {
+            "direct"
+        };
+        let result = rpc
+            .call(
+                RpcTransport::Local,
+                "set_proxy_mode",
+                proxy.clone(),
+                serde_json::json!({"mode": mode}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["commits"][0]["domain"], "clash");
+        let after = client.inner.clash_config.snapshot();
+        assert!(after.version > before_mode.version);
+        let mut expected = before_overrides;
+        expected["mode"] = serde_json::json!(mode);
+        assert_eq!(
+            serde_json::to_value(&after.state.overrides).unwrap(),
+            expected
+        );
+        let denied = rpc
+            .call(
+                RpcTransport::Http,
+                "patch_runtime_access",
+                proxy,
+                serde_json::json!({"patch":{"allow-lan":false}}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(denied.kind, "forbidden");
+        assert_eq!(client.inner.clash_config.snapshot().version, after.version);
+
+        let initial = rpc
+            .call(
+                RpcTransport::Http,
+                "get_clash_ws_snapshot",
+                traffic.clone(),
+                serde_json::json!({}),
+            )
+            .await
+            .unwrap();
+        for (method, params) in [
+            ("clear_clash_ws_history", serde_json::json!({"kind":"logs"})),
+            (
+                "set_clash_ws_recording",
+                serde_json::json!({"kind":"logs","enabled":false}),
+            ),
+        ] {
+            assert_eq!(
+                rpc.call(RpcTransport::Http, method, traffic.clone(), params)
+                    .await
+                    .unwrap_err()
+                    .kind,
+                "forbidden"
+            );
+        }
+        let recording = rpc
+            .call(
+                RpcTransport::Http,
+                "set_clash_ws_recording",
+                traffic.clone(),
+                serde_json::json!({"kind":"traffic","enabled":false}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(recording["traffic"], false);
+        assert_eq!(recording["logs"], initial["recording"]["logs"]);
+        rpc.call(
+            RpcTransport::Http,
+            "clear_clash_ws_history",
+            traffic.clone(),
+            serde_json::json!({"kind":"traffic"}),
+        )
+        .await
+        .unwrap();
+        let snapshot = rpc
+            .call(
+                RpcTransport::Http,
+                "get_clash_ws_snapshot",
+                traffic,
+                serde_json::json!({}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(snapshot["recording"]["traffic"], false);
+        let recording = rpc
+            .call(
+                RpcTransport::TauriIpc,
+                "set_clash_ws_recording",
+                owner,
+                serde_json::json!({"kind":"logs","enabled":false}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(recording["logs"], false);
+    }
+
+    #[tokio::test]
+    async fn shared_rpc_log_sessions_keep_transport_owner_and_summary_privacy() {
+        use chimera_contracts::auth::{Grant, Principal, Role};
+        use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
+        use chimera_rpc_protocol::{AuthContext, RpcOwner};
+        let (mut client, _) = recording_client(false).await;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("clash-chimera.2026-11-26.app.log"),
+            "{\"level\":\"INFO\",\"fields\":{\"message\":\"private-log-sentinel\"}}\n",
+        )
+        .unwrap();
+        let logs = chimera_core::client::logs::FileLogsClient::start(dir.path().to_path_buf())
+            .await
+            .unwrap();
+        Arc::get_mut(&mut client.inner)
+            .unwrap()
+            .shared
+            .test_set_file_logs(logs.clone());
+        let rpc = client.rpc().unwrap();
+        let owner = RpcCaller::desktop("owner");
+        let other = RpcCaller::desktop("other");
+        let viewer = RpcCaller::new(
+            AuthContext::new(
+                Principal::Token {
+                    id: "viewer".into(),
+                    name: "viewer".into(),
+                },
+                Grant::Role(Role::Viewer),
+            ),
+            RpcOwner::new("viewer".into()),
+        );
+        let catalog = rpc
+            .call(
+                RpcTransport::Http,
+                "list_log_files",
+                viewer.clone(),
+                serde_json::json!({"source":"app"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(catalog.as_array().unwrap().len(), 1);
+        let open = serde_json::json!({"source":"app","request":{"request_id":"test","file":null}});
+        let opened = rpc
+            .call(
+                RpcTransport::TauriIpc,
+                "open_log_session",
+                owner.clone(),
+                open.clone(),
+            )
+            .await
+            .unwrap();
+        let session = opened["id"].as_str().unwrap();
+        let request = serde_json::json!({"source":"app","request":{"session":session,"filter":{"levels":[],"target":null,"from_ms":null,"to_ms":null,"text":null},"direction":"latest","cursor":null,"limit":10}});
+        let foreign = rpc
+            .call(RpcTransport::TauriIpc, "query_logs", other, request.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(foreign.message, "log session expired");
+        let denied = rpc
+            .call(RpcTransport::Http, "query_logs", viewer.clone(), request)
+            .await
+            .unwrap_err();
+        assert_eq!(denied.kind, "forbidden");
+        let public_session = rpc
+            .call(RpcTransport::Http, "open_log_session", viewer.clone(), open)
+            .await
+            .unwrap();
+        let summary_request = serde_json::json!({"source":"app","request":{"session":public_session["id"],"filter":{"levels":[],"from_ms":null,"to_ms":null},"direction":"latest","cursor":null,"limit":10}});
+        let mut summary = serde_json::Value::Null;
+        for _ in 0..100 {
+            summary = rpc
+                .call(
+                    RpcTransport::Http,
+                    "query_logs_summary",
+                    viewer.clone(),
+                    summary_request.clone(),
+                )
+                .await
+                .unwrap();
+            if !summary["rows"].as_array().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(summary["rows"].as_array().unwrap().len(), 1);
+        assert!(!summary.to_string().contains("private-log-sentinel"));
+        let denied = rpc
+            .call(
+                RpcTransport::Http,
+                "clear_core_logs",
+                viewer.clone(),
+                serde_json::json!({}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(denied.kind, "forbidden");
+        rpc.call(
+            RpcTransport::TauriIpc,
+            "close_log_session",
+            owner,
+            serde_json::json!({"source":"app","session":session}),
+        )
+        .await
+        .unwrap();
+        rpc.call(
+            RpcTransport::Http,
+            "close_log_session",
+            viewer,
+            serde_json::json!({"source":"app","session":public_session["id"]}),
+        )
+        .await
+        .unwrap();
+        logs.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn shared_rpc_storage_uses_existing_owner_and_namespace() {
         use chimera_contracts::auth::{Grant, Principal, Role};
         use chimera_core::storage::{WebStorage, frontend::set_web_storage_item};
@@ -1292,6 +1645,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shared_rpc_icon_reads_use_the_injected_host_paths() {
+        use chimera_rpc::{
+            audit::RpcTransport,
+            icons::{self, IconRequest},
+            registry::RpcCaller,
+        };
+        use chimera_rpc_protocol::{ResponseVisibility, values::TrayIcon};
+        let (client, _) = recording_client(false).await;
+        let rpc = client.rpc().unwrap();
+        let dependencies = rpc.dependencies();
+        let owner = RpcCaller::desktop("test-window");
+        let mode = TrayIcon::Tun;
+        let query = |name| {
+            rpc.call(
+                RpcTransport::TauriIpc,
+                name,
+                owner.clone(),
+                serde_json::json!({"mode": "tun"}),
+            )
+        };
+        assert_eq!(query("is_tray_icon_set").await.unwrap(), false);
+        assert_eq!(query("is_widget_icon_set").await.unwrap(), false);
+        let path = crate::core::tray::icon::tray_icons_path(&dependencies.paths, mode.as_str());
+        let stored = include_bytes!("../../icons/128x128.png");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, stored).unwrap();
+        assert_eq!(query("is_tray_icon_set").await.unwrap(), true);
+        assert_eq!(query("is_widget_icon_set").await.unwrap(), false);
+        let tray = icons::read(
+            &dependencies,
+            ResponseVisibility::Full,
+            IconRequest::Tray {
+                mode,
+                version: Some(1),
+            },
+        )
+        .await
+        .unwrap();
+        let widget = icons::read(
+            &dependencies,
+            ResponseVisibility::Full,
+            IconRequest::Widget {
+                mode,
+                version: Some(1),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(tray.content_type, "image/png");
+        assert_eq!(tray.bytes, stored);
+        assert_eq!(widget.bytes, crate::core::tray::icon::raw_bytes(&mode));
+        assert_eq!(tray.cache_policy.header(), "private, no-cache");
+    }
+
+    #[tokio::test]
     async fn shared_rpc_inventory_admits_only_linked_and_permitted_commands() {
         use chimera_contracts::auth::{Grant, Principal, Role};
         use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
@@ -1337,7 +1745,7 @@ mod tests {
             described
                 .commands
                 .iter()
-                .any(|c| c.name == "get_runtime_config" && !c.allowed)
+                .any(|c| c.name == "get_runtime_config" && c.allowed)
         );
         let expected = serde_json::to_value(client.config_features()).unwrap();
         assert_eq!(
@@ -1363,10 +1771,77 @@ mod tests {
             .unwrap_err();
         assert_eq!(denied.kind, "forbidden");
         assert_eq!(*events.lock().unwrap(), before);
+        // With no promoted snapshot, the linked runtime query returns JSON null.
+        assert_eq!(
+            rpc.call(
+                RpcTransport::TauriIpc,
+                "get_runtime_config",
+                owner.clone(),
+                serde_json::json!({}),
+            )
+            .await
+            .unwrap(),
+            serde_json::Value::Null
+        );
+        // A caller without profile permission must not read any runtime document.
+        let restricted = RpcCaller::new(
+            AuthContext::new(
+                Principal::Token {
+                    id: "settings-only".into(),
+                    name: "settings-only".into(),
+                },
+                Grant::Custom(chimera_contracts::auth::Permissions::NONE.with(
+                    chimera_contracts::auth::Resource::Settings,
+                    chimera_contracts::auth::Access::Read,
+                )),
+            ),
+            RpcOwner::new("restricted-owner".into()),
+        );
+        for method in ["get_runtime_config", "get_runtime_yaml", "inspect_runtime"] {
+            let error = rpc
+                .call(
+                    RpcTransport::Http,
+                    method,
+                    restricted.clone(),
+                    serde_json::json!({}),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind, "forbidden", "{method}");
+        }
+        let expected_dir = dunce::canonicalize(
+            tauri::utils::platform::current_exe()
+                .unwrap()
+                .parent()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            rpc.call(
+                RpcTransport::TauriIpc,
+                "get_core_dir",
+                owner.clone(),
+                serde_json::json!({})
+            )
+            .await
+            .unwrap(),
+            serde_json::json!(expected_dir.to_string_lossy())
+        );
+        assert_eq!(
+            rpc.call(
+                RpcTransport::TauriIpc,
+                "is_appimage",
+                owner.clone(),
+                serde_json::json!({})
+            )
+            .await
+            .unwrap(),
+            serde_json::json!(*crate::consts::IS_APPIMAGE)
+        );
         let unlinked = rpc
             .call(
                 RpcTransport::TauriIpc,
-                "get_runtime_config",
+                "change_clash_core",
                 owner.clone(),
                 serde_json::json!({}),
             )
