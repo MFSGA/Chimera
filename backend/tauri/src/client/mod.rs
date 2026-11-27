@@ -225,11 +225,13 @@ impl ChimeraClient {
         self.inner
             .rpc
             .get_or_init(|| {
-                self.build_rpc(if cfg!(any(windows, target_os = "linux")) {
-                    &[chimera_rpc_protocol::ShellCapability::Presentation]
-                } else {
-                    &[]
-                })
+                self.build_rpc(
+                    if cfg!(any(windows, target_os = "linux", target_os = "macos")) {
+                        &[chimera_rpc_protocol::ShellCapability::Presentation]
+                    } else {
+                        &[]
+                    },
+                )
             })
             .as_ref()
             .map_err(|error| anyhow::anyhow!(error.to_string()))
@@ -243,7 +245,7 @@ impl ChimeraClient {
             audit::{RpcAudit, TracingRpcAuditSink},
             registry::{RpcDependencies, UnifiedRpc},
         };
-        UnifiedRpc::new(
+        let mut rpc = UnifiedRpc::new(
             RpcDependencies {
                 icon_files: Some(Arc::new(crate::adapters::rpc_host::DesktopIconFiles)),
                 core_directory: Some(Arc::new(crate::adapters::rpc_host::DesktopCoreDirectory)),
@@ -261,7 +263,10 @@ impl ChimeraClient {
             },
             chimera_rpc_protocol::ServerInfo::desktop(env!("CARGO_PKG_VERSION")),
             provided,
-        )
+        )?;
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        rpc.mark_native_linked(["set_tray_icon", "set_widget_icon"]);
+        Ok(rpc)
     }
 
     pub(crate) async fn call_shared_rpc<T: serde::de::DeserializeOwned>(
@@ -1761,6 +1766,137 @@ mod tests {
             .is_err()
         );
         assert_eq!(std::fs::read(path).unwrap(), stored);
+    }
+
+    #[tokio::test]
+    async fn widget_icon_upload_obeys_presentation_capability_and_keeps_tray_separate() {
+        use base64::{Engine as _, prelude::BASE64_STANDARD};
+        use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
+        use chimera_rpc_protocol::{ShellCapability, values::TrayIcon};
+        let (client, _) = recording_client(false).await;
+        let without = client.build_rpc(&[]).unwrap();
+        let with = client.build_rpc(&[ShellCapability::Presentation]).unwrap();
+        let owner = RpcCaller::desktop("test-window");
+        let image = include_bytes!("../../icons/128x128.png");
+        let params =
+            serde_json::json!({"mode":"tun", "bytesBase64": BASE64_STANDARD.encode(image)});
+        let rejected = without
+            .call(
+                RpcTransport::TauriIpc,
+                "set_widget_icon_from_bytes",
+                owner.clone(),
+                params.clone(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(rejected.kind, "unsupported");
+        let paths = &with.dependencies().paths;
+        let path = crate::core::widget_logo::widget_icon_path(paths, TrayIcon::Tun);
+        let tray = crate::core::tray::icon::tray_icons_path(paths, "tun");
+        assert!(!path.exists());
+        with.call(
+            RpcTransport::TauriIpc,
+            "set_widget_icon_from_bytes",
+            owner.clone(),
+            params,
+        )
+        .await
+        .unwrap();
+        let stored = std::fs::read(&path).unwrap();
+        assert_eq!(
+            image::load_from_memory(&stored).unwrap().into_rgba8(),
+            image::load_from_memory(image).unwrap().into_rgba8()
+        );
+        assert!(!tray.exists());
+        assert!(
+            with.call(
+                RpcTransport::TauriIpc,
+                "set_widget_icon_from_bytes",
+                owner,
+                serde_json::json!({"mode":"tun", "bytesBase64":"invalid!"})
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(std::fs::read(path).unwrap(), stored);
+    }
+
+    #[tokio::test]
+    async fn native_icon_commands_require_linkage_presentation_and_write_permission() {
+        use chimera_contracts::auth::{Grant, Principal, Role};
+        use chimera_rpc::{
+            audit::RpcTransport,
+            registry::{RpcCaller, RpcCompletion},
+        };
+        use chimera_rpc_protocol::{AuthContext, RpcOwner, RpcTarget, ShellCapability};
+        let (client, _) = recording_client(false).await;
+        let without = client.build_rpc(&[]).unwrap();
+        let with = client.build_rpc(&[ShellCapability::Presentation]).unwrap();
+        let owner = RpcCaller::desktop("test-window");
+        let viewer = RpcCaller::new(
+            AuthContext::new(
+                Principal::Token {
+                    id: "test-id".into(),
+                    name: "viewer".into(),
+                },
+                Grant::Role(Role::Viewer),
+            ),
+            RpcOwner::new("viewer".into()),
+        );
+        for method in ["set_tray_icon", "set_widget_icon"] {
+            assert_eq!(
+                without
+                    .call_native(method, owner.clone(), |_| panic!(
+                        "unavailable capability reached handler"
+                    ))
+                    .await
+                    .unwrap_err()
+                    .kind,
+                "unsupported"
+            );
+            assert_eq!(
+                with.call_native(method, viewer.clone(), |_| panic!("viewer reached handler"))
+                    .await
+                    .unwrap_err()
+                    .kind,
+                "forbidden"
+            );
+            assert_eq!(
+                with.call(
+                    RpcTransport::Http,
+                    method,
+                    owner.clone(),
+                    serde_json::json!({})
+                )
+                .await
+                .unwrap_err()
+                .kind,
+                "unsupported"
+            );
+            assert!(
+                with.describe(RpcTarget::Desktop, owner.auth())
+                    .commands
+                    .iter()
+                    .any(|c| c.name == method && c.allowed)
+            );
+            assert_eq!(
+                with.call_native(method, owner.clone(), |_| Ok(Box::pin(async {
+                    RpcCompletion::unreported(Ok(serde_json::Value::Null))
+                })))
+                .await
+                .unwrap(),
+                serde_json::Value::Null
+            );
+        }
+        assert_eq!(
+            with.call_native("get_app_config", owner, |_| panic!(
+                "shared command reached native handler"
+            ))
+            .await
+            .unwrap_err()
+            .kind,
+            "unsupported"
+        );
     }
 
     #[tokio::test]

@@ -633,6 +633,14 @@ export const commands = {
     typedError<null, string>(
       __TAURI_INVOKE('set_tray_icon_from_bytes', { mode, bytesBase64 }),
     ),
+  setWidgetIconFromBytes: (mode: TrayIcon, bytesBase64: string) =>
+    typedError<null, string>(
+      __TAURI_INVOKE('set_widget_icon_from_bytes', { mode, bytesBase64 }),
+    ),
+  setTrayIcon: (mode: TrayIcon, path: string | null) =>
+    typedError<null, string>(__TAURI_INVOKE('set_tray_icon', { mode, path })),
+  setWidgetIcon: (mode: TrayIcon, path: string | null) =>
+    typedError<null, string>(__TAURI_INVOKE('set_widget_icon', { mode, path })),
   openThat: (path: string) =>
     typedError<null, string>(__TAURI_INVOKE('open_that', { path })),
   cleanupProcesses: () =>
@@ -2713,6 +2721,7 @@ export type EffectKind =
   | 'transparent_proxy'
   | 'hotkeys'
   | 'widget'
+  | 'widget_logo'
   | 'tray';
 
 export type EgressAddress = {
@@ -4535,10 +4544,6 @@ export type StateChanged =
 /**  The backend's authoritative state-change event, delivered to every window. */
 export type StateChangedEvent = StateChanged;
 
-/**
- *  Network statistic widget size. Kept in the config crate so the setting's
- *  wire contract does not depend on the optional desktop widget implementation.
- */
 export type StatisticWidgetVariant = 'large' | 'small';
 
 export type StatusResBody = StatusResBody_Serialize | StatusResBody_Deserialize;
