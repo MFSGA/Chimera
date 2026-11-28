@@ -14,8 +14,6 @@ use super::{
     },
 };
 use anyhow::Result;
-use chimera_config::clash::config::overrides::Mode;
-use chimera_config::{application::ChimeraAppConfigPatch, clash::config::ClashConfigPatch};
 pub use chimera_core::client::hotkey::{HotkeyArgs, HotkeyClient};
 
 /// Keep the existing translated desktop message at the transport boundary.
@@ -111,61 +109,13 @@ impl ChimeraClient {
         status
     }
 
-    /// Applies a pressed shortcut through the same Chimera mutation paths used
-    /// by the settings UI. The OS callback never invokes this method directly.
+    /// Compose the reference dispatcher with the desktop transaction and window ports.
     pub(crate) async fn dispatch_hotkey_action(&self, action: HotkeyAction) -> Result<()> {
-        match action {
-            HotkeyAction::OpenOrCloseDashboard => {
-                self.inner.window.toggle_dashboard().await?;
-                Ok(())
-            }
-            HotkeyAction::ClashModeRule => self.set_clash_mode(Mode::Rule).await,
-            HotkeyAction::ClashModeGlobal => self.set_clash_mode(Mode::Global).await,
-            HotkeyAction::ClashModeDirect => self.set_clash_mode(Mode::Direct).await,
-            HotkeyAction::ClashModeScript => self.set_clash_mode(Mode::Script).await,
-            HotkeyAction::ToggleSystemProxy => {
-                let enabled = self.get_app_config()?.enable_system_proxy;
-                self.set_system_proxy(!enabled).await
-            }
-            HotkeyAction::EnableSystemProxy => self.set_system_proxy(true).await,
-            HotkeyAction::DisableSystemProxy => self.set_system_proxy(false).await,
-            HotkeyAction::ToggleTunMode => {
-                let enabled = self.get_clash_config()?.enable_tun_mode;
-                self.set_tun_mode(!enabled).await
-            }
-            HotkeyAction::EnableTunMode => self.set_tun_mode(true).await,
-            HotkeyAction::DisableTunMode => self.set_tun_mode(false).await,
-            HotkeyAction::ToggleTransparentProxy
-            | HotkeyAction::EnableTransparentProxy
-            | HotkeyAction::DisableTransparentProxy => {
-                anyhow::bail!("transparent proxy shortcut dispatch is unavailable")
-            }
-        }
-    }
-
-    async fn set_clash_mode(&self, mode: Mode) -> Result<()> {
-        self.patch_clash_overrides(crate::config::runtime::ClashConfigOverrides {
-            mode: Some(mode.to_string()),
-            ..Default::default()
-        })
-        .await
-    }
-
-    async fn set_system_proxy(&self, enabled: bool) -> Result<()> {
-        self.patch_app_config(ChimeraAppConfigPatch {
-            enable_system_proxy: Some(enabled),
-            ..Default::default()
-        })
-        .await?;
-        Ok(())
-    }
-
-    async fn set_tun_mode(&self, enabled: bool) -> Result<()> {
-        self.patch_clash_config(ClashConfigPatch {
-            enable_tun_mode: Some(enabled),
-            ..Default::default()
-        })
-        .await?;
-        Ok(())
+        let mutations =
+            super::DesktopConfigurationMutations(std::sync::Arc::downgrade(&self.inner));
+        self.inner
+            .shared
+            .dispatch_hotkey_action(action, &mutations, Some(self.inner.window.as_ref()))
+            .await
     }
 }
