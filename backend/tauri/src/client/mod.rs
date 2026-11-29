@@ -201,21 +201,13 @@ impl chimera_core::client::configuration_mutations::ConfigurationMutations
         &self,
         patch: chimera_config::application::ChimeraAppConfigPatch,
     ) -> anyhow::Result<chimera_contracts::runtime::MutationOutcome<()>> {
-        Ok(self
-            .client()?
-            .patch_app_config(patch)
-            .await?
-            .into_shared_configuration_outcome())
+        self.client()?.patch_app_config_shared(patch).await
     }
     async fn patch_clash(
         &self,
         patch: chimera_config::clash::config::ClashConfigPatch,
     ) -> anyhow::Result<chimera_contracts::runtime::MutationOutcome<()>> {
-        Ok(self
-            .client()?
-            .patch_clash_config(patch)
-            .await?
-            .into_shared_configuration_outcome())
+        self.client()?.patch_clash_config_shared(patch).await
     }
     async fn patch_overrides(
         &self,
@@ -223,13 +215,12 @@ impl chimera_core::client::configuration_mutations::ConfigurationMutations
     ) -> anyhow::Result<chimera_contracts::runtime::MutationOutcome<()>> {
         let client = self.client()?;
         // Use the typed transaction, not the lossy four-field legacy IPC DTO.
-        let outcome = client
-            .patch_clash_config(chimera_config::clash::config::ClashConfigPatch {
+        client
+            .patch_clash_config_shared(chimera_config::clash::config::ClashConfigPatch {
                 overrides: patch,
                 ..Default::default()
             })
-            .await?;
-        Ok(outcome.into_shared_configuration_outcome())
+            .await
     }
 }
 

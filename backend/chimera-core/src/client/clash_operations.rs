@@ -1793,6 +1793,28 @@ impl super::ChimeraClient {
     }
 }
 
+impl super::ChimeraClient {
+    /// REF's committed Clash outcome, retaining the exact native receipt
+    /// and post-commit mirror failures rather than a second Core apply.
+    pub async fn clash_outcome(
+        &self,
+        report: ClashCommitReport,
+    ) -> chimera_contracts::runtime::MutationOutcome<()> {
+        let receipt = clash_commit_receipt(
+            &report.snapshot,
+            report.reaches_runtime,
+            &report.degradations,
+        );
+        self.configuration_outcome(
+            super::reconciler::committed::SourceDomain::Clash,
+            receipt,
+            report.checked_version.is_some(),
+            report.degradations,
+        )
+        .await
+    }
+}
+
 pub fn clash_commit_receipt(
     snapshot: &ClashConfigSnapshot,
     reaches_runtime: bool,

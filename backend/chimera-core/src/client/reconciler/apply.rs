@@ -63,7 +63,9 @@ pub async fn prepare_committed_candidate(
         runtime.target.as_deref() == Some(expected_target),
         "prepared runtime was built for a different source target"
     );
-    let spec = preparation.core_spec(&runtime.snapshot.target_core)?;
+    let spec = preparation
+        .core_spec(&runtime.snapshot.target_core)
+        .map_err(|source| RuntimeError::ResolveCoreBinary { source })?;
     Ok((
         PreparedCandidate {
             runtime,
@@ -160,7 +162,7 @@ pub fn route_committed_prepared(
 pub struct CheckedConnectionEffect {
     pub change: SelectionChange,
     pub replaced: Option<bool>,
-    pub prior: anyhow::Result<Option<crate::actor_v2::api::ApiClient>>,
+    pub context: crate::client::core_lifecycle::apply::RuntimeApplyContext,
 }
 
 impl CheckedConnectionEffect {
@@ -206,22 +208,13 @@ impl CheckedConnectionEffect {
     }
 
     pub async fn finish(self) -> Option<chimera_contracts::runtime::Degradation> {
-        match (self.replaced, self.prior) {
-            (Some(true), _) => None, // Replaced Core already retired connections.
-            (Some(false), Ok(None)) => None, // No previous running Core instance.
-            (Some(false), Ok(Some(api))) => {
-                let result = crate::connections::interrupt_connections(
-                    &api,
-                    &crate::connections::ConnectionScope::All,
-                )
-                .await
-                .map_err(anyhow::Error::from);
-                result
-                    .err()
+        match self.replaced {
+            Some(replaced) => {
+                crate::client::core_lifecycle::apply::finish_interruption(self.context, replaced)
+                    .await
                     .map(|error| Self::from_error(self.change, error))
             }
-            (Some(false), Err(error)) => Some(Self::from_error(self.change, error)),
-            (None, _) => Some(Self::degradation(
+            None => Some(Self::degradation(
                 self.change,
                 "Core replacement outcome is unknown; connection interruption not attempted".into(),
                 chimera_contracts::runtime::InterruptFailure::Unavailable,
@@ -306,7 +299,24 @@ pub async fn submit_prepared(
 ) {
     match core.reconcile_prepared_submission(prepared, spec).await {
         Ok(verdict) => settle_prepared_submission(verdict),
-        Err(error) => (None, Err(error)),
+        Err(error) => {
+            let outcome = if let Some(cause) = error.downcast_ref::<Arc<RuntimeError>>() {
+                Some(ApplyOutcome::Refused {
+                    cause: cause.clone(),
+                })
+            } else if let Some(cause) = error.downcast_ref::<CoreError>() {
+                Some(if core.outcome_uncertain() {
+                    ApplyOutcome::Unknown(Arc::new(RuntimeError::SubmissionUnobserved {
+                        failure: core_failure(cause.clone()),
+                    }))
+                } else {
+                    not_submitted_outcome(cause.clone())
+                })
+            } else {
+                None
+            };
+            (outcome, Err(error))
+        }
     }
 }
 
@@ -347,7 +357,9 @@ pub fn settle_prepared_submission(
                 .unwrap_or_else(|| "the host returned no rollback detail".into());
             Err(PreparedRolledBack { report, reason }.into())
         }
-        PreparedSubmission::Unknown(error) => Err(error.into()),
+        PreparedSubmission::Unknown(error)
+        | PreparedSubmission::NotSubmitted(error)
+        | PreparedSubmission::Unchanged(error) => Err(error.into()),
     };
     (mapped, result)
 }
@@ -418,6 +430,12 @@ pub fn prepared_submission_outcome(
                 reason: outcome.failed_apply.clone(),
             }),
         }),
+        PreparedSubmission::NotSubmitted(error) => Some(not_submitted_outcome(error.clone())),
+        PreparedSubmission::Unchanged(error) => Some(ApplyOutcome::Refused {
+            cause: Arc::new(RuntimeError::ApplyRuntime {
+                failure: core_failure(error.clone()),
+            }),
+        }),
         PreparedSubmission::Unknown(error) => Some(ApplyOutcome::Unknown(Arc::new(
             RuntimeError::SubmissionUnobserved {
                 failure: core_failure(error.clone()),
@@ -467,7 +485,7 @@ pub async fn apply_checked(
 ) -> anyhow::Result<(
     Option<Selection>,
     Option<SelectionChange>,
-    Option<anyhow::Result<Option<crate::actor_v2::api::ApiClient>>>,
+    crate::client::core_lifecycle::apply::RuntimeApplyContext,
     Option<bool>,
 )> {
     let checked_target = prepared
@@ -490,11 +508,14 @@ pub async fn apply_checked(
         };
         // Capture only the pre-apply instance-bound controller. A failed
         // capture is a post-commit effect degradation, not a Core refusal.
-        let source = if interruption.is_some() {
-            Some(core.capture_interruption_source().await)
-        } else {
-            None
-        };
+        let context = crate::client::core_lifecycle::apply::prepare_apply(
+            core,
+            crate::client::core_lifecycle::apply::RuntimeApplyOptions {
+                interrupt_connections: interruption
+                    .map(|_| crate::connections::ConnectionScope::All),
+            },
+        )
+        .await;
         authority.verify(domain, version, &checked_target).await?;
         if core.outcome_uncertain() {
             return Err(OwnershipTransitionPending::waiting(
@@ -511,7 +532,7 @@ pub async fn apply_checked(
         let selection = authority
             .verify_selection(domain, version, &checked_target)
             .await?;
-        Ok::<_, anyhow::Error>((selection, interruption, source, applied.replaced))
+        Ok::<_, anyhow::Error>((selection, interruption, context, applied.replaced))
     }
     .await
 }
@@ -844,13 +865,48 @@ mod desktop_regression_tests {
         );
     }
 
+    #[test]
+    fn prepared_not_submitted_and_unchanged_retain_distinct_ref_classification() {
+        use crate::client::core_lifecycle::ports::PreparedSubmission;
+        let operation = OperationId::generate();
+        let error = CoreError::new(CoreErrorKind::RevisionConflict, "stale revision", true)
+            .with_operation(operation.clone());
+        for (submission, waiting) in [
+            (PreparedSubmission::NotSubmitted(error.clone()), true),
+            (PreparedSubmission::Unchanged(error.clone()), false),
+        ] {
+            let (outcome, result) = settle_prepared_submission(submission);
+            let result = result.map(|_| ());
+            let observed = super::super::attempt::observed_apply_verdict(
+                &result,
+                false,
+                false,
+                outcome.as_ref(),
+            );
+            let cause = match observed {
+                super::super::attempt::LegacyApplyVerdict::Waiting(cause) if waiting => cause,
+                super::super::attempt::LegacyApplyVerdict::Refused(cause) if !waiting => cause,
+                _ => panic!("a terminal refusal must not become an admission wait"),
+            };
+            let failure = cause.core_failure().unwrap();
+            assert_eq!(failure.kind, Some(CoreErrorKind::RevisionConflict));
+            assert_eq!(
+                failure.operation_id.as_deref(),
+                Some(operation.to_string().as_str())
+            );
+            assert!(failure.retryable);
+        }
+    }
+
     #[tokio::test]
     async fn completion_does_not_interrupt_without_final_running_and_source_proof() {
         use chimera_contracts::runtime::{DegradationPhase, DegradationReason, InterruptFailure};
         let effect = || CheckedConnectionEffect {
             change: SelectionChange::Mode,
             replaced: Some(false),
-            prior: Err(anyhow::Error::new(crate::actor_v2::api::ApiError::Stale)),
+            context: crate::client::core_lifecycle::apply::RuntimeApplyContext::from_captured(Err(
+                anyhow::Error::new(crate::actor_v2::api::ApiError::Stale),
+            )),
         };
 
         let stale = finish_connection_effect(effect(), &Ok(()), true, true)
@@ -892,7 +948,9 @@ mod desktop_regression_tests {
         let already_replaced = CheckedConnectionEffect {
             change: SelectionChange::Profile,
             replaced: Some(true),
-            prior: Err(anyhow::anyhow!("old API already gone")),
+            context: crate::client::core_lifecycle::apply::RuntimeApplyContext::from_captured(Err(
+                anyhow::anyhow!("old API already gone"),
+            )),
         };
         assert!(
             finish_connection_effect(already_replaced, &Ok(()), true, false)
@@ -903,7 +961,9 @@ mod desktop_regression_tests {
         let in_place = CheckedConnectionEffect {
             change: SelectionChange::Profile,
             replaced: Some(false),
-            prior: Err(anyhow::Error::new(crate::actor_v2::api::ApiError::Stale)),
+            context: crate::client::core_lifecycle::apply::RuntimeApplyContext::from_captured(Err(
+                anyhow::Error::new(crate::actor_v2::api::ApiError::Stale),
+            )),
         };
         let failed = finish_connection_effect(in_place, &Ok(()), true, false)
             .await
@@ -918,7 +978,9 @@ mod desktop_regression_tests {
         let replacement_unknown = CheckedConnectionEffect {
             change: SelectionChange::Profile,
             replaced: None,
-            prior: Ok(None),
+            context: crate::client::core_lifecycle::apply::RuntimeApplyContext::from_captured(Ok(
+                None,
+            )),
         };
         let degraded = finish_connection_effect(replacement_unknown, &Ok(()), true, false)
             .await

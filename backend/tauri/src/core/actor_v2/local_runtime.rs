@@ -163,6 +163,28 @@ impl LocalRuntimeHost {
         *self.run_type.read()
     }
 
+    pub(crate) fn begin_execution_transition(&self, host: ExecutionHost) {
+        let target = match host {
+            ExecutionHost::Local => RunType::Normal,
+            ExecutionHost::Service => RunType::Service,
+        };
+        if self.run_type() != target {
+            self.lifecycle.begin_transition();
+        }
+    }
+
+    pub(crate) fn reconfirm_observed_apply(
+        &self,
+        expected: &Arc<RuntimeApplyReceipt>,
+        status: &chimera_core::actor_v2::CoreStatusProjection,
+    ) -> Option<Arc<RuntimeApplyReceipt>> {
+        if self.outcome_uncertain() {
+            return None;
+        }
+        let observed = chimera_core::client::runtime_recovery::ObservedRuntime::from_status(status);
+        self.lifecycle.reconfirm_observed_apply(expected, &observed)
+    }
+
     /// Select the endpoint established by startup S2. This does not start,
     /// stop, or reconcile a Core; callers must first prove the source host is
     /// retired and then verify the destination owner before applying config.
@@ -179,6 +201,7 @@ impl LocalRuntimeHost {
             self.ports.invalidate();
             *selected = run_type;
         }
+        self.lifecycle.accept_transition();
         Ok(())
     }
 
@@ -271,7 +294,9 @@ impl LocalRuntimeHost {
                     .unwrap_or_else(|| "the host returned no rollback detail".into());
                 Err(PreparedRolledBack { report, reason }.into())
             }
-            PreparedSubmission::Unknown(error) => Err(error.into()),
+            PreparedSubmission::Unknown(error)
+            | PreparedSubmission::Unchanged(error)
+            | PreparedSubmission::NotSubmitted(error) => Err(error.into()),
         }
     }
 
@@ -366,6 +391,18 @@ impl LocalRuntimeHost {
                     crate::client::core_lifecycle::ports::PreparedSubmission::RolledBack(report),
                 );
             }
+            Ok(ObservedReconcile::Unchanged(error)) => {
+                cleanup_candidate(candidate, "checked runtime operation failed").await;
+                return Ok(
+                    crate::client::core_lifecycle::ports::PreparedSubmission::Unchanged(error),
+                );
+            }
+            Ok(ObservedReconcile::NotSubmitted(error)) => {
+                cleanup_candidate(candidate, "checked runtime submission refused").await;
+                return Ok(
+                    crate::client::core_lifecycle::ports::PreparedSubmission::NotSubmitted(error),
+                );
+            }
             Err(error) => {
                 cleanup_candidate(candidate, "checked runtime operation failed").await;
                 if self.outcome_uncertain() {
@@ -435,7 +472,7 @@ impl LocalRuntimeHost {
         };
         // Publish only the verified Core outcome. `publish_profile_candidate`
         // handles exact-file promotion and applied snapshot identity checks.
-        self.lifecycle.publish_confirmed(receipt.clone());
+        self.lifecycle.record_confirmed_apply(receipt.clone());
         let publication = match self
             .publish_profile_candidate(candidate, receipt.clone(), prepared.snapshot.clone())
             .await
@@ -862,7 +899,7 @@ impl LocalRuntimeHost {
         // source transaction has not reached Confirm. Keep the receipt and
         // ports bound to what is actually running; Cancel restores its saved
         // baseline receipt through the same confirmed path.
-        self.lifecycle.publish_confirmed(receipt.clone());
+        self.lifecycle.record_confirmed_apply(receipt.clone());
 
         let replaced = reconcile_replaced(&reconcile_outcome);
         let mut pending = self.pending_profile_candidates.lock().await;
@@ -903,10 +940,7 @@ impl LocalRuntimeHost {
             .accepted_confirmed_receipt()
             .context("the prepared Profile runtime receipt is no longer confirmed")?;
         anyhow::ensure!(
-            confirmed.revision == candidate.receipt.revision
-                && confirmed.config_digest == candidate.receipt.config_digest
-                && confirmed.target_core == candidate.receipt.target_core
-                && confirmed.host == candidate.receipt.host,
+            Arc::ptr_eq(&confirmed, &candidate.receipt),
             "the confirmed runtime no longer matches the committed Profile candidate"
         );
 
@@ -951,34 +985,9 @@ impl LocalRuntimeHost {
         receipt: Arc<RuntimeApplyReceipt>,
         product: Arc<RuntimeSnapshot>,
     ) -> anyhow::Result<()> {
-        self.lifecycle.publish_confirmed(receipt);
-        let promoted = crate::client::runtime::promote_candidate(
-            &candidate_file,
-            self.runtime_paths.product(),
-        )
-        .await;
-        let cleanup = candidate_file.cleanup().await;
-        let product_bytes = match promoted {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                return Err(error).context(
-                    "the core applied the committed Profile runtime, but Chimera could not promote its runtime product",
-                );
-            }
-        };
-        if let Err(error) = cleanup {
-            tracing::warn!(%error, "failed to clean a promoted Profile runtime candidate");
-        }
-
-        if product_bytes.as_slice() != product.product_bytes() {
-            bail!("promoted runtime product differs from the confirmed runtime receipt");
-        }
-        self.lifecycle.publish_promoted(product.clone());
-        if let Err(error) = self.lifecycle.publish_applied(product.clone()) {
-            return Err(error).context(
-                "the core applied the committed Profile runtime, but Chimera could not publish its applied snapshot",
-            );
-        }
+        self.lifecycle.publish_applied_product(
+            candidate_file, self.runtime_paths.product(), &receipt, product.clone(),
+        ).await.context("the core applied the committed runtime, but Chimera could not publish its runtime product")?;
         Config::publish_applied_runtime_legacy(&product.config);
         Ok(())
     }
@@ -1158,37 +1167,28 @@ impl LocalRuntimeHost {
             ports: receipt.ports.clone(),
             artifact: Some(snapshot.clone()),
         });
-        self.lifecycle.publish_confirmed(restored_receipt);
+        self.lifecycle
+            .record_confirmed_apply(restored_receipt.clone());
         *self.run_type.write() = match endpoint.host() {
             ExecutionHost::Local => RunType::Normal,
             ExecutionHost::Service => RunType::Service,
         };
 
-        let promoted =
-            crate::client::runtime::promote_candidate(&candidate, self.runtime_paths.product())
-                .await;
-        let cleanup = candidate.cleanup().await;
-        let product_bytes = match promoted {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                self.outcome_uncertain.store(true, Ordering::Release);
-                return Err(error).context(
-                    "the core restored the runtime, but Chimera could not promote its runtime product",
-                );
-            }
-        };
-        if let Err(error) = cleanup {
-            tracing::warn!(%error, "failed to clean a restored runtime candidate");
-        }
-        if product_bytes.as_slice() != snapshot.product_bytes() {
-            self.outcome_uncertain.store(true, Ordering::Release);
-            bail!("restored runtime product differs from its confirmed receipt");
-        }
-        self.lifecycle.publish_promoted(snapshot.clone());
-        if let Err(error) = self.lifecycle.publish_applied(snapshot.clone()) {
+        if let Err(error) = self
+            .lifecycle
+            .publish_applied_product(
+                candidate,
+                self.runtime_paths.product(),
+                &restored_receipt,
+                snapshot.clone(),
+            )
+            .await
+        {
+            // Preserve the existing restore transaction's conservative
+            // recovery contract; this is not a new Core submission.
             self.outcome_uncertain.store(true, Ordering::Release);
             return Err(error).context(
-                "the core restored the runtime, but Chimera could not publish its applied snapshot",
+                "the core restored the runtime, but Chimera could not publish its runtime product",
             );
         }
         Config::publish_applied_runtime_legacy(&snapshot.config);
@@ -1208,6 +1208,9 @@ impl LocalRuntimeHost {
             ObservedReconcile::Applied(outcome) => Ok(outcome),
             ObservedReconcile::RolledBack(report) => {
                 accept_reconcile_outcome(&report).map(|_| report)
+            }
+            ObservedReconcile::NotSubmitted(error) | ObservedReconcile::Unchanged(error) => {
+                Err(error.into())
             }
         }
     }
@@ -1240,7 +1243,12 @@ impl LocalRuntimeHost {
                     self.ports.invalidate();
                     self.outcome_uncertain.store(true, Ordering::Release);
                 }
-                return Err(error.into());
+                if self.outcome_uncertain() {
+                    return Err(error.into());
+                }
+                return Ok(ObservedReconcile::NotSubmitted(
+                    error.with_operation(operation_id),
+                ));
             }
         };
 
@@ -1254,7 +1262,7 @@ impl LocalRuntimeHost {
             OperationPhase::Queued | OperationPhase::Running
         ) {
             operation = match endpoint
-                .wait_operation(operation_id, std::time::Duration::from_secs(60))
+                .wait_operation(operation_id.clone(), std::time::Duration::from_secs(60))
                 .await
             {
                 Some(operation) => operation,
@@ -1280,13 +1288,36 @@ impl LocalRuntimeHost {
                     Ok(ObservedReconcile::Applied(outcome))
                 }
             }
-            (OperationPhase::Failed, _) => bail!(
-                "core reconcile failed: {}",
-                operation
-                    .error
-                    .map(|error| error.message)
-                    .unwrap_or_else(|| "core host returned no failure detail".into())
-            ),
+            (OperationPhase::Failed, _) => {
+                let error = operation.error;
+                let cause = chimera_core_manager::CoreError {
+                    kind: error
+                        .as_ref()
+                        .and_then(|error| error.kind.as_deref())
+                        .and_then(CoreErrorKind::from_wire),
+                    retryable: error.as_ref().is_some_and(|error| error.retryable),
+                    message: error
+                        .map(|error| error.message)
+                        .unwrap_or_else(|| "core host returned no failure detail".into()),
+                    operation_id: Some(operation_id),
+                };
+                // A terminal failed operation with unknown rollback/ownership
+                // evidence is not safe to replay.
+                if matches!(
+                    cause.kind,
+                    Some(
+                        CoreErrorKind::ApplyRollbackFailed
+                            | CoreErrorKind::StopUnconfirmed
+                            | CoreErrorKind::Quarantined
+                            | CoreErrorKind::Internal
+                    )
+                ) {
+                    self.ports.invalidate();
+                    self.outcome_uncertain.store(true, Ordering::Release);
+                    return Err(cause.into());
+                }
+                Ok(ObservedReconcile::Unchanged(cause))
+            }
             (OperationPhase::Queued | OperationPhase::Running, _) => {
                 self.ports.invalidate();
                 self.outcome_uncertain.store(true, Ordering::Release);
@@ -1377,12 +1408,18 @@ impl LocalRuntimeHost {
     }
 
     pub(crate) fn runtime_transform_output(&self) -> Option<(u64, PostProcessingOutput)> {
-        self.lifecycle.snapshot().applied.map(|snapshot| {
+        self.lifecycle.read().applied.map(|snapshot| {
             (
                 snapshot.revision.get(),
                 snapshot.postprocessing_output.clone(),
             )
         })
+    }
+
+    pub(crate) fn runtime_snapshot_store(
+        &self,
+    ) -> Arc<chimera_core::client::runtime::RuntimeSnapshotStore> {
+        self.lifecycle.clone()
     }
 
     pub(crate) fn promoted_runtime_snapshot(&self) -> Option<Arc<RuntimeSnapshot>> {
@@ -1424,20 +1461,12 @@ impl LocalRuntimeHost {
                 product.product_bytes(),
             )
             .await?;
-            if !self
-                .lifecycle
-                .accepted_confirmed_receipt()
-                .is_some_and(|active| Arc::ptr_eq(&active, receipt))
-            {
-                // A newer Core receipt superseded this file while it was
-                // being promoted; it must never become the Applied snapshot.
-                return Ok(false);
-            }
-            self.lifecycle.publish_promoted(product.clone());
         }
-        let Some(published) = self.lifecycle.republish_confirmed_product(receipt)? else {
-            return Ok(false);
-        };
+        // Disk now contains the accepted product. Publish both projections
+        // in the same owner update, without re-recording the confirmation.
+        self.lifecycle
+            .generated_confirmed(receipt, product.clone())?;
+        let published = product;
         Config::publish_applied_runtime_legacy(&published.config);
         Ok(true)
     }
@@ -1496,6 +1525,8 @@ impl LocalRuntimeHost {
 enum ObservedReconcile {
     Applied(ReconcileOutcomeInfo),
     RolledBack(ReconcileOutcomeInfo),
+    NotSubmitted(chimera_core_manager::CoreError),
+    Unchanged(chimera_core_manager::CoreError),
 }
 
 async fn cleanup_candidate(candidate: crate::client::runtime::CandidateFile, reason: &str) {
@@ -1714,6 +1745,7 @@ mod tests {
         rolled_back: bool,
         /// A registered command that remains Running after bounded wait.
         lose_result: bool,
+        terminal_error: Option<chimera_ipc::api::core::v2::OperationErrorInfo>,
     }
 
     #[async_trait::async_trait]
@@ -1760,6 +1792,14 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push((bytes, request.options.local_ipc, submission.expected_owner));
 
+            if let Some(error) = self.terminal_error.clone() {
+                return Ok(OperationInfo {
+                    id: operation_id.to_string(),
+                    phase: OperationPhase::Failed,
+                    output: None,
+                    error: Some(error),
+                });
+            }
             let generation = if self.apply_submission && !self.rolled_back {
                 let mut status = self
                     .status
@@ -1895,6 +1935,7 @@ mod tests {
             patched: false,
             rolled_back: false,
             lose_result: false,
+            terminal_error: None,
         }
     }
 
@@ -2417,6 +2458,33 @@ mod tests {
         let typed = rejected.downcast_ref::<PreparedRolledBack>().unwrap();
         assert_eq!(typed.report.outcome, ReconcileOutcomeKind::RolledBack);
         assert!(typed.reason.contains("previous runtime restored"));
+        host.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn prepared_core_failed_terminal_preserves_registry_error_identity() {
+        use crate::client::core_lifecycle::ports::PreparedSubmission;
+        let (_root, host, _paths) = runtime_host_fixture().await;
+        let (prepared, spec) = prepared_runtime_fixture(Arc::from("mode: rule\n"));
+        let mut endpoint = recording_endpoint(false);
+        endpoint.terminal_error = Some(chimera_ipc::api::core::v2::OperationErrorInfo {
+            kind: Some("revision_conflict".into()),
+            message: "fixture terminal refusal".into(),
+            retryable: true,
+        });
+        let result = host
+            .reconcile_prepared_submission(&prepared, spec, &endpoint, (ExecutionHost::Local, 3))
+            .await
+            .unwrap();
+        let PreparedSubmission::Unchanged(cause) = result else {
+            panic!("confirmed terminal failure is not an unobserved submission")
+        };
+        assert_eq!(cause.kind, Some(CoreErrorKind::RevisionConflict));
+        assert_eq!(cause.message, "fixture terminal refusal");
+        assert!(cause.retryable && cause.operation_id.is_some());
+        assert!(!host.outcome_uncertain());
+        assert!(host.confirmed_runtime_receipt().is_none());
+        assert_eq!(endpoint.submitted.lock().unwrap().len(), 1);
         host.shutdown().await.unwrap();
     }
 

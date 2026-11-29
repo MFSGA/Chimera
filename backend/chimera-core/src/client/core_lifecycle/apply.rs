@@ -1,10 +1,7 @@
 use chimera_core_manager::OperationId;
 
 use crate::{
-    actor_v2::{
-        api::{ApiClient, ApiError},
-        facade::CoreFacade,
-    },
+    actor_v2::api::ApiClient,
     connections::{ConnectionScope, interrupt_connections},
 };
 
@@ -14,41 +11,43 @@ pub struct RuntimeApplyOptions {
 }
 
 pub struct RuntimeApplyContext {
-    operation_id: OperationId,
+    operation_id: Option<OperationId>,
     interruption: Option<PreparedInterruption>,
 }
 
 struct PreparedInterruption {
     scope: ConnectionScope,
     // None is an authoritative stopped source, not an unavailable API.
-    source: Result<Option<ApiClient>, ApiError>,
+    source: anyhow::Result<Option<ApiClient>>,
 }
 
-// The new RuntimeReconciler will call these helpers from its one mailbox.
-// Chimera's legacy CoreLifecycleWorkflow owns an older port instead of a
-// CoreFacade, so pass the same ref facade explicitly until that owner is cut over.
+/// Ref preparation captures the old instance before any Core submission.
 pub async fn prepare_apply(
-    core: &CoreFacade,
-    operation_id: OperationId,
+    core: &(impl super::ports::CoreLifecyclePort + ?Sized),
     options: RuntimeApplyOptions,
 ) -> RuntimeApplyContext {
     let interruption = match options.interrupt_connections {
         Some(scope) => Some(PreparedInterruption {
             scope,
-            source: core.api_client_if_running().await,
+            source: core.capture_interruption_source().await,
         }),
         None => None,
     };
     RuntimeApplyContext {
-        operation_id,
+        operation_id: None,
         interruption,
     }
 }
 
-pub async fn finish_interruption(context: RuntimeApplyContext, replaced: bool) -> Option<ApiError> {
+pub async fn finish_interruption(
+    context: RuntimeApplyContext,
+    replaced: bool,
+) -> Option<anyhow::Error> {
     if !replaced && let Some(interruption) = context.interruption {
         let result = match interruption.source {
-            Ok(Some(source)) => interrupt_connections(&source, &interruption.scope).await,
+            Ok(Some(source)) => interrupt_connections(&source, &interruption.scope)
+                .await
+                .map_err(anyhow::Error::from),
             Ok(None) => Ok(()),
             Err(error) => Err(error),
         };
@@ -62,14 +61,34 @@ pub async fn finish_interruption(context: RuntimeApplyContext, replaced: bool) -
     }
 }
 
+impl RuntimeApplyContext {
+    /// The registered Core operation ID is optional for compatibility ports.
+    pub fn with_operation_id(mut self, operation_id: Option<OperationId>) -> Self {
+        self.operation_id = operation_id;
+        self
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn from_captured(source: anyhow::Result<Option<ApiClient>>) -> Self {
+        Self {
+            operation_id: None,
+            interruption: Some(PreparedInterruption {
+                scope: ConnectionScope::All,
+                source,
+            }),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actor_v2::api::ApiError;
 
     #[tokio::test]
     async fn no_requested_interruption_does_not_require_an_api_lease() {
         let context = RuntimeApplyContext {
-            operation_id: OperationId::generate(),
+            operation_id: Some(OperationId::generate()),
             interruption: None,
         };
         assert!(finish_interruption(context, false).await.is_none());
@@ -78,7 +97,7 @@ mod tests {
     #[tokio::test]
     async fn known_stopped_source_does_not_count_as_an_api_error() {
         let context = RuntimeApplyContext {
-            operation_id: OperationId::generate(),
+            operation_id: Some(OperationId::generate()),
             interruption: Some(PreparedInterruption {
                 scope: ConnectionScope::All,
                 source: Ok(None),
@@ -90,15 +109,15 @@ mod tests {
     #[tokio::test]
     async fn an_unavailable_preapply_source_is_not_silently_ignored() {
         let context = RuntimeApplyContext {
-            operation_id: OperationId::generate(),
+            operation_id: Some(OperationId::generate()),
             interruption: Some(PreparedInterruption {
                 scope: ConnectionScope::All,
-                source: Err(ApiError::Stale),
+                source: Err(ApiError::Stale.into()),
             }),
         };
         assert!(matches!(
             finish_interruption(context, false).await,
-            Some(ApiError::Stale)
+            Some(error) if error.downcast_ref::<ApiError>().is_some_and(|cause| matches!(cause, ApiError::Stale))
         ));
     }
 
@@ -126,7 +145,7 @@ mod tests {
         });
         let source = ApiClient::new_unbound(address.to_string(), None).unwrap();
         let context = RuntimeApplyContext {
-            operation_id: OperationId::generate(),
+            operation_id: Some(OperationId::generate()),
             interruption: Some(PreparedInterruption {
                 scope: ConnectionScope::All,
                 source: Ok(Some(source)),
@@ -143,10 +162,10 @@ mod tests {
     #[tokio::test]
     async fn replaced_runtime_does_not_try_to_interrupt_retired_source() {
         let context = RuntimeApplyContext {
-            operation_id: OperationId::generate(),
+            operation_id: Some(OperationId::generate()),
             interruption: Some(PreparedInterruption {
                 scope: ConnectionScope::All,
-                source: Err(ApiError::Stale),
+                source: Err(ApiError::Stale.into()),
             }),
         };
         assert!(finish_interruption(context, true).await.is_none());

@@ -7,6 +7,7 @@ use crate::{
     actor_v2::{endpoint::ExecutionHost, service_status::ServiceHostStatus},
     client::reconciler::{
         apply::CheckedConnectionEffect, service_evidence::ServiceEvidence, state::RuntimeProgress,
+        worker::WorkerTerminal,
     },
 };
 use std::sync::{
@@ -31,14 +32,9 @@ pub struct CoreLifecycleState {
     /// runtime-progress owner. Only the current Core worker may record them,
     /// and the Actor retains final Conclusion/source-version authority.
     pub progress: Arc<parking_lot::Mutex<RuntimeProgress>>,
-    /// A checked source's post-apply Mode effect is held by the same
-    /// workflow until its sole Actor has fenced the Completed message.
-    checked_connection_effect: Arc<parking_lot::Mutex<Option<CheckedConnectionEffect>>>,
-    /// A one-round observed Core terminal, shared only with the existing
-    /// Reconciler policy and Actor Completed. Never records a source commit
-    /// or replaces the independent Running/source convergence fence.
-    prepared_outcome:
-        Arc<parking_lot::Mutex<Option<crate::client::reconciler::mutation::ApplyOutcome>>>,
+    /// Worker-local evidence, taken together before transferring the terminal
+    /// back to the sole Actor. No separate result/effect read at completion.
+    terminal: Arc<parking_lot::Mutex<WorkerTerminal>>,
     /// The exact read-only source authority already used by Checked Apply.
     /// Ordinary startup/reconcile may adopt selection only when an active
     /// Core receipt and this authority agree on the full committed target.
@@ -71,8 +67,7 @@ impl CoreLifecycleState {
             content_reader: None,
             checked_gate: Arc::new(std::sync::OnceLock::new()),
             progress: Arc::new(parking_lot::Mutex::new(RuntimeProgress::default())),
-            checked_connection_effect: Arc::new(parking_lot::Mutex::new(None)),
-            prepared_outcome: Arc::new(parking_lot::Mutex::new(None)),
+            terminal: Arc::new(parking_lot::Mutex::new(WorkerTerminal::default())),
             source_authority: None,
             core,
             installer,
@@ -98,14 +93,13 @@ impl CoreLifecycleState {
         self.progress.lock().invalidate_selection();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn take_checked_connection_effect(&self) -> Option<CheckedConnectionEffect> {
-        self.checked_connection_effect.lock().take()
+        self.terminal.lock().connection_effect.take()
     }
 
-    pub fn take_prepared_outcome(
-        &self,
-    ) -> Option<crate::client::reconciler::mutation::ApplyOutcome> {
-        self.prepared_outcome.lock().take()
+    pub fn take_terminal(&self) -> WorkerTerminal {
+        std::mem::take(&mut *self.terminal.lock())
     }
 
     pub fn startup_owner_unproven_handle(&self) -> Arc<AtomicBool> {
@@ -159,11 +153,11 @@ impl CoreLifecycleState {
         &self,
         outcome: Option<crate::client::reconciler::mutation::ApplyOutcome>,
     ) {
-        *self.prepared_outcome.lock() = outcome;
+        self.terminal.lock().prepared = outcome;
     }
 
     pub fn stage_connection_effect(&self, effect: CheckedConnectionEffect) {
-        *self.checked_connection_effect.lock() = Some(effect);
+        self.terminal.lock().connection_effect = Some(effect);
     }
 
     pub fn convergence_core(&self) -> &dyn CoreLifecyclePort {
@@ -316,8 +310,7 @@ impl CoreLifecycleState {
     }
 
     pub fn clear_round_effects(&self) {
-        self.checked_connection_effect.lock().take();
-        self.prepared_outcome.lock().take();
+        self.take_terminal();
     }
 
     pub async fn validate_profile_runtime(

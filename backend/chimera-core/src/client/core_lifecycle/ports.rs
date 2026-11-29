@@ -61,6 +61,8 @@ pub enum PreparedSubmission {
     Applied(PreparedCoreSettlement),
     RolledBack(chimera_ipc::api::core::v2::ReconcileOutcomeInfo),
     Unknown(chimera_core_manager::CoreError),
+    NotSubmitted(chimera_core_manager::CoreError),
+    Unchanged(chimera_core_manager::CoreError),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -610,6 +612,10 @@ pub trait CoreLifecyclePort: Send + Sync {
 
     fn runtime_transform_diagnostics(&self) -> anyhow::Result<Option<RuntimeTransformDiagnostics>> {
         Ok(None)
+    }
+
+    fn runtime_snapshot_store(&self) -> Option<Arc<crate::client::runtime::RuntimeSnapshotStore>> {
+        None
     }
 
     fn promoted_runtime_snapshot(&self) -> Option<Arc<RuntimeSnapshot>> {

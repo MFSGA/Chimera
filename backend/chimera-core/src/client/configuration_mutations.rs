@@ -7,7 +7,9 @@ use chimera_config::{
         overrides::{ClashGuardOverridesPatch, Mode},
     },
 };
-use chimera_contracts::runtime::MutationOutcome;
+use chimera_contracts::runtime::{
+    CommitReceipt, Degradation, DegradationReason, MutationOutcome, RuntimeCommitStatus,
+};
 
 #[async_trait::async_trait]
 pub trait ConfigurationMutations: Send + Sync {
@@ -22,7 +24,51 @@ pub trait ConfigurationMutations: Send + Sync {
     ) -> anyhow::Result<MutationOutcome<()>>;
 }
 
+pub(super) fn legacy_configuration_degradations(
+    items: Vec<super::mutation_outcome::Degradation>,
+) -> Vec<Degradation> {
+    items
+        .into_iter()
+        .map(|item| Degradation {
+            phase: item.phase,
+            reason: DegradationReason::LegacyConfigurationFailure {
+                legacy_code: item.code,
+            },
+            message: item.message,
+            retryable: item.retryable,
+        })
+        .collect()
+}
+
 impl super::ChimeraClient {
+    /// Ref's postcommit projection reads the completed runtime round, not
+    /// the source-notification watermark. Transitional host paths without
+    /// terminal evidence retain Pending; waiting never replays a mutation.
+    pub(super) async fn configuration_outcome(
+        &self,
+        domain: super::reconciler::committed::SourceDomain,
+        receipt: CommitReceipt,
+        await_runtime: bool,
+        degradations: Vec<super::mutation_outcome::Degradation>,
+    ) -> MutationOutcome<()> {
+        let extra = legacy_configuration_degradations(degradations);
+        if await_runtime
+            && receipt.runtime == RuntimeCommitStatus::Pending
+            && let Some(watch) = self
+                .reconciler()
+                .and_then(|owner| owner.subscribe_reconciler())
+            && let Ok(Some(settled)) = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                super::reconciler::status::runtime_settled(watch, domain, receipt.source_version),
+            )
+            .await
+        {
+            return super::reconciler::status::outcome(receipt, Some(settled))
+                .extend_degradations(extra);
+        }
+        MutationOutcome::from_parts((), extra).with_commit(receipt)
+    }
+
     /// Ordinary preferences and system settings share the committed owner.
     pub async fn patch_app_config(
         &self,

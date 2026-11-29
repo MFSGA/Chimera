@@ -48,9 +48,18 @@ pub struct WorkerResult {
     pub request_runtime_rebuild: bool,
 }
 
+/// Exact terminal evidence produced by the current worker. The Actor alone
+/// decides whether it is still authoritative after source/owner fencing.
+#[derive(Default)]
+pub struct WorkerTerminal {
+    pub prepared: Option<super::mutation::ApplyOutcome>,
+    pub connection_effect: Option<super::apply::CheckedConnectionEffect>,
+}
+
 pub struct WorkerCompletion<W> {
     pub id: OperationId,
     pub workflow: W,
+    pub terminal: WorkerTerminal,
     pub result: anyhow::Result<()>,
     pub workflow_panicked: bool,
     pub lower_outcome_uncertain: bool,
@@ -71,6 +80,9 @@ pub trait WorkerWorkflow<C: Send + 'static>: Send + Sync + 'static {
     async fn execute_lifecycle_command(&mut self, command: C) -> anyhow::Result<bool>;
     async fn recover_worker_panic(&mut self, message: String);
     fn observe_worker(&self) -> WorkerEvidence;
+    fn take_terminal(&self) -> WorkerTerminal {
+        WorkerTerminal::default()
+    }
     async fn probe_worker_service(&self)
     -> anyhow::Result<chimera_ipc::types::StatusInfo<'static>>;
 
@@ -145,9 +157,11 @@ pub async fn execute_worker<C: Send + 'static, W: WorkerWorkflow<C>>(
     } else {
         None
     };
+    let terminal = workflow.take_terminal();
     WorkerCompletion {
         id: plan.id,
         workflow,
+        terminal,
         result,
         workflow_panicked,
         lower_outcome_uncertain,
@@ -403,6 +417,7 @@ mod tests {
         probes: AtomicUsize,
         panic_reason: Option<String>,
         probe_panics: bool,
+        terminal: parking_lot::Mutex<WorkerTerminal>,
     }
 
     #[async_trait::async_trait]
@@ -418,6 +433,9 @@ mod tests {
         }
         async fn recover_worker_panic(&mut self, reason: String) {
             self.panic_reason = Some(reason);
+        }
+        fn take_terminal(&self) -> WorkerTerminal {
+            std::mem::take(&mut *self.terminal.lock())
         }
         fn observe_worker(&self) -> WorkerEvidence {
             WorkerEvidence {
@@ -539,6 +557,26 @@ mod tests {
             ServiceStatus::Stopped
         );
         assert_eq!(completed.workflow.probes.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn worker_moves_exact_terminal_into_completion_once() {
+        use super::super::{mutation::ApplyOutcome, plan::RuntimeError};
+        let cause = Arc::new(RuntimeError::new("observed refusal"));
+        let fixture = Fixture {
+            terminal: parking_lot::Mutex::new(WorkerTerminal {
+                prepared: Some(ApplyOutcome::Refused {
+                    cause: cause.clone(),
+                }),
+                connection_effect: None,
+            }),
+            ..Default::default()
+        };
+        let completed = execute_worker(fixture, Command::Refused, plan()).await;
+        assert!(
+            matches!(completed.terminal.prepared, Some(ApplyOutcome::Refused { cause: observed }) if Arc::ptr_eq(&observed, &cause))
+        );
+        assert!(completed.workflow.take_terminal().prepared.is_none());
     }
 
     #[test]

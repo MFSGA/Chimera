@@ -7,7 +7,7 @@ use chimera_config::application::{ChimeraAppConfig, ChimeraAppConfigPatch};
 use struct_patch::Patch as _;
 
 use super::mutation_outcome::{Degradation, DegradationPhase};
-use chimera_contracts::runtime::{DegradationReason, MutationOutcome};
+use chimera_contracts::runtime::MutationOutcome;
 
 /// The committed source and its exact publication receipt. Native owner
 /// commits have already published their notification; legacy ones have not.
@@ -18,31 +18,26 @@ pub struct ApplicationCommitReport {
     pub degradations: Vec<Degradation>,
 }
 
-impl ApplicationCommitReport {
-    pub fn into_outcome(self) -> MutationOutcome<()> {
-        let receipt = application_commit_receipt(
-            &self.snapshot,
-            self.notified_version,
-            self.route.requires_reconcile,
-            &self.degradations,
-        );
-        let degradations = self
-            .degradations
-            .into_iter()
-            .map(|item| chimera_contracts::runtime::Degradation {
-                phase: item.phase,
-                reason: DegradationReason::LegacyConfigurationFailure {
-                    legacy_code: item.code,
-                },
-                message: item.message,
-                retryable: item.retryable,
-            })
-            .collect();
-        MutationOutcome::from_parts((), degradations).with_commit(receipt)
-    }
-}
-
 impl ChimeraClient {
+    pub async fn application_outcome(
+        &self,
+        report: ApplicationCommitReport,
+    ) -> MutationOutcome<()> {
+        let receipt = application_commit_receipt(
+            &report.snapshot,
+            report.notified_version,
+            report.route.requires_reconcile,
+            &report.degradations,
+        );
+        self.configuration_outcome(
+            super::reconciler::committed::SourceDomain::Application,
+            receipt,
+            report.notified_version.is_some(),
+            report.degradations,
+        )
+        .await
+    }
+
     pub fn validate_application_candidate(
         &self,
         patch: &ChimeraAppConfigPatch,
@@ -557,7 +552,11 @@ pub fn application_commit_receipt(
 ) -> super::mutation_outcome::CommitReceipt {
     use super::mutation_outcome::{CommitReceipt, RuntimeCommitStatus};
     CommitReceipt {
-        operation_id: snapshot.operation_id.map(|id| id.to_string()),
+        operation_id: if notified_version.is_none_or(|version| version == snapshot.version) {
+            snapshot.operation_id.map(|id| id.to_string())
+        } else {
+            None
+        },
         domain: "application".into(),
         source_version: notified_version.unwrap_or(snapshot.version),
         runtime: if degradations

@@ -710,7 +710,10 @@ mod checked_connection_effect_tests {
         let effect = CheckedConnectionEffect {
             change: SelectionChange::Profile,
             replaced: Some(false),
-            prior: Err(anyhow::Error::new(ApiError::Stale)),
+            context:
+                chimera_core::client::core_lifecycle::apply::RuntimeApplyContext::from_captured(
+                    Err(anyhow::Error::new(ApiError::Stale)),
+                ),
         };
         let degradation = effect.deferred("newer Profiles source reached mailbox");
         assert!(matches!(

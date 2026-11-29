@@ -158,7 +158,7 @@ pub async fn reconcile_application_after_service_release(
 ) -> anyhow::Result<()> {
     // The earlier rejected Service candidate is not the Local fallback's
     // terminal; a second admitted Core command must supersede its verdict.
-    state.take_prepared_outcome();
+    state.take_terminal();
     use crate::client::reconciler::attempt::{CommittedTargetAdvanced, OwnershipTransitionPending};
     if let Some(expected) = expected_target
         && host.startup_target_identity().await? != expected
