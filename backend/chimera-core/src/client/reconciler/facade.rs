@@ -25,6 +25,14 @@ type ProxyHandle = ();
 pub trait RuntimeReconciler: Send + Sync {
     async fn startup_reconcile(&self) -> anyhow::Result<CompletedLifecycleOperation>;
     fn status(&self) -> CoreLifecycleStatus;
+    fn snapshot_store(&self) -> Option<Arc<crate::client::runtime::RuntimeSnapshotStore>> {
+        None
+    }
+    fn runtime(&self) -> crate::client::runtime::RuntimeReadView {
+        self.snapshot_store()
+            .map(|store| store.read())
+            .unwrap_or_default()
+    }
     fn subscribe_reconciler(&self) -> Option<tokio::sync::watch::Receiver<ReconcilerStatus>>;
     fn reconciler_status(&self) -> ReconcilerStatus;
     async fn settled(&self, domain: SourceDomain, version: u64) -> ReconcilerStatus;
@@ -80,6 +88,14 @@ impl<W: Send + 'static> RuntimeReconciler for ActorClient<W, ProxyHandle> {
 
     fn status(&self) -> CoreLifecycleStatus {
         ActorClient::status(self)
+    }
+
+    fn snapshot_store(&self) -> Option<Arc<crate::client::runtime::RuntimeSnapshotStore>> {
+        ActorClient::snapshot_store(self).cloned()
+    }
+
+    fn runtime(&self) -> crate::client::runtime::RuntimeReadView {
+        ActorClient::runtime(self)
     }
 
     fn subscribe_reconciler(&self) -> Option<tokio::sync::watch::Receiver<ReconcilerStatus>> {

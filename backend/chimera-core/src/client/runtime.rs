@@ -730,6 +730,29 @@ impl RuntimeSnapshotStore {
             .flatten()
     }
 
+    /// Ref resolves a node against the published inspection snapshots.
+    /// The raw promoted product remains independent of effective inspection.
+    /// A verified receipt is required for an instance-bound effective view.
+    pub fn inspection_snapshot(
+        &self,
+        snapshot_id: &str,
+        verified: Option<&Arc<RuntimeApplyReceipt>>,
+    ) -> Option<Arc<RuntimeSnapshot>> {
+        let state = self.state.borrow();
+        let active = state
+            .accepted()
+            .filter(|record| verified.is_some_and(|receipt| Arc::ptr_eq(&record.receipt, receipt)));
+        [
+            state.promoted.as_ref(),
+            active.and_then(|record| record.effective.as_ref()),
+            active.and_then(|record| record.artifact.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|snapshot| snapshot.inspection_id == snapshot_id)
+        .cloned()
+    }
+
     pub fn invalidate_confirmed(&self) {
         self.state.send_if_modified(|state| {
             let Some(record) = state.confirmed.as_mut() else {
@@ -965,11 +988,27 @@ mod tests {
             &store.effective_inspection(&receipt).unwrap(),
             &view
         ));
+        assert!(Arc::ptr_eq(
+            &store
+                .inspection_snapshot(&view.inspection_id, Some(&receipt))
+                .unwrap(),
+            &view
+        ));
+        assert!(
+            store
+                .inspection_snapshot(&view.inspection_id, None)
+                .is_none()
+        );
         // Inspection is not evidence that the derived disk product was published.
         assert!(store.pending_confirmed_product().is_some());
         store.begin_transition();
         assert!(!store.record_effective_inspection(&receipt, view.clone()));
         assert!(store.effective_inspection(&receipt).is_none());
+        assert!(
+            store
+                .inspection_snapshot(&view.inspection_id, Some(&receipt))
+                .is_none()
+        );
         store.accept_transition();
         let replacement = Arc::new((*receipt).clone());
         store.record_confirmed_apply(replacement.clone());

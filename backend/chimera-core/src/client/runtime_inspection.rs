@@ -535,11 +535,27 @@ impl RuntimeSnapshot {
 pub struct RuntimeInspectionReader<'a> {
     core: &'a dyn CoreLifecyclePort,
     core_api: Option<&'a CoreClient>,
+    store: Option<Arc<super::runtime::RuntimeSnapshotStore>>,
 }
 
 impl<'a> RuntimeInspectionReader<'a> {
-    pub fn new(core: &'a dyn CoreLifecyclePort, core_api: Option<&'a CoreClient>) -> Self {
-        Self { core, core_api }
+    pub fn new(
+        core: &'a dyn CoreLifecyclePort,
+        core_api: Option<&'a CoreClient>,
+        store: Option<Arc<super::runtime::RuntimeSnapshotStore>>,
+    ) -> Self {
+        Self {
+            core,
+            core_api,
+            store,
+        }
+    }
+
+    fn promoted(&self) -> Option<Arc<RuntimeSnapshot>> {
+        match &self.store {
+            Some(store) => store.read().promoted,
+            None => self.core.promoted_runtime_snapshot(),
+        }
     }
 }
 
@@ -600,15 +616,14 @@ impl RuntimeInspectionReader<'_> {
     }
 
     pub async fn runtime_exists(&self) -> Vec<String> {
-        self.core
-            .promoted_runtime_snapshot()
+        self.promoted()
             .map(|snapshot| snapshot.exists_keys.clone())
             .unwrap_or_default()
     }
 
     /// Read-only effective recovery; an older host's reply cannot be attached
     /// to a newer build because its full applied revision must match the receipt.
-    async fn inspect_snapshot_view(
+    async fn recover_effective_snapshot(
         &self,
         snapshot: &RuntimeSnapshot,
     ) -> (RuntimeSnapshot, Option<ConfigRevisionInfo>) {
@@ -619,7 +634,7 @@ impl RuntimeInspectionReader<'_> {
                 && receipt.config_digest
                     == chimera_core_manager::payload_digest(snapshot.product_bytes())
         }) else {
-            return (snapshot.clone(), None);
+            return (snapshot.without_effective_config(), None);
         };
         let revision = receipt.applied_revision.clone();
         let Some(binding) = receipt.applied_binding() else {
@@ -628,8 +643,17 @@ impl RuntimeInspectionReader<'_> {
         };
         let mut bound = snapshot.without_effective_config();
         bound.applied_binding = Some(binding.clone());
-        let store = self.core.runtime_snapshot_store();
+        let store = self.store.as_deref();
         let effective = self.active_effective_inspection_config(&receipt).await;
+        // Even a failed effective query may race another successful apply.
+        // Recheck the original receipt before exposing Pending or Ready.
+        let latest = self.core.active_runtime_receipt().await.ok().flatten();
+        if !latest
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, &receipt))
+        {
+            return (snapshot.without_effective_config(), None);
+        }
         let Ok(Some(effective)) = effective else {
             if let Err(error) = effective {
                 tracing::warn!(%error, "failed to read effective inspection config");
@@ -643,15 +667,6 @@ impl RuntimeInspectionReader<'_> {
                 .is_some_and(|id| id != &effective.instance_id)
         {
             return (bound, Some(revision));
-        }
-        // The source may have advanced while the read was in flight, even if
-        // the lower Core reply still described the old accepted application.
-        let latest = self.core.active_runtime_receipt().await.ok().flatten();
-        if !latest
-            .as_ref()
-            .is_some_and(|active| Arc::ptr_eq(active, &receipt))
-        {
-            return (snapshot.without_effective_config(), None);
         }
         match bound.with_effective_config(effective, binding.host, binding.generation) {
             Ok(view) => {
@@ -680,17 +695,32 @@ impl RuntimeInspectionReader<'_> {
     }
 
     pub async fn inspect_runtime(&self) -> Option<RuntimeInspection> {
-        let snapshot = self.core.promoted_runtime_snapshot()?;
-        let (view, binding) = self.inspect_snapshot_view(&snapshot).await;
+        let snapshot = self.promoted()?;
+        let (view, binding) = self.recover_effective_snapshot(&snapshot).await;
         Some(view.inspection_summary(binding))
     }
 
-    /// Return the last confirmed build's inspection even if the core has since
-    /// stopped; `applied` is true only while the receipt is still active.
+    /// Ref's applied view is the active, successfully inspected build,
+    /// not the historical receipt retained only for recovery.
     pub async fn inspect_applied_runtime(&self) -> Option<RuntimeInspection> {
+        if let Some(store) = self.store.as_deref() {
+            // Observe first so a same-instance reconnection can refresh the
+            // binding before an effective inspection is attempted.
+            let receipt = self.core.active_runtime_receipt().await.ok().flatten()?;
+            let snapshot = receipt.artifact.as_ref()?;
+            let (view, binding) = self.recover_effective_snapshot(snapshot).await;
+            let binding = binding?;
+            let current = self.core.active_runtime_receipt().await.ok().flatten()?;
+            let published = store.effective_inspection(&current)?;
+            if view.effective.is_none() || published.inspection_id != view.inspection_id {
+                return None;
+            }
+            return Some(published.inspection_summary(Some(binding)));
+        }
+        // Injected legacy ports do not own the shared snapshot store.
         let receipt = self.core.last_confirmed_runtime_receipt()?;
         let snapshot = receipt.artifact.as_ref()?;
-        let (view, binding) = self.inspect_snapshot_view(snapshot).await;
+        let (view, binding) = self.recover_effective_snapshot(snapshot).await;
         Some(view.inspection_summary(binding))
     }
 
@@ -699,6 +729,23 @@ impl RuntimeInspectionReader<'_> {
         snapshot_id: &str,
         node_id: u32,
     ) -> anyhow::Result<RuntimeInspectionContent> {
+        if let Some(store) = self.store.as_deref() {
+            // Raw promoted nodes need no Core request. Effective nodes are
+            // selected from the published view, never rebuilt from a reply.
+            let snapshot = match store.inspection_snapshot(snapshot_id, None) {
+                Some(snapshot) => Some(snapshot),
+                None => {
+                    let active = self.core.active_runtime_receipt().await.ok().flatten();
+                    store.inspection_snapshot(snapshot_id, active.as_ref())
+                }
+            }
+            .ok_or(chimera_contracts::runtime_error::RuntimeError::RuntimeSnapshotChanged)?;
+            let snapshot_id = snapshot_id.to_owned();
+            return tokio::task::spawn_blocking(move || {
+                snapshot.inspection_content(&snapshot_id, node_id)
+            })
+            .await?;
+        }
         let snapshots = [
             self.core.promoted_runtime_snapshot(),
             self.core
@@ -716,7 +763,7 @@ impl RuntimeInspectionReader<'_> {
             // Only an actively verified effective view can satisfy a derived
             // inspection id; stale or replaced reports are rejected.
             if snapshot_id.starts_with(&format!("{}:effective:", snapshot.inspection_id)) {
-                let (view, _) = self.inspect_snapshot_view(&snapshot).await;
+                let (view, _) = self.recover_effective_snapshot(&snapshot).await;
                 if view.inspection_id == snapshot_id {
                     let snapshot_id = snapshot_id.to_owned();
                     return tokio::task::spawn_blocking(move || {
@@ -1127,11 +1174,15 @@ mod reader_tests {
 
 impl super::ChimeraClient {
     fn inspection_reader(&self) -> RuntimeInspectionReader<'_> {
-        RuntimeInspectionReader::new(self.core().as_ref(), self.core_api().as_ref())
+        RuntimeInspectionReader::new(
+            self.core().as_ref(),
+            self.core_api().as_ref(),
+            self.reconciler().and_then(|owner| owner.snapshot_store()),
+        )
     }
 
     pub async fn promoted_runtime(&self) -> Option<std::sync::Arc<RuntimeSnapshot>> {
-        self.core().promoted_runtime_snapshot()
+        self.inspection_reader().promoted()
     }
 
     pub async fn runtime_config(&self) -> anyhow::Result<Option<serde_json::Value>> {

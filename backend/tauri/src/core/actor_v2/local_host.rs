@@ -1,100 +1,33 @@
-//! The in-process core host, adapted from ref `core/actor_v2/local_host.rs`.
-//!
-//! Chimera keeps its application paths and core selector, while the shared
-//! lifecycle transaction is owned by `chimera-core-manager`.
-
+//! Desktop path and executable discovery for the shared local CoreControl.
+use crate::{config::chimera::ClashCore, utils::path::PathResolver};
+use anyhow::Result as AnyResult;
+pub use chimera_core::actor_v2::local_host::Error;
+use chimera_core::actor_v2::local_host::LocalHostPaths;
+use chimera_core_manager::{CoreControl, CoreKind, CoreSpec};
+use chimera_utils::process::AtomicStopStrategy;
 use std::sync::Arc;
 
-use anyhow::Result as AnyResult;
-use camino::Utf8PathBuf;
-use chimera_core_manager::{
-    ControlOptions, CoreControl, CoreKind, CoreManager, CoreSpec, LocalIpcPolicy, ManagerOptions,
-    native_store::{FsNativeStore, StoreOwner, legacy_kind},
-};
-use chimera_utils::process::AtomicStopStrategy;
-use snafu::{ResultExt, Snafu};
-
-use crate::{config::chimera::ClashCore, utils::path::PathResolver};
-
-#[derive(Debug, Snafu)]
-pub enum Error {
-    #[snafu(display("failed to inspect {}", path.display()))]
-    InspectConfig {
-        path: std::path::PathBuf,
-        source: std::io::Error,
-    },
-    #[snafu(display("failed to read core kind from {}", path.display()))]
-    ReadCoreKind {
-        path: std::path::PathBuf,
-        source: chimera_core_manager::native_store::StoreError,
-    },
-    #[snafu(display("failed to build core manager"))]
-    BuildManager { source: chimera_core_manager::Error },
-    #[snafu(display("path is not valid UTF-8: {}", path.display()))]
-    InvalidPath { path: std::path::PathBuf },
+fn host_paths(paths: &PathResolver) -> LocalHostPaths {
+    LocalHostPaths {
+        config_dir: paths.app_config_dir().to_owned(),
+        data_dir: paths.app_data_dir().to_owned(),
+        application_config: paths.application_config_path(),
+        legacy_config: paths.chimera_config_path(),
+    }
 }
 
-/// Builds the local core host with the stop strategy shared by its process supervisors.
-///
-/// # Errors
-/// Returns an error if configuration inspection or core manager construction fails.
 pub async fn build(
     paths: &PathResolver,
     shutdown_helper: &std::path::Path,
     stop_strategy: Arc<AtomicStopStrategy>,
 ) -> Result<CoreControl, Error> {
-    let runtime_root = paths.app_config_dir().join("runtime");
-    let options = ManagerOptions {
-        runtime_dir: Some(
-            to_utf8(runtime_root.join("control")).map_err(|path| Error::InvalidPath { path })?,
-        ),
-        local_ipc_policy: LocalIpcPolicy::Disable,
-        windows_shutdown_helper: Some(shutdown_helper.to_owned()),
-        // Local macOS mode may require the user to authorize DNS changes.
-        #[cfg(target_os = "macos")]
-        dns_timeout: std::time::Duration::from_secs(60),
-        ..ManagerOptions::default()
-    };
-    let working_dir =
-        to_utf8(paths.app_data_dir().to_owned()).map_err(|path| Error::InvalidPath { path })?;
-    let native_store = Arc::new(FsNativeStore::new(
-        working_dir.clone(),
-        StoreOwner::current(),
-        configured_core_kind(paths)?,
-    ));
-    let manager = CoreManager::builder(options)
-        .native_store(native_store)
-        .stop_strategy(stop_strategy);
-
-    #[cfg(target_os = "macos")]
-    let manager = manager.dns_controller(Arc::new(
-        chimera_core_manager::dns::macos::MacosDnsController::new(
-            "State:/Network/Service/chimera-dns/DNS".into(),
-        ),
-    ));
-
-    let manager = manager.build().await.context(BuildManagerSnafu)?;
-    let source_dir =
-        to_utf8(runtime_root.join("staging")).map_err(|path| Error::InvalidPath { path })?;
-
-    Ok(CoreControl::spawn(
-        manager,
-        ControlOptions::new(source_dir, working_dir),
-    ))
+    chimera_core::actor_v2::local_host::build(&host_paths(paths), shutdown_helper, stop_strategy)
+        .await
 }
 
+#[cfg(test)]
 fn configured_core_kind(paths: &PathResolver) -> Result<Option<CoreKind>, Error> {
-    let typed_config = paths.application_config_path();
-    let config_path = if typed_config.try_exists().context(InspectConfigSnafu {
-        path: typed_config.as_path(),
-    })? {
-        typed_config
-    } else {
-        paths.chimera_config_path()
-    };
-    legacy_kind(config_path.as_path()).context(ReadCoreKindSnafu {
-        path: config_path.as_path(),
-    })
+    chimera_core::actor_v2::local_host::configured_core_kind(&host_paths(paths))
 }
 
 /// Resolve an application core choice to the executable identity understood
@@ -119,10 +52,6 @@ fn core_spec_with(
     ) -> std::io::Result<std::path::PathBuf>,
 ) -> AnyResult<CoreSpec> {
     chimera_core::client::core_spec::resolve_with(core, find_binary).map_err(Into::into)
-}
-
-fn to_utf8(path: std::path::PathBuf) -> Result<Utf8PathBuf, std::path::PathBuf> {
-    Utf8PathBuf::from_path_buf(path)
 }
 
 #[cfg(test)]

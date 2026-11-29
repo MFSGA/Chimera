@@ -17,15 +17,19 @@ pub use chimera_core::client::reconciler::startup_policy::{
     startup_failure_waits_for_dependency,
 };
 
+#[cfg(test)]
 #[async_trait::async_trait]
 impl chimera_core::client::reconciler::startup_transaction::StartupTransactionHost
     for CoreLifecycleWorkflow
 {
     async fn unresolved_startup_target_identity(&self) -> Option<String> {
-        self.unresolved_startup_target_identity().await
+        self.shared_state()
+            .unresolved_startup_target_identity()
+            .await
     }
 }
 
+#[cfg(test)]
 impl ApplicationWorkflow {
     #[cfg(test)]
     pub(in crate::client) async fn startup_reconcile(

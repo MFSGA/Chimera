@@ -5,7 +5,16 @@
 //! protocol. The legacy manager remains only as a compatibility path for
 //! facades constructed without the production `LocalRuntimeHost`.
 
-use chimera_core::actor_v2::endpoint::{ControlEndpoint, CoreStatusSnapshot as HostStatusSnapshot};
+use chimera_core::actor_v2::endpoint::ControlEndpoint;
+use chimera_core::actor_v2::host_operations::{
+    project_service_status, recover_service_core, select_routed_host, service_clash_info,
+    stop_service_core,
+};
+use chimera_core::actor_v2::local_operations::LocalOperationRegistry;
+#[cfg(test)]
+use chimera_core::actor_v2::local_operations::{
+    MutationResult, mutation_failure_error, run_in_place_mutation,
+};
 use chimera_core::actor_v2::{
     routed_endpoint::RoutedEndpoint, router::CoreClient,
     service_command_actor::ServiceCommandActor, service_command_port::ServiceCommandPort,
@@ -13,20 +22,17 @@ use chimera_core::actor_v2::{
 };
 
 use std::{
-    collections::{HashMap, VecDeque},
     future::Future,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
 
 use anyhow::Context;
 use chimera_config::clash::config::ClashConfig;
-use chimera_core_manager::{
-    CoreCommand, CoreCommandEnvelope, CoreError, CoreErrorKind, CoreOwner, OperationId,
-};
+use chimera_core_manager::{CoreOwner, OperationId};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::{
@@ -48,10 +54,6 @@ use crate::{
     utils::task::spawn_tracked_on_tauri_runtime,
 };
 
-#[cfg(test)]
-const SERVICE_RESTART_BUDGET: u8 = 3;
-const LOCAL_OPERATION_WAIT: Duration = Duration::from_secs(60);
-const LOCAL_OPERATION_HISTORY: usize = 64;
 const SERVICE_API_MONITOR_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn unsupported_transparent_proxy_status()
@@ -102,182 +104,19 @@ impl std::fmt::Debug for CoreFacade {
     }
 }
 
-pub(crate) struct ServiceTransition {
-    _guard: tokio::sync::MutexGuard<'static, ()>,
-    outcome_uncertain: Arc<AtomicBool>,
-    #[cfg(test)]
-    restart_attempts: Arc<AtomicU8>,
-    #[cfg(test)]
-    restart_exhausted: Arc<AtomicBool>,
-    service_commands: Arc<dyn ServiceCommandPort>,
-}
+pub use chimera_core::actor_v2::service_transition::ServiceTransition;
+use chimera_core::actor_v2::service_transition::ServiceTransitionHooks;
 
-struct MutationReplyGuard {
-    outcome_uncertain: Arc<AtomicBool>,
-    armed: bool,
-}
-
-impl MutationReplyGuard {
-    fn new(outcome_uncertain: Arc<AtomicBool>) -> Self {
-        Self {
-            outcome_uncertain,
-            armed: true,
-        }
-    }
-
-    fn disarm(&mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for MutationReplyGuard {
-    fn drop(&mut self) {
-        if self.armed {
-            self.outcome_uncertain.store(true, Ordering::Release);
-        }
-    }
-}
-
-type LocalOperationId = u64;
-
-#[derive(Debug, Clone)]
-enum MutationResult {
-    Running,
-    Completed(Result<(), MutationFailure>),
-    Uncertain(String),
-}
-
-#[derive(Debug, Clone)]
-enum MutationFailure {
-    ProfileCheck(crate::client::application_workflow::mutation::RuntimeCheckFailure),
-    Core(CoreError),
-    Other(String),
-}
-
-fn mutation_failure_error(failure: MutationFailure) -> anyhow::Error {
-    match failure {
-        MutationFailure::ProfileCheck(error) => anyhow::Error::new(error),
-        MutationFailure::Core(error) => anyhow::Error::new(error),
-        MutationFailure::Other(error) => anyhow::anyhow!(error),
-    }
-}
-
-impl MutationResult {
-    fn is_terminal(&self) -> bool {
-        !matches!(self, Self::Running)
-    }
-}
-
-#[derive(Debug, Default)]
-struct LocalOperationRegistryState {
-    records: HashMap<LocalOperationId, tokio::sync::watch::Receiver<MutationResult>>,
-    order: VecDeque<LocalOperationId>,
-}
-
-#[derive(Debug)]
-struct LocalOperationRegistry {
-    next_id: AtomicU64,
-    state: parking_lot::Mutex<LocalOperationRegistryState>,
-}
-
-impl LocalOperationRegistry {
-    fn new() -> Self {
-        Self {
-            next_id: AtomicU64::new(1),
-            state: parking_lot::Mutex::new(LocalOperationRegistryState::default()),
-        }
-    }
-
-    fn submit<F>(&self, operation: &'static str, future: F) -> LocalOperationId
-    where
-        F: Future<Output = anyhow::Result<()>> + Send + 'static,
-    {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = tokio::sync::watch::channel(MutationResult::Running);
-        {
-            let mut state = self.state.lock();
-            state.records.insert(id, rx);
-            state.order.push_back(id);
-            while state.records.len() > LOCAL_OPERATION_HISTORY {
-                let Some(position) = state.order.iter().position(|candidate| {
-                    state
-                        .records
-                        .get(candidate)
-                        .is_some_and(|receiver| receiver.borrow().is_terminal())
-                }) else {
-                    break;
-                };
-                if let Some(evicted) = state.order.remove(position) {
-                    state.records.remove(&evicted);
-                }
-            }
-        }
-        tokio::spawn(async move {
-            // Lower-host mutations are already recoverable at this boundary;
-            // ensure only the current poll is treated as recoverable.
-            let result = match chimera_panics::catch_recoverable_future(future).await {
-                Ok(result) => MutationResult::Completed(result.map_err(|error| {
-                    match error.downcast::<
-                        crate::client::application_workflow::mutation::RuntimeCheckFailure,
-                    >() {
-                        Ok(error) => MutationFailure::ProfileCheck(error),
-                        Err(error) => match error.downcast::<CoreError>() {
-                            Ok(error) => MutationFailure::Core(error),
-                            Err(error) => MutationFailure::Other(error.to_string()),
-                        },
-                    }
-                })),
-                Err(_) => {
-                    MutationResult::Uncertain(format!("{operation} panicked after admission"))
-                }
-            };
-            let _ = tx.send(result);
-        });
-        id
-    }
-
-    async fn wait(&self, id: LocalOperationId, timeout: Duration) -> Option<MutationResult> {
-        let mut receiver = self.state.lock().records.get(&id)?.clone();
-        let wait = async move {
-            loop {
-                let current = receiver.borrow().clone();
-                if current.is_terminal() {
-                    return current;
-                }
-                if receiver.changed().await.is_err() {
-                    return receiver.borrow().clone();
-                }
-            }
-        };
-        tokio::time::timeout(timeout, wait).await.ok()
-    }
-}
-
-async fn run_in_place_mutation<F>(
-    outcome_uncertain: Arc<AtomicBool>,
-    operation: &'static str,
-    future: F,
-) -> anyhow::Result<()>
-where
-    F: Future<Output = anyhow::Result<()>>,
-{
-    if outcome_uncertain.load(Ordering::Acquire) {
-        anyhow::bail!(
-            "previous lower core-host mutation has an uncertain outcome; restart the application before further mutations"
-        );
-    }
-
-    let mut reply_guard = MutationReplyGuard::new(outcome_uncertain.clone());
-    let result = chimera_panics::catch_recoverable_future(future).await;
-    reply_guard.disarm();
-    match result {
-        Ok(result) => result,
-        Err(_) => {
-            outcome_uncertain.store(true, Ordering::Release);
-            Err(anyhow::anyhow!(
-                "{operation} panicked; outcome is uncertain"
-            ))
-        }
+fn service_transition_hooks() -> ServiceTransitionHooks {
+    ServiceTransitionHooks {
+        wait_until_ready: |timeout| {
+            Box::pin(async move {
+                crate::core::service::ipc::wait_until_ready(timeout)
+                    .await
+                    .map(|_| ())
+            })
+        },
+        mark_disconnected: crate::core::service::ipc::mark_disconnected_now,
     }
 }
 
@@ -338,6 +177,8 @@ impl CoreFacade {
                     runtime_paths,
                     shutdown,
                     tasks,
+                    tauri::async_runtime::handle().inner(),
+                    super::local_runtime::host_inputs(),
                 ),
             )),
             core_router: Some(core_router),
@@ -408,42 +249,15 @@ impl CoreFacade {
     where
         F: Future<Output = anyhow::Result<()>> + Send + 'static,
     {
-        if self.outcome_uncertain() {
-            anyhow::bail!(
-                "previous lower core-host mutation has an uncertain outcome; restart the application before further mutations"
-            );
-        }
-        let id = self.local_operations.submit(operation, future);
-        match self.local_operations.wait(id, LOCAL_OPERATION_WAIT).await {
-            Some(MutationResult::Completed(Ok(()))) => Ok(()),
-            Some(MutationResult::Completed(Err(MutationFailure::ProfileCheck(error)))) => {
-                Err(anyhow::Error::new(error))
-            }
-            Some(MutationResult::Completed(Err(MutationFailure::Core(error)))) => {
-                if self.outcome_uncertain() {
-                    self.invalidate_local_ports();
-                }
-                Err(anyhow::Error::new(error))
-            }
-            Some(MutationResult::Completed(Err(MutationFailure::Other(error)))) => {
-                if self.outcome_uncertain() {
-                    self.invalidate_local_ports();
-                }
-                Err(anyhow::anyhow!(error))
-            }
-            Some(MutationResult::Uncertain(error)) => {
-                self.invalidate_local_ports();
-                self.outcome_uncertain.store(true, Ordering::Release);
-                Err(anyhow::anyhow!(error))
-            }
-            Some(MutationResult::Running) | None => {
-                self.invalidate_local_ports();
-                self.outcome_uncertain.store(true, Ordering::Release);
-                anyhow::bail!(
-                    "{operation} operation {id} did not reach a terminal state within the lower-host wait budget"
-                )
-            }
-        }
+        self.local_operations
+            .run(
+                &self.outcome_uncertain,
+                || self.outcome_uncertain(),
+                || self.invalidate_local_ports(),
+                operation,
+                future,
+            )
+            .await
     }
 
     /// Ref-style submit: the existing CoreFacade owns this operation; no
@@ -680,9 +494,7 @@ impl CoreFacade {
                         anyhow::bail!("elevated core execution is not implemented")
                     }
                 };
-                local_runtime.begin_execution_transition(target.host());
-                router.change_host_from(target, false).await?;
-                local_runtime.select_execution_host(endpoint.host())?;
+                select_routed_host(&local_runtime, &router, target, false).await?;
                 let observed = router.refresh_status().await?;
                 anyhow::ensure!(
                     observed.host == endpoint.host()
@@ -779,11 +591,8 @@ impl CoreFacade {
                         // Ordinary user changes and initial startup follow
                         // the same generation-fenced handoff. The workflow
                         // may have already proven Service released.
-                        local_runtime.begin_execution_transition(target.host());
-                        router
-                            .change_host_from(target, service_owner_released)
+                        select_routed_host(&local_runtime, &router, target, service_owner_released)
                             .await?;
-                        local_runtime.select_execution_host(endpoint.host())?;
                         let observed = router.refresh_status().await?;
                         anyhow::ensure!(
                             observed.host == endpoint.host()
@@ -1057,8 +866,7 @@ impl CoreFacade {
         self.run_local_mutation("confirmed Service release to Local selection", async move {
             if let Some(router) = router {
                 let target: Arc<dyn ControlEndpoint> = Arc::new(local_runtime.local_endpoint());
-                local_runtime.begin_execution_transition(target.host());
-                router.change_host_from(target, true).await?;
+                return select_routed_host(&local_runtime, &router, target, true).await;
             } else {
                 // Same compatibility behavior as reconcile_with_profile_source
                 // when a released Service Core no longer owns these ports.
@@ -1104,8 +912,7 @@ impl CoreFacade {
                 // generation before LocalRuntimeHost adopts the new host.
                 // Never infer that a previous Service retirement succeeded;
                 // let the router's stop proof handle an already-stopped host.
-                local_runtime.begin_execution_transition(target.host());
-                router.change_host_from(target, false).await?;
+                return select_routed_host(&local_runtime, &router, target, false).await;
             }
             local_runtime.select_execution_host(host)
         })
@@ -1263,9 +1070,7 @@ impl CoreFacade {
                             Arc::new(service_endpoint)
                         }
                     };
-                    local_runtime.begin_execution_transition(target.host());
-                    router.change_host_from(target, false).await?;
-                    local_runtime.select_execution_host(receipt.host)?;
+                    select_routed_host(&local_runtime, &router, target, false).await?;
                     let observed = router.refresh_status().await?;
                     anyhow::ensure!(
                         observed.host == receipt.host
@@ -1315,14 +1120,6 @@ impl CoreFacade {
             return local_runtime.runtime_transform_output();
         }
         self.manager.runtime_transform_output()
-    }
-
-    pub(crate) fn runtime_snapshot_store(
-        &self,
-    ) -> Option<Arc<chimera_core::client::runtime::RuntimeSnapshotStore>> {
-        self.local_runtime
-            .as_ref()
-            .map(|runtime| runtime.runtime_snapshot_store())
     }
 
     pub(crate) fn promoted_runtime_snapshot(&self) -> Option<Arc<RuntimeSnapshot>> {
@@ -1766,54 +1563,32 @@ impl CoreFacade {
         }
     }
 
+    async fn acquire_service_transition(
+        &self,
+        nonblocking: bool,
+    ) -> anyhow::Result<ServiceTransition> {
+        let transition = ServiceTransition::begin(
+            &crate::core::service::HOST_TRANSITION_LOCK,
+            self.service_commands.clone(),
+            service_transition_hooks(),
+            nonblocking,
+            || self.outcome_uncertain(),
+        )
+        .await?;
+        #[cfg(test)]
+        let transition = transition.with_fixture_restart_policy(
+            self.service_restart_attempts.clone(),
+            self.service_restart_exhausted.clone(),
+        );
+        Ok(transition)
+    }
+
     pub(crate) async fn begin_service_transition(&self) -> anyhow::Result<ServiceTransition> {
-        let guard = crate::core::service::HOST_TRANSITION_LOCK.lock().await;
-        // A command may have finished after its caller timed out. Reap its
-        // helper before checking the uncertainty latch and admitting a new turn.
-        if !self.service_commands.command_settled().await {
-            anyhow::bail!("a previous elevated Service command is still running");
-        }
-        if self.outcome_uncertain() {
-            anyhow::bail!(
-                "previous lower core-host mutation has an uncertain outcome; restart the application before further mutations"
-            );
-        }
-        Ok(ServiceTransition {
-            _guard: guard,
-            outcome_uncertain: self.outcome_uncertain.clone(),
-            #[cfg(test)]
-            restart_attempts: self.service_restart_attempts.clone(),
-            #[cfg(test)]
-            restart_exhausted: self.service_restart_exhausted.clone(),
-            service_commands: self.service_commands.clone(),
-        })
+        self.acquire_service_transition(false).await
     }
 
     pub(crate) async fn try_begin_service_transition(&self) -> anyhow::Result<ServiceTransition> {
-        let guard = crate::core::service::HOST_TRANSITION_LOCK
-            .try_lock()
-            .map_err(|_| anyhow::anyhow!("another Service host transition is in progress"))?;
-        if self.service_commands.has_outstanding()
-            && !self.service_commands.try_reap_finished().await
-        {
-            anyhow::bail!(
-                "a previous elevated Service command is still running or awaiting recovery"
-            );
-        }
-        if self.outcome_uncertain() {
-            anyhow::bail!(
-                "previous lower core-host mutation has an uncertain outcome; restart the application before further mutations"
-            );
-        }
-        Ok(ServiceTransition {
-            _guard: guard,
-            outcome_uncertain: self.outcome_uncertain.clone(),
-            #[cfg(test)]
-            restart_attempts: self.service_restart_attempts.clone(),
-            #[cfg(test)]
-            restart_exhausted: self.service_restart_exhausted.clone(),
-            service_commands: self.service_commands.clone(),
-        })
+        self.acquire_service_transition(true).await
     }
 
     pub(crate) async fn service_command_settled(&self) -> bool {
@@ -1912,349 +1687,12 @@ impl CoreFacade {
     }
 }
 
-fn service_clash_info(
-    mut info: ClashInfo,
-    connection: chimera_ipc::api::core::v2::CoreApiConnection,
-) -> anyhow::Result<ClashInfo> {
-    use chimera_ipc::api::status::CoreControllerInfo;
-
-    let CoreControllerInfo::Http(address) = connection.controller else {
-        anyhow::bail!("the service core API uses a non-HTTP controller transport");
-    };
-    let url = url::Url::parse(&address).context("invalid service core API URL")?;
-    if url.scheme() != "http" {
-        anyhow::bail!("the service core API uses an unsupported URL scheme");
-    }
-    let host = match url.host().context("service core API URL has no host")? {
-        url::Host::Ipv6(address) => format!("[{address}]"),
-        host => host.to_string(),
-    };
-    let port = url
-        .port_or_known_default()
-        .context("service core API URL has no usable port")?;
-    info.server = format!("{host}:{port}");
-    info.secret = connection.secret;
-    Ok(info)
-}
-
-fn project_service_status(status: HostStatusSnapshot, run_type: RunType) -> CoreStatusSnapshot {
-    use chimera_ipc::api::status::{CoreState, CoreStateDetail};
-
-    let state = match status.state {
-        Some(CoreStateDetail::Running { .. }) => CoreState::Running,
-        Some(CoreStateDetail::Stopped { reason }) => CoreState::Stopped(reason),
-        Some(
-            CoreStateDetail::Starting { .. }
-            | CoreStateDetail::Restarting { .. }
-            | CoreStateDetail::Switching { .. }
-            | CoreStateDetail::Stopping { .. },
-        )
-        | None => CoreState::Stopped(None),
-    };
-    CoreStatusSnapshot {
-        instance_id: status.instance_id,
-        state,
-        state_changed_at: status.state_changed_at,
-        run_type,
-    }
-}
-
-async fn service_core_operation(
-    endpoint: impl ControlEndpoint,
-    command: CoreCommand,
-    outcome_uncertain: Arc<AtomicBool>,
-    operation: &'static str,
-) -> anyhow::Result<chimera_ipc::api::core::v2::OperationOutputInfo> {
-    use chimera_ipc::api::core::v2::OperationPhase;
-
-    let operation_id = OperationId::generate();
-    let submission = chimera_core::actor_v2::endpoint::CoreSubmission {
-        expected_owner: None,
-        envelope: CoreCommandEnvelope {
-            operation_id,
-            command,
-        },
-        core_type: None,
-    };
-    let mut result = match endpoint.submit(submission).await {
-        Ok(result) => result,
-        Err(error) => {
-            mark_service_operation_uncertain(error.kind, &outcome_uncertain);
-            return Err(anyhow::Error::new(error)
-                .context(format!("service core {operation} admission failed")));
-        }
-    };
-
-    if matches!(
-        result.phase,
-        OperationPhase::Queued | OperationPhase::Running
-    ) {
-        result = match endpoint
-            .wait_operation(operation_id, Duration::from_secs(60))
-            .await
-        {
-            Some(result) => result,
-            None => {
-                outcome_uncertain.store(true, Ordering::Release);
-                anyhow::bail!("service core {operation} outcome could not be observed");
-            }
-        };
-    }
-    if result.id != operation_id.to_string() {
-        outcome_uncertain.store(true, Ordering::Release);
-        anyhow::bail!("service returned a different core {operation} operation id");
-    }
-
-    match (result.phase, result.output) {
-        (OperationPhase::Succeeded, Some(output)) => Ok(output),
-        (OperationPhase::Failed, _) => Err(anyhow::Error::new(service_operation_error(
-            operation_id,
-            result.error,
-            &outcome_uncertain,
-            operation,
-        ))),
-        (OperationPhase::Queued | OperationPhase::Running, _) => {
-            outcome_uncertain.store(true, Ordering::Release);
-            anyhow::bail!("service core {operation} is still running; its outcome is uncertain");
-        }
-        (OperationPhase::Succeeded, _) => {
-            outcome_uncertain.store(true, Ordering::Release);
-            anyhow::bail!("service core {operation} completed without a result");
-        }
-    }
-}
-
-async fn stop_service_core(
-    endpoint: impl ControlEndpoint,
-    outcome_uncertain: Arc<AtomicBool>,
-    expected_owner: Option<CoreOwner>,
-) -> anyhow::Result<()> {
-    match service_core_operation(
-        endpoint,
-        expected_owner.map_or(CoreCommand::Stop, CoreCommand::StopIfOwner),
-        outcome_uncertain.clone(),
-        "stop",
-    )
-    .await?
-    {
-        chimera_ipc::api::core::v2::OperationOutputInfo::Stopped => Ok(()),
-        _ => {
-            outcome_uncertain.store(true, Ordering::Release);
-            anyhow::bail!("service core stop completed with an unexpected result")
-        }
-    }
-}
-
-async fn recover_service_core(
-    endpoint: impl ControlEndpoint,
-    outcome_uncertain: Arc<AtomicBool>,
-) -> anyhow::Result<()> {
-    match service_core_operation(
-        endpoint,
-        CoreCommand::Recover,
-        outcome_uncertain.clone(),
-        "quarantine recovery",
-    )
-    .await?
-    {
-        chimera_ipc::api::core::v2::OperationOutputInfo::Recovered => Ok(()),
-        _ => {
-            outcome_uncertain.store(true, Ordering::Release);
-            anyhow::bail!("service core quarantine recovery completed with an unexpected result")
-        }
-    }
-}
-
-fn mark_service_operation_uncertain(kind: Option<CoreErrorKind>, outcome_uncertain: &AtomicBool) {
-    if kind.is_none()
-        || matches!(
-            kind,
-            Some(
-                CoreErrorKind::StopUnconfirmed
-                    | CoreErrorKind::Quarantined
-                    | CoreErrorKind::Internal
-            )
-        )
-    {
-        outcome_uncertain.store(true, Ordering::Release);
-    }
-}
-
-fn service_operation_error(
-    operation_id: OperationId,
-    failure: Option<chimera_ipc::api::core::v2::OperationErrorInfo>,
-    outcome_uncertain: &AtomicBool,
-    operation: &'static str,
-) -> chimera_core_manager::CoreError {
-    let Some(failure) = failure else {
-        mark_service_operation_uncertain(None, outcome_uncertain);
-        return chimera_core_manager::CoreError {
-            kind: None,
-            message: format!("service core {operation} failed without failure detail"),
-            retryable: false,
-            operation_id: Some(operation_id),
-        };
-    };
-    let kind = failure.kind.as_deref().and_then(CoreErrorKind::from_wire);
-    mark_service_operation_uncertain(kind, outcome_uncertain);
-    chimera_core_manager::CoreError {
-        kind,
-        message: format!("service core {operation} failed: {}", failure.message),
-        retryable: failure.retryable,
-        operation_id: Some(operation_id),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use chimera_core::actor_v2::service_process::{ServiceCommandError, ServiceProcessControl};
-    use chimera_core_manager::CoreError;
+    use chimera_core_manager::{CoreError, CoreErrorKind};
     use std::sync::atomic::AtomicUsize;
-
-    struct FailedServiceStopEndpoint {
-        kind: Option<&'static str>,
-        retryable: bool,
-    }
-
-    struct SuccessfulServiceRecoveryEndpoint;
-
-    #[async_trait::async_trait]
-    impl ControlEndpoint for SuccessfulServiceRecoveryEndpoint {
-        fn host(&self) -> chimera_core::actor_v2::endpoint::ExecutionHost {
-            chimera_core::actor_v2::endpoint::ExecutionHost::Service
-        }
-
-        async fn submit(
-            &self,
-            submission: chimera_core::actor_v2::endpoint::CoreSubmission,
-        ) -> Result<chimera_ipc::api::core::v2::OperationInfo, CoreError> {
-            assert!(matches!(&submission.envelope.command, CoreCommand::Recover));
-            Ok(chimera_ipc::api::core::v2::OperationInfo {
-                id: submission.envelope.operation_id.to_string(),
-                phase: chimera_ipc::api::core::v2::OperationPhase::Succeeded,
-                output: Some(chimera_ipc::api::core::v2::OperationOutputInfo::Recovered),
-                error: None,
-            })
-        }
-
-        async fn wait_operation(
-            &self,
-            _id: OperationId,
-            _timeout: Duration,
-        ) -> Option<chimera_ipc::api::core::v2::OperationInfo> {
-            None
-        }
-
-        async fn status(&self) -> Result<HostStatusSnapshot, CoreError> {
-            Err(CoreError::new(
-                CoreErrorKind::BackendUnavailable,
-                "status is not used by this operation fixture",
-                true,
-            ))
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl ControlEndpoint for FailedServiceStopEndpoint {
-        fn host(&self) -> chimera_core::actor_v2::endpoint::ExecutionHost {
-            chimera_core::actor_v2::endpoint::ExecutionHost::Service
-        }
-
-        async fn submit(
-            &self,
-            submission: chimera_core::actor_v2::endpoint::CoreSubmission,
-        ) -> Result<chimera_ipc::api::core::v2::OperationInfo, CoreError> {
-            Ok(chimera_ipc::api::core::v2::OperationInfo {
-                id: submission.envelope.operation_id.to_string(),
-                phase: chimera_ipc::api::core::v2::OperationPhase::Failed,
-                output: None,
-                error: Some(chimera_ipc::api::core::v2::OperationErrorInfo {
-                    kind: self.kind.map(std::borrow::Cow::Borrowed),
-                    message: "injected Service stop failure".into(),
-                    retryable: self.retryable,
-                }),
-            })
-        }
-
-        async fn wait_operation(
-            &self,
-            _id: OperationId,
-            _timeout: Duration,
-        ) -> Option<chimera_ipc::api::core::v2::OperationInfo> {
-            None
-        }
-
-        async fn status(&self) -> Result<HostStatusSnapshot, CoreError> {
-            Err(CoreError::new(
-                CoreErrorKind::BackendUnavailable,
-                "status is not used by this operation fixture",
-                true,
-            ))
-        }
-    }
-
-    #[tokio::test]
-    async fn service_stop_unconfirmed_operation_latches_uncertain_and_keeps_error_kind() {
-        for kind in ["stop_unconfirmed", "quarantined"] {
-            let outcome_uncertain = Arc::new(AtomicBool::new(false));
-            let error = stop_service_core(
-                FailedServiceStopEndpoint {
-                    kind: Some(kind),
-                    retryable: false,
-                },
-                outcome_uncertain.clone(),
-                None,
-            )
-            .await
-            .expect_err("an unconfirmed Service stop must remain an error");
-
-            let core_error = error
-                .downcast_ref::<CoreError>()
-                .expect("the wire classification must remain typed");
-            assert_eq!(core_error.kind, CoreErrorKind::from_wire(kind));
-            assert!(!core_error.retryable);
-            assert!(outcome_uncertain.load(Ordering::Acquire));
-        }
-    }
-
-    #[tokio::test]
-    async fn service_quarantine_recovery_requires_a_recovered_terminal_output() {
-        let outcome_uncertain = Arc::new(AtomicBool::new(false));
-        recover_service_core(SuccessfulServiceRecoveryEndpoint, outcome_uncertain.clone())
-            .await
-            .unwrap();
-
-        assert!(!outcome_uncertain.load(Ordering::Acquire));
-    }
-
-    #[tokio::test]
-    async fn retryable_service_stop_errors_keep_their_retry_classification() {
-        for kind in ["queue_full", "backend_unavailable"] {
-            let outcome_uncertain = Arc::new(AtomicBool::new(false));
-            let error = stop_service_core(
-                FailedServiceStopEndpoint {
-                    kind: Some(kind),
-                    retryable: true,
-                },
-                outcome_uncertain.clone(),
-                None,
-            )
-            .await
-            .expect_err("the failed Service operation must be returned");
-
-            let core_error = error
-                .downcast_ref::<CoreError>()
-                .expect("the wire classification must remain typed");
-            assert_eq!(
-                core_error.kind,
-                CoreErrorKind::from_wire(kind),
-                "kind: {kind}"
-            );
-            assert!(core_error.retryable, "kind: {kind}");
-            assert!(!outcome_uncertain.load(Ordering::Acquire), "kind: {kind}");
-        }
-    }
 
     #[tokio::test]
     async fn local_operation_registry_preserves_core_stop_error_classification() {
@@ -2564,119 +2002,5 @@ mod tests {
         waiter.abort();
         let _ = waiter.await;
         assert!(uncertain.load(Ordering::Acquire));
-    }
-}
-
-impl ServiceTransition {
-    #[cfg(test)]
-    fn rearm_restart_policy(&self) {
-        self.restart_attempts.store(0, Ordering::Release);
-        self.restart_exhausted.store(false, Ordering::Release);
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn report_endpoint_down(&mut self) -> anyhow::Result<()> {
-        if self.restart_exhausted.load(Ordering::Acquire) {
-            return Ok(());
-        }
-
-        let info = match tokio::time::timeout(Duration::from_secs(5), self.service_commands.probe())
-            .await
-        {
-            Ok(Ok(info)) => info,
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "service endpoint-down probe failed; not restarting blindly");
-                return Ok(());
-            }
-            Err(_) => {
-                tracing::warn!("service endpoint-down probe timed out; not restarting blindly");
-                return Ok(());
-            }
-        };
-        if info.status != chimera_ipc::types::ServiceStatus::Stopped {
-            return Ok(());
-        }
-
-        let attempts = self.restart_attempts.load(Ordering::Acquire);
-        match service_restart_decision(
-            info.status,
-            attempts,
-            self.restart_exhausted.load(Ordering::Acquire),
-            SERVICE_RESTART_BUDGET,
-        ) {
-            ServiceRestartDecision::Ignore => return Ok(()),
-            ServiceRestartDecision::Exhaust => {
-                self.restart_exhausted.store(true, Ordering::Release);
-                return Ok(());
-            }
-            ServiceRestartDecision::Restart { next_attempt } => {
-                self.restart_attempts.store(next_attempt, Ordering::Release);
-            }
-        }
-
-        if let Err(error) = self.service_commands.command(ServiceCommand::Start).await {
-            tracing::warn!(%error, "service auto-restart failed");
-        }
-        Ok(())
-    }
-
-    pub(crate) async fn install_daemon(&mut self) -> anyhow::Result<()> {
-        #[cfg(test)]
-        self.rearm_restart_policy();
-        self.service_commands
-            .command(ServiceCommand::Install)
-            .await
-            .map_err(Into::into)
-    }
-
-    pub(crate) async fn uninstall_daemon(&mut self) -> anyhow::Result<()> {
-        self.service_commands.uninstall().await
-    }
-
-    pub(crate) async fn update_daemon(&mut self) -> anyhow::Result<()> {
-        #[cfg(test)]
-        self.rearm_restart_policy();
-        self.service_commands
-            .command(ServiceCommand::Update)
-            .await
-            .map_err(Into::into)
-    }
-
-    pub(crate) async fn start_daemon(&mut self) -> anyhow::Result<()> {
-        #[cfg(test)]
-        self.rearm_restart_policy();
-        self.service_commands
-            .command(ServiceCommand::Start)
-            .await
-            .map_err(Into::into)
-    }
-
-    pub(crate) async fn restart_daemon(&mut self) -> anyhow::Result<()> {
-        #[cfg(test)]
-        self.rearm_restart_policy();
-        self.service_commands
-            .command(ServiceCommand::Restart)
-            .await
-            .map_err(Into::into)
-    }
-
-    pub(crate) async fn stop_daemon(&mut self) -> anyhow::Result<()> {
-        self.service_commands
-            .command(ServiceCommand::Stop)
-            .await
-            .map_err(Into::into)
-    }
-
-    pub(crate) async fn confirm_ready(&mut self, timeout: Duration) -> anyhow::Result<()> {
-        crate::core::service::ipc::wait_until_ready(timeout).await?;
-        Ok(())
-    }
-
-    pub(crate) async fn confirm_stopped(&mut self) -> anyhow::Result<()> {
-        if !self.service_commands.daemon_not_running().await {
-            anyhow::bail!("Chimera Service did not prove it stopped");
-        }
-        crate::core::service::ipc::mark_disconnected_now();
-        Ok(())
     }
 }

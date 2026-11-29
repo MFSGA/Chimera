@@ -46,6 +46,7 @@ impl<W, P> Default for RuntimeReconcilerActor<W, P> {
 pub struct RuntimeReconcilerArgs<W> {
     pub reconciler: tokio::sync::watch::Sender<ReconcilerStatus>,
     pub workflow: W,
+    pub host: super::actor_state::HostHooks,
     pub next_id: Arc<AtomicU64>,
     pub status: Arc<parking_lot::Mutex<CoreLifecycleStatus>>,
     pub service_status: ServiceHostWatch,
@@ -110,6 +111,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
             timers: MailboxTimers::new(&myself, RECOVERY_INTERVAL, || Message::ServiceRecoveryTick),
             reconciler: args.reconciler,
             workflow: Some(args.workflow),
+            host: args.host,
             pending_mutation_connection: None,
             pending_startup_retry_lease_failures: VecDeque::new(),
             startup_retry_lease_failure_observer: None,
@@ -175,7 +177,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                 if matches!(&request.command, Command::ServiceEndpointDown(_)) {
                     state.service_recovery_inflight = true;
                 }
-                let service_connected = W::legacy_service_connected();
+                let service_connected = (state.host.legacy_service_connected)();
                 match state.mailbox.receive_request(request, service_connected) {
                     RequestAdmission::Accepted => {}
                     RequestAdmission::Close => state.close(),
@@ -241,7 +243,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     if let Some(notice) =
                         checked_clash_notice(active.checked_clash, &result, verified_running)
                     {
-                        W::checked_clash_notice(notice);
+                        (state.host.checked_clash_notice)(notice);
                     }
                     // This belongs to the existing LocalRuntimeHost. The
                     // status projection only records outstanding publication

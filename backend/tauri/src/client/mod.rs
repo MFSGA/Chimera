@@ -23,7 +23,6 @@ pub(crate) mod ports;
 pub(crate) mod profiles;
 pub(crate) mod reconciler;
 pub mod runtime;
-pub(crate) mod runtime_inspection;
 pub(crate) mod runtime_recovery;
 mod service_status;
 mod session_state;
@@ -64,7 +63,6 @@ pub(crate) use self::{
     core_lifecycle::RuntimeTransformDiagnostics,
     event_sink::{LegacyUiEventSink, NoopUiEventSink, TauriUiEventSink},
     ports::SessionPortResolver,
-    runtime_inspection::{RuntimeInspection, RuntimeInspectionContent},
 };
 
 #[cfg(test)]
@@ -409,8 +407,8 @@ impl ChimeraClient {
         let profile_content_source = Arc::new(crate::enhance::FsProfileContentSource::new(
             paths.app_profiles_dir(),
         ));
-        let core_lifecycle = tauri::async_runtime::block_on(
-            RuntimeReconcilerClient::spawn_with_profiles_and_content(
+        let core_lifecycle =
+            tauri::async_runtime::block_on(reconciler::spawn_with_profiles_and_content(
                 core.clone(),
                 typed.application.clone(),
                 typed.clash_config.clone(),
@@ -424,8 +422,7 @@ impl ChimeraClient {
                 service,
                 shutdown.clone(),
                 &tasks,
-            ),
-        )?;
+            ))?;
         let profile_gate = Arc::new(reconciler::composition::prepare_production_gate(
             &typed.application,
             &typed.clash_config,

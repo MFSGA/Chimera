@@ -12847,28 +12847,39 @@ async fn installed_production_authority_verifies_real_source_before_core_submit(
     let submits = Arc::new(Mutex::new(Vec::new()));
     let events = Arc::new(Mutex::new(Vec::new()));
     let tasks = TaskTracker::new();
-    let client = RuntimeReconcilerClient::spawn_with_profiles_and_content(
-        Arc::new(ExactCheckedCore {
-            submits: submits.clone(),
-        }),
-        app,
-        clash,
-        Some(snapshot),
-        Some(reader),
-        Some(Arc::new(EmptyManagedFiles)),
-        RuntimePaths::from_config_root(temp.path().join("runtime")),
-        Arc::new(RecordingInstaller {
-            events: events.clone(),
-        }),
-        Arc::new(RecordingService { events }),
-        CancellationToken::new(),
-        &tasks,
+    let shutdown = CancellationToken::new();
+    let client = chimera_core::client::reconciler::composition::spawn_native_reconciler(
+        chimera_core::client::reconciler::composition::NativeReconcilerArgs {
+            core: Arc::new(ExactCheckedCore {
+                submits: submits.clone(),
+            }),
+            application: app,
+            clash: (*clash).clone(),
+            profiles: Some(snapshot),
+            content_reader: Some(reader),
+            content_source: Some(Arc::new(EmptyManagedFiles)),
+            installer: Arc::new(RecordingInstaller {
+                events: events.clone(),
+            }),
+            service: Arc::new(RecordingService { events }),
+            profiles_dir: crate::utils::dirs::app_profiles_dir,
+            host: super::super::host_hooks(),
+            shutdown: shutdown.clone(),
+            tasks: &tasks,
+        },
+        crate::client::service_status::project_actor_service_status,
     )
     .await
     .unwrap();
 
     client
-        .checked_candidate(checked_runtime_fixture(&target), checked_mihomo_spec())
+        .checked_candidate_inner(
+            SourceDomain::Profiles,
+            checked_runtime_fixture(&target),
+            checked_mihomo_spec(),
+            None,
+            false,
+        )
         .await
         .unwrap();
     client.source_committed(SourceDomain::Profiles, 0, false);
@@ -12884,7 +12895,13 @@ async fn installed_production_authority_verifies_real_source_before_core_submit(
     // the stale target. The installed authority must detect it directly.
     manager.upsert(Profiles::default()).await.unwrap();
     client
-        .checked_candidate(checked_runtime_fixture(&target), checked_mihomo_spec())
+        .checked_candidate_inner(
+            SourceDomain::Profiles,
+            checked_runtime_fixture(&target),
+            checked_mihomo_spec(),
+            None,
+            false,
+        )
         .await
         .unwrap();
     let error = client
@@ -12901,6 +12918,9 @@ async fn installed_production_authority_verifies_real_source_before_core_submit(
         1,
         "a commit whose notification has not arrived must not apply twice"
     );
+    shutdown.cancel();
+    tasks.close();
+    tasks.wait().await;
 }
 
 #[tokio::test]
@@ -13049,11 +13069,8 @@ async fn checked_gate_postcommit_uses_one_core_apply_without_legacy_rebuild() {
     .await
     .unwrap();
 
-    use crate::client::reconciler::{
-        check::CheckedCandidatePort, composition::ReconcilerCheckedInbox,
-    };
     use chimera_contracts::mutation::ConfigDomain;
-    let inbox = ReconcilerCheckedInbox::new(client.clone());
+    let inbox = client.checked_inbox().unwrap();
     let mut spec = checked_mihomo_spec();
     spec.binary_path = Utf8PathBuf::from("/tmp/only-checked-spec-may-run");
     inbox
@@ -13146,11 +13163,8 @@ async fn interleaved_checked_domains_keep_original_core_specs_and_apply_independ
     .await
     .unwrap();
 
-    use crate::client::reconciler::{
-        check::CheckedCandidatePort, composition::ReconcilerCheckedInbox,
-    };
     use chimera_contracts::mutation::ConfigDomain;
-    let inbox = ReconcilerCheckedInbox::new(client.clone());
+    let inbox = client.checked_inbox().unwrap();
     let mut profiles_spec = checked_mihomo_spec();
     profiles_spec.binary_path = Utf8PathBuf::from("/tmp/checked-only-profiles-core");
     let mut application_spec = checked_mihomo_spec();

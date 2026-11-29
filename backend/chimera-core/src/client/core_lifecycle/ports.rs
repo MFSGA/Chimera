@@ -614,10 +614,6 @@ pub trait CoreLifecyclePort: Send + Sync {
         Ok(None)
     }
 
-    fn runtime_snapshot_store(&self) -> Option<Arc<crate::client::runtime::RuntimeSnapshotStore>> {
-        None
-    }
-
     fn promoted_runtime_snapshot(&self) -> Option<Arc<RuntimeSnapshot>> {
         None
     }

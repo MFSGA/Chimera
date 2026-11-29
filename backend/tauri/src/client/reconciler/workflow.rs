@@ -1,8 +1,3 @@
-//! Serialized committed convergence dispatch over the sole lifecycle owner.
-use chimera_core::client::reconciler::plan::Trigger;
-
-use crate::client::core_lifecycle::CoreLifecycleWorkflow;
-
 pub use chimera_core::client::core_lifecycle::command::{admission_command, runtime_trigger};
 pub use chimera_core::client::reconciler::workflow::{
     AdmissionCommand, CheckedSourceNoticeKind, ProfilesSourceAdvanced, RuntimeAdmission,
@@ -10,18 +5,9 @@ pub use chimera_core::client::reconciler::workflow::{
     deferred_mode_effect_degradation, desired_host, source_committed_during_round,
 };
 
-impl CoreLifecycleWorkflow {
-    pub(in crate::client) async fn reconcile_with_trigger(
-        &self,
-        trigger: Trigger,
-    ) -> anyhow::Result<()> {
-        chimera_core::client::reconciler::convergence_executor::reconcile_with_trigger(
-            self, trigger,
-        )
-        .await
-    }
-}
-
+#[cfg(test)]
+use crate::client::core_lifecycle::CoreLifecycleWorkflow;
+#[cfg(test)]
 #[async_trait::async_trait]
 impl chimera_core::client::reconciler::convergence_executor::ConvergenceHost
     for CoreLifecycleWorkflow
@@ -40,7 +26,9 @@ impl chimera_core::client::reconciler::convergence_executor::ConvergenceHost
         app: chimera_config::application::ChimeraAppConfig,
         clash: chimera_config::clash::config::ClashConfig,
     ) -> anyhow::Result<super::inputs::RuntimeInputs> {
-        self.capture_committed_profile_inputs_for(app, clash).await
+        self.shared_state()
+            .capture_committed_profile_inputs_for(app, clash)
+            .await
     }
     async fn try_reconcile_prepared_local(
         &self,
@@ -49,7 +37,8 @@ impl chimera_core::client::reconciler::convergence_executor::ConvergenceHost
         clash: &chimera_config::clash::config::ClashConfig,
         run_type: crate::core::RunType,
     ) -> Option<anyhow::Result<()>> {
-        self.try_reconcile_prepared_local(target, app, clash, run_type)
+        self.shared_state()
+            .try_reconcile_prepared_local(target, app, clash, run_type)
             .await
     }
     async fn try_reconcile_prepared_service(
@@ -58,7 +47,8 @@ impl chimera_core::client::reconciler::convergence_executor::ConvergenceHost
         app: &chimera_config::application::ChimeraAppConfig,
         clash: &chimera_config::clash::config::ClashConfig,
     ) -> Option<anyhow::Result<()>> {
-        self.try_reconcile_prepared_service(target, app, clash)
+        self.shared_state()
+            .try_reconcile_prepared_service(target, app, clash)
             .await
     }
     async fn try_reconcile_deferred_prepared(
@@ -68,7 +58,8 @@ impl chimera_core::client::reconciler::convergence_executor::ConvergenceHost
         clash: &chimera_config::clash::config::ClashConfig,
         run_type: crate::core::RunType,
     ) -> Option<anyhow::Result<()>> {
-        self.try_reconcile_deferred_prepared(target, app, clash, run_type)
+        self.shared_state()
+            .try_reconcile_deferred_prepared(target, app, clash, run_type)
             .await
     }
     async fn legacy_retry_deferred_profiles(
@@ -76,7 +67,8 @@ impl chimera_core::client::reconciler::convergence_executor::ConvergenceHost
         inputs: super::inputs::RuntimeInputs,
         expected_digest: &str,
     ) -> anyhow::Result<()> {
-        self.legacy_retry_deferred_profiles(inputs, expected_digest)
+        self.shared_state()
+            .legacy_retry_deferred_profiles(inputs, expected_digest)
             .await
     }
     async fn try_begin_service_transition(
