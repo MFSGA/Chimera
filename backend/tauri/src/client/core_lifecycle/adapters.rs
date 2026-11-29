@@ -568,12 +568,6 @@ impl CoreLifecyclePort for LegacyCoreBridge {
             }))
     }
 
-    fn runtime_snapshot_store(
-        &self,
-    ) -> Option<Arc<chimera_core::client::runtime::RuntimeSnapshotStore>> {
-        self.facade().runtime_snapshot_store()
-    }
-
     fn promoted_runtime_snapshot(&self) -> Option<Arc<RuntimeSnapshot>> {
         self.facade().promoted_runtime_snapshot()
     }

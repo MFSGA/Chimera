@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Conditional Core retirement and selected-host ownership operations.
 use crate::client::core_lifecycle::CoreLifecycleWorkflow;
 use crate::client::core_lifecycle::ports::CoreStatusSnapshot;
@@ -33,7 +34,9 @@ impl chimera_core::client::reconciler::startup_executor::StartupHost for CoreLif
         target: &str,
         refusal: anyhow::Error,
     ) -> anyhow::Result<()> {
-        CoreLifecycleWorkflow::fallback_after_service_refusal(self, target, refusal).await
+        self.shared_state()
+            .fallback_after_service_refusal(target, refusal)
+            .await
     }
     async fn startup_service_command_settled(&self) -> bool {
         self.shared_state().startup_service_command_settled().await
@@ -50,20 +53,24 @@ impl chimera_core::client::reconciler::startup_executor::StartupHost for CoreLif
             .await
     }
     async fn startup_target_identity(&self) -> anyhow::Result<String> {
-        CoreLifecycleWorkflow::startup_target_identity(self).await
+        self.shared_state().startup_target_identity().await
     }
     async fn recover_committed_startup(
         &self,
         observed: &CoreStatusSnapshot,
     ) -> Option<anyhow::Result<()>> {
-        CoreLifecycleWorkflow::recover_committed_startup(self, observed).await
+        self.shared_state()
+            .recover_committed_startup(observed)
+            .await
     }
     async fn startup_reconcile_application(
         &self,
         app: chimera_config::application::ChimeraAppConfig,
         service_connected: bool,
     ) -> anyhow::Result<()> {
-        CoreLifecycleWorkflow::startup_reconcile_application(self, app, service_connected).await
+        self.shared_state()
+            .startup_reconcile_application(app, service_connected)
+            .await
     }
     async fn release_service_owner(&self) -> Result<ServiceEvidence, String> {
         CoreLifecycleWorkflow::release_service_owner(self).await
@@ -73,12 +80,9 @@ impl chimera_core::client::reconciler::startup_executor::StartupHost for CoreLif
         app: chimera_config::application::ChimeraAppConfig,
         expected_target: Option<&str>,
     ) -> anyhow::Result<()> {
-        CoreLifecycleWorkflow::startup_reconcile_application_after_service_release(
-            self,
-            app,
-            expected_target,
-        )
-        .await
+        self.shared_state()
+            .startup_reconcile_application_after_service_release(app, expected_target)
+            .await
     }
     fn service_recovery_blocks_handoff(&self) -> bool {
         CoreLifecycleWorkflow::service_recovery_blocks_handoff(self)

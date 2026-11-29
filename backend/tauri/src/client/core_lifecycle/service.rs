@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Desktop lifecycle host adapter to the shared Service owner.
 use crate::client::application_workflow::startup::ServiceEvidence;
 use crate::client::core_lifecycle::CoreLifecycleWorkflow;

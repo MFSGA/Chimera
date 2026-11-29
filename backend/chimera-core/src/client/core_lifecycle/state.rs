@@ -49,6 +49,9 @@ pub struct CoreLifecycleState {
     pub service_recovery: Arc<parking_lot::Mutex<ServiceRecovery>>,
     pub service_recovery_reconnected: Arc<AtomicBool>,
     pub shutdown: CancellationToken,
+    pub(super) profiles_dir: fn() -> anyhow::Result<std::path::PathBuf>,
+    pub(super) legacy_service_connected: fn() -> bool,
+    pub(super) allow_legacy_fixture: bool,
 }
 
 impl CoreLifecycleState {
@@ -78,8 +81,56 @@ impl CoreLifecycleState {
             service_recovery: Arc::new(parking_lot::Mutex::new(ServiceRecovery::default())),
             service_recovery_reconnected: Arc::new(AtomicBool::new(false)),
             shutdown: CancellationToken::new(),
+            profiles_dir: || anyhow::bail!("managed profile directory is not installed"),
+            legacy_service_connected: || false,
+            allow_legacy_fixture: false,
         }
     }
+    pub fn with_host_inputs(
+        mut self,
+        profiles_dir: fn() -> anyhow::Result<std::path::PathBuf>,
+        legacy_service_connected: fn() -> bool,
+    ) -> Self {
+        self.profiles_dir = profiles_dir;
+        self.legacy_service_connected = legacy_service_connected;
+        self
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_legacy_fixture(mut self) -> Self {
+        self.allow_legacy_fixture = true;
+        self
+    }
+
+    pub fn with_shutdown(mut self, shutdown: CancellationToken) -> Self {
+        self.shutdown = shutdown;
+        self
+    }
+
+    pub fn with_profile_content_reader(
+        mut self,
+        reader: Option<crate::state::mutation::ProfileContentReader>,
+    ) -> Self {
+        self.content_reader = reader;
+        self
+    }
+
+    pub fn with_source_authority(
+        mut self,
+        authority: Option<Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>>,
+    ) -> Self {
+        self.source_authority = authority;
+        self
+    }
+
+    pub fn with_service_status(
+        mut self,
+        service_status: watch::Receiver<ServiceHostStatus>,
+    ) -> Self {
+        self.service_status = Some(service_status);
+        self
+    }
+
     pub fn install_checked_gate(
         &self,
         gate: Arc<crate::client::reconciler::check::CandidateCheck>,

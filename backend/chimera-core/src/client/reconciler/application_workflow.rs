@@ -332,3 +332,116 @@ impl<L: ApplicationLifecycleHost> ApplicationWorkflow<L> {
         )
     }
 }
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+type ProxyHandle = crate::client::system_proxy::SystemProxyClient;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+type ProxyHandle = ();
+type Lifecycle = crate::client::core_lifecycle::state::CoreLifecycleState;
+pub type NativeApplicationWorkflow = ApplicationWorkflow<Lifecycle>;
+
+#[async_trait::async_trait]
+impl super::worker::WorkerWorkflow<Command<ProxyHandle>> for NativeApplicationWorkflow {
+    async fn execute_lifecycle_command(
+        &mut self,
+        command: Command<ProxyHandle>,
+    ) -> anyhow::Result<bool> {
+        self.execute_lifecycle(command).await
+    }
+
+    async fn recover_worker_panic(&mut self, message: String) {
+        self.mark_recovery_required(message).await;
+    }
+
+    fn take_terminal(&self) -> super::worker::WorkerTerminal {
+        self.lifecycle().take_terminal()
+    }
+
+    fn observe_worker(&self) -> super::worker::WorkerEvidence {
+        super::worker::WorkerEvidence {
+            lower_outcome_uncertain: self.lifecycle().outcome_uncertain(),
+            startup_owner_unproven: self.startup_owner_unproven(),
+            service_restart_policy: self.lifecycle().service_restart_policy(),
+        }
+    }
+
+    async fn probe_worker_service(
+        &self,
+    ) -> anyhow::Result<chimera_ipc::types::StatusInfo<'static>> {
+        self.lifecycle().probe_service().await
+    }
+}
+
+#[async_trait::async_trait]
+impl super::actor_state::MailboxWorkflow<ProxyHandle> for NativeApplicationWorkflow {
+    type Lifecycle = Lifecycle;
+
+    fn lifecycle(&self) -> &Self::Lifecycle {
+        ApplicationWorkflow::lifecycle(self)
+    }
+    fn progress(&self) -> &super::workflow_progress::WorkflowProgress {
+        ApplicationWorkflow::progress(self)
+    }
+    fn progress_mut(&mut self) -> &mut super::workflow_progress::WorkflowProgress {
+        ApplicationWorkflow::progress_mut(self)
+    }
+    fn recovery_command_allowed(&self, command: &Command<ProxyHandle>) -> bool {
+        ApplicationWorkflow::recovery_command_allowed(self, command)
+    }
+
+    async fn service_release_observation(&self) -> super::release::ReleaseObservation {
+        self.lifecycle().service_release_observation().await
+    }
+
+    fn reject_workflow_command(command: &mut Command<ProxyHandle>, error: &anyhow::Error) {
+        // A production actor must reject injected fixture commands even if
+        // Cargo feature unification enables their wire representation.
+        #[cfg(any(test, feature = "test-support"))]
+        if let Command::ProfileMutation(mutation) = command {
+            let message = error.to_string();
+            mutation.answer(super::workflow_mutation::TryAck::Failed(message.clone()));
+            mutation.settle(Err(message));
+        }
+        let _ = (command, error);
+    }
+
+    fn admit_workflow_command(&self, command: &Command<ProxyHandle>) -> anyhow::Result<()> {
+        #[cfg(any(test, feature = "test-support"))]
+        if matches!(
+            command,
+            Command::ProfileMutation(_) | Command::SelectCore(_)
+        ) {
+            anyhow::bail!("test-only command in production reconciler");
+        }
+        let _ = command;
+        Ok(())
+    }
+
+    fn lifecycle_handle(&self) -> Arc<Self::Lifecycle> {
+        ApplicationWorkflow::lifecycle_handle(self)
+    }
+
+    fn install_candidate_gate(
+        &self,
+        gate: Arc<super::check::CandidateCheck>,
+    ) -> anyhow::Result<()> {
+        self.lifecycle().install_checked_gate(gate)
+    }
+
+    async fn effect_port_binding(
+        &self,
+    ) -> Option<chimera_config::runtime::executor::ResolvedPortBindings> {
+        self.lifecycle().effect_port_binding().await
+    }
+
+    fn runtime_bound(
+        &self,
+        ports: Option<chimera_config::runtime::executor::ResolvedPortBindings>,
+    ) {
+        ApplicationWorkflow::runtime_bound(self, ports);
+    }
+
+    async fn service_endpoint_recovery_due(&self) -> bool {
+        ApplicationWorkflow::service_endpoint_recovery_due(self).await
+    }
+}

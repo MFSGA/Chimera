@@ -69,6 +69,14 @@ pub struct RuntimePreparationSession {
     pub ports: Arc<SessionPortResolver>,
 }
 
+impl RuntimePreparationSession {
+    /// Both preparation and Reconciler observe the existing Core owner's
+    /// store; the session never constructs a parallel runtime authority.
+    pub fn snapshot_store(&self) -> Arc<super::runtime::RuntimeSnapshotStore> {
+        self.ports.lifecycle.clone()
+    }
+}
+
 #[derive(Debug)]
 pub struct SessionPortResolver {
     lifecycle: Arc<super::runtime::RuntimeLifecycle>,

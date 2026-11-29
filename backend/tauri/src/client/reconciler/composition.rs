@@ -13,126 +13,8 @@ use chimera_core::client::{
     runtime_build::CoreSpecResolver,
 };
 
-use super::{
-    check::{CandidateCheck, CheckedCandidatePort},
-    ports::ScriptRunnerFactory,
-};
+use super::{check::CandidateCheck, ports::ScriptRunnerFactory};
 use crate::{client::runtime::RuntimePaths, state::mutation::ProfileContentReader};
-
-/// Bridges ref's Checked/SourceCommitted notifications into the *existing*
-/// RuntimeReconciler Actor. Checked admissions are acknowledged and committed
-/// notices use a dedicated mailbox message; they do not call the legacy
-/// SourceCommitted rebuild handler.
-pub(in crate::client) struct ReconcilerCheckedInbox {
-    owner: crate::client::reconciler::RuntimeReconcilerClient,
-}
-
-impl ReconcilerCheckedInbox {
-    pub(in crate::client) fn new(
-        owner: crate::client::reconciler::RuntimeReconcilerClient,
-    ) -> Self {
-        Self { owner }
-    }
-
-    fn source_domain(
-        domain: chimera_contracts::mutation::ConfigDomain,
-    ) -> crate::client::reconciler::committed::SourceDomain {
-        use crate::client::reconciler::committed::SourceDomain;
-        match domain {
-            chimera_contracts::mutation::ConfigDomain::Application => SourceDomain::Application,
-            chimera_contracts::mutation::ConfigDomain::Clash => SourceDomain::Clash,
-            chimera_contracts::mutation::ConfigDomain::Profiles => SourceDomain::Profiles,
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl CheckedCandidatePort for ReconcilerCheckedInbox {
-    async fn checked(
-        &self,
-        domain: chimera_contracts::mutation::ConfigDomain,
-        prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
-        core_spec: chimera_core_manager::CoreSpec,
-    ) -> Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>> {
-        let domain = Self::source_domain(domain);
-        self.owner
-            .checked_candidate_for_domain(domain, prepared, core_spec)
-            .await
-    }
-
-    fn source_only_committed(
-        &self,
-        domain: chimera_contracts::mutation::ConfigDomain,
-        version: chimera_core::state::Version,
-    ) {
-        self.owner
-            .source_committed(Self::source_domain(domain), *version, false);
-    }
-
-    fn source_committed(
-        &self,
-        domain: chimera_contracts::mutation::ConfigDomain,
-        version: chimera_core::state::Version,
-    ) {
-        self.owner
-            .checked_source_committed(Self::source_domain(domain), *version);
-    }
-
-    fn source_requires_reconcile(
-        &self,
-        domain: chimera_contracts::mutation::ConfigDomain,
-        version: chimera_core::state::Version,
-    ) {
-        self.owner
-            .source_committed(Self::source_domain(domain), *version, true);
-    }
-
-    fn abort_uncommitted(&self, domain: chimera_contracts::mutation::ConfigDomain) {
-        self.owner
-            .abort_uncommitted_checked(Self::source_domain(domain));
-    }
-
-    async fn checked_for_request(
-        &self,
-        domain: chimera_contracts::mutation::ConfigDomain,
-        prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
-        core_spec: chimera_core_manager::CoreSpec,
-        request: String,
-        interrupt_mode: bool,
-    ) -> Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>> {
-        self.owner
-            .checked_candidate_for_domain_with_request_effect(
-                Self::source_domain(domain),
-                prepared,
-                core_spec,
-                request,
-                interrupt_mode,
-            )
-            .await
-    }
-
-    fn source_committed_for_request(
-        &self,
-        domain: chimera_contracts::mutation::ConfigDomain,
-        version: chimera_core::state::Version,
-        request: String,
-    ) {
-        self.owner.checked_source_committed_for_request(
-            Self::source_domain(domain),
-            *version,
-            request,
-        );
-    }
-
-    fn abort_uncommitted_for_request(
-        &self,
-        domain: chimera_contracts::mutation::ConfigDomain,
-        request: String,
-    ) {
-        self.owner
-            .abort_uncommitted_checked_request(Self::source_domain(domain), request);
-    }
-}
 
 /// Assemble the Profiles production gate from the live source owners and the
 /// canonical Core host. Only checked-source notifications consume its products;
@@ -165,7 +47,7 @@ pub(in crate::client) fn prepare_production_gate(
         core,
         core_specs,
         scripts,
-        Arc::new(ReconcilerCheckedInbox::new(owner.clone())),
+        owner.checked_inbox()?,
     ))
 }
 

@@ -34,7 +34,11 @@
 pub mod api;
 pub mod endpoint;
 pub mod facade;
+pub mod host_operations;
 pub mod intent;
+pub mod local_host;
+pub mod local_operations;
+pub mod local_runtime;
 pub mod routed_endpoint;
 pub mod router;
 pub mod service_actor;
@@ -45,6 +49,7 @@ pub mod service_policy;
 pub mod service_process;
 pub mod service_router;
 pub mod service_status;
+pub mod service_transition;
 
 use std::time::Duration;
 

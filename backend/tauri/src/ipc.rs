@@ -1,3 +1,4 @@
+use chimera_core::client::runtime_inspection::{RuntimeInspection, RuntimeInspectionContent};
 use std::{collections::HashMap, path::PathBuf, result::Result as StdResult};
 
 use anyhow::{Context, anyhow};
@@ -10,10 +11,7 @@ use tauri::{AppHandle, Emitter, Manager, State, Webview};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
-    client::{
-        ChimeraClient, MutationOutcome, RuntimeInspection, RuntimeInspectionContent,
-        RuntimeTransformDiagnostics,
-    },
+    client::{ChimeraClient, MutationOutcome, RuntimeTransformDiagnostics},
     config::{
         chimera::{self, IVerge},
         clash::ClashInfo,

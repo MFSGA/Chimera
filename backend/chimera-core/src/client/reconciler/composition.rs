@@ -19,6 +19,103 @@ use chimera_config::{
 use chimera_state_engine::StateSnapshot;
 use std::sync::Arc;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+type NativeProxyHandle = crate::client::system_proxy::SystemProxyClient;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+type NativeProxyHandle = ();
+
+pub type NativeReconcilerClient = super::client::ActorClient<
+    super::application_workflow::NativeApplicationWorkflow,
+    NativeProxyHandle,
+>;
+
+/// Production assembly follows the ref Reconciler ownership boundary:
+/// source authority, lifecycle, mailbox and recovery all share these inputs.
+pub struct NativeReconcilerArgs<'a> {
+    pub application: crate::client::application::ApplicationClient,
+    pub clash: crate::client::clash_config::ClashConfigClient,
+    pub profiles: Option<crate::state::StateSnapshot<chimera_config::profile::Profiles>>,
+    pub content_reader: Option<ProfileContentReader>,
+    pub content_source: Option<Arc<dyn ProfileContentSource + Send + Sync>>,
+    pub core: Arc<dyn crate::client::core_lifecycle::ports::CoreLifecyclePort>,
+    pub installer: Arc<dyn crate::client::core_lifecycle::ports::BinaryInstaller>,
+    pub service: Arc<dyn crate::client::core_lifecycle::ports::ServiceLifecyclePort>,
+    pub profiles_dir: fn() -> anyhow::Result<std::path::PathBuf>,
+    pub host: super::actor_state::HostHooks,
+    pub shutdown: tokio_util::sync::CancellationToken,
+    pub tasks: &'a tokio_util::task::TaskTracker,
+}
+
+pub async fn spawn_native_reconciler(
+    args: NativeReconcilerArgs<'_>,
+    project_service: impl Fn(
+        &crate::actor_v2::service_router::ServiceHostStatus,
+    ) -> crate::actor_v2::service_status::ServiceHostStatus
+    + Send
+    + 'static,
+) -> anyhow::Result<NativeReconcilerClient> {
+    let NativeReconcilerArgs {
+        application,
+        clash,
+        profiles,
+        content_reader,
+        content_source,
+        core,
+        installer,
+        service,
+        profiles_dir,
+        host,
+        shutdown,
+        tasks,
+    } = args;
+    let source_authority = content_reader
+        .clone()
+        .zip(content_source)
+        .map(|(reader, content)| {
+            Arc::new(super::authority::LiveSourceAuthority::new(
+                application.clone(),
+                clash.clone(),
+                reader,
+                content,
+            )) as Arc<dyn super::authority::RuntimeSourceAuthority>
+        });
+    let service_status = crate::actor_v2::service_status::ServiceHostWatch::new();
+    let lifecycle = crate::client::core_lifecycle::state::CoreLifecycleState::new(
+        application,
+        clash,
+        profiles,
+        core.clone(),
+        installer,
+        service.clone(),
+    )
+    .with_host_inputs(profiles_dir, host.legacy_service_connected)
+    .with_shutdown(shutdown.child_token())
+    .with_service_status(service_status.subscribe())
+    .with_profile_content_reader(content_reader)
+    .with_source_authority(source_authority.clone());
+    let startup_owner_unproven = lifecycle.startup_owner_unproven_handle();
+    let service_failed_generation = lifecycle.service_failed_generation_handle();
+    let workflow =
+        super::application_workflow::NativeApplicationWorkflow::with_lifecycle(lifecycle);
+    NativeReconcilerClient::spawn(
+        super::client::SpawnArgs {
+            workflow,
+            host,
+            core,
+            service,
+            service_status,
+            source_authority,
+            startup_owner_unproven,
+            service_failed_generation,
+            shutdown,
+            tasks,
+            observe_service: true,
+        },
+        project_service,
+    )
+    .await
+}
+
 pub struct CandidateGateSources {
     pub application: StateSnapshot<ChimeraAppConfig>,
     pub clash: StateSnapshot<ClashConfig>,
@@ -73,6 +170,96 @@ pub fn candidate_gate_with_ports(
         validator,
         workflow,
     })
+}
+
+fn source_domain(
+    domain: chimera_contracts::mutation::ConfigDomain,
+) -> super::committed::SourceDomain {
+    use super::committed::SourceDomain;
+    match domain {
+        chimera_contracts::mutation::ConfigDomain::Application => SourceDomain::Application,
+        chimera_contracts::mutation::ConfigDomain::Clash => SourceDomain::Clash,
+        chimera_contracts::mutation::ConfigDomain::Profiles => SourceDomain::Profiles,
+    }
+}
+
+#[async_trait::async_trait]
+impl<W: Send + 'static, P: Send + 'static> CheckedCandidatePort
+    for super::client::ActorClient<W, P>
+{
+    async fn checked(
+        &self,
+        domain: chimera_contracts::mutation::ConfigDomain,
+        prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
+        core_spec: chimera_core_manager::CoreSpec,
+    ) -> Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>> {
+        let domain = source_domain(domain);
+        self.checked_candidate_inner(domain, prepared, core_spec, None, false)
+            .await
+    }
+
+    fn source_only_committed(
+        &self,
+        domain: chimera_contracts::mutation::ConfigDomain,
+        version: crate::state::Version,
+    ) {
+        self.source_committed(source_domain(domain), *version, false);
+    }
+
+    fn source_committed(
+        &self,
+        domain: chimera_contracts::mutation::ConfigDomain,
+        version: crate::state::Version,
+    ) {
+        self.checked_source_committed_inner(source_domain(domain), *version, None);
+    }
+
+    fn source_requires_reconcile(
+        &self,
+        domain: chimera_contracts::mutation::ConfigDomain,
+        version: crate::state::Version,
+    ) {
+        self.source_committed(source_domain(domain), *version, true);
+    }
+
+    fn abort_uncommitted(&self, domain: chimera_contracts::mutation::ConfigDomain) {
+        self.abort_checked_inner(source_domain(domain), None);
+    }
+
+    async fn checked_for_request(
+        &self,
+        domain: chimera_contracts::mutation::ConfigDomain,
+        prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
+        core_spec: chimera_core_manager::CoreSpec,
+        request: String,
+        interrupt_mode: bool,
+    ) -> Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>> {
+        self.checked_candidate_inner(
+            source_domain(domain),
+            prepared,
+            core_spec,
+            Some(request),
+            interrupt_mode,
+        )
+        .await
+    }
+
+    fn source_committed_for_request(
+        &self,
+        domain: chimera_contracts::mutation::ConfigDomain,
+        version: crate::state::Version,
+        request: String,
+    ) {
+        self.checked_source_committed_inner(source_domain(domain), *version, Some(request));
+    }
+
+    fn abort_uncommitted_for_request(
+        &self,
+        domain: chimera_contracts::mutation::ConfigDomain,
+        request: String,
+    ) {
+        self.abort_checked_inner(source_domain(domain), Some(request));
+    }
 }
 
 #[cfg(test)]

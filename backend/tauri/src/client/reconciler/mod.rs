@@ -3,6 +3,7 @@
 
 mod actor;
 pub(in crate::client) use actor::CompletedLifecycleOperation;
+pub(in crate::client) use actor::spawn_with_profiles_and_content;
 pub(crate) use actor::{
     CoreLifecycleOperationResult, CoreLifecycleStatus, RuntimeReconcilerClient,
 };

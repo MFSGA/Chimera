@@ -28,6 +28,15 @@ use std::{
     time::Duration,
 };
 
+/// Platform observations and legacy UI notice delivery. These are installed
+/// once by the host, and remain available while the workflow is in flight.
+#[derive(Clone, Copy)]
+pub struct HostHooks {
+    pub legacy_runtime_owned: fn(&chimera_ipc::types::StatusInfo<'_>) -> bool,
+    pub legacy_service_connected: fn() -> bool,
+    pub checked_clash_notice: fn(Result<(), String>),
+}
+
 /// Host workflow adapter: borrow the original progress and lifecycle, and
 /// delegate only the existing desktop ownership/legacy fixture operations.
 #[async_trait::async_trait]
@@ -41,15 +50,12 @@ pub trait MailboxWorkflow<P: Send + 'static>:
     fn progress(&self) -> &WorkflowProgress;
     fn progress_mut(&mut self) -> &mut WorkflowProgress;
     fn recovery_command_allowed(&self, command: &Command<P>) -> bool;
-    fn legacy_runtime_owned(info: &chimera_ipc::types::StatusInfo<'_>) -> bool;
     async fn service_release_observation(&self) -> super::release::ReleaseObservation;
     fn reject_workflow_command(command: &mut Command<P>, error: &anyhow::Error);
     fn admit_workflow_command(&self, command: &Command<P>) -> anyhow::Result<()>;
     fn lifecycle_handle(&self) -> Arc<Self::Lifecycle>;
     fn install_candidate_gate(&self, gate: Arc<super::check::CandidateCheck>)
     -> anyhow::Result<()>;
-    fn legacy_service_connected() -> bool;
-    fn checked_clash_notice(notice: Result<(), String>);
     async fn effect_port_binding(
         &self,
     ) -> Option<chimera_config::runtime::executor::ResolvedPortBindings>;
@@ -67,6 +73,7 @@ pub trait MailboxWorkflow<P: Send + 'static>:
 
 pub struct RuntimeReconcilerMailbox<W: Send + 'static, P: Send + 'static> {
     pub mailbox: Mailbox<Command<P>>,
+    pub host: HostHooks,
     pub timers: MailboxTimers<Message<W, P>>,
     pub reconciler: tokio::sync::watch::Sender<ReconcilerStatus>,
     pub workflow: Option<W>,
@@ -148,7 +155,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
 
     pub fn publish_service_status(&self, info: chimera_ipc::types::StatusInfo<'static>) {
         if self.publishes_legacy_service_status() {
-            let runtime_owned = W::legacy_runtime_owned(&info);
+            let runtime_owned = (self.host.legacy_runtime_owned)(&info);
             self.service_status.observe_probe(info, runtime_owned, None);
         }
     }
@@ -159,7 +166,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         policy: ServiceRestartPolicySnapshot,
     ) {
         if self.publishes_legacy_service_status() {
-            let runtime_owned = W::legacy_runtime_owned(&info);
+            let runtime_owned = (self.host.legacy_runtime_owned)(&info);
             self.service_status
                 .observe_probe(info, runtime_owned, Some(policy));
         }
@@ -182,7 +189,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         let policy = workflow.observe_worker().service_restart_policy;
         match workflow.probe_worker_service().await {
             Ok(info) => {
-                let runtime_owned = W::legacy_runtime_owned(&info);
+                let runtime_owned = (self.host.legacy_runtime_owned)(&info);
                 Ok(self
                     .service_status
                     .observe_probe(info, runtime_owned, Some(policy)))

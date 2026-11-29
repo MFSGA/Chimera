@@ -179,6 +179,7 @@ pub struct ActorClient<W, P> {
     pub service_status: tokio::sync::watch::Receiver<ServiceHostStatus>,
     pub service: Arc<dyn ServiceLifecyclePort>,
     pub core: Arc<dyn CoreLifecyclePort>,
+    pub runtime: Option<Arc<crate::client::runtime::RuntimeSnapshotStore>>,
     pub startup_owner_unproven: Arc<AtomicBool>,
     pub service_failed_generation: Arc<AtomicU64>,
     pub startup_recovery_pending: Arc<AtomicBool>,
@@ -186,6 +187,134 @@ pub struct ActorClient<W, P> {
     /// committed Application, Clash and Profiles snapshots plus files.
     pub source_authority:
         Option<Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>>,
+}
+
+/// Ref-style spawn dependency bundle. The desktop supplies the composed
+/// workflow and ownership evidence; the shared actor creates its own handle,
+/// watches and recovery tasks.
+pub struct SpawnArgs<'a, W> {
+    pub workflow: W,
+    pub host: super::actor_state::HostHooks,
+    pub core: Arc<dyn CoreLifecyclePort>,
+    pub service: Arc<dyn ServiceLifecyclePort>,
+    pub service_status: crate::actor_v2::service_status::ServiceHostWatch,
+    pub source_authority: Option<Arc<dyn super::authority::RuntimeSourceAuthority>>,
+    pub startup_owner_unproven: Arc<AtomicBool>,
+    pub service_failed_generation: Arc<AtomicU64>,
+    pub shutdown: tokio_util::sync::CancellationToken,
+    pub tasks: &'a tokio_util::task::TaskTracker,
+    pub observe_service: bool,
+}
+
+impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W, P> {
+    pub async fn spawn(
+        args: SpawnArgs<'_, W>,
+        project_service: impl Fn(
+            &crate::actor_v2::service_router::ServiceHostStatus,
+        ) -> ServiceHostStatus
+        + Send
+        + 'static,
+    ) -> anyhow::Result<Self> {
+        use ractor::Actor;
+        let SpawnArgs {
+            workflow,
+            host,
+            core,
+            service,
+            service_status,
+            source_authority,
+            startup_owner_unproven,
+            service_failed_generation,
+            shutdown,
+            tasks,
+            observe_service,
+        } = args;
+        let runtime = core
+            .runtime_preparation_session()
+            .map(|session| session.snapshot_store());
+        let recovery_notify = core.recovery_notify();
+        let service_status_rx = service_status.subscribe();
+        let startup_owner_unproven_signal = startup_owner_unproven.clone();
+        let startup_recovery_pending = Arc::new(AtomicBool::new(false));
+        let status = Arc::new(parking_lot::Mutex::new(CoreLifecycleStatus::default()));
+        let (reconciler_tx, reconciler) = tokio::sync::watch::channel(ReconcilerStatus::default());
+        let next_id = Arc::new(AtomicU64::new(1));
+        let (actor_ref, _handle) = Actor::spawn(
+            None,
+            super::actor::RuntimeReconcilerActor::<W, P>::new(),
+            super::actor::RuntimeReconcilerArgs {
+                reconciler: reconciler_tx,
+                workflow,
+                host,
+                next_id: next_id.clone(),
+                status: status.clone(),
+                service_status,
+                service: service.clone(),
+                source_authority: source_authority.clone(),
+                startup_owner_unproven_shared: startup_owner_unproven.clone(),
+                startup_recovery_pending: startup_recovery_pending.clone(),
+            },
+        )
+        .await?;
+        if let Some(recovery_notify) = recovery_notify {
+            let recovery_actor = actor_ref.clone();
+            let recovery_shutdown = shutdown.child_token();
+            tasks.spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = recovery_shutdown.cancelled() => break,
+                        _ = recovery_notify.notified() => {
+                            if recovery_actor.cast(Message::RecoverCore).is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        let service_actor_updates = if observe_service {
+            service.actor_status_updates()
+        } else {
+            None
+        };
+        let service_followup_actor = actor_ref.clone();
+        let client = Self {
+            actor_ref,
+            next_id,
+            status,
+            reconciler,
+            service_status: service_status_rx.clone(),
+            service,
+            core,
+            runtime,
+            startup_owner_unproven,
+            service_failed_generation,
+            startup_recovery_pending,
+            source_authority,
+        };
+        if observe_service {
+            let recovery_client = client.clone();
+            let recovery_shutdown = shutdown.child_token();
+            tasks.spawn(super::service_observer::observe_service(
+                service_actor_updates,
+                service_status_rx,
+                startup_owner_unproven_signal,
+                recovery_shutdown,
+                project_service,
+                move || {
+                    service_followup_actor
+                        .cast(Message::ServiceReadiness)
+                        .is_ok()
+                },
+                move || {
+                    if recovery_client.startup_recovery_needed() {
+                        recovery_client.request_startup_recovery();
+                    }
+                },
+            ));
+        }
+        Ok(client)
+    }
 }
 
 fn completed_from_startup_report(report: StartupReport) -> CompletedLifecycleOperation {
@@ -197,6 +326,10 @@ fn completed_from_startup_report(report: StartupReport) -> CompletedLifecycleOpe
 }
 
 impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
+    pub fn checked_inbox(&self) -> anyhow::Result<Arc<dyn super::check::CheckedCandidatePort>> {
+        Ok(Arc::new(self.clone()))
+    }
+
     pub async fn execute(&self, command: Command<P>) -> anyhow::Result<()> {
         self.execute_with_timeout(command, CALL_WAIT).await
     }
@@ -412,6 +545,17 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
     ) -> Option<crate::client::ports::RuntimePreparationSession> {
         let Self { core, .. } = self;
         core.runtime_preparation_session()
+    }
+
+    pub fn snapshot_store(&self) -> Option<&Arc<crate::client::runtime::RuntimeSnapshotStore>> {
+        self.runtime.as_ref()
+    }
+
+    pub fn runtime(&self) -> crate::client::runtime::RuntimeReadView {
+        self.runtime
+            .as_ref()
+            .map(|store| store.read())
+            .unwrap_or_default()
     }
 
     pub fn status(&self) -> CoreLifecycleStatus {
@@ -705,6 +849,17 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+type NativeProxyHandle = crate::client::system_proxy::SystemProxyClient;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+type NativeProxyHandle = ();
+
+impl<W: Send + 'static> ActorClient<W, NativeProxyHandle> {
+    pub fn shared_handle(&self) -> Arc<dyn super::facade::RuntimeReconciler> {
+        Arc::new(self.clone())
+    }
+}
+
 impl<W: Send + 'static, P: Send + 'static> Clone for ActorClient<W, P> {
     fn clone(&self) -> Self {
         Self {
@@ -715,6 +870,7 @@ impl<W: Send + 'static, P: Send + 'static> Clone for ActorClient<W, P> {
             service_status: self.service_status.clone(),
             service: self.service.clone(),
             core: self.core.clone(),
+            runtime: self.runtime.clone(),
             startup_owner_unproven: self.startup_owner_unproven.clone(),
             service_failed_generation: self.service_failed_generation.clone(),
             startup_recovery_pending: self.startup_recovery_pending.clone(),
