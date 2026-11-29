@@ -191,6 +191,8 @@ pub fn legacy_error_verdict(
         LegacyApplyVerdict::Unknown(Arc::new(runtime_apply_error(error, true)))
     } else if source_advanced || waiting_dependency(error) {
         LegacyApplyVerdict::Waiting(Arc::new(runtime_apply_error(error, false)))
+    } else if let Some(cause) = error.downcast_ref::<Arc<RuntimeError>>() {
+        LegacyApplyVerdict::Refused(cause.clone())
     } else if let Some(refused) = error.downcast_ref::<PlannedTargetRefused>() {
         LegacyApplyVerdict::Refused(refused.cause.clone())
     } else if let Some(rolled_back) =
@@ -216,7 +218,12 @@ pub fn observed_apply_verdict(
     prepared: Option<&super::mutation::ApplyOutcome>,
 ) -> LegacyApplyVerdict {
     use super::mutation::ApplyOutcome;
-    if result.as_ref().err().is_some_and(waiting_dependency) && !uncertain {
+    if result.as_ref().err().is_some_and(|error| {
+        error.downcast_ref::<OwnershipTransitionPending>().is_some()
+            || error.downcast_ref::<CommittedTargetAdvanced>().is_some()
+            || error.downcast_ref::<ServiceFallbackDeferred>().is_some()
+    }) && !uncertain
+    {
         // A Service handoff or newer source may have blocked settlement *after*
         // the observed Core terminal. The current round is Waiting, not the
         // earlier candidate refusal. Do not poison future owner retries.

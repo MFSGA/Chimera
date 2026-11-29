@@ -50,8 +50,6 @@ pub trait MailboxWorkflow<P: Send + 'static>:
     -> anyhow::Result<()>;
     fn legacy_service_connected() -> bool;
     fn checked_clash_notice(notice: Result<(), String>);
-    fn take_prepared_outcome(&self) -> Option<super::mutation::ApplyOutcome>;
-    fn take_checked_connection_effect(&self) -> Option<super::apply::CheckedConnectionEffect>;
     async fn effect_port_binding(
         &self,
     ) -> Option<chimera_config::runtime::executor::ResolvedPortBindings>;
@@ -108,8 +106,12 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         dispatch: SourceDispatch,
     ) {
         if dispatch.observe_source_only {
-            self.reconciler
-                .send_modify(|status| status.observe_source_only(domain, version));
+            self.reconciler.send_modify(|status| {
+                status.observe_source_only(domain, version);
+                if self.runtime.run_intent == super::plan::RunIntent::Stopped {
+                    status.record_inactive_source(domain, version);
+                }
+            });
         }
         match dispatch.action {
             SourceAction::None => {}

@@ -492,7 +492,9 @@ impl CoreFacade {
                     .unwrap_or_else(|| "the host returned no rollback detail".into());
                 Err(PreparedRolledBack { report, reason }.into())
             }
-            PreparedSubmission::Unknown(error) => Err(error.into()),
+            PreparedSubmission::Unknown(error)
+            | PreparedSubmission::Unchanged(error)
+            | PreparedSubmission::NotSubmitted(error) => Err(error.into()),
         }
     }
 
@@ -678,6 +680,7 @@ impl CoreFacade {
                         anyhow::bail!("elevated core execution is not implemented")
                     }
                 };
+                local_runtime.begin_execution_transition(target.host());
                 router.change_host_from(target, false).await?;
                 local_runtime.select_execution_host(endpoint.host())?;
                 let observed = router.refresh_status().await?;
@@ -776,6 +779,7 @@ impl CoreFacade {
                         // Ordinary user changes and initial startup follow
                         // the same generation-fenced handoff. The workflow
                         // may have already proven Service released.
+                        local_runtime.begin_execution_transition(target.host());
                         router
                             .change_host_from(target, service_owner_released)
                             .await?;
@@ -1053,6 +1057,7 @@ impl CoreFacade {
         self.run_local_mutation("confirmed Service release to Local selection", async move {
             if let Some(router) = router {
                 let target: Arc<dyn ControlEndpoint> = Arc::new(local_runtime.local_endpoint());
+                local_runtime.begin_execution_transition(target.host());
                 router.change_host_from(target, true).await?;
             } else {
                 // Same compatibility behavior as reconcile_with_profile_source
@@ -1099,6 +1104,7 @@ impl CoreFacade {
                 // generation before LocalRuntimeHost adopts the new host.
                 // Never infer that a previous Service retirement succeeded;
                 // let the router's stop proof handle an already-stopped host.
+                local_runtime.begin_execution_transition(target.host());
                 router.change_host_from(target, false).await?;
             }
             local_runtime.select_execution_host(host)
@@ -1257,6 +1263,7 @@ impl CoreFacade {
                             Arc::new(service_endpoint)
                         }
                     };
+                    local_runtime.begin_execution_transition(target.host());
                     router.change_host_from(target, false).await?;
                     local_runtime.select_execution_host(receipt.host)?;
                     let observed = router.refresh_status().await?;
@@ -1308,6 +1315,14 @@ impl CoreFacade {
             return local_runtime.runtime_transform_output();
         }
         self.manager.runtime_transform_output()
+    }
+
+    pub(crate) fn runtime_snapshot_store(
+        &self,
+    ) -> Option<Arc<chimera_core::client::runtime::RuntimeSnapshotStore>> {
+        self.local_runtime
+            .as_ref()
+            .map(|runtime| runtime.runtime_snapshot_store())
     }
 
     pub(crate) fn promoted_runtime_snapshot(&self) -> Option<Arc<RuntimeSnapshot>> {
@@ -1466,10 +1481,13 @@ impl CoreFacade {
             return Ok(None);
         };
         if let Some(router) = &self.core_router {
+            // Capture the receipt before the asynchronous read; a newer
+            // apply must never be rebound using an older observation.
+            let expected = local_runtime.accepted_runtime_receipt();
             let status = router.refresh_status().await?;
-            return Ok(local_runtime
-                .accepted_runtime_receipt()
-                .filter(|receipt| receipt.confirms_projection(&status)));
+            return Ok(expected
+                .as_ref()
+                .and_then(|receipt| local_runtime.reconfirm_observed_apply(receipt, &status)));
         }
         let endpoint = self.endpoint_for_run_type(local_runtime.run_type())?;
         let status = endpoint.status().await?;

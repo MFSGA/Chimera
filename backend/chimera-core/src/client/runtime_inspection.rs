@@ -460,19 +460,47 @@ impl RuntimeSnapshot {
         Ok(self.inspection.graph.restore(self.inspection.final_node)?)
     }
 
-    /// Attach an authenticated effective document to a temporary inspection view.
-    pub fn with_effective_config(&self, effective: CoreEffectiveConfig) -> anyhow::Result<Self> {
+    /// Ref stamps the effective view with the successful apply binding.
+    /// Keep a deterministic inspection id for node requests, including the
+    /// router generation and process identity to reject retired views.
+    pub fn with_effective_config(
+        &self,
+        effective: CoreEffectiveConfig,
+        host: crate::actor_v2::endpoint::ExecutionHost,
+        generation: u64,
+    ) -> anyhow::Result<Self> {
+        let binding = self
+            .applied_binding
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("effective snapshot has no successful apply binding"))?;
+        anyhow::ensure!(
+            binding.revision == effective.revision
+                && (binding.host, binding.generation) == (host, generation),
+            "effective snapshot does not match the applied build"
+        );
+        let instance = effective.instance_id.clone();
         let view = self.inspection.effective_config(effective)?;
-        let mut snapshot = self.clone();
+        let mut snapshot = self.without_effective_config();
         snapshot.inspection_id = format!(
-            "{}:effective:{}:{}:{}",
-            self.inspection_id,
+            "{}:effective:{:?}:{}:{}:{}:{}:{}",
+            snapshot.inspection_id,
+            host,
+            generation,
+            instance,
             view.revision.epoch,
             view.revision.generation,
             view.revision.effective_hash,
         );
         snapshot.effective = Some(Arc::new(view));
         Ok(snapshot)
+    }
+
+    pub fn without_effective_config(&self) -> Self {
+        let mut snapshot = self.clone();
+        if snapshot.effective.take().is_some() {
+            snapshot.inspection_id = nanoid::nanoid!();
+        }
+        snapshot
     }
 
     pub fn inspection_summary(
@@ -594,21 +622,59 @@ impl RuntimeInspectionReader<'_> {
             return (snapshot.clone(), None);
         };
         let revision = receipt.applied_revision.clone();
+        let Some(binding) = receipt.applied_binding() else {
+            // An unbound legacy port cannot authenticate a routed effective view.
+            return (snapshot.without_effective_config(), Some(revision));
+        };
+        let mut bound = snapshot.without_effective_config();
+        bound.applied_binding = Some(binding.clone());
+        let store = self.core.runtime_snapshot_store();
         let effective = self.active_effective_inspection_config(&receipt).await;
         let Ok(Some(effective)) = effective else {
             if let Err(error) = effective {
                 tracing::warn!(%error, "failed to read effective inspection config");
             }
-            return (snapshot.clone(), Some(revision));
+            return (bound, Some(revision));
         };
-        if effective.revision != revision {
-            return (snapshot.clone(), Some(revision));
+        if effective.revision != revision
+            || receipt
+                .instance_id
+                .as_ref()
+                .is_some_and(|id| id != &effective.instance_id)
+        {
+            return (bound, Some(revision));
         }
-        match snapshot.with_effective_config(effective) {
-            Ok(view) => (view, Some(revision)),
+        // The source may have advanced while the read was in flight, even if
+        // the lower Core reply still described the old accepted application.
+        let latest = self.core.active_runtime_receipt().await.ok().flatten();
+        if !latest
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(active, &receipt))
+        {
+            return (snapshot.without_effective_config(), None);
+        }
+        match bound.with_effective_config(effective, binding.host, binding.generation) {
+            Ok(view) => {
+                if let Some(store) = store {
+                    if let Some(cached) = store.effective_inspection(&receipt)
+                        && cached.inspection_id == view.inspection_id
+                        && cached
+                            .effective
+                            .as_ref()
+                            .zip(view.effective.as_ref())
+                            .is_some_and(|(a, b)| a.config == b.config)
+                    {
+                        return ((*cached).clone(), Some(revision));
+                    }
+                    if !store.record_effective_inspection(&receipt, Arc::new(view.clone())) {
+                        return (snapshot.without_effective_config(), None);
+                    }
+                }
+                (view, Some(revision))
+            }
             Err(error) => {
                 tracing::warn!(%error, "failed to decode effective inspection config");
-                (snapshot.clone(), Some(revision))
+                (bound, Some(revision))
             }
         }
     }
@@ -873,8 +939,29 @@ mod reader_tests {
             },
             config: "mode: global\nmmdb: Country.mmdb\nsecret: private\n".into(),
         };
-        let verified = snapshot.with_effective_config(effective.clone()).unwrap();
-        let again = snapshot.with_effective_config(effective.clone()).unwrap();
+        use crate::actor_v2::{endpoint::ExecutionHost, facade::AppliedConfigBinding};
+        let host = ExecutionHost::Local;
+        snapshot.applied_binding = Some(AppliedConfigBinding {
+            revision: effective.revision.clone(),
+            host,
+            generation: 3,
+        });
+        let verified = snapshot
+            .with_effective_config(effective.clone(), host, 3)
+            .unwrap();
+        let again = snapshot
+            .with_effective_config(effective.clone(), host, 3)
+            .unwrap();
+        assert!(
+            snapshot
+                .with_effective_config(effective.clone(), host, 4)
+                .is_err()
+        );
+        assert!(
+            snapshot
+                .with_effective_config(effective.clone(), ExecutionHost::Service, 3)
+                .is_err()
+        );
         assert_eq!(verified.inspection_id, again.inspection_id);
         assert_ne!(verified.inspection_id, snapshot.inspection_id);
 
@@ -931,7 +1018,13 @@ mod reader_tests {
         let mut changed = effective;
         changed.revision.generation += 1;
         changed.revision.effective_hash = "effective-v8".into();
-        let newer = snapshot.with_effective_config(changed).unwrap();
+        assert!(
+            snapshot
+                .with_effective_config(changed.clone(), host, 3)
+                .is_err()
+        );
+        snapshot.applied_binding.as_mut().unwrap().revision = changed.revision.clone();
+        let newer = snapshot.with_effective_config(changed, host, 3).unwrap();
         assert_ne!(newer.inspection_id, verified.inspection_id);
         assert!(
             newer

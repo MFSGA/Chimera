@@ -10,7 +10,7 @@ use super::{
         record_startup_retry_lease_failure,
     },
     mailbox::{CoreLifecycleStatus, DirtyTick, Mailbox, MailboxTimers},
-    plan::RunIntent,
+    plan::{RunIntent, Trigger},
     startup_executor::StartupHost,
     status::ReconcilerStatus,
     worker::{WorkerCompletion, spawn_service_recovery_lease, spawn_startup_retry_lease},
@@ -189,6 +189,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                 let WorkerCompletion {
                     id,
                     workflow,
+                    terminal,
                     result,
                     workflow_panicked,
                     lower_outcome_uncertain,
@@ -227,8 +228,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                         reconciled,
                         service_probe.is_some(),
                         shutdown,
-                        || workflow.take_prepared_outcome(),
-                        || workflow.take_checked_connection_effect(),
+                        terminal,
                         || workflow.effect_port_binding(),
                     )
                     .await
@@ -387,7 +387,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                         HandoffContinuation::MarkDirty => state.mark_runtime_dirty(&myself),
                     }
                     state
-                        .schedule_service_release(active.trigger == "Retry")
+                        .schedule_service_release(active.trigger == Trigger::Retry)
                         .await;
                 } else {
                     tracing::warn!(id, "ignoring stale core lifecycle completion");

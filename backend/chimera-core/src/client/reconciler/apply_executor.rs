@@ -72,7 +72,7 @@ pub async fn apply_checked_runtime<H: ApplyHost + ?Sized>(
     )
     .await;
     match result {
-        Ok((selection, interruption, source, replaced)) => {
+        Ok((selection, interruption, context, replaced)) => {
             lifecycle.progress().lock().set_selection(selection);
             // The worker cannot know about source notices that reached
             // the Actor after its final read. Defer the one-shot mode
@@ -81,7 +81,7 @@ pub async fn apply_checked_runtime<H: ApplyHost + ?Sized>(
                 lifecycle.stage_connection_effect(CheckedConnectionEffect {
                     change,
                     replaced,
-                    prior: source.unwrap_or(Ok(None)),
+                    context,
                 });
             }
             Ok(())
@@ -156,14 +156,28 @@ pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
         Err(error) => return Some(Err(error)),
     };
     let result = async {
-        let (candidate, core_spec) = if deferred {
+        let preparation = if deferred {
             gate.prepare_deferred_committed_candidate(
                 app.clone(), clash.clone(), target, previous.as_ref(),
-            ).await?
+            ).await
         } else {
             gate.prepare_committed_candidate(
                 app.clone(), clash.clone(), target, previous.as_ref(),
-            ).await?
+            ).await
+        };
+        let (candidate, core_spec) = match preparation {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                if let Some(cause) = error.downcast_ref::<Arc<chimera_contracts::runtime_error::RuntimeError>>() {
+                    lifecycle.stage_prepared_outcome(Some(ApplyOutcome::Refused { cause: cause.clone() }));
+                } else if error.is::<chimera_contracts::runtime_error::RuntimeError>() {
+                    // Move the actual typed error rather than reconstructing it.
+                    let cause = Arc::new(error.downcast::<chimera_contracts::runtime_error::RuntimeError>().expect("checked runtime error type"));
+                    lifecycle.stage_prepared_outcome(Some(ApplyOutcome::Refused { cause: cause.clone() }));
+                    return Err(anyhow::Error::new(cause));
+                }
+                return Err(error);
+            }
         };
         let current = authority
             .verify_committed_prepared_target(target, previous.as_ref())
@@ -209,11 +223,11 @@ pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
                 .into(),
             );
         }
-        let old_api = if candidate.interruption.is_some() {
-            Some(lifecycle.core().capture_interruption_source().await)
-        } else {
-            None
-        };
+        let context = crate::client::core_lifecycle::apply::prepare_apply(lifecycle.core(),
+            crate::client::core_lifecycle::apply::RuntimeApplyOptions {
+                interrupt_connections: candidate.interruption.map(|_| crate::connections::ConnectionScope::All),
+            },
+        ).await;
         let final_owner = lifecycle.core().status().await?;
         let final_receipt = lifecycle.core().active_runtime_receipt().await?;
         if lifecycle.core().outcome_uncertain()
@@ -247,7 +261,7 @@ pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
             lifecycle.stage_connection_effect(CheckedConnectionEffect {
                 change,
                 replaced: applied.replaced,
-                prior: old_api.unwrap_or(Ok(None)),
+                context,
             });
         }
         Ok(())

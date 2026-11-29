@@ -88,6 +88,10 @@ impl WorkerWorkflow<Command> for ApplicationWorkflow {
         self.mark_recovery_required(message).await;
     }
 
+    fn take_terminal(&self) -> chimera_core::client::reconciler::worker::WorkerTerminal {
+        self.lifecycle().shared_state().take_terminal()
+    }
+
     fn observe_worker(&self) -> WorkerEvidence {
         WorkerEvidence {
             lower_outcome_uncertain: self.lifecycle().outcome_uncertain(),
@@ -248,16 +252,6 @@ impl chimera_core::client::reconciler::actor_state::MailboxWorkflow<ProxyHandle>
         ));
         #[cfg(test)]
         let _ = notice;
-    }
-    fn take_prepared_outcome(
-        &self,
-    ) -> Option<chimera_core::client::reconciler::mutation::ApplyOutcome> {
-        self.lifecycle().take_prepared_outcome()
-    }
-    fn take_checked_connection_effect(
-        &self,
-    ) -> Option<chimera_core::client::reconciler::apply::CheckedConnectionEffect> {
-        self.lifecycle().take_checked_connection_effect()
     }
     async fn effect_port_binding(
         &self,

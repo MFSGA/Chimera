@@ -74,7 +74,7 @@ impl ChimeraClient {
         _mutation: &SystemProxyMutation<'_>,
         patch: ChimeraAppConfigPatch,
     ) -> anyhow::Result<super::MutationOutcome<()>> {
-        self.patch_app_config_inner(patch).await
+        Ok(self.patch_app_config_inner(patch).await?.into())
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -137,6 +137,13 @@ impl ChimeraClient {
         &self,
         patch: ChimeraAppConfigPatch,
     ) -> anyhow::Result<super::MutationOutcome<()>> {
+        Ok(self.patch_app_config_shared(patch).await?.into())
+    }
+
+    pub(super) async fn patch_app_config_shared(
+        &self,
+        patch: ChimeraAppConfigPatch,
+    ) -> anyhow::Result<chimera_contracts::runtime::MutationOutcome<()>> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let _system_proxy_mutation = if application_patch_touches_system_proxy(&patch) {
             Some(self.lock_system_proxy_mutation().await)
@@ -150,7 +157,7 @@ impl ChimeraClient {
     async fn patch_app_config_inner(
         &self,
         patch: ChimeraAppConfigPatch,
-    ) -> anyhow::Result<super::MutationOutcome<()>> {
+    ) -> anyhow::Result<chimera_contracts::runtime::MutationOutcome<()>> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let reconcile_hotkeys = patch.hotkeys.is_some();
         let report = self
@@ -199,13 +206,20 @@ impl ChimeraClient {
         if !report.route.native() {
             self.inner.ui_sink.refresh_verge();
         }
-        Ok(report.into_outcome().into())
+        Ok(self.inner.shared.application_outcome(report).await)
     }
 
     pub(crate) async fn patch_clash_config(
         &self,
         patch: chimera_config::clash::config::ClashConfigPatch,
     ) -> anyhow::Result<super::MutationOutcome<()>> {
+        Ok(self.patch_clash_config_shared(patch).await?.into())
+    }
+
+    pub(super) async fn patch_clash_config_shared(
+        &self,
+        patch: chimera_config::clash::config::ClashConfigPatch,
+    ) -> anyhow::Result<chimera_contracts::runtime::MutationOutcome<()>> {
         self.inner.shared.validate_clash_candidate(&patch)?;
 
         if patch.enable_tun_mode == Some(true) {
@@ -245,8 +259,8 @@ impl ChimeraClient {
             .clash_config
             .patch_typed_config(self, patch)
             .await?;
-        let snapshot = report.snapshot;
-        let degradations = report.degradations;
+        let snapshot = &report.snapshot;
+        let degradations = &report.degradations;
         if report.checked_version.is_none() {
             // Checked typed builder flags publish their exact CAS version
             // through the source owner. No legacy notice may replay Core.
@@ -275,12 +289,9 @@ impl ChimeraClient {
             self.inner.ui_sink.refresh_clash();
         }
 
-        let receipt = chimera_core::client::clash_operations::clash_commit_receipt(
-            &snapshot,
-            report.reaches_runtime,
-            &degradations,
-        );
-        Ok(super::MutationOutcome::from_parts((), degradations).with_commit(receipt))
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        drop(_system_proxy_mutation);
+        Ok(self.inner.shared.clash_outcome(report).await)
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

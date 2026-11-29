@@ -117,6 +117,7 @@ pub struct RuntimeSnapshot {
     pub inspection: Arc<super::runtime_inspection::RuntimeInspectionData>,
     /// Core-reported effective document is an ephemeral view, never stored in the build graph.
     pub effective: Option<Arc<super::runtime_inspection::EffectiveInspection>>,
+    pub applied_binding: Option<crate::actor_v2::facade::AppliedConfigBinding>,
 }
 
 impl RuntimeSnapshot {
@@ -137,6 +138,7 @@ impl RuntimeSnapshot {
             config_text: data.config_text,
             inspection: data.inspection,
             effective: None,
+            applied_binding: None,
         }
     }
 
@@ -310,6 +312,14 @@ pub struct RuntimeApplyReceipt {
 }
 
 impl RuntimeApplyReceipt {
+    pub fn applied_binding(&self) -> Option<crate::actor_v2::facade::AppliedConfigBinding> {
+        Some(crate::actor_v2::facade::AppliedConfigBinding {
+            revision: self.applied_revision.clone(),
+            host: self.host,
+            generation: self.controller_generation?,
+        })
+    }
+
     pub fn confirms(
         &self,
         host: crate::actor_v2::endpoint::ExecutionHost,
@@ -342,20 +352,112 @@ pub struct RuntimeLifecycleState {
     pub applied: Option<Arc<RuntimeSnapshot>>,
     pub confirmed: Option<Arc<RuntimeApplyReceipt>>,
     pub confirmed_available: bool,
+    pub transition: bool,
     pub last_transform_failure: Option<RuntimeTransformFailure>,
+}
+
+/// Publication state of the artifact associated with one confirmed Core
+/// receipt. Pending retains the exact accepted bytes for product repair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InspectionState {
+    Pending,
+    Ready,
+    Unavailable,
+}
+
+#[derive(Debug, Clone)]
+struct ConfirmedRuntime {
+    receipt: Arc<RuntimeApplyReceipt>,
+    artifact: Option<Arc<RuntimeSnapshot>>,
+    inspection: InspectionState,
+    effective: Option<Arc<RuntimeSnapshot>>,
+    available: bool,
+}
+
+impl ConfirmedRuntime {
+    fn new(receipt: Arc<RuntimeApplyReceipt>) -> Self {
+        let artifact = receipt.artifact.clone();
+        let inspection = if artifact.is_some() {
+            InspectionState::Pending
+        } else {
+            InspectionState::Unavailable
+        };
+        Self {
+            receipt,
+            artifact,
+            inspection,
+            effective: None,
+            available: true,
+        }
+    }
+
+    fn applied(&self) -> Option<Arc<RuntimeSnapshot>> {
+        (self.inspection == InspectionState::Ready)
+            .then(|| self.artifact.clone())
+            .flatten()
+    }
+
+    fn publish(&mut self, artifact: Arc<RuntimeSnapshot>) {
+        self.artifact = Some(artifact);
+        self.inspection = InspectionState::Ready;
+    }
+}
+
+/// Ref's associated record is the single mutable authority. Only the
+/// transitional unbound publisher needs a separate compatibility snapshot.
+#[derive(Debug, Clone, Default)]
+struct RuntimeStoreState {
+    promoted: Option<Arc<RuntimeSnapshot>>,
+    confirmed: Option<ConfirmedRuntime>,
+    transition: bool,
+    legacy_applied: Option<Arc<RuntimeSnapshot>>,
+    last_transform_failure: Option<RuntimeTransformFailure>,
+}
+
+impl RuntimeStoreState {
+    fn snapshot(&self) -> RuntimeLifecycleState {
+        RuntimeLifecycleState {
+            promoted: self.promoted.clone(),
+            applied: self
+                .confirmed
+                .as_ref()
+                .and_then(ConfirmedRuntime::applied)
+                .or_else(|| self.legacy_applied.clone()),
+            confirmed: self.confirmed.as_ref().map(|record| record.receipt.clone()),
+            confirmed_available: self
+                .confirmed
+                .as_ref()
+                .is_some_and(|record| record.available),
+            transition: self.transition,
+            last_transform_failure: self.last_transform_failure.clone(),
+        }
+    }
+
+    fn accepted(&self) -> Option<&ConfirmedRuntime> {
+        self.confirmed
+            .as_ref()
+            .filter(|record| !self.transition && record.available)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeReadView {
+    pub promoted: Option<Arc<RuntimeSnapshot>>,
+    pub applied: Option<Arc<RuntimeSnapshot>>,
+    pub pending: Option<Arc<RuntimeSnapshot>>,
 }
 
 #[derive(Debug, Clone)]
 pub struct RuntimeSnapshotStore {
     revisions: RuntimeRevisionAllocator,
-    state: tokio::sync::watch::Sender<RuntimeLifecycleState>,
+    state: tokio::sync::watch::Sender<RuntimeStoreState>,
 }
 
 impl Default for RuntimeSnapshotStore {
     fn default() -> Self {
         Self {
             revisions: RuntimeRevisionAllocator::default(),
-            state: tokio::sync::watch::Sender::new(RuntimeLifecycleState::default()),
+            state: tokio::sync::watch::Sender::new(RuntimeStoreState::default()),
         }
     }
 }
@@ -376,7 +478,21 @@ impl RuntimeSnapshotStore {
     }
 
     pub fn snapshot(&self) -> RuntimeLifecycleState {
-        self.state.borrow().clone()
+        self.state.borrow().snapshot()
+    }
+
+    /// Live ref-shaped view: invalidated or transitioning records are not
+    /// active inspections. Transaction snapshots retain the recovery baseline.
+    pub fn read(&self) -> RuntimeReadView {
+        let state = self.state.borrow();
+        let confirmed = state.accepted();
+        RuntimeReadView {
+            promoted: state.promoted.clone(),
+            applied: confirmed.and_then(ConfirmedRuntime::applied),
+            pending: confirmed
+                .filter(|record| record.inspection == InspectionState::Pending)
+                .and_then(|record| record.artifact.clone()),
+        }
     }
 
     pub fn publish_promoted(&self, snapshot: Arc<RuntimeSnapshot>) {
@@ -385,28 +501,242 @@ impl RuntimeSnapshotStore {
     }
 
     pub fn publish_confirmed(&self, receipt: Arc<RuntimeApplyReceipt>) {
+        self.record_confirmed_apply(receipt);
+    }
+
+    /// Ref records the confirmed Core receipt before publishing a derived
+    /// product. Replaying publication must never reset or resurrect it.
+    pub fn record_confirmed_apply(&self, receipt: Arc<RuntimeApplyReceipt>) {
         self.state.send_modify(|state| {
-            state.applied = None;
-            state.confirmed = Some(receipt);
-            state.confirmed_available = true;
+            state.legacy_applied = None;
+            state.confirmed = Some(ConfirmedRuntime::new(receipt));
+            state.transition = false;
         });
     }
 
+    fn ensure_confirmed_product(
+        &self,
+        receipt: &Arc<RuntimeApplyReceipt>,
+        product: &Arc<RuntimeSnapshot>,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            self.accepted_confirmed_receipt()
+                .is_some_and(|active| Arc::ptr_eq(&active, receipt)),
+            "runtime product receipt is no longer the active confirmation"
+        );
+        anyhow::ensure!(
+            receipt.revision == product.revision
+                && receipt.target_core == product.target_core
+                && receipt.config_digest
+                    == chimera_core_manager::payload_digest(product.product_bytes())
+                && receipt
+                    .artifact
+                    .as_ref()
+                    .is_some_and(|artifact| Arc::ptr_eq(artifact, product)),
+            "runtime product is not the exact Core-confirmed artifact"
+        );
+        Ok(())
+    }
+
+    /// Ref generated_confirmed: publish the derived view for the exact
+    /// confirmed receipt after file promotion. Both snapshot fields advance
+    /// atomically; a stale receipt must never resurrect a retired binding.
+    pub fn generated_confirmed(
+        &self,
+        receipt: &Arc<RuntimeApplyReceipt>,
+        product: Arc<RuntimeSnapshot>,
+    ) -> Result<()> {
+        let mut result = Ok(());
+        self.state.send_if_modified(|state| {
+            result = (|| -> Result<()> {
+                anyhow::ensure!(
+                    state
+                        .accepted()
+                        .is_some_and(|active| Arc::ptr_eq(&active.receipt, receipt)),
+                    "runtime product receipt is no longer the active confirmation"
+                );
+                anyhow::ensure!(
+                    receipt.revision == product.revision
+                        && receipt.target_core == product.target_core
+                        && receipt.config_digest
+                            == chimera_core_manager::payload_digest(product.product_bytes())
+                        && receipt
+                            .artifact
+                            .as_ref()
+                            .is_some_and(|artifact| Arc::ptr_eq(artifact, &product)),
+                    "runtime product is not the exact Core-confirmed artifact"
+                );
+                state.promoted = Some(product.clone());
+                state
+                    .confirmed
+                    .as_mut()
+                    .expect("checked confirmed record")
+                    .publish(product);
+                state.last_transform_failure = None;
+                Ok(())
+            })();
+            result.is_ok()
+        });
+        result
+    }
+
+    /// One publication owner for Checked Apply, Profile Confirm and recovery.
+    /// The caller holds the existing serialized lower-host operation boundary.
+    /// Publication failure leaves the confirmed receipt intact for Retry.
+    pub async fn publish_applied_product(
+        &self,
+        candidate: CandidateFile,
+        path: impl AsRef<std::path::Path>,
+        receipt: &Arc<RuntimeApplyReceipt>,
+        product: Arc<RuntimeSnapshot>,
+    ) -> Result<()> {
+        self.ensure_confirmed_product(receipt, &product)?;
+        let bytes = candidate.read_verified().await?;
+        anyhow::ensure!(
+            bytes.as_slice() == product.product_bytes(),
+            "staged runtime product differs from the accepted Core product"
+        );
+        self.ensure_confirmed_product(receipt, &product)?;
+        let promoted = promote_candidate(&candidate, path).await;
+        if let Err(error) = candidate.cleanup().await {
+            tracing::warn!(%error, "failed to clean a runtime publication candidate");
+        }
+        anyhow::ensure!(
+            promoted?.as_slice() == product.product_bytes(),
+            "promoted runtime product differs from the confirmed runtime receipt"
+        );
+        self.generated_confirmed(receipt, product)
+    }
+
     pub fn confirmed_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {
-        self.state.borrow().confirmed.clone()
+        self.state
+            .borrow()
+            .confirmed
+            .as_ref()
+            .map(|record| record.receipt.clone())
     }
 
     pub fn accepted_confirmed_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {
         let state = self.state.borrow();
-        state
-            .confirmed_available
-            .then(|| state.confirmed.clone())
+        state.accepted().map(|record| record.receipt.clone())
+    }
+
+    /// Ref's transition fence: retain the recovery baseline, but do not
+    /// lend its ports or publish its derived product during host handoff.
+    pub fn begin_transition(&self) {
+        self.state.send_if_modified(|state| {
+            if state.transition {
+                return false;
+            }
+            state.transition = true;
+            true
+        });
+    }
+
+    pub fn accept_transition(&self) {
+        self.state.send_if_modified(|state| {
+            if !state.transition {
+                return false;
+            }
+            state.transition = false;
+            true
+        });
+    }
+
+    /// Rebind an already accepted application to a newly observed router
+    /// generation. The observation must match the exact prior receipt and
+    /// the same running instance. Invalidated bindings remain unavailable:
+    /// only a confirmed apply can re-establish them in the legacy host.
+    pub fn reconfirm_observed_apply(
+        &self,
+        expected: &Arc<RuntimeApplyReceipt>,
+        observed: &super::runtime_recovery::ObservedRuntime,
+    ) -> Option<Arc<RuntimeApplyReceipt>> {
+        let mut accepted = None;
+        self.state.send_if_modified(|state| {
+            let Some(record) = state.confirmed.as_mut() else {
+                return false;
+            };
+            let receipt = &mut record.receipt;
+            if state.transition
+                || !record.available
+                || !Arc::ptr_eq(receipt, expected)
+                || !super::runtime_recovery::matches_confirmed_apply(receipt, observed)
+                || (receipt.instance_id.is_some()
+                    && observed.instance_id.is_some()
+                    && receipt.instance_id != observed.instance_id)
+            {
+                return false;
+            }
+            let changed = receipt.controller_generation != observed.generation
+                || (observed.instance_id.is_some() && receipt.instance_id != observed.instance_id);
+            if changed {
+                record.effective = None;
+                let receipt = Arc::make_mut(receipt);
+                receipt.controller_generation = observed.generation;
+                if observed.instance_id.is_some() {
+                    receipt.instance_id = observed.instance_id.clone();
+                }
+            }
+            accepted = Some(record.receipt.clone());
+            changed
+        });
+        accepted
+    }
+
+    /// Publish the verified inspection independently of the exact product
+    /// and its publication debt. Ref's asynchronous inspection cannot
+    /// overwrite a newer apply or revive an invalidated binding.
+    pub fn record_effective_inspection(
+        &self,
+        expected: &Arc<RuntimeApplyReceipt>,
+        snapshot: Arc<RuntimeSnapshot>,
+    ) -> bool {
+        self.state.send_if_modified(|state| {
+            if state.transition {
+                return false;
+            }
+            let Some(record) = state.confirmed.as_mut() else {
+                return false;
+            };
+            if !record.available
+                || !Arc::ptr_eq(&record.receipt, expected)
+                || !record
+                    .artifact
+                    .as_ref()
+                    .is_some_and(|artifact| artifact.identity_eq(&snapshot))
+                || snapshot.applied_binding.is_none()
+                || snapshot.applied_binding != expected.applied_binding()
+                || !snapshot
+                    .effective
+                    .as_ref()
+                    .is_some_and(|view| view.revision == expected.applied_revision)
+            {
+                return false;
+            }
+            record.effective = Some(snapshot);
+            true
+        })
+    }
+
+    pub fn effective_inspection(
+        &self,
+        expected: &Arc<RuntimeApplyReceipt>,
+    ) -> Option<Arc<RuntimeSnapshot>> {
+        let state = self.state.borrow();
+        let record = state.accepted()?;
+        Arc::ptr_eq(&record.receipt, expected)
+            .then(|| record.effective.clone())
             .flatten()
     }
 
     pub fn invalidate_confirmed(&self) {
-        self.state
-            .send_modify(|state| state.confirmed_available = false);
+        self.state.send_if_modified(|state| {
+            let Some(record) = state.confirmed.as_mut() else {
+                return false;
+            };
+            std::mem::replace(&mut record.available, false)
+        });
     }
 
     /// The ref pending-product boundary, retained by the *existing* runtime
@@ -421,10 +751,8 @@ impl RuntimeSnapshotStore {
         &self,
     ) -> Option<(Arc<RuntimeApplyReceipt>, Arc<RuntimeSnapshot>)> {
         let state = self.state.borrow();
-        let receipt = state.confirmed.as_ref()?.clone();
-        if !state.confirmed_available {
-            return None;
-        }
+        let confirmed = state.accepted()?;
+        let receipt = confirmed.receipt.clone();
         let matches_receipt = |product: &Arc<RuntimeSnapshot>| {
             receipt.revision == product.revision
                 && receipt.config_digest
@@ -436,14 +764,14 @@ impl RuntimeSnapshotStore {
             .as_ref()
             .filter(|product| matches_receipt(product))
             .or_else(|| {
-                receipt
+                confirmed
                     .artifact
                     .as_ref()
                     .filter(|product| matches_receipt(product))
             })?
             .clone();
-        if state
-            .applied
+        if confirmed
+            .applied()
             .as_ref()
             .is_some_and(|applied| applied.identity_eq(&product))
         {
@@ -463,26 +791,29 @@ impl RuntimeSnapshotStore {
         // must never turn a stale product into a newly published snapshot.
         let mut published = None;
         self.state.send_if_modified(|state| {
-            let Some(confirmed) = state.confirmed.as_ref() else {
+            let Some(confirmed) = state.accepted() else {
                 return false;
             };
             let Some(product) = state.promoted.as_ref().cloned() else {
                 return false;
             };
-            if !state.confirmed_available
-                || !Arc::ptr_eq(confirmed, active)
-                || state
-                    .applied
+            if !Arc::ptr_eq(&confirmed.receipt, active)
+                || confirmed
+                    .applied()
                     .as_ref()
                     .is_some_and(|applied| applied.identity_eq(&product))
-                || confirmed.revision != product.revision
-                || confirmed.config_digest
+                || confirmed.receipt.revision != product.revision
+                || confirmed.receipt.config_digest
                     != chimera_core_manager::payload_digest(product.product_bytes())
-                || confirmed.target_core != product.target_core
+                || confirmed.receipt.target_core != product.target_core
             {
                 return false;
             }
-            state.applied = Some(product.clone());
+            state
+                .confirmed
+                .as_mut()
+                .expect("checked confirmed record")
+                .publish(product.clone());
             state.last_transform_failure = None;
             published = Some(product);
             true
@@ -501,8 +832,10 @@ impl RuntimeSnapshotStore {
                 if !promoted.identity_eq(&snapshot) {
                     bail!("Applied snapshot does not match the promoted runtime product");
                 }
-                if let Some(receipt) = state.confirmed.as_ref() {
-                    if !state.confirmed_available
+                if let Some(record) = state.confirmed.as_mut() {
+                    let receipt = &record.receipt;
+                    if state.transition
+                        || !record.available
                         || receipt.revision != snapshot.revision
                         || receipt.config_digest
                             != chimera_core_manager::payload_digest(snapshot.product_bytes())
@@ -510,8 +843,10 @@ impl RuntimeSnapshotStore {
                     {
                         bail!("Applied snapshot does not match the confirmed runtime receipt");
                     }
+                    record.publish(snapshot);
+                } else {
+                    state.legacy_applied = Some(snapshot);
                 }
-                state.applied = Some(snapshot);
                 state.last_transform_failure = None;
                 Ok(())
             })();
@@ -531,7 +866,36 @@ impl RuntimeSnapshotStore {
     }
 
     pub fn restore(&self, state: RuntimeLifecycleState) {
-        self.state.send_replace(state);
+        let RuntimeLifecycleState {
+            promoted,
+            applied,
+            confirmed,
+            confirmed_available,
+            transition,
+            last_transform_failure,
+        } = state;
+        let mut legacy_applied = None;
+        let confirmed = match confirmed {
+            Some(receipt) => {
+                let mut record = ConfirmedRuntime::new(receipt);
+                record.available = confirmed_available;
+                if let Some(artifact) = applied {
+                    record.publish(artifact);
+                }
+                Some(record)
+            }
+            None => {
+                legacy_applied = applied;
+                None
+            }
+        };
+        self.state.send_replace(RuntimeStoreState {
+            promoted,
+            confirmed,
+            transition,
+            legacy_applied,
+            last_transform_failure,
+        });
     }
 }
 
@@ -561,6 +925,175 @@ mod tests {
         clone.invalidate_confirmed();
         assert!(store.accepted_confirmed_receipt().is_none());
         assert!(Arc::ptr_eq(&receipt, &store.confirmed_receipt().unwrap()));
+    }
+
+    #[test]
+    fn stale_effective_inspection_cannot_replace_confirmed_view() {
+        use chimera_ipc::api::core::v2::CoreEffectiveConfig;
+        let store = RuntimeSnapshotStore::default();
+        let product = Arc::new(RuntimeSnapshot::new(
+            store.allocate_revision().unwrap(),
+            ClashCore::Mihomo,
+            b"mode: rule\n".to_vec(),
+            Mapping::new(),
+        ));
+        let mut receipt = test_runtime_receipt(Default::default());
+        receipt.revision = product.revision;
+        receipt.config_digest = chimera_core_manager::payload_digest(product.product_bytes());
+        receipt.artifact = Some(product.clone());
+        receipt.controller_generation = Some(1);
+        receipt.instance_id = Some("instance-a".into());
+        let receipt = Arc::new(receipt);
+        store.record_confirmed_apply(receipt.clone());
+        let mut bound = (*product).clone();
+        bound.applied_binding = receipt.applied_binding();
+        let view = Arc::new(
+            bound
+                .with_effective_config(
+                    CoreEffectiveConfig {
+                        instance_id: "instance-a".into(),
+                        revision: receipt.applied_revision.clone(),
+                        config: "mode: rule\n".into(),
+                    },
+                    receipt.host,
+                    1,
+                )
+                .unwrap(),
+        );
+        assert!(store.record_effective_inspection(&receipt, view.clone()));
+        assert!(Arc::ptr_eq(
+            &store.effective_inspection(&receipt).unwrap(),
+            &view
+        ));
+        // Inspection is not evidence that the derived disk product was published.
+        assert!(store.pending_confirmed_product().is_some());
+        store.begin_transition();
+        assert!(!store.record_effective_inspection(&receipt, view.clone()));
+        assert!(store.effective_inspection(&receipt).is_none());
+        store.accept_transition();
+        let replacement = Arc::new((*receipt).clone());
+        store.record_confirmed_apply(replacement.clone());
+        assert!(!store.record_effective_inspection(&receipt, view));
+        assert!(store.effective_inspection(&replacement).is_none());
+    }
+
+    #[test]
+    fn live_read_separates_pending_ready_and_invalidated_artifacts() {
+        let store = RuntimeSnapshotStore::default();
+        let product = Arc::new(RuntimeSnapshot::new(
+            store.allocate_revision().unwrap(),
+            ClashCore::Mihomo,
+            b"mode: rule\n".to_vec(),
+            Mapping::new(),
+        ));
+        let mut receipt = test_runtime_receipt(Default::default());
+        receipt.revision = product.revision;
+        receipt.config_digest = chimera_core_manager::payload_digest(product.product_bytes());
+        receipt.artifact = Some(product.clone());
+        let receipt = Arc::new(receipt);
+        store.record_confirmed_apply(receipt.clone());
+        let view = store.read();
+        assert!(view.applied.is_none());
+        assert!(Arc::ptr_eq(view.pending.as_ref().unwrap(), &product));
+        store
+            .generated_confirmed(&receipt, product.clone())
+            .unwrap();
+        let view = store.read();
+        assert!(view.pending.is_none());
+        assert!(Arc::ptr_eq(view.applied.as_ref().unwrap(), &product));
+        store.begin_transition();
+        assert!(store.read().applied.is_none());
+        store.accept_transition();
+        assert!(store.read().applied.is_some());
+        store.invalidate_confirmed();
+        assert!(store.read().applied.is_none());
+        assert!(store.read().pending.is_none());
+        let baseline = store.snapshot();
+        assert!(Arc::ptr_eq(baseline.applied.as_ref().unwrap(), &product));
+        store.restore(baseline);
+        assert!(store.read().applied.is_none());
+        assert!(store.accepted_confirmed_receipt().is_none());
+        assert!(Arc::ptr_eq(&store.confirmed_receipt().unwrap(), &receipt));
+    }
+
+    #[test]
+    fn generated_confirmed_requires_the_exact_active_receipt() {
+        let store = RuntimeSnapshotStore::default();
+        let product = Arc::new(RuntimeSnapshot::new(
+            store.allocate_revision().unwrap(),
+            ClashCore::Mihomo,
+            b"mode: rule\n".to_vec(),
+            Mapping::new(),
+        ));
+        let mut receipt = test_runtime_receipt(Default::default());
+        receipt.revision = product.revision;
+        receipt.config_digest = chimera_core_manager::payload_digest(product.product_bytes());
+        receipt.artifact = Some(product.clone());
+        let receipt = Arc::new(receipt);
+        store.record_confirmed_apply(receipt.clone());
+        assert!(
+            store
+                .generated_confirmed(&Arc::new((*receipt).clone()), product.clone())
+                .is_err()
+        );
+        assert!(store.snapshot().promoted.is_none());
+        store
+            .generated_confirmed(&receipt, product.clone())
+            .unwrap();
+        let state = store.snapshot();
+        assert!(Arc::ptr_eq(state.promoted.as_ref().unwrap(), &product));
+        assert!(Arc::ptr_eq(state.applied.as_ref().unwrap(), &product));
+        store.invalidate_confirmed();
+        assert!(store.generated_confirmed(&receipt, product).is_err());
+        assert!(store.accepted_confirmed_receipt().is_none());
+    }
+
+    #[test]
+    fn host_transition_hides_binding_and_blocks_stale_reconfirmation() {
+        use crate::client::runtime_recovery::ObservedRuntime;
+        let store = RuntimeSnapshotStore::default();
+        let mut receipt = test_runtime_receipt(Default::default());
+        receipt.controller_generation = Some(1);
+        receipt.instance_id = Some("instance-a".into());
+        let observed = ObservedRuntime {
+            host: receipt.host,
+            instance_id: receipt.instance_id.clone(),
+            binding: Some(receipt.applied_revision.clone()),
+            generation: Some(2),
+            applied_kind: Some(receipt.core_spec.kind),
+            state: Some(chimera_ipc::api::status::CoreStateDetail::Running {
+                epoch: receipt.applied_revision.epoch,
+                pid: 42,
+            }),
+            source_hash: Some(receipt.applied_revision.source_hash.clone()),
+        };
+        let receipt = Arc::new(receipt);
+        store.record_confirmed_apply(receipt.clone());
+        store.begin_transition();
+        assert!(store.accepted_confirmed_receipt().is_none());
+        assert!(Arc::ptr_eq(&store.confirmed_receipt().unwrap(), &receipt));
+        assert!(
+            store
+                .reconfirm_observed_apply(&receipt, &observed)
+                .is_none()
+        );
+        store.accept_transition();
+        let rebound = store.reconfirm_observed_apply(&receipt, &observed).unwrap();
+        assert_eq!(rebound.controller_generation, Some(2));
+        assert!(
+            store
+                .reconfirm_observed_apply(&receipt, &observed)
+                .is_none()
+        );
+        let mut wrong = observed.clone();
+        wrong.instance_id = Some("other-instance".into());
+        assert!(store.reconfirm_observed_apply(&rebound, &wrong).is_none());
+        store.invalidate_confirmed();
+        assert!(
+            store
+                .reconfirm_observed_apply(&rebound, &observed)
+                .is_none()
+        );
     }
 
     #[test]
