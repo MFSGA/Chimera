@@ -85,7 +85,13 @@ export function committedResizeItems<T extends string>(
 ): DndGridItemType<T>[] | null {
   if (cancelled || !preview) return null;
   const original = items.find((item) => item.id === preview.id);
-  if (!original || isUnchangedGridItem(original, preview)) return null;
+  if (
+    !original ||
+    isUnchangedGridItem(original, preview) ||
+    hasOverlap(items, preview.id, preview)
+  ) {
+    return null;
+  }
   return items.map((item) => (item.id === preview.id ? preview : item));
 }
 

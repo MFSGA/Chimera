@@ -1,5 +1,4 @@
 import { useKvStorage } from '@chimera/interface';
-import { useDndGridContext } from '@chimera/ui/dnd-grid';
 import {
   createContext,
   use,
@@ -9,14 +8,11 @@ import {
   type PropsWithChildren,
 } from 'react';
 import {
-  DEFAULT_WIDGET_CONFIGS,
   EMPTY_WIDGET_CONFIG_STORAGE,
-  getWidgetConfig,
   normalizeWidgetConfigStorage,
   withWidgetConfig,
   type WidgetConfig,
   type WidgetConfigStorage,
-  type WidgetId,
 } from './widget-config';
 
 type SaveStatus = { state: 'saved' | 'saving' | 'error'; id?: string };
@@ -121,13 +117,4 @@ export function DashboardProvider({ children }: PropsWithChildren) {
       {children}
     </DashboardContext.Provider>
   );
-}
-
-export function useWidgetConfig<T extends WidgetId>(id: string, type: T) {
-  const { configs } = useDashboardContext();
-  const { sourceOnly, isOverlay, dragIdPrefix } = useDndGridContext();
-
-  return sourceOnly && (!isOverlay || dragIdPrefix !== '')
-    ? DEFAULT_WIDGET_CONFIGS[type]
-    : getWidgetConfig(configs, id, type);
 }

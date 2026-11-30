@@ -1692,5 +1692,31 @@
       }
     }
   ],
-  "inspect_step_unchanged": "No change"
+  "inspect_step_unchanged": "No change",
+  "dashboard_widget_connections_description": "Current connection count and its recent trend.",
+  "dashboard_widget_delete": "Delete widget",
+  "dashboard_widget_exit_traffic_description": "Top proxy exits by traffic usage.",
+  "dashboard_widget_memory_description": "Core memory usage over time.",
+  "dashboard_widget_origin_traffic_description": "Top processes by traffic usage.",
+  "dashboard_widget_recent_traffic_description": "Recent download and upload traffic totals.",
+  "dashboard_widget_rule_traffic_description": "Traffic grouped by its matching rule.",
+  "dashboard_widget_target_traffic_description": "The most active connection targets.",
+  "dashboard_widget_traffic_download_description": "Live download speed with a recent trend.",
+  "dashboard_widget_traffic_upload_description": "Live upload speed with a recent trend.",
+  "dashboard_widget_active_connections_description": "Live connection details and current rates.",
+  "dashboard_widget_category_all": "All",
+  "dashboard_widget_category_analytics": "Traffic analytics",
+  "dashboard_widget_category_controls": "Quick controls",
+  "dashboard_widget_category_nav": "Widget categories",
+  "dashboard_widget_category_network": "Network info",
+  "dashboard_widget_category_realtime": "Realtime monitoring",
+  "dashboard_widget_category_subscription": "Subscriptions & resources",
+  "dashboard_widget_core_status_description": "Control the core and check its version and channel.",
+  "dashboard_widget_library_show_all_results": "Show all results ({count})",
+  "dashboard_widget_network_info_description": "Public IP addresses and network details.",
+  "dashboard_widget_provider_updates_description": "Provider counts and one-click updates.",
+  "dashboard_widget_proxy_mode_description": "Switch between rule, global, and direct routing.",
+  "dashboard_widget_proxy_status_description": "Quickly toggle the system proxy and TUN mode.",
+  "dashboard_widget_subscription_quota_description": "Service quota and profile expiry at a glance.",
+  "dashboard_widget_subscription_schedule_description": "Next profile update and recent sync results."
 }

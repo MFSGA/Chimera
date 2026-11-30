@@ -17,28 +17,7 @@
  */
 
 import type { DndGridItemType } from '@chimera/ui/dnd-grid';
-import { memo, type ReactNode } from 'react';
-import { ActiveConnectionsWidget } from './widget-active-connections';
 import { WidgetId } from './widget-config';
-import { NetworkInfoWidget } from './widget-network-info';
-import { ProviderUpdatesWidget } from './widget-provider-updates';
-import { ProxyModeWidget } from './widget-proxy-mode';
-import { CoreShortcutsWidget, ProxyShortcutsWidget } from './widget-shortcut';
-import {
-  ConnectionsWidget,
-  MemoryWidget,
-  TrafficDownWidget,
-  TrafficUpWidget,
-} from './widget-sparkline';
-import { SubscriptionQuotaWidget } from './widget-subscription-quota';
-import { SubscriptionScheduleWidget } from './widget-subscription-schedule';
-import {
-  ExitTrafficWidget,
-  OriginTrafficWidget,
-  RecentTrafficWidget,
-  RuleTrafficWidget,
-  TargetTrafficWidget,
-} from './widget-traffic-report';
 
 export { WidgetId } from './widget-config';
 
@@ -49,33 +28,6 @@ export type DashboardItem = DndGridItemType<string> & { type: WidgetId };
 export type WidgetComponentProps = {
   id: string;
   onCloseClick?: (id: string) => void;
-};
-
-/**
- * Widget 类型 → 组件渲染映射表
- * 每个 WidgetId 映射到对应的 React 组件
- */
-export const RENDER_MAP: Record<
-  WidgetId,
-  (props: WidgetComponentProps) => ReactNode
-> = {
-  [WidgetId.TrafficDown]: memo(TrafficDownWidget),
-  [WidgetId.TrafficUp]: memo(TrafficUpWidget),
-  [WidgetId.Connections]: memo(ConnectionsWidget),
-  [WidgetId.Memory]: memo(MemoryWidget),
-  [WidgetId.ProxyShortcuts]: memo(ProxyShortcutsWidget),
-  [WidgetId.CoreShortcuts]: memo(CoreShortcutsWidget),
-  [WidgetId.ProxyMode]: memo(ProxyModeWidget),
-  [WidgetId.SubscriptionSchedule]: memo(SubscriptionScheduleWidget),
-  [WidgetId.SubscriptionQuota]: memo(SubscriptionQuotaWidget),
-  [WidgetId.ProviderUpdates]: memo(ProviderUpdatesWidget),
-  [WidgetId.RecentTraffic]: memo(RecentTrafficWidget),
-  [WidgetId.OriginTraffic]: memo(OriginTrafficWidget),
-  [WidgetId.ExitTraffic]: memo(ExitTrafficWidget),
-  [WidgetId.TargetTraffic]: memo(TargetTrafficWidget),
-  [WidgetId.RuleTraffic]: memo(RuleTrafficWidget),
-  [WidgetId.NetworkInfo]: memo(NetworkInfoWidget),
-  [WidgetId.ActiveConnections]: memo(ActiveConnectionsWidget),
 };
 
 /**
@@ -135,47 +87,6 @@ export const DEFAULT_ITEMS: DashboardItem[] = [
     h: 2,
   },
 ];
-
-/** 各 Widget 的最小尺寸限制 */
-export const WIDGET_MIN_SIZE_MAP: Record<
-  WidgetId,
-  { minW: number; minH: number }
-> = {
-  [WidgetId.TrafficDown]: { minW: 2, minH: 2 },
-  [WidgetId.TrafficUp]: { minW: 2, minH: 2 },
-  [WidgetId.Connections]: { minW: 2, minH: 2 },
-  [WidgetId.Memory]: { minW: 2, minH: 2 },
-  [WidgetId.ProxyShortcuts]: { minW: 3, minH: 2 },
-  [WidgetId.CoreShortcuts]: { minW: 4, minH: 2 },
-  [WidgetId.ProxyMode]: { minW: 4, minH: 2 },
-  [WidgetId.SubscriptionSchedule]: { minW: 3, minH: 2 },
-  [WidgetId.SubscriptionQuota]: { minW: 3, minH: 2 },
-  [WidgetId.ProviderUpdates]: { minW: 3, minH: 2 },
-  [WidgetId.RecentTraffic]: { minW: 3, minH: 2 },
-  [WidgetId.OriginTraffic]: { minW: 3, minH: 2 },
-  [WidgetId.ExitTraffic]: { minW: 3, minH: 2 },
-  [WidgetId.TargetTraffic]: { minW: 3, minH: 2 },
-  [WidgetId.RuleTraffic]: { minW: 3, minH: 2 },
-  [WidgetId.NetworkInfo]: { minW: 3, minH: 2 },
-  [WidgetId.ActiveConnections]: { minW: 4, minH: 2 },
-};
-
-/** 参考上游默认尺寸：新增组件时优先尝试，空间不足则退回最小尺寸。 */
-export const WIDGET_RECOMMENDED_SIZE_MAP: Partial<
-  Record<WidgetId, { w: number; h: number }>
-> = {
-  [WidgetId.SubscriptionQuota]: { w: 4, h: 3 },
-  [WidgetId.SubscriptionSchedule]: { w: 4, h: 3 },
-  [WidgetId.ProxyMode]: { w: 4, h: 2 },
-  [WidgetId.RecentTraffic]: { w: 4, h: 2 },
-  [WidgetId.OriginTraffic]: { w: 4, h: 4 },
-  [WidgetId.ExitTraffic]: { w: 4, h: 4 },
-  [WidgetId.TargetTraffic]: { w: 4, h: 4 },
-  [WidgetId.RuleTraffic]: { w: 4, h: 4 },
-  [WidgetId.ActiveConnections]: { w: 6, h: 3 },
-  [WidgetId.ProviderUpdates]: { w: 4, h: 3 },
-  [WidgetId.NetworkInfo]: { w: 4, h: 2 },
-};
 
 /** 仅用于迁移的旧版尺寸键值布局；当前持久化使用 DashboardLayoutStorage v2。 */
 export type LayoutStorage = Record<string, DashboardItem[]>;
