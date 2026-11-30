@@ -10,8 +10,12 @@ import {
   matchField,
   resolveStep,
 } from './_modules/inspect-steps';
-import InspectToolbar, { type SnapshotView } from './_modules/inspect-toolbar';
+import InspectToolbar, {
+  type SnapshotView,
+  type StepLayout,
+} from './_modules/inspect-toolbar';
 import StepDetail from './_modules/step-detail';
+import StepGraph from './_modules/step-graph';
 import StepRail from './_modules/step-rail';
 
 export const Route = createFileRoute('/(main)/main/profiles/inspect')({
@@ -24,6 +28,7 @@ function RouteComponent() {
   const navigate = useNavigate({ from: Route.fullPath });
   const { step: selectedKey } = Route.useSearch();
   const { query: profilesQuery } = useProfile();
+  const [layout, setLayout] = useState<StepLayout>('list');
   const [view, setView] = useState<SnapshotView>('latest');
   const [fieldQuery, setFieldQuery] = useState('');
   const [onlyChanged, setOnlyChanged] = useState(false);
@@ -97,6 +102,8 @@ function RouteComponent() {
         snapshot={snapshot}
         view={view}
         onViewChange={setView}
+        layout={layout}
+        onLayoutChange={setLayout}
         fieldQuery={fieldQuery}
         onFieldQueryChange={setFieldQuery}
         onCycleMatch={cycleMatch}
@@ -140,15 +147,30 @@ function RouteComponent() {
           className="flex min-h-0 flex-1 flex-col md:flex-row"
           data-slot="inspect-content"
         >
-          <StepRail
-            steps={visibleSteps}
-            selectedKey={selected.key}
-            onSelect={selectStep}
-            profiles={profiles}
-            matchedKeys={matchedKeys}
-            onlyChanged={onlyChanged}
-            onOnlyChangedChange={setOnlyChanged}
-          />
+          {layout === 'graph' ? (
+            <StepGraph
+              steps={visibleSteps}
+              allSteps={steps}
+              selectedKey={selected.key}
+              onSelect={selectStep}
+              profiles={profiles}
+              matchedKeys={matchedKeys}
+              onlyChanged={onlyChanged}
+              onOnlyChangedChange={setOnlyChanged}
+              className="min-h-0 min-w-0 flex-1 md:max-w-[50%]"
+            />
+          ) : (
+            <StepRail
+              allSteps={steps}
+              steps={visibleSteps}
+              selectedKey={selected.key}
+              onSelect={selectStep}
+              profiles={profiles}
+              matchedKeys={matchedKeys}
+              onlyChanged={onlyChanged}
+              onOnlyChangedChange={setOnlyChanged}
+            />
+          )}
           <StepDetail
             key={`${snapshot.snapshot_id}:${selected.key}`}
             snapshotId={snapshot.snapshot_id}

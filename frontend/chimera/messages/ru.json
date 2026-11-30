@@ -1663,5 +1663,42 @@
   "settings_chimera_tray_icon_customized": "Свой значок",
   "settings_chimera_tray_icon_default": "По умолчанию",
   "settings_label_widget": "Виджет",
-  "settings_label_widget_description": "Виджет статистики сети и его логотип"
+  "settings_label_widget_description": "Виджет статистики сети и его логотип",
+  "inspect_find_next": "Следующее совпадение",
+  "inspect_find_previous": "Предыдущее совпадение",
+  "inspect_graph_zoom_fit": "По ширине",
+  "inspect_graph_zoom_in": "Увеличить",
+  "inspect_graph_zoom_out": "Уменьшить",
+  "inspect_status_changed": "Изменено",
+  "inspect_status_core": "Ядро",
+  "inspect_status_error": "Ошибка",
+  "inspect_status_final": "Итог",
+  "inspect_status_start": "Начало",
+  "inspect_status_unchanged": "Без изменений",
+  "inspect_status_warn": "Предупреждение",
+  "inspect_view_graph": "Граф",
+  "inspect_view_label": "Вид шагов",
+  "inspect_view_list": "Список",
+  "inspect_find_none": "Нет совпадений",
+  "inspect_find_status": "{current} из {total}",
+  "inspect_find_label": "Найти на этом шаге",
+  "inspect_change": "Изменение",
+  "inspect_old_line": "Старая строка",
+  "inspect_new_line": "Новая строка",
+  "inspect_rail_hint": "Все шаги, из которых собрана рабочая конфигурация: от исходного профиля до того, что запускает ядро. Выберите шаг, чтобы увидеть его изменения.",
+  "inspect_step_matches": "Совпадения",
+  "inspect_step_start": "Начало",
+  "inspect_step_fields": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} поле",
+        "countPlural=few": "{count} поля",
+        "countPlural=many": "{count} полей",
+        "countPlural=other": "{count} поля"
+      }
+    }
+  ],
+  "inspect_step_unchanged": "Без изменений"
 }

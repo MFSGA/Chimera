@@ -1,18 +1,13 @@
-import type { TrafficRange } from '@chimera/interface';
 import * as m from '@/paraglide/messages';
+import { dimensionName } from '@/utils/traffic-usage';
 import FilterChips, { type FilterChipItem } from '../../_modules/filter-chips';
-import {
-  dimensionName,
-  rangeName,
-  type SearchFilter,
-} from '../../_modules/traffic-filters';
+import { rangeName } from '../../_modules/traffic-filters';
+import { useUsageLabelOf } from '../../_modules/use-usage-label-of';
+import type { ConnectionsSelection } from './use-connection-rows';
 
-export interface ConnectionsSelection {
-  range?: TrafficRange;
-  filters: SearchFilter[];
-}
+export type { ConnectionsSelection } from './use-connection-rows';
 
-/** Shows route filters as removable chips, matching the reference toolbar. */
+/** The selection another page brought, as chips that remove its conditions. */
 export default function ConnectionsFilters({
   selection,
   onSelectionChange,
@@ -22,33 +17,33 @@ export default function ConnectionsFilters({
   onSelectionChange: (selection: ConnectionsSelection) => void;
   className?: string;
 }) {
+  const labelOf = useUsageLabelOf();
+
   const { range, filters } = selection;
+
   const items: FilterChipItem[] = filters.map((filter) => {
-    const dimension = dimensionName(filter.d);
-    const title = m.connections_filter_remove({
-      dimension,
-      value: filter.v,
-    });
+    const label = labelOf(filter.d, filter.v);
 
     return {
       key: filter.d,
-      label: `${dimension}: ${filter.v}`,
-      title,
+      label: `${dimensionName(filter.d)}: ${label.text}`,
+      title: label.title,
       onRemove: () =>
         onSelectionChange({
           range,
-          filters: filters.filter((candidate) => candidate !== filter),
+          filters: filters.filter((item) => item !== filter),
         }),
     };
   });
 
   if (range !== undefined) {
-    const dimension = m.connections_range_label();
-    const value = rangeName(range);
     items.push({
       key: 'range',
-      label: `${dimension}: ${value}`,
-      title: m.connections_filter_remove({ dimension, value }),
+      label: `${m.traffic_range_label()}: ${rangeName(range)}`,
+      title: m.connections_filter_remove({
+        dimension: m.traffic_range_label(),
+        value: rangeName(range),
+      }),
       onRemove: () => onSelectionChange({ range: undefined, filters }),
     });
   }

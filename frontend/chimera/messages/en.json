@@ -1657,5 +1657,40 @@
   "settings_chimera_tray_icon_customized": "Customized",
   "settings_chimera_tray_icon_default": "Default",
   "settings_label_widget": "Widget",
-  "settings_label_widget_description": "Network statistic widget and its logo"
+  "settings_label_widget_description": "Network statistic widget and its logo",
+  "inspect_change": "Change",
+  "inspect_find_next": "Next match",
+  "inspect_find_previous": "Previous match",
+  "inspect_graph_zoom_fit": "Fit to width",
+  "inspect_graph_zoom_in": "Zoom in",
+  "inspect_graph_zoom_out": "Zoom out",
+  "inspect_new_line": "New line",
+  "inspect_old_line": "Old line",
+  "inspect_status_changed": "Changed",
+  "inspect_status_core": "Core",
+  "inspect_status_error": "Error",
+  "inspect_status_final": "Final",
+  "inspect_status_start": "Start",
+  "inspect_status_unchanged": "Unchanged",
+  "inspect_status_warn": "Warning",
+  "inspect_view_graph": "Graph",
+  "inspect_view_label": "Step view",
+  "inspect_view_list": "List",
+  "inspect_find_none": "No matches",
+  "inspect_find_status": "{current} of {total}",
+  "inspect_find_label": "Find in this step",
+  "inspect_rail_hint": "Every step that built your runtime config, from the source profile to what the core runs. Select a step to see what it changed.",
+  "inspect_step_matches": "Matches",
+  "inspect_step_start": "Start",
+  "inspect_step_fields": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} field",
+        "countPlural=other": "{count} fields"
+      }
+    }
+  ],
+  "inspect_step_unchanged": "No change"
 }

@@ -1,6 +1,11 @@
 import type { OperatorTag } from '@chimera/interface';
 import * as m from '@/paraglide/messages';
-import { FINAL_KEY, type Stage, type Step } from './inspect-steps';
+import {
+  FINAL_KEY,
+  type Stage,
+  type Step,
+  type StepStatus,
+} from './inspect-steps';
 
 export function stageLabel(stage: Stage): string {
   switch (stage) {
@@ -85,4 +90,34 @@ export function stepHeadline(
   const subject = stepSubject(step.node.tag);
   if (!subject) return title;
   return `${title} · ${profiles.get(subject) ?? subject}`;
+}
+
+/** What a status icon says to a screen reader. */
+export function statusLabel(status: StepStatus): string {
+  switch (status) {
+    case 'start':
+      return m.inspect_status_start();
+    case 'changed':
+      return m.inspect_status_changed();
+    case 'unchanged':
+      return m.inspect_status_unchanged();
+    case 'warn':
+      return m.inspect_status_warn();
+    case 'error':
+      return m.inspect_status_error();
+    case 'final':
+      return m.inspect_status_final();
+    case 'core':
+      return m.inspect_status_core();
+  }
+}
+
+/** The note at the end of a row: how much the step changed. */
+export function stepMeta(step: Step, matched: boolean) {
+  if (matched) return m.inspect_step_matches();
+  if (step.key === FINAL_KEY) return undefined;
+  if (step.status === 'start') return m.inspect_step_start();
+  return (step.changedCount ?? 0) > 0
+    ? m.inspect_step_fields({ count: step.changedCount! })
+    : m.inspect_step_unchanged();
 }

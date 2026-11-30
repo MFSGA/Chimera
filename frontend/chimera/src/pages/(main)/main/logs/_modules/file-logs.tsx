@@ -39,6 +39,7 @@ import {
 } from 'react';
 import * as m from '@/paraglide/messages';
 import { getLocale } from '@/paraglide/runtime';
+import { byteUnitLabel } from '@/utils/information-unit';
 import { useDataPageBottomInset } from '../../_modules/data-page';
 import { Route } from '../route';
 import { LogFileMenu } from './log-file-menu';
@@ -100,7 +101,7 @@ const FileLogRecord = memo(function FileLogRecord({
   );
 });
 
-type FileLogsProps = { source: LogSource; sourceControl: React.ReactNode };
+type FileLogsProps = { source: LogSource };
 
 export default function FileLogs(props: FileLogsProps) {
   return (
@@ -110,7 +111,7 @@ export default function FileLogs(props: FileLogsProps) {
   );
 }
 
-function FileLogsContent({ source, sourceControl }: FileLogsProps) {
+function FileLogsContent({ source }: FileLogsProps) {
   const { setOpen } = useModal();
   const { level } = Route.useSearch();
   const filterForm = useRef<HTMLFormElement>(null);
@@ -147,7 +148,7 @@ function FileLogsContent({ source, sourceControl }: FileLogsProps) {
   };
   return (
     <LogsLayout
-      sourceControl={sourceControl}
+      source={source}
       search={
         <LogSearch
           value={search}
@@ -291,7 +292,7 @@ function FileLogsContent({ source, sourceControl }: FileLogsProps) {
               <span>
                 {m.logs_loading()}
                 {logs.page &&
-                  ` ${(Number(logs.page.indexed_bytes) / 1048576).toFixed(1)} / ${(Number(logs.page.file_bytes) / 1048576).toFixed(1)} MiB`}
+                  ` ${(Number(logs.page.indexed_bytes) / 1048576).toFixed(1)} / ${(Number(logs.page.file_bytes) / 1048576).toFixed(1)} ${byteUnitLabel('MiB')}`}
               </span>
             )}
             {logs.error && (
