@@ -4,10 +4,18 @@ import { useQuery } from '@tanstack/react-query';
 import { useMemo, useRef, useState } from 'react';
 import * as m from '@/paraglide/messages';
 import ChangedFields from './changed-fields';
-import { DiffViewer, YamlViewer } from './inspect-document';
+import DiffViewer from './diff-viewer';
+import { FindBar, isFindShortcut } from './find-bar';
 import { stageLabel, stepHeadline } from './inspect-labels';
 import { FINAL_KEY, type Step } from './inspect-steps';
-import { fieldLocator, type FieldJump } from './text-find';
+import StepPanelSkeleton from './step-panel-skeleton';
+import {
+  diffLines,
+  fieldLocator,
+  findLines,
+  type FieldJump,
+} from './text-find';
+import YamlViewer from './yaml-viewer';
 
 type InspectTab = 'changes' | 'output' | 'logs';
 
@@ -27,6 +35,8 @@ export default function StepDetail({
   const [tab, setTab] = useState<InspectTab>(
     step.key === FINAL_KEY ? 'output' : 'changes',
   );
+  const [find, setFind] = useState({ open: false, query: '', active: 0 });
+  const findInputRef = useRef<HTMLInputElement>(null);
   const [jump, setJump] = useState<FieldJump>();
   const jumpNonce = useRef(0);
   const query = queries.inspectRuntimeNode(snapshotId, step.node.id);
@@ -42,6 +52,25 @@ export default function StepDetail({
     () => fieldLocator(data?.yaml.split('\n') ?? []),
     [data?.yaml],
   );
+  const findTexts = useMemo(
+    () =>
+      tab === 'output'
+        ? (data?.yaml.split('\n') ?? [])
+        : data?.diff
+          ? diffLines(data.diff.hunks)
+          : [],
+    [data, tab],
+  );
+  const total = find.query ? findLines(findTexts, find.query).length : 0;
+  const active = Math.min(find.active, Math.max(total - 1, 0));
+  const request = find.open ? { query: find.query, active } : undefined;
+  const openFind = () => {
+    setFind((state) => ({ ...state, open: true }));
+    requestAnimationFrame(() => {
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    });
+  };
   const position = steps.findIndex((item) => item.key === step.key) + 1;
 
   const selectField = (field: string) => {
@@ -66,6 +95,12 @@ export default function StepDetail({
     <section
       data-slot="inspect-step-detail"
       data-key={step.key}
+      onKeyDown={(event) => {
+        if (tab !== 'logs' && isFindShortcut(event)) {
+          event.preventDefault();
+          openFind();
+        }
+      }}
       className="flex min-h-[20rem] min-w-0 flex-1 flex-col overflow-hidden"
     >
       <header className="border-outline-variant flex shrink-0 flex-col gap-2.5 border-b px-5 pt-4 pb-3">
@@ -95,7 +130,11 @@ export default function StepDetail({
                     ? 'bg-secondary-container text-on-secondary-container font-semibold'
                     : 'text-on-surface-variant hover:bg-surface',
                 )}
-                onClick={() => setTab(item.id)}
+                onClick={() => {
+                  setTab(item.id);
+                  setJump(undefined);
+                  setFind((state) => ({ ...state, active: 0 }));
+                }}
               >
                 {item.label}
               </button>
@@ -118,6 +157,44 @@ export default function StepDetail({
             onSelect={selectField}
           />
         )}
+        {tab !== 'logs' && (
+          <div className="flex items-center gap-2">
+            {find.open ? (
+              <FindBar
+                className="flex-1"
+                query={find.query}
+                total={total}
+                active={active}
+                onQueryChange={(query) =>
+                  setFind((state) => ({ ...state, query, active: 0 }))
+                }
+                onActiveChange={(active) =>
+                  setFind((state) => ({ ...state, active }))
+                }
+                onClose={() => setFind({ open: false, query: '', active: 0 })}
+                status={
+                  total === 0
+                    ? m.inspect_find_none()
+                    : m.inspect_find_status({ current: active + 1, total })
+                }
+                label={m.inspect_find_label()}
+                clearLabel={m.inspect_find_clear()}
+                previousLabel={m.inspect_find_previous()}
+                nextLabel={m.inspect_find_next()}
+                closeLabel={m.common_close()}
+                inputRef={findInputRef}
+              />
+            ) : (
+              <button
+                type="button"
+                className="text-primary text-xs"
+                onClick={openFind}
+              >
+                {m.inspect_find_label()}
+              </button>
+            )}
+          </div>
+        )}
       </header>
 
       <div
@@ -126,18 +203,20 @@ export default function StepDetail({
         data-tab={tab}
         className="bg-code flex min-h-0 flex-1 flex-col"
       >
-        {content.isPending && (
-          <p role="status" className="text-on-surface-variant p-6 text-sm">
-            {m.inspect_loading()}
-          </p>
-        )}
+        {content.isPending && <StepPanelSkeleton />}
         {content.isError && (
           <p role="alert" className="text-error p-6 text-sm">
             {m.inspect_content_error()} {String(content.error)}
           </p>
         )}
         {data && tab === 'output' && (
-          <YamlViewer code={data.yaml} jump={jump} label={m.inspect_yaml()} />
+          <YamlViewer
+            code={data.yaml}
+            cacheKey={[snapshotId, step.node.id]}
+            find={request}
+            jump={jump}
+            label={m.inspect_yaml()}
+          />
         )}
         {data &&
           tab === 'changes' &&
@@ -152,7 +231,7 @@ export default function StepDetail({
                   return parent ? ` · ${stepHeadline(parent, profiles)}` : '';
                 })()}
               </p>
-              <DiffViewer hunks={data.diff.hunks} label={m.inspect_diff()} />
+              <DiffViewer hunks={data.diff.hunks} find={request} jump={jump} />
             </>
           ) : (
             <p role="status" className="text-on-surface-variant p-6 text-sm">

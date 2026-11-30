@@ -6,17 +6,22 @@ import {
   SegmentedButtonItem,
 } from '@chimera/ui/segmented-button';
 import { Link } from '@tanstack/react-router';
+import AccountTreeRounded from '~icons/material-symbols/account-tree-rounded';
 import ArrowBackRounded from '~icons/material-symbols/arrow-back-rounded';
+import ListRounded from '~icons/material-symbols/list-rounded';
 import RefreshRounded from '~icons/material-symbols/refresh-rounded';
 import * as m from '@/paraglide/messages';
 import { ProfileType } from '../../_modules/consts';
 
 export type SnapshotView = 'latest' | 'applied';
+export type StepLayout = 'list' | 'graph';
 
 export default function InspectToolbar({
   snapshot,
   view,
   onViewChange,
+  layout,
+  onLayoutChange,
   fieldQuery,
   onFieldQueryChange,
   onCycleMatch,
@@ -26,6 +31,8 @@ export default function InspectToolbar({
   snapshot: RuntimeInspection | null | undefined;
   view: SnapshotView;
   onViewChange: (view: SnapshotView) => void;
+  layout: StepLayout;
+  onLayoutChange: (layout: StepLayout) => void;
   fieldQuery: string;
   onFieldQueryChange: (value: string) => void;
   onCycleMatch: (delta: 1 | -1) => void;
@@ -64,6 +71,31 @@ export default function InspectToolbar({
         </SegmentedButtonItem>
         <SegmentedButtonItem value="applied" data-slot="inspect-view-applied">
           {m.inspect_snapshot_applied()}
+        </SegmentedButtonItem>
+      </SegmentedButton>
+      <SegmentedButton
+        size="sm"
+        variant="tabs"
+        className="w-auto shrink-0"
+        aria-label={m.inspect_view_label()}
+        value={layout}
+        onValueChange={(value) => {
+          if (value === 'list' || value === 'graph') onLayoutChange(value);
+        }}
+      >
+        <SegmentedButtonItem
+          value="list"
+          aria-label={m.inspect_view_list()}
+          data-slot="inspect-view-list"
+        >
+          <ListRounded className="size-4" aria-hidden />
+        </SegmentedButtonItem>
+        <SegmentedButtonItem
+          value="graph"
+          aria-label={m.inspect_view_graph()}
+          data-slot="inspect-view-graph"
+        >
+          <AccountTreeRounded className="size-4" aria-hidden />
         </SegmentedButtonItem>
       </SegmentedButton>
       {snapshot && (

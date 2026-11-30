@@ -24,6 +24,7 @@ import { LogLevel } from './_modules/consts';
 export const Route = createFileRoute('/(main)/main/logs')({
   component: RouteComponent,
   validateSearch: z.object({
+    source: z.enum(['core', 'app', 'service']).optional(),
     level: z.enum(LogLevel).nullable().optional(),
   }),
 });
@@ -36,13 +37,14 @@ const LogLevelIcon = {
   [LogLevel.Error]: ErrorRounded,
   [LogLevel.Fatal]: StopCircleRounded,
   [LogLevel.Unknown]: HelpRounded,
-} satisfies Record<LogLevel, React.FC>;
+};
 
 const LogLevelButton = ({
   level: inputLevel,
   children,
 }: PropsWithChildren<{ level?: LogLevel }>) => {
-  const { level } = Route.useSearch();
+  const { level, source } = Route.useSearch();
+
   const Icon = inputLevel ? LogLevelIcon[inputLevel] : ArticleRounded;
 
   return (
@@ -52,7 +54,13 @@ const LogLevelButton = ({
       data-slot="logs-level-filter"
       data-log-level={inputLevel ?? 'all'}
       renderLink={(content) => (
-        <Link to="/main/logs" search={{ level: inputLevel }}>
+        <Link
+          to="."
+          search={{
+            source,
+            level: inputLevel,
+          }}
+        >
           {content}
         </Link>
       )}
@@ -66,7 +74,8 @@ function RouteComponent() {
   return <Outlet />;
 }
 
-// The rail owns its open state independently of incoming log updates.
+// The sidebar holds its own open state, so the page above it can re-render
+// for every log without re-rendering the level buttons.
 const LogLevelsSidebar = memo(function LogLevelsSidebar() {
   return (
     <SidebarProvider defaultOpen={false}>
@@ -74,6 +83,7 @@ const LogLevelsSidebar = memo(function LogLevelsSidebar() {
         <ScrollArea className="min-h-0 w-full flex-1 [&>div>div]:block!">
           <NavigationSidebarContent className="pb-16">
             <LogLevelButton>{m.logs_all_levels()}</LogLevelButton>
+
             {Object.values(LogLevel).map((item) => (
               <LogLevelButton key={item} level={item}>
                 {item}
@@ -81,6 +91,7 @@ const LogLevelsSidebar = memo(function LogLevelsSidebar() {
             ))}
           </NavigationSidebarContent>
         </ScrollArea>
+
         <NavigationSidebarToggle expandLabel={m.navigation_sidebar_expand()}>
           {m.navigation_sidebar_collapse()}
         </NavigationSidebarToggle>
@@ -89,10 +100,13 @@ const LogLevelsSidebar = memo(function LogLevelsSidebar() {
   );
 });
 
-export function LogLevelsLayout({ children }: PropsWithChildren) {
+export function LogLevelsLayout({
+  children,
+  showLevels = true,
+}: PropsWithChildren<{ showLevels?: boolean }>) {
   return (
     <div className={dataPageLayoutVariants()} data-slot="logs-layout">
-      <LogLevelsSidebar />
+      {showLevels && <LogLevelsSidebar />}
       {children}
     </div>
   );

@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import * as m from '@/paraglide/messages';
 import { setFilter } from '../../_modules/traffic-filters';
 import Notice from './notice';
-import RankingRow from './ranking-row';
+import RankingRow, { RankingRowTooltip } from './ranking-row';
 import { useTrafficPage } from './traffic-context';
 
 function LoadMore({ onVisible }: { onVisible: () => void }) {
@@ -51,19 +51,21 @@ function UsageList({ query, dimension, selected, onSelect }: UsageListProps) {
   return (
     <ScrollArea className="min-h-0 flex-1">
       <div className="flex flex-col gap-1 px-2">
-        <AnimatePresence initial={false}>
-          {groups.map((group, index) => (
-            <RankingRow
-              key={group.key}
-              label={labelOf(dimension, group.key)}
-              usage={group.usage}
-              metric={search.metric}
-              rank={index}
-              active={group.key === selected}
-              onSelect={() => onSelect(group.key)}
-            />
-          ))}
-        </AnimatePresence>
+        <RankingRowTooltip>
+          <AnimatePresence initial={false} presenceAffectsLayout={false}>
+            {groups.map((group, index) => (
+              <RankingRow
+                key={group.key}
+                label={labelOf(dimension, group.key)}
+                usage={group.usage}
+                metric={search.metric}
+                rank={index}
+                active={group.key === selected}
+                onSelect={() => onSelect(group.key)}
+              />
+            ))}
+          </AnimatePresence>
+        </RankingRowTooltip>
         {hasNextPage && !isFetchingNextPage && (
           <LoadMore onVisible={loadNextPage} />
         )}

@@ -1,13 +1,18 @@
-import type { Ranking } from '@chimera/interface';
+import type { Ranking, Usage } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
 import { Card } from '@chimera/ui/card';
 import { AnimatePresence } from 'motion/react';
-import { useState, type ComponentType, type SVGProps } from 'react';
+import {
+  useDeferredValue,
+  useState,
+  type ComponentType,
+  type SVGProps,
+} from 'react';
 import * as m from '@/paraglide/messages';
 import { usageAmount } from '@/utils/traffic-usage';
 import { toggleFilter } from '../../_modules/traffic-filters';
 import RankingModal from './ranking-modal';
-import RankingRow from './ranking-row';
+import RankingRow, { CARD_ROW_HEIGHT, RankingRowTooltip } from './ranking-row';
 import { useTrafficPage } from './traffic-context';
 
 function CountBadge({ count }: { count: number }) {
@@ -18,26 +23,68 @@ function CountBadge({ count }: { count: number }) {
   );
 }
 
+const without = (usage: Usage, part: Usage): Usage => ({
+  bytes: {
+    upload: Math.max(0, usage.bytes.upload - part.bytes.upload),
+    download: Math.max(0, usage.bytes.download - part.bytes.download),
+  },
+  connections: Math.max(0, usage.connections - part.connections),
+});
+
+/**
+ * The filtered value of a ranking. A ranking ignores the filter on its own
+ * dimension, so the value's group is the report's total. Outside the top
+ * groups, it is pinned below them and leaves the "other" line.
+ */
+function useRankingSelection(ranking: Ranking) {
+  const { search, report } = useTrafficPage();
+
+  const selected = search.filters.find(
+    (filter) => filter.d === ranking.dimension,
+  )?.v;
+  const pinned =
+    selected !== undefined &&
+    report &&
+    !ranking.groups.some((group) => group.key === selected)
+      ? { key: selected, usage: report.total }
+      : undefined;
+
+  return {
+    selected,
+    pinned,
+    others: Math.max(
+      0,
+      ranking.distinct - ranking.groups.length - (pinned ? 1 : 0),
+    ),
+    other: pinned ? without(ranking.other, pinned.usage) : ranking.other,
+  };
+}
+
 export type RankingCardProps = {
   icon: ComponentType<SVGProps<SVGSVGElement>>;
   title: string;
   ranking: Ranking;
 };
-
 export default function RankingCard({
   icon: Icon,
   title,
   ranking,
 }: RankingCardProps) {
   const [viewAll, setViewAll] = useState(false);
+  const { dimension } = ranking;
   const { search, labelOf, onSearchChange } = useTrafficPage();
   const { metric, filters } = search;
 
-  const { dimension } = ranking;
+  const { selected, pinned, others, other } = useRankingSelection(ranking);
 
-  const selected = filters.find((filter) => filter.d === dimension)?.v;
+  // The card's frame shows with the page and its rows render in the pass
+  // after, so opening a page is not one long task. Until then their place is
+  // kept at the height they take, so nothing moves when they fill in.
+  const rowsShown = useDeferredValue(true, false);
+  const rows = ranking.groups.length + (pinned ? 1 : 0);
 
-  const others = ranking.distinct - ranking.groups.length;
+  const toggle = (key: string) =>
+    onSearchChange({ filters: toggleFilter(filters, dimension, key) });
 
   return (
     <Card className="flex flex-col gap-1.5 p-3" data-slot="traffic-ranking">
@@ -61,32 +108,56 @@ export default function RankingCard({
       </div>
 
       <div className="flex min-w-0 flex-col gap-0.5">
-        <AnimatePresence initial={false}>
-          {ranking.groups.map((group, index) => (
-            <RankingRow
-              key={group.key}
-              label={labelOf(dimension, group.key)}
-              usage={group.usage}
-              metric={metric}
-              rank={index}
-              active={group.key === selected}
-              onSelect={() =>
-                onSearchChange({
-                  filters: toggleFilter(filters, dimension, group.key),
-                })
-              }
-            />
-          ))}
-        </AnimatePresence>
+        {!rowsShown && rows > 0 && (
+          <div
+            aria-hidden
+            data-slot="traffic-ranking-rows-placeholder"
+            style={{
+              height: `calc(${rows} * ${CARD_ROW_HEIGHT} + ${rows - 1} * 0.125rem)`,
+            }}
+          />
+        )}
+
+        {rowsShown && (
+          <RankingRowTooltip>
+            {/* A leaving row goes at once and the others measure their place
+              when their rank changes, so the rows need not render again
+              whenever the presence of one changes. */}
+            <AnimatePresence initial={false} presenceAffectsLayout={false}>
+              {ranking.groups.map((group, index) => (
+                <RankingRow
+                  key={group.key}
+                  label={labelOf(dimension, group.key)}
+                  usage={group.usage}
+                  metric={metric}
+                  rank={index}
+                  active={group.key === selected}
+                  onSelect={() => toggle(group.key)}
+                />
+              ))}
+
+              {pinned && (
+                <RankingRow
+                  key={pinned.key}
+                  label={labelOf(dimension, pinned.key)}
+                  usage={pinned.usage}
+                  metric={metric}
+                  rank={null}
+                  active
+                  onSelect={() => toggle(pinned.key)}
+                />
+              )}
+            </AnimatePresence>
+          </RankingRowTooltip>
+        )}
 
         {others > 0 && (
           <p className="text-on-surface-variant truncate px-3 py-1.5 text-[11px] tabular-nums">
             {m.traffic_rank_other({ count: others.toLocaleString() })} ·{' '}
-            {usageAmount(ranking.other, metric)}
+            {usageAmount(other, metric)}
           </p>
         )}
       </div>
-
       <RankingModal
         open={viewAll}
         onOpenChange={setViewAll}

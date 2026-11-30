@@ -30,6 +30,7 @@
     "test:transparent-proxy-interfaces": "tsx --test tests/transparent-proxy-interfaces.test.ts",
     "test:error-reporting": "tsx --test tests/error-reporting-normalize.test.ts tests/error-reporting-reporter.test.ts",
     "test:startup-status": "tsx --test tests/startup-status.test.ts",
+    "test:inspect": "tsx --test tests/inspect-steps.test.ts tests/inspect-graph.test.ts",
     "test:transform-chain-model": "tsx --test tests/transform-chain-model.test.ts"
   },
   "dependencies": {

@@ -1,24 +1,66 @@
 import { GlassControlGroup } from '@chimera/ui/glass-control-group';
-import type { ReactNode } from 'react';
+import {
+  SegmentedButton,
+  SegmentedButtonItem,
+} from '@chimera/ui/segmented-button';
+import { memo, type ReactNode } from 'react';
 import * as m from '@/paraglide/messages';
 import {
   DataPage,
   DataPageSurface,
   DataPageToolbar,
 } from '../../_modules/data-page';
-import { LogLevelsLayout } from '../route';
+import { Route as IndexRoute, LogLevelsLayout } from '../route';
 
-/**
- * The shared log page shell follows ref's LogsLayout. Source switching is
- * intentionally deferred until the file-log and core-log RPCs are available.
- */
+const standardSources = ['core', 'app', 'service'] as const;
+type LogTab = (typeof standardSources)[number];
+
+// The page re-renders for every incoming log; the tabs only change with the
+// source.
+const LogsSourceTabs = memo(function LogsSourceTabs({
+  source,
+}: {
+  source: LogTab;
+}) {
+  const navigate = IndexRoute.useNavigate();
+  const labels = {
+    core: m.logs_source_core(),
+    app: m.logs_source_app(),
+    service: m.logs_source_service(),
+  };
+  const sources = standardSources;
+  return (
+    <SegmentedButton
+      variant="glass"
+      size="sm"
+      aria-label={m.logs_source_label()}
+      value={source}
+      onValueChange={(item) => {
+        // Selecting the selected segment again clears a toggle group.
+        const next = sources.find((source) => source === item);
+        if (next) {
+          navigate({
+            search: (previous) => ({ ...previous, source: next }),
+          });
+        }
+      }}
+    >
+      {sources.map((item) => (
+        <SegmentedButtonItem key={item} value={item}>
+          {labels[item]}
+        </SegmentedButtonItem>
+      ))}
+    </SegmentedButton>
+  );
+});
+
 export function LogsLayout({
-  sourceControl,
+  source,
   search,
   actions,
   children,
 }: {
-  sourceControl?: ReactNode;
+  source: LogTab;
   search: ReactNode;
   actions: ReactNode;
   children: ReactNode;
@@ -29,8 +71,13 @@ export function LogsLayout({
         title={m.navbar_label_logs()}
         toolbar={
           <DataPageToolbar data-slot="logs-toolbar">
-            {sourceControl}
             {search}
+            <GlassControlGroup
+              className="max-w-full overflow-x-auto"
+              data-slot="data-page-controls"
+            >
+              <LogsSourceTabs source={source} />
+            </GlassControlGroup>
             <GlassControlGroup
               className="max-w-full flex-wrap"
               data-slot="logs-actions"
