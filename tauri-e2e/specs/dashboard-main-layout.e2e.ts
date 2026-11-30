@@ -682,13 +682,15 @@ describe('main dashboard reference layout', () => {
         'a[href="/main/settings/clash"]',
       );
       const shortcutHeaders = Array.from(
-        document.querySelectorAll<HTMLElement>('[data-slot="card-header"]'),
+        document.querySelectorAll<HTMLElement>(
+          '[data-widget-type="proxy-shortcuts"] [data-slot="widget-header"], [data-widget-type="core-shortcuts"] [data-slot="widget-header"]',
+        ),
       );
       const firstTitle = document.querySelector<HTMLElement>(
         '[data-slot="widget-sparkline-card-title"]',
       );
       const firstValue = document.querySelector<HTMLElement>(
-        '[data-slot="widget-sparkline-card-content"].text-2xl',
+        '[data-slot="widget-sparkline-card-content"]',
       );
       const firstCard = sparklines[0] ?? null;
       const style = (element: HTMLElement | null) => {
@@ -728,6 +730,12 @@ describe('main dashboard reference layout', () => {
         firstCardStyle: style(firstCard),
         firstTitleStyle: style(firstTitle),
         firstValueStyle: style(firstValue),
+        firstCardShortEdge: firstCard
+          ? Math.min(firstCard.clientWidth, firstCard.clientHeight)
+          : 0,
+        rootFontSize: parseFloat(
+          getComputedStyle(document.documentElement).fontSize,
+        ),
         sparklineCount: sparklines.length,
         sparklineRects: sparklines.map(rect),
         sparklineCharts: sparklineCharts.map((chart) => ({
@@ -779,10 +787,37 @@ describe('main dashboard reference layout', () => {
     assert.equal(state.container.style?.flexDirection, 'column');
     assert.equal(state.firstCardStyle?.position, 'relative');
     assert.equal(state.firstTitleStyle?.display, 'flex');
-    assert.equal(state.firstTitleStyle?.gap, '8px');
-    assert.equal(state.firstValueStyle?.fontSize, '24px');
+    // Ref proportional curve: 3cqmin title gap and 17cqmin metric,
+    // clamped to the corresponding rem bounds. The widget's measured short
+    // edge is the independent CSS container size, not the computed token.
+    const clamp = (min: number, value: number, max: number) =>
+      Math.min(max, Math.max(min, value));
+    assert.ok(state.firstCardShortEdge > 0);
+    assert.ok(Number.isFinite(state.rootFontSize));
+    const expectedGap = clamp(
+      0.25 * state.rootFontSize,
+      0.03 * state.firstCardShortEdge,
+      0.75 * state.rootFontSize,
+    );
+    const expectedMetric = clamp(
+      1.375 * state.rootFontSize,
+      0.17 * state.firstCardShortEdge,
+      4 * state.rootFontSize,
+    );
+    assert.ok(
+      Math.abs(parseFloat(state.firstTitleStyle?.gap ?? '') - expectedGap) < 1,
+    );
+    assert.ok(
+      Math.abs(
+        parseFloat(state.firstValueStyle?.fontSize ?? '') - expectedMetric,
+      ) < 1,
+    );
     assert.equal(state.firstValueStyle?.fontWeight, '700');
-    assert.equal(state.firstValueStyle?.lineHeight, '32px');
+    assert.ok(
+      Math.abs(
+        parseFloat(state.firstValueStyle?.lineHeight ?? '') - expectedMetric,
+      ) < 1,
+    );
     assert.ok(state.sparklineCount >= 4, JSON.stringify(state, null, 2));
     assert.ok(
       state.sparklineCharts.length >= 4 &&
@@ -1693,7 +1728,7 @@ describe('main dashboard reference layout', () => {
         async () =>
           (
             await $(
-              '[data-slot="widget-sparkline-card"][data-widget-id="traffic-down"] [data-slot="widget-sparkline-card-content"].text-2xl',
+              '[data-slot="widget-sparkline-card"][data-widget-id="traffic-down"] [data-slot="widget-sparkline-card-content"]',
             )
           ).getText(),
         (value) => value.trim().endsWith(suffix),

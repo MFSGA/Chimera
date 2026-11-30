@@ -1700,5 +1700,31 @@
       }
     }
   ],
-  "inspect_step_unchanged": "Без изменений"
+  "inspect_step_unchanged": "Без изменений",
+  "dashboard_widget_connections_description": "Текущее число подключений и недавний тренд.",
+  "dashboard_widget_delete": "Удалить виджет",
+  "dashboard_widget_exit_traffic_description": "Выходы прокси с наибольшим трафиком.",
+  "dashboard_widget_memory_description": "Использование памяти ядра со временем.",
+  "dashboard_widget_origin_traffic_description": "Процессы с наибольшим трафиком.",
+  "dashboard_widget_recent_traffic_description": "Недавние объёмы загрузки и отдачи.",
+  "dashboard_widget_rule_traffic_description": "Трафик по совпавшему правилу.",
+  "dashboard_widget_target_traffic_description": "Самые активные цели подключений.",
+  "dashboard_widget_traffic_download_description": "Скорость загрузки в реальном времени с недавним трендом.",
+  "dashboard_widget_traffic_upload_description": "Скорость отдачи в реальном времени с недавним трендом.",
+  "dashboard_widget_active_connections_description": "Подробности подключений и текущие скорости в реальном времени.",
+  "dashboard_widget_category_all": "Все",
+  "dashboard_widget_category_analytics": "Аналитика трафика",
+  "dashboard_widget_category_controls": "Быстрое управление",
+  "dashboard_widget_category_nav": "Категории виджетов",
+  "dashboard_widget_category_network": "Сеть",
+  "dashboard_widget_category_realtime": "Мониторинг в реальном времени",
+  "dashboard_widget_category_subscription": "Подписки и ресурсы",
+  "dashboard_widget_core_status_description": "Управление ядром, его версия и канал.",
+  "dashboard_widget_library_show_all_results": "Показать все результаты ({count})",
+  "dashboard_widget_network_info_description": "Публичные IP-адреса и сведения о сети.",
+  "dashboard_widget_provider_updates_description": "Число провайдеров и обновление одним щелчком.",
+  "dashboard_widget_proxy_mode_description": "Переключение между правилами, глобальным и прямым маршрутом.",
+  "dashboard_widget_proxy_status_description": "Быстрое переключение системного прокси и режима TUN.",
+  "dashboard_widget_subscription_quota_description": "Квота сервиса и срок действия профиля с первого взгляда.",
+  "dashboard_widget_subscription_schedule_description": "Следующее обновление профиля и последние результаты синхронизации."
 }

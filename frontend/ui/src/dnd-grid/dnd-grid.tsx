@@ -134,7 +134,7 @@ export function DndGrid<T extends string = string>({
   const handleDragStart = useCallback(
     ({ active }: DragStartEvent) => {
       const item = items.find((i) => i.id === active.id);
-      if (!item) {
+      if (!item || disabled) {
         return;
       }
 
@@ -151,7 +151,7 @@ export function DndGrid<T extends string = string>({
       setFrozenItems(items);
       onInteractionChange?.(true);
     },
-    [items, onInteractionChange],
+    [items, disabled, onInteractionChange],
   );
 
   const handleDragMove = useCallback(
@@ -167,7 +167,7 @@ export function DndGrid<T extends string = string>({
         lastValidSnapRef.current = snapped;
         setPreviewItem(snapped);
       }
-      // If overlapping, placeholder stays at lastValidSnapRef �?no state update needed.
+      // If overlapping, placeholder stays at lastValidSnapRef —no state update needed.
     },
     [activeItem, items, snapToGrid],
   );
@@ -196,9 +196,14 @@ export function DndGrid<T extends string = string>({
       setActiveItem(null);
       setPreviewItem(null);
       setFrozenItems(null);
-      if (isUnchangedGridItem(activeItem, finalItem)) {
-        // An invalid collision or release on the starting cell is not a
-        // layout change; avoid a redundant KV write and landing animation.
+      if (
+        disabled ||
+        !items.some((item) => item.id === activeItem.id) ||
+        hasOverlap(items, activeItem.id, finalItem) ||
+        isUnchangedGridItem(activeItem, finalItem)
+      ) {
+        // A blocked or stale gesture, collision, or unchanged position is not
+        // a layout change; avoid a redundant KV write and landing animation.
         setDropInfoMap((prev) => {
           if (!(id in prev)) return prev;
           const next = { ...prev };
@@ -229,6 +234,7 @@ export function DndGrid<T extends string = string>({
     [
       activeItem,
       items,
+      disabled,
       snapToGrid,
       getItemRect,
       onLayoutChange,
@@ -304,7 +310,7 @@ export function DndGrid<T extends string = string>({
       const committed = committedResizeItems(
         items,
         resizePreviewRef.current,
-        cancelled,
+        cancelled || disabled,
       );
       resizeStateRef.current = null;
       resizePreviewRef.current = null;
@@ -314,7 +320,7 @@ export function DndGrid<T extends string = string>({
       if (committed) onLayoutChange?.(committed);
       onInteractionChange?.(false);
     },
-    [items, onLayoutChange, onInteractionChange],
+    [items, disabled, onLayoutChange, onInteractionChange],
   );
 
   const onResizeEnd = useCallback(() => finishResize(false), [finishResize]);

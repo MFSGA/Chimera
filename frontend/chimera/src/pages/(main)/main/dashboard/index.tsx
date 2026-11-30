@@ -2,7 +2,6 @@ import { Card, CardContent } from '@chimera/ui/card';
 import { ContextMenuItem } from '@chimera/ui/context-menu';
 import {
   DndGrid,
-  DndGridProvider,
   DndGridRoot,
   useDndGridRoot,
   type DndGridItemType,
@@ -19,16 +18,17 @@ import {
   RegisterContextMenuContent,
   RegisterContextMenuTrigger,
 } from '@/components/providers/context-menu-provider';
-import {
-  DashboardItem,
-  RENDER_MAP,
-  WIDGET_MIN_SIZE_MAP,
-  WIDGET_RECOMMENDED_SIZE_MAP,
-  WidgetId,
-} from '@/components/widgets/consts';
+import { DashboardItem, WidgetId } from '@/components/widgets/consts';
+import { WidgetGridHost, WidgetOverlayHost } from '@/components/widgets/core';
 import { useDashboardContext } from '@/components/widgets/provider';
+import { getWidgetDefinition } from '@/components/widgets/registry';
+import {
+  DEFAULT_WIDGET_CONFIGS,
+  getWidgetConfig,
+  type WidgetConfig,
+} from '@/components/widgets/widget-config';
+import { WidgetConfigControl } from '@/components/widgets/widget-config-control';
 import { WidgetDataCalibration } from '@/components/widgets/widget-data-calibration';
-import WidgetItem from '@/components/widgets/widget-item';
 import { normalizeDashboardItems } from '@/components/widgets/widget-layout';
 import { DashboardTrafficProvider } from '@/components/widgets/widget-traffic-provider';
 import * as m from '@/paraglide/messages';
@@ -57,7 +57,7 @@ const SETTLED_RESIZE_MS = 200;
 // rendered.
 const constraintsFor = (items: DashboardItem[]) =>
   Object.fromEntries(
-    items.map((item) => [item.id, WIDGET_MIN_SIZE_MAP[item.type]]),
+    items.map((item) => [item.id, getWidgetDefinition(item.type).size]),
   );
 
 function DashboardDragOverlay({
@@ -67,66 +67,59 @@ function DashboardDragOverlay({
 }) {
   const root = useDndGridRoot();
   const activeDrag = root?.activeDrag ?? null;
+  const { configs } = useDashboardContext();
+
+  if (!activeDrag) {
+    return <DragOverlay dropAnimation={null} />;
+  }
+
+  const found = activeDrag.dragIdPrefix
+    ? undefined
+    : displayItems.find((item) => item.id === activeDrag.itemId);
+  const type = found?.type ?? (activeDrag.itemId as WidgetId);
+
+  if (!Object.values(WidgetId).includes(type)) {
+    return <DragOverlay dropAnimation={null} />;
+  }
+
+  const definition = getWidgetDefinition(type);
+  const config = activeDrag.dragIdPrefix
+    ? definition.defaultConfig
+    : getWidgetConfig(configs, activeDrag.itemId, type);
+  const span = found
+    ? { w: found.w, h: found.h }
+    : { w: definition.size.defaultW, h: definition.size.defaultH };
 
   return (
     <DragOverlay dropAnimation={null}>
-      {activeDrag &&
-        (() => {
-          const widgetType =
-            displayItems.find((i) => i.id === activeDrag.itemId)?.type ??
-            (activeDrag.itemId as WidgetId);
-          const WidgetComponent = RENDER_MAP[widgetType];
-
-          if (!WidgetComponent) {
-            return null;
-          }
-
-          return (
-            <div
-              className="cursor-grabbing rounded-2xl opacity-90"
-              style={{
-                width: activeDrag.dims.width,
-                height: activeDrag.dims.height,
-              }}
-            >
-              <DndGridProvider
-                value={{
-                  displayItems: activeDrag.dragIdPrefix
-                    ? []
-                    : displayItems.filter(
-                        (item) => item.id === activeDrag.itemId,
-                      ),
-                  getItemRect: () => ({
-                    left: 0,
-                    top: 0,
-                    width: 0,
-                    height: 0,
-                  }),
-                  dropInfoMap: {},
-                  activeItemId: null,
-                  resizingItemId: null,
-                  disabled: true,
-                  sourceOnly: true,
-                  dragIdPrefix: activeDrag.dragIdPrefix,
-                  isOverlay: true,
-                  constraintsMapRef: { current: {} },
-                  onResizeStart: () => {},
-                  onResizeMove: () => {},
-                  onResizeEnd: () => {},
-                  onResizeCancel: () => {},
-                }}
-              >
-                <WidgetComponent id={activeDrag.itemId} />
-              </DndGridProvider>
-            </div>
-          );
-        })()}
+      <div
+        className="cursor-grabbing rounded-2xl opacity-90"
+        style={{
+          width: activeDrag.dims.width,
+          height: activeDrag.dims.height,
+        }}
+      >
+        <WidgetOverlayHost
+          type={type}
+          definition={definition}
+          config={config}
+          span={span}
+        />
+      </div>
     </DragOverlay>
   );
 }
 
 const WidgetRender = () => {
-  const { isEditing, configLoading, configReadError } = useDashboardContext();
+  const {
+    isEditing,
+    setIsEditing,
+    configs,
+    saveConfig,
+    saveStatus,
+    configLoading,
+    configReadError,
+  } = useDashboardContext();
 
   const {
     storage: layoutStorage,
@@ -298,33 +291,61 @@ const WidgetRender = () => {
   const renderWidget = useCallback(
     (item: DndGridItemType<string>) => {
       const type = (item as DashboardItem).type;
-      const WidgetComponent = RENDER_MAP[type];
+      const definition = getWidgetDefinition(type);
+      const config = getWidgetConfig(configs, item.id, type);
 
-      if (configLoading || configReadError) {
-        return (
-          <WidgetItem
+      return (
+        <WidgetGridHost
+          item={{ ...item, type }}
+          definition={definition}
+          config={config}
+          configDisabled={
+            configLoading || configReadError || saveStatus.state === 'saving'
+          }
+          interactive={!isEditing}
+          isEditing={editable}
+          fallback={
+            configLoading || configReadError ? (
+              <Card className="size-full">
+                <CardContent
+                  className="size-full justify-center text-sm"
+                  role="status"
+                >
+                  {configReadError
+                    ? m.dashboard_widget_config_load_failed()
+                    : m.dashboard_widget_config_loading()}
+                </CardContent>
+              </Card>
+            ) : undefined
+          }
+          updateConfig={(patch) =>
+            saveConfig(item.id, { ...config, ...patch } as WidgetConfig)
+          }
+          resetConfig={() => saveConfig(item.id, DEFAULT_WIDGET_CONFIGS[type])}
+          enterEditMode={() => setIsEditing(true)}
+          onRemove={handleCloseClick}
+        >
+          <WidgetConfigControl
             id={item.id}
-            widgetType={type}
-            {...WIDGET_MIN_SIZE_MAP[type]}
-            onCloseClick={handleCloseClick}
-          >
-            <Card className="size-full">
-              <CardContent
-                className="size-full justify-center text-sm"
-                role="status"
-              >
-                {configReadError
-                  ? m.dashboard_widget_config_load_failed()
-                  : m.dashboard_widget_config_loading()}
-              </CardContent>
-            </Card>
-          </WidgetItem>
-        );
-      }
-
-      return <WidgetComponent id={item.id} onCloseClick={handleCloseClick} />;
+            type={type}
+            isActive={
+              isEditing && (editable || configLoading || configReadError)
+            }
+          />
+        </WidgetGridHost>
+      );
     },
-    [handleCloseClick, configLoading, configReadError],
+    [
+      handleCloseClick,
+      configLoading,
+      configReadError,
+      configs,
+      saveConfig,
+      saveStatus.state,
+      editable,
+      isEditing,
+      setIsEditing,
+    ],
   );
 
   const addWidgetFromSheet = useCallback(
@@ -337,14 +358,15 @@ const WidgetRender = () => {
       const { cols, rows } = gridSize;
       const current = displayItemsRef.current;
       const instanceId = crypto.randomUUID();
+      const size = getWidgetDefinition(widgetId).size;
       const placement = placeWidget({
         id: instanceId,
         type: widgetId,
         items: current,
         cols,
         rows,
-        minimum: WIDGET_MIN_SIZE_MAP[widgetId],
-        recommended: WIDGET_RECOMMENDED_SIZE_MAP[widgetId],
+        minimum: size,
+        recommended: { w: size.defaultW, h: size.defaultH },
         position,
       });
 

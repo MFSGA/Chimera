@@ -154,3 +154,10 @@ test('moving or resizing to the original grid geometry is a no-op', () => {
   );
   assert.equal(isUnchangedGridItem(moving, { ...moving, id: 'other' }), false);
 });
+
+test('a resize preview cannot overwrite a newly occupied cell', () => {
+  const preview = { ...moving, w: 3 };
+  const sibling = { id: 'sibling', x: 4, y: 2, w: 1, h: 2 };
+  assert.equal(committedResizeItems([moving, sibling], preview, false), null);
+  assert.deepEqual(committedResizeItems([moving], preview, false), [preview]);
+});
