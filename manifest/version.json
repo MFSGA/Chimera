@@ -7,7 +7,7 @@
     "chimera_client": "v0.29.1",
     "chimera_client_alpha": "0.29.1-alpha+sha.e919ae1",
     "clash_premium": "2023-09-05-gdcc8d87",
-    "clash_rs_alpha": "0.10.12-alpha+sha.5790c6a"
+    "clash_rs_alpha": "0.10.12-alpha+sha.6d148a5"
   },
   "arch_template": {
     "mihomo": {
@@ -67,5 +67,5 @@
       "darwin-x64": "clash-rs-x86_64-apple-darwin"
     }
   },
-  "updated_at": "2026-11-29T03:01:01.662Z"
+  "updated_at": "2026-11-30T03:23:06.748Z"
 }
