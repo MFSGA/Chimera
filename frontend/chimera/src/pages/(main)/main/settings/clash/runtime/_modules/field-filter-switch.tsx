@@ -1,4 +1,4 @@
-import { useClashSetting, useSetting } from '@chimera/interface';
+import { useClashSetting } from '@chimera/interface';
 import { Switch } from '@chimera/ui/switch';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
@@ -8,7 +8,7 @@ import {
   ItemContainer,
   ItemLabel,
   ItemLabelText,
-} from '../../_modules/settings-card';
+} from '../../../_modules/settings-card';
 
 export default function FieldFilterButton() {
   const { value, upsert, isPending } = useClashSetting('enable_clash_fields');
@@ -36,6 +36,7 @@ export default function FieldFilterButton() {
       </ItemLabel>
 
       <Switch
+        disabled={value === undefined || isPending}
         checked={Boolean(value)}
         onCheckedChange={handleFieldFilter}
         loading={isPending}

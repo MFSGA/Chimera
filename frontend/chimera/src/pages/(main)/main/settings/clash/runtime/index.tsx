@@ -1,9 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { PageTitle } from '@/components/page-title';
 import * as m from '@/paraglide/messages';
-import ExpandIncludeAllSwitch from '../_modules/expand-include-all-switch';
-import FieldFilterCard from '../_modules/field-filter-card';
-import FieldFilterSwitch from '../_modules/field-filter-switch';
 import {
   SettingsCard,
   SettingsCardContent,
@@ -11,6 +8,9 @@ import {
   SettingsLabel,
 } from '../../_modules/settings-card';
 import EnableBuiltinEnhancedSwitch from '../../chimera/_modules/enable-builtin-enhanced-switch';
+import ExpandIncludeAllSwitch from './_modules/expand-include-all-switch';
+import FieldFilterCard from './_modules/field-filter-card';
+import FieldFilterSwitch from './_modules/field-filter-switch';
 
 export const Route = createFileRoute('/(main)/main/settings/clash/runtime/')({
   component: RouteComponent,

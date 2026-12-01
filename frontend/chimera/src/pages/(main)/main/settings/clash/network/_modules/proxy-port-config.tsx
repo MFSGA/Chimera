@@ -39,7 +39,7 @@ import {
   SettingsCard,
   SettingsCardAnimatedItem,
   SettingsCardContent,
-} from '../../_modules/settings-card';
+} from '../../../_modules/settings-card';
 
 const PORT_STRATEGY_KINDS = [
   'fixed',
@@ -137,16 +137,19 @@ const PortStrategyForm = ({
   onApply: (strategy: PortStrategy) => Promise<void>;
 }>) => {
   const { setOpen } = useModal();
+
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     defaultValues: value,
   });
+
   const kind = form.watch('kind');
 
   const handleSubmit = useLockFn(
     form.handleSubmit(async (data) => {
       try {
         await onApply(data);
+
         setOpen(false);
       } catch (error) {
         reportError(error);
@@ -157,16 +160,24 @@ const PortStrategyForm = ({
   return (
     <>
       {children}
+
       <ModalContent
         dismissible={!form.formState.isSubmitting}
         onOpenAutoFocus={() => form.reset(value)}
       >
-        <Card className="flex min-w-96 flex-col">
+        <Card className="flex w-96 max-w-[calc(100vw-2rem)] flex-col">
           <CardHeader>
             <ModalTitle>{title}</ModalTitle>
           </CardHeader>
+
           <CardContent asChild>
-            <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
+            <form
+              className="flex flex-col gap-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                handleSubmit(event);
+              }}
+            >
               <Controller
                 name="kind"
                 control={form.control}
@@ -184,49 +195,60 @@ const PortStrategyForm = ({
                         </SegmentedButtonItem>
                       ))}
                     </SegmentedButton>
+
                     <p className="text-on-surface-variant px-4 text-sm">
                       {STRATEGY_DESCRIPTIONS[field.value]()}
                     </p>
                   </div>
                 )}
               />
+
               <Controller
                 name="start_port"
                 control={form.control}
-                render={({ field, fieldState }) => (
-                  <>
-                    <NumericInput
-                      variant="outlined"
-                      label={m.settings_clash_settings_port_number_label()}
-                      value={field.value}
-                      min={1}
-                      max={65535}
-                      onChange={field.onChange}
-                      disabled={kind === 'random'}
-                      allowNegative={false}
-                      decimalScale={0}
-                    />
-                    <AnimatePresence>
-                      {fieldState.error && (
-                        <SettingsCardAnimatedItem className="text-error">
-                          {fieldState.error.message}
-                        </SettingsCardAnimatedItem>
-                      )}
-                    </AnimatePresence>
-                  </>
-                )}
+                render={({ field, fieldState }) => {
+                  const handleChange = (value: number | null) => {
+                    field.onChange(value);
+                  };
+
+                  return (
+                    <>
+                      <NumericInput
+                        variant="outlined"
+                        label={m.settings_clash_settings_port_number_label()}
+                        value={field.value}
+                        onChange={handleChange}
+                        disabled={kind === 'random'}
+                        min={1}
+                        max={65535}
+                        allowNegative={false}
+                        decimalScale={0}
+                      />
+
+                      <AnimatePresence>
+                        {fieldState.error && (
+                          <SettingsCardAnimatedItem className="text-error">
+                            {fieldState.error.message}
+                          </SettingsCardAnimatedItem>
+                        )}
+                      </AnimatePresence>
+                    </>
+                  );
+                }}
               />
             </form>
           </CardContent>
+
           <CardFooter className="gap-2">
             <Button
               variant="flat"
-              onClick={() => void handleSubmit()}
+              onClick={handleSubmit}
               loading={form.formState.isSubmitting}
               disabled={form.formState.isSubmitting}
             >
               {m.common_apply()}
             </Button>
+
             <ModalClose disabled={form.formState.isSubmitting}>
               {m.common_close()}
             </ModalClose>
@@ -240,6 +262,59 @@ const PortStrategyForm = ({
 const ROW_BUTTON_CLASS =
   'text-on-surface! h-auto w-full rounded-none px-5 text-left text-base';
 
+export function MixedPortConfig() {
+  const mixedPort = useClashSetting('mixed_port');
+
+  const clashConfig = useClashConfig();
+
+  const strategy = mixedPort.value;
+
+  const label = (
+    <ItemLabel>
+      <ItemLabelText>
+        {m.settings_clash_settings_mixed_port_label()}
+      </ItemLabelText>
+
+      {strategy && (
+        <ItemLabelDescription>
+          {describeStrategy(strategy, clashConfig.query.data?.['mixed-port'])}
+        </ItemLabelDescription>
+      )}
+    </ItemLabel>
+  );
+
+  return (
+    <SettingsCard data-slot="mixed-port-config-card">
+      {strategy ? (
+        <PortStrategyDialog
+          title={m.settings_clash_settings_mixed_port_label()}
+          value={strategy}
+          onApply={(next) => mixedPort.upsert(next)}
+        >
+          <SettingsCardContent asChild>
+            <ModalTrigger asChild>
+              <Button
+                disabled={mixedPort.isPending}
+                className={ROW_BUTTON_CLASS}
+              >
+                <ItemContainer>
+                  {label}
+
+                  <ArrowForwardIosRounded />
+                </ItemContainer>
+              </Button>
+            </ModalTrigger>
+          </SettingsCardContent>
+        </PortStrategyDialog>
+      ) : (
+        <SettingsCardContent>
+          <ItemContainer>{label}</ItemContainer>
+        </SettingsCardContent>
+      )}
+    </SettingsCard>
+  );
+}
+
 /**
  * A port the core binds only when it has a strategy. The switch adds or
  * clears the strategy; the row edits it while it is set.
@@ -252,8 +327,11 @@ export function OptionalPortConfig({
   onApplied?: () => Promise<unknown> | unknown;
 }) {
   const setting = useClashSetting(field);
+
   const clashConfig = useClashConfig();
+
   const { label, runtimeKey, defaultPort } = OPTIONAL_PORTS[field];
+
   const strategy = setting.value ?? null;
 
   const handleApply = async (next: PortStrategy) => {
@@ -261,7 +339,8 @@ export function OptionalPortConfig({
     await onApplied?.();
   };
 
-  const handleToggle = async (enabled: boolean) => {
+  const handleToggle = useLockFn(async (enabled: boolean) => {
+    if (setting.value === undefined || setting.isPending) return;
     try {
       await setting.upsert(
         enabled ? { kind: 'fixed', start_port: defaultPort } : null,
@@ -270,11 +349,12 @@ export function OptionalPortConfig({
     } catch (error) {
       reportError(error);
     }
-  };
+  });
 
   const itemLabel = (
     <ItemLabel>
       <ItemLabelText>{label()}</ItemLabelText>
+
       <ItemLabelDescription>
         {strategy
           ? describeStrategy(strategy, clashConfig.query.data?.[runtimeKey])
@@ -294,7 +374,12 @@ export function OptionalPortConfig({
           >
             <SettingsCardContent className="min-w-0 flex-1" asChild>
               <ModalTrigger asChild>
-                <Button className={ROW_BUTTON_CLASS}>{itemLabel}</Button>
+                <Button
+                  disabled={setting.isPending}
+                  className={ROW_BUTTON_CLASS}
+                >
+                  {itemLabel}
+                </Button>
               </ModalTrigger>
             </SettingsCardContent>
           </PortStrategyDialog>
@@ -303,12 +388,16 @@ export function OptionalPortConfig({
             {itemLabel}
           </SettingsCardContent>
         )}
+
         <div className="flex items-center gap-4 pr-5">
           {strategy && <div className="bg-outline-variant h-8 w-px" />}
+
           <Switch
+            disabled={setting.value === undefined || setting.isPending}
             checked={Boolean(strategy)}
             onCheckedChange={handleToggle}
             loading={setting.isPending}
+            aria-label={label()}
           />
         </div>
       </div>

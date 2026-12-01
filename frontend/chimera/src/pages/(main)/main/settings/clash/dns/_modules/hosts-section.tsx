@@ -32,13 +32,18 @@ export default function HostsSection({
             {m.dns_single_target_core()}
           </p>
         )}
-        <SettingsCard>
+        <SettingsCard data-slot="dns-hosts-card">
           <SettingsCardContent>
             <MappingField
               label={m.dns_hosts_entries()}
+              description={
+                features.list_values
+                  ? m.settings_clash_dns_hosts_description()
+                  : m.settings_clash_dns_single_value_description()
+              }
               entries={draft.hosts}
-              keyPlaceholder="example.com"
-              valuePlaceholder="127.0.0.1"
+              keyPlaceholder="router.lan"
+              valuePlaceholder="192.168.1.1"
               onChange={setHosts}
             />
           </SettingsCardContent>

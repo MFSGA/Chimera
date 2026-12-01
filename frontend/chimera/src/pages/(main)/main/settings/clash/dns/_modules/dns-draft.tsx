@@ -1,6 +1,8 @@
 import {
+  dnsKeySupported,
   useClashSettings,
   type DnsFeatures,
+  type DnsKey,
   type DnsSettings,
   type FallbackFilter,
   type OneOrMany,
@@ -28,6 +30,7 @@ export type DnsDraft = { dns: DnsValues; hosts: Hosts };
 type DnsDraftContextValue = {
   draft: DnsDraft;
   features: DnsFeatures;
+  reads: (key: DnsKey) => boolean;
   dirty: boolean;
   saving: boolean;
   updateDns: (patch: Partial<DnsValues>) => void;
@@ -84,6 +87,7 @@ export function DnsDraftProvider({
     () => ({
       draft,
       features,
+      reads: (key: DnsKey) => dnsKeySupported(features, key),
       dirty,
       saving: upsert.isPending,
       updateDns,

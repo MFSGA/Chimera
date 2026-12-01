@@ -1,12 +1,12 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { PageTitle } from '@/components/page-title';
 import * as m from '@/paraglide/messages';
-import LogLevelSelector from '../_modules/log-level-selector';
 import ManagedGuardFieldSelector from '../_modules/managed-guard-field-selector';
 import { SettingsGroup, SettingsLabel } from '../../_modules/settings-card';
 import BreakWhenModeChangeSwitch from '../../chimera/_modules/break-when-mode-change-switch';
 import BreakWhenProfileChangeSwitch from '../../chimera/_modules/break-when-profile-change-switch';
-import BreakWhenProxyChangeSwitch from '../../chimera/_modules/break-when-proxy-change-switch';
+import BreakWhenProxyChangeSelector from './_modules/break-when-proxy-change-selector';
+import LatencyTestConfig from './_modules/latency-test-config';
 
 export const Route = createFileRoute('/(main)/main/settings/clash/core/')({
   component: RouteComponent,
@@ -24,16 +24,24 @@ const CoreBehaviorSettings = () => (
     <SettingsGroup>
       <ManagedGuardFieldSelector field="unified-delay" />
       <ManagedGuardFieldSelector field="tcp-concurrent" />
-      <LogLevelSelector />
+    </SettingsGroup>
+  </div>
+);
+
+const LatencyTestSettings = () => (
+  <div data-slot="latency-test-settings-container">
+    <SettingsLabel>{m.settings_clash_latency_test_label()}</SettingsLabel>
+    <SettingsGroup>
+      <LatencyTestConfig />
     </SettingsGroup>
   </div>
 );
 
 const ConnectionSettings = () => (
   <div data-slot="connection-settings-container">
-    <SettingsLabel>{m.settings_clash_core_behavior_label()}</SettingsLabel>
+    <SettingsLabel>{m.settings_clash_core_connections_label()}</SettingsLabel>
     <SettingsGroup>
-      <BreakWhenProxyChangeSwitch />
+      <BreakWhenProxyChangeSelector />
       <BreakWhenProfileChangeSwitch />
       <BreakWhenModeChangeSwitch />
     </SettingsGroup>
@@ -46,6 +54,7 @@ function RouteComponent() {
       <PageTitle legacySlot="settings-title" />
       <div className="space-y-4 px-4 pb-4">
         <CoreBehaviorSettings />
+        <LatencyTestSettings />
         <ConnectionSettings />
       </div>
     </>

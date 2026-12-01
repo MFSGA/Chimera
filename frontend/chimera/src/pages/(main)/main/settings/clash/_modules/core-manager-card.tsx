@@ -17,10 +17,12 @@ import ArrowRightAltRounded from '~icons/material-symbols/arrow-right-alt-rounde
 import DeployedCodeUpdateOutlineRounded from '~icons/material-symbols/deployed-code-update-outline-rounded';
 import RestartAltRounded from '~icons/material-symbols/restart-alt-rounded';
 import { filesize } from 'filesize';
-import { isObject } from 'lodash-es';
 import { AnimatePresence, motion } from 'motion/react';
-import { useMemo, useState } from 'react';
-import { useBlockTask } from '@/components/providers/block-task-provider';
+import { useMemo, useState, type ReactNode } from 'react';
+import {
+  useBlockTask,
+  useBlockTaskContext,
+} from '@/components/providers/block-task-provider';
 import {
   SettingsCard,
   SettingsCardContent,
@@ -46,40 +48,27 @@ function useCoreUpdateTask(
 
   const task = useBlockTask(`core-manager-update-${core}`, async () => {
     try {
-      const updaterId = await updateCore.mutateAsync(core!);
+      if (!core) return;
+      setUpdater(undefined);
+      const updaterId = await updateCore.mutateAsync(core);
 
-      if (!updaterId) {
+      if (updaterId == null) {
         throw new Error('Failed to update');
       }
 
-      await new Promise<void>((resolve, reject) => {
-        const interval = setInterval(async () => {
-          try {
-            const result = await inspectUpdater(updaterId);
-            setUpdater(result);
-
-            if (
-              isObject(result.downloader.state) &&
-              Object.prototype.hasOwnProperty.call(
-                result.downloader.state,
-                'failed',
-              )
-            ) {
-              clearInterval(interval);
-              reject(result.downloader.state.failed);
-              return;
-            }
-
-            if (result.state === 'done') {
-              clearInterval(interval);
-              resolve();
-            }
-          } catch (error) {
-            clearInterval(interval);
-            reject(error);
-          }
-        }, 100);
-      });
+      // Ref polls serially: one inspection must finish before the next.
+      for (;;) {
+        const result = await inspectUpdater(updaterId);
+        setUpdater(result);
+        if (typeof result.state === 'object') {
+          throw new Error(result.state.failed);
+        }
+        if (typeof result.downloader.state === 'object') {
+          throw new Error(result.downloader.state.failed);
+        }
+        if (result.state === 'done') break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
 
       await query.refetch();
 
@@ -164,16 +153,36 @@ function UpdateProgressBar({
   );
 }
 
+const SkeletonLine = ({
+  className,
+  children,
+}: {
+  className?: string;
+  children?: ReactNode;
+}) => (
+  <span
+    data-slot="core-manager-skeleton"
+    className={cn(
+      'bg-on-surface/10 inline-block animate-pulse rounded-full',
+      className,
+    )}
+  >
+    {children}
+  </span>
+);
+
 function CoreItem({
   core,
   item,
   onClick,
   disabled,
+  isLoading,
 }: {
   core: ClashCore_Serialize;
   item: ClashCoresDetail;
   onClick: (core: ClashCore_Serialize) => void;
   disabled: boolean;
+  isLoading: boolean;
 }) {
   const { value: currentCore } = useSetting('core');
   const icon = useCoreIcon(core);
@@ -219,6 +228,12 @@ function CoreItem({
         <TextMarquee className="text-sm">
           {updateCoreTask.isPending && updaterStateLabel ? (
             <span className="text-emerald-700">{updaterStateLabel}</span>
+          ) : isLoading ? (
+            <SkeletonLine className="h-4 w-24">
+              <span className="sr-only">
+                {m.settings_clash_core_manager_card_loading()}
+              </span>
+            </SkeletonLine>
           ) : haveNewVersion ? (
             <span className="flex items-center gap-1">
               <span>{item.currentVersion}</span>
@@ -239,6 +254,7 @@ function CoreItem({
                 className="size-8"
                 variant="stroked"
                 icon
+                aria-label={m.settings_clash_core_manager_card_click_to_update()}
                 onClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
@@ -341,8 +357,19 @@ export default function CoreManagerCard() {
     }
   });
 
+  const { tasks } = useBlockTaskContext();
+  const isOperating = Object.values(tasks).some(
+    (task) => task.status === 'pending' && task.id.startsWith('core-manager-'),
+  );
+  const isLocked =
+    isOperating ||
+    clashCores.isPending ||
+    fetchRemote.isPending ||
+    actorTransition;
   const isLoading =
     clashCores.isPending ||
+    clashCores.isFetching ||
+    fetchRemote.isPending ||
     switchCoreTask.isPending ||
     restartSidecarTask.isPending ||
     actorTransition;
@@ -352,9 +379,13 @@ export default function CoreManagerCard() {
   const currentCoreUpdate = useCoreUpdateTask(currentCoreKey, currentCore);
 
   return (
-    <SettingsCard data-slot="core-manager-card" className="relative">
+    <SettingsCard
+      data-slot="core-manager-card"
+      className="relative"
+      aria-busy={isLocked}
+    >
       <AnimatePresence initial={false}>
-        {isLoading && (
+        {actorTransition && (
           <motion.div
             data-slot="core-manager-card-mask"
             initial={{ opacity: 0 }}
@@ -404,6 +435,12 @@ export default function CoreManagerCard() {
                 <span className="text-emerald-700">
                   {currentCoreUpdate.stateLabel}
                 </span>
+              ) : isLoading ? (
+                <SkeletonLine className="h-4 w-16">
+                  <span className="sr-only">
+                    {m.settings_clash_core_manager_card_loading()}
+                  </span>
+                </SkeletonLine>
               ) : haveNewVersion ? (
                 <>
                   <span>{currentCore?.currentVersion}</span>
@@ -425,6 +462,8 @@ export default function CoreManagerCard() {
                   <Button
                     variant="stroked"
                     icon
+                    disabled={isLocked}
+                    aria-label={m.settings_clash_core_manager_card_click_to_update()}
                     onClick={() => void currentCoreUpdate.task.execute()}
                     loading={currentCoreUpdate.task.isPending}
                   >
@@ -445,7 +484,8 @@ export default function CoreManagerCard() {
                   variant="stroked"
                   onClick={() => void restartSidecarTask.execute()}
                   loading={restartSidecarTask.isPending}
-                  disabled={isLoading || currentCoreUpdate.task.isPending}
+                  disabled={isLocked}
+                  aria-label={m.settings_clash_core_manager_card_restart_sidecar()}
                 >
                   <RestartAltRounded className="size-5" />
                 </Button>
@@ -469,7 +509,8 @@ export default function CoreManagerCard() {
                 key={item.name}
                 core={core as ClashCore_Serialize}
                 item={item}
-                disabled={isLoading}
+                disabled={isLocked}
+                isLoading={isLoading}
                 onClick={(nextCore) => void switchCoreTask.execute(nextCore)}
               />
             );
@@ -481,6 +522,7 @@ export default function CoreManagerCard() {
         <SettingsCardFooter className="gap-2">
           <Button
             variant="flat"
+            disabled={isLocked}
             onClick={handleFetchRemote}
             loading={fetchRemote.isPending}
           >

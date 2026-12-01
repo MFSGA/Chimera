@@ -1,4 +1,3 @@
-import { dnsKeySupported } from '@chimera/interface';
 import { Input } from '@chimera/ui/input';
 import { Switch } from '@chimera/ui/switch';
 import * as m from '@/paraglide/messages';
@@ -21,14 +20,28 @@ type ServerListKey =
   | 'direct-nameserver'
   | 'fallback';
 
-function ServerList({ field, label }: { field: ServerListKey; label: string }) {
-  const { draft, updateDns, features } = useDnsDraft();
-  if (!dnsKeySupported(features, field)) return null;
+/** One upstream server list, shown only when the core reads its key. */
+function ServerList({
+  field,
+  label,
+  description,
+}: {
+  field: ServerListKey;
+  label: string;
+  description: string;
+}) {
+  const { draft, updateDns, reads } = useDnsDraft();
+
+  if (!reads(field)) {
+    return null;
+  }
+
   return (
     <SettingsCard data-slot="dns-server-list-card" data-dns-key={field}>
       <SettingsCardContent>
         <StringListField
           label={label}
+          description={description}
           values={draft.dns[field]}
           placeholder="https://dns.example/dns-query"
           onChange={(values) =>
@@ -42,64 +55,79 @@ function ServerList({ field, label }: { field: ServerListKey; label: string }) {
 
 function FallbackFilterSettings() {
   const { draft, updateDns, features } = useDnsDraft();
-  const value = draft.dns['fallback-filter'];
-  const update = (patch: Partial<typeof value>) =>
-    updateDns({ 'fallback-filter': { ...value, ...patch } });
+
+  const filter = draft.dns['fallback-filter'];
+
+  const updateFilter = (patch: Partial<DnsValues['fallback-filter']>) =>
+    updateDns({ 'fallback-filter': { ...filter, ...patch } });
+
   return (
     <div data-slot="dns-fallback-filter-settings">
-      <SettingsLabel>{m.dns_fallback_filter()}</SettingsLabel>
+      <SettingsLabel>
+        {m.settings_clash_dns_fallback_filter_label()}
+      </SettingsLabel>
+
       <SettingsGroup>
         <SettingsCard>
           <SettingsCardContent>
             <ItemContainer>
               <ItemLabel>
-                <ItemLabelText>{m.dns_geoip()}</ItemLabelText>
+                <ItemLabelText>
+                  {m.settings_clash_dns_fallback_filter_geoip_label()}
+                </ItemLabelText>
               </ItemLabel>
+
               <Switch
-                aria-label={m.dns_geoip()}
-                checked={value.geoip}
-                onCheckedChange={(geoip) => update({ geoip })}
+                aria-label={m.settings_clash_dns_fallback_filter_geoip_label()}
+                checked={filter.geoip}
+                onCheckedChange={(geoip) => updateFilter({ geoip })}
               />
             </ItemContainer>
           </SettingsCardContent>
         </SettingsCard>
+
         <SettingsCard>
           <SettingsCardContent>
             <Input
-              label={m.dns_geoip_code()}
-              value={value['geoip-code']}
-              onChange={(event) => update({ 'geoip-code': event.target.value })}
+              label={m.settings_clash_dns_fallback_filter_geoip_code_label()}
+              value={filter['geoip-code']}
+              onChange={(event) =>
+                updateFilter({ 'geoip-code': event.target.value.trim() })
+              }
             />
           </SettingsCardContent>
         </SettingsCard>
+
         <SettingsCard>
           <SettingsCardContent>
             <StringListField
-              label="IP CIDR"
-              values={value.ipcidr}
-              onChange={(ipcidr) => update({ ipcidr })}
+              label={m.settings_clash_dns_fallback_filter_ipcidr_label()}
+              values={filter.ipcidr}
               placeholder="240.0.0.0/4"
+              onChange={(ipcidr) => updateFilter({ ipcidr })}
             />
           </SettingsCardContent>
         </SettingsCard>
+
         <SettingsCard>
           <SettingsCardContent>
             <StringListField
-              label="Domain"
-              values={value.domain}
-              onChange={(domain) => update({ domain })}
+              label={m.settings_clash_dns_fallback_filter_domain_label()}
+              values={filter.domain}
               placeholder="+.google.com"
+              onChange={(domain) => updateFilter({ domain })}
             />
           </SettingsCardContent>
         </SettingsCard>
+
         {features.fallback_filter_geosite && (
           <SettingsCard>
             <SettingsCardContent>
               <StringListField
-                label="Geosite"
-                values={value.geosite}
-                onChange={(geosite) => update({ geosite })}
+                label={m.settings_clash_dns_fallback_filter_geosite_label()}
+                values={filter.geosite}
                 placeholder="gfw"
+                onChange={(geosite) => updateFilter({ geosite })}
               />
             </SettingsCardContent>
           </SettingsCard>
@@ -110,49 +138,75 @@ function FallbackFilterSettings() {
 }
 
 export default function DnsUpstreamSection() {
-  const { draft, updateDns, features } = useDnsDraft();
+  const { draft, updateDns, features, reads } = useDnsDraft();
+
   return (
     <>
       <div data-slot="dns-upstream-settings">
-        <SettingsLabel>{m.dns_upstream()}</SettingsLabel>
+        <SettingsLabel>{m.settings_clash_dns_upstream_label()}</SettingsLabel>
+
         <SettingsGroup>
           <ServerList
             field="default-nameserver"
-            label={m.dns_default_nameservers()}
+            label={m.settings_clash_dns_default_nameserver_label()}
+            description={m.settings_clash_dns_default_nameserver_description()}
           />
-          <ServerList field="nameserver" label={m.dns_nameservers()} />
+
+          <ServerList
+            field="nameserver"
+            label={m.settings_clash_dns_nameserver_label()}
+            description={m.settings_clash_dns_nameserver_description()}
+          />
+
           <ServerList
             field="proxy-server-nameserver"
-            label={m.dns_proxy_nameservers()}
+            label={m.settings_clash_dns_proxy_server_nameserver_label()}
+            description={m.settings_clash_dns_proxy_server_nameserver_description()}
           />
+
           <ServerList
             field="direct-nameserver"
-            label={m.dns_direct_nameservers()}
+            label={m.settings_clash_dns_direct_nameserver_label()}
+            description={m.settings_clash_dns_direct_nameserver_description()}
           />
-          {dnsKeySupported(features, 'direct-nameserver-follow-policy') && (
+
+          {reads('direct-nameserver-follow-policy') && (
             <SettingsCard>
               <SettingsCardContent>
                 <ItemContainer>
                   <ItemLabel>
                     <ItemLabelText>
-                      {m.dns_direct_follow_policy()}
+                      {m.settings_clash_dns_direct_nameserver_follow_policy_label()}
                     </ItemLabelText>
                   </ItemLabel>
+
                   <Switch
+                    aria-label={m.settings_clash_dns_direct_nameserver_follow_policy_label()}
                     checked={draft.dns['direct-nameserver-follow-policy']}
-                    onCheckedChange={(value) =>
-                      updateDns({ 'direct-nameserver-follow-policy': value })
+                    onCheckedChange={(checked) =>
+                      updateDns({ 'direct-nameserver-follow-policy': checked })
                     }
                   />
                 </ItemContainer>
               </SettingsCardContent>
             </SettingsCard>
           )}
-          <ServerList field="fallback" label={m.dns_fallback()} />
+
+          <ServerList
+            field="fallback"
+            label={m.settings_clash_dns_fallback_label()}
+            description={m.settings_clash_dns_fallback_description()}
+          />
+
           <SettingsCard data-slot="dns-nameserver-policy-card">
             <SettingsCardContent>
               <MappingField
-                label={m.dns_nameserver_policy()}
+                label={m.settings_clash_dns_nameserver_policy_label()}
+                description={
+                  features.list_values
+                    ? m.settings_clash_dns_nameserver_policy_description()
+                    : m.settings_clash_dns_single_value_description()
+                }
                 entries={draft.dns['nameserver-policy']}
                 keyPlaceholder="geosite:cn"
                 valuePlaceholder="223.5.5.5, 119.29.29.29"
@@ -164,7 +218,10 @@ export default function DnsUpstreamSection() {
           </SettingsCard>
         </SettingsGroup>
       </div>
-      {draft.dns.fallback.length > 0 && <FallbackFilterSettings />}
+
+      {reads('fallback-filter') && draft.dns.fallback.length > 0 && (
+        <FallbackFilterSettings />
+      )}
     </>
   );
 }
