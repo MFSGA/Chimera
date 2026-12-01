@@ -20,6 +20,7 @@ import PublicRounded from '~icons/material-symbols/public-rounded';
 import ReceiptLongRounded from '~icons/material-symbols/receipt-long-rounded';
 import SettingsRounded from '~icons/material-symbols/settings-rounded';
 import SwapHorizRounded from '~icons/material-symbols/swap-horiz-rounded';
+import SystemUpdateAltRounded from '~icons/material-symbols/system-update-alt-rounded';
 import TuneRounded from '~icons/material-symbols/tune-rounded';
 import VpnLockRounded from '~icons/material-symbols/vpn-lock-rounded';
 import WidgetsRounded from '~icons/material-symbols/widgets-rounded';
@@ -194,6 +195,13 @@ export default function SettingsNavigate() {
         />
       </NavigationListGroup>
       <NavigationListGroup label={m.settings_label_about()}>
+        <SettingsNavigationItem
+          to="/main/settings/chimera/updates"
+          color="blue"
+          icon={<SystemUpdateAltRounded />}
+          label={m.settings_label_updates()}
+          description={m.settings_label_updates_description()}
+        />
         <SettingsNavigationItem
           to="/main/settings/about"
           activeOptions={{ exact: true }}

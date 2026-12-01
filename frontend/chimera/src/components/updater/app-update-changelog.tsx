@@ -4,16 +4,23 @@ import {
   type AppUpdateChangelogEntry,
 } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
+import { CircularProgress } from '@chimera/ui/progress';
 import { useQuery } from '@tanstack/react-query';
-import Markdown from 'react-markdown';
+import OpenInNewRounded from '~icons/material-symbols/open-in-new-rounded';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
+import { ChangelogMarkdown } from './changelog-markdown';
+import { openExternal } from './open-external';
 
 function ChangelogEntry({ entry }: { entry: AppUpdateChangelogEntry }) {
   return (
     <section data-slot="app-update-changelog-entry">
-      <header className="border-outline-variant mb-2 flex items-baseline gap-2 border-b pb-1.5">
+      <header
+        className="border-outline-variant mb-2 flex items-baseline gap-2 border-b pb-1.5"
+        data-slot="app-update-changelog-entry-header"
+      >
         <h3 className="text-base font-semibold">v{entry.version}</h3>
+
         {entry.date && (
           <time
             className="text-on-surface-variant text-xs"
@@ -23,31 +30,16 @@ function ChangelogEntry({ entry }: { entry: AppUpdateChangelogEntry }) {
           </time>
         )}
       </header>
-      <Markdown
-        components={{
-          a({ children, href, ...props }) {
-            return (
-              <a
-                {...props}
-                href={href}
-                onClick={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  if (typeof href === 'string') void commands.openThat(href);
-                }}
-              >
-                {children}
-              </a>
-            );
-          },
-        }}
-      >
-        {entry.body}
-      </Markdown>
+
+      <ChangelogMarkdown>{entry.body}</ChangelogMarkdown>
     </section>
   );
 }
 
+/**
+ * Release notes of every version after `from` up to `to`. When none can be
+ * resolved, `fallbackBody` (the offered release's own notes) stands in.
+ */
 export default function AppUpdateChangelog({
   from,
   to,
@@ -57,67 +49,54 @@ export default function AppUpdateChangelog({
   to: string;
   fallbackBody?: string | null;
 }) {
-  const query = useQuery({
+  const { data, error, isPending } = useQuery({
     queryKey: ['getAppUpdateChangelog', from, to],
     queryFn: async () =>
       unwrapResult(await commands.getAppUpdateChangelog(from, to)),
     staleTime: Infinity,
     retry: false,
   });
-  const entries = query.data?.entries ?? [];
 
-  if (query.isPending) {
+  if (isPending) {
     return (
       <div
         className="text-on-surface-variant flex items-center gap-2 py-6 text-sm"
         data-slot="app-update-changelog-loading"
       >
+        <CircularProgress className="size-4" indeterminate />
         {m.settings_about_update_changelog_loading()}
       </div>
     );
   }
 
+  const entries = data?.entries ?? [];
+  const compareUrl = data?.compare_url;
+
   return (
     <div className="flex flex-col gap-6" data-slot="app-update-changelog">
-      {query.error && (
+      {error && (
         <p className="text-error text-sm">
           {m.settings_about_update_changelog_failed({
-            error: formatError(query.error),
+            error: formatError(error),
           })}
         </p>
       )}
+
       {entries.map((entry) => (
         <ChangelogEntry key={entry.version} entry={entry} />
       ))}
+
       {entries.length === 0 && fallbackBody && (
-        <Markdown
-          components={{
-            a({ children, href, ...props }) {
-              return (
-                <a
-                  {...props}
-                  href={href}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    if (typeof href === 'string') void commands.openThat(href);
-                  }}
-                >
-                  {children}
-                </a>
-              );
-            },
-          }}
-        >
-          {fallbackBody}
-        </Markdown>
+        <ChangelogMarkdown>{fallbackBody}</ChangelogMarkdown>
       )}
-      {query.data?.compare_url && (
+
+      {compareUrl && (
         <Button
           className="-ml-2 flex items-center gap-1.5 self-start"
           variant="basic"
-          onClick={() => void commands.openThat(query.data.compare_url!)}
+          onClick={() => openExternal(compareUrl)}
         >
+          <OpenInNewRounded className="size-4" />
           {m.settings_about_update_changelog_compare()}
         </Button>
       )}

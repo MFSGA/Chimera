@@ -1,4 +1,4 @@
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, redirect } from '@tanstack/react-router';
 import z from 'zod';
 import { PageTitle } from '@/components/page-title';
 import * as m from '@/paraglide/messages';
@@ -10,6 +10,11 @@ export enum Action {
 
 export const Route = createFileRoute('/(main)/main/settings/about')({
   component: RouteComponent,
+  beforeLoad: ({ search }) => {
+    if (search.action === Action.NEED_UPDATE) {
+      throw redirect({ to: '/main/settings/chimera/updates', replace: true });
+    }
+  },
   staticData: { crumb: { title: () => m.settings_label_about() } },
   validateSearch: z.object({
     action: z.enum(Action).optional().nullable(),
