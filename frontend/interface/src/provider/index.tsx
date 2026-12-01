@@ -18,6 +18,7 @@ import { ClashWSProvider, useClashWSContext } from './clash-ws-provider';
 import { KvStorageProvider } from './kv-storage-provider';
 import { MutationProvider } from './mutation-provider';
 
+export { ClashWSFreezeBoundary } from './clash-ws-provider';
 export { ClashConnectionDetailsFreezeBoundary } from './clash-connection-details-provider';
 
 let mutationDegradationHandler: ((degradations: Degradation[]) => void) | null =

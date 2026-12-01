@@ -53,7 +53,7 @@ describe('main profiles import action compatibility', () => {
     await nameInput.waitForDisplayed({ timeout: 15_000 });
     await nameInput.setValue(draftName);
 
-    const closeButton = await $('//button[normalize-space()="Close"]');
+    const closeButton = await $('[data-slot="create-profile-cancel"]');
     await closeButton.waitForClickable({ timeout: 15_000 });
     await closeButton.click();
     await nameInput.waitForDisplayed({ reverse: true, timeout: 15_000 });

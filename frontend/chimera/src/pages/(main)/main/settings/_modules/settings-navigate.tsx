@@ -6,7 +6,7 @@ import {
   NavigationListItemText,
   type NavigationListItemColor,
 } from '@chimera/ui/navigation-list';
-import { Link, useLinkProps, useMatchRoute } from '@tanstack/react-router';
+import { Link, useLinkProps } from '@tanstack/react-router';
 import DataObjectRounded from '~icons/material-symbols/data-object-rounded';
 import DeployedCodeRounded from '~icons/material-symbols/deployed-code-rounded';
 import DesktopWindowsRounded from '~icons/material-symbols/desktop-windows-rounded';
@@ -46,7 +46,6 @@ function SettingsNavigationItem({
   label: string;
   description: string;
 }) {
-  const matchRoute = useMatchRoute();
   const linkProps = useLinkProps(
     {
       ...props,
@@ -54,17 +53,11 @@ function SettingsNavigationItem({
     } as Parameters<typeof useLinkProps>[0],
     ref as ForwardedRef<Element>,
   );
-  const isActive = Boolean(
-    matchRoute({
-      to: props.to,
-      fuzzy: !props.activeOptions?.exact,
-      includeSearch: false,
-    }),
-  );
+  const isActive = linkProps['aria-current'] === 'page';
 
   return (
     <NavigationListItem active={isActive} asChild>
-      <a {...linkProps} aria-current={isActive ? 'page' : undefined}>
+      <a {...linkProps}>
         {image ? (
           <NavigationListItemIcon image>{icon}</NavigationListItemIcon>
         ) : (
@@ -121,7 +114,7 @@ export default function SettingsNavigate() {
         />
         <SettingsNavigationItem
           to="/main/settings/clash/dns"
-          color="purple"
+          color="green"
           icon={<DnsRounded />}
           label={m.dns_title()}
           description={m.dns_nav_description()}
@@ -158,7 +151,7 @@ export default function SettingsNavigate() {
         />
         <SettingsNavigationItem
           to="/main/settings/chimera/widget"
-          color="cyan"
+          color="green"
           icon={<WidgetsRounded />}
           label={m.settings_label_widget()}
           description={m.settings_label_widget_description()}
@@ -186,6 +179,7 @@ export default function SettingsNavigate() {
         />
         <SettingsNavigationItem
           to="/main/settings/chimera"
+          activeOptions={{ exact: true }}
           color="green"
           icon={<SettingsRounded />}
           label={m.settings_label_chimera()}
@@ -193,7 +187,7 @@ export default function SettingsNavigate() {
         />
         <SettingsNavigationItem
           to="/main/settings/debug"
-          color="orange"
+          color="red"
           icon={<FrameBugOutlineRounded />}
           label={m.settings_label_debug()}
           description={m.settings_label_debug_description()}
@@ -202,6 +196,7 @@ export default function SettingsNavigate() {
       <NavigationListGroup label={m.settings_label_about()}>
         <SettingsNavigationItem
           to="/main/settings/about"
+          activeOptions={{ exact: true }}
           image
           icon={<ChimeraLogo />}
           label={m.settings_label_about()}

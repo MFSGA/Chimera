@@ -1806,5 +1806,8 @@
     }
   ],
   "inspect_tab_logs_count": "Журнал {count}",
-  "inspect_title": "Проверка"
+  "inspect_title": "Проверка",
+  "inspect_base": "Основа композиции",
+  "inspect_contributor": "Источник прокси",
+  "inspect_step_sub_position": "{type} · {n} из {total}"
 }

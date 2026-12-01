@@ -1,6 +1,7 @@
 import { ScrollArea } from '@chimera/ui/scroll-area';
 import { cn } from '@chimera/utils';
 import { useEffect, useMemo, useRef } from 'react';
+import type { ProfileLookup } from '@/components/profile-label';
 import * as m from '@/paraglide/messages';
 import {
   StageLabel,
@@ -9,14 +10,12 @@ import {
   stepRowVariants,
 } from '../../_modules/step-list';
 import { revealWithin } from './find-bar';
-import { stageLabel, stepHeadline, stepMeta } from './inspect-labels';
+import { stageLabel, stepHeadline, stepMeta, stepSub } from './inspect-labels';
 import { layoutLanes } from './inspect-lanes';
 import { STAGES, type Step } from './inspect-steps';
 import LaneGutter, { LANE_WIDTH } from './lane-gutter';
 import OnlyChangedSwitch from './only-changed-switch';
 import StatusIcon from './status-icon';
-
-type ProfileLookup = ReadonlyMap<string, string>;
 
 /**
  * The steps of the build, grouped by stage. A step is chosen by its key, which
@@ -149,7 +148,10 @@ export default function StepRail({
 
                         <StatusIcon status={step.status} />
 
-                        <StepRowText title={stepHeadline(step, profiles)} />
+                        <StepRowText
+                          title={stepHeadline(step, profiles)}
+                          sub={stepSub(step, allSteps, profiles)}
+                        />
 
                         {meta && (
                           <span className="text-on-surface-variant group-data-selected/row:text-on-secondary-container shrink-0 text-xs whitespace-nowrap group-data-selected/row:opacity-80">

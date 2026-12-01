@@ -3,7 +3,6 @@ import {
   queries,
   unwrapQueryOptions,
   useKvStorage,
-  useProfile,
 } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
 import {
@@ -24,10 +23,10 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import CloseRounded from '~icons/material-symbols/close-rounded';
 import { useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
+import { useOpenProfile, useProfileLookup } from '@/components/profile-label';
 import { keepReturn } from '@/components/router/cross-navigation';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
-import { profileTypeOf } from '../_modules/utils';
 import {
   buildSteps,
   filterSteps,
@@ -70,23 +69,8 @@ function RouteComponent() {
   const queryClient = useQueryClient();
   const navigate = useNavigate({ from: Route.fullPath });
   const { step: stepParam } = Route.useSearch();
-  const { query: profilesQuery } = useProfile();
-  const profiles = useMemo(
-    () =>
-      new Map(
-        (profilesQuery.data?.items ?? []).map((item) => [item.uid, item.name]),
-      ),
-    [profilesQuery.data?.items],
-  );
-  const openProfile = (uid: string) => {
-    const profile = profilesQuery.data?.items.find((item) => item.uid === uid);
-    if (profile) {
-      void navigate({
-        to: '/main/profiles/$type/detail/$uid',
-        params: { type: profileTypeOf(profile), uid },
-      });
-    }
-  };
+  const profiles = useProfileLookup();
+  const openProfile = useOpenProfile(profiles);
 
   const [view, setView] = useState<SnapshotView>('latest');
   const [layout, setLayout] = useState<StepLayout>('list');

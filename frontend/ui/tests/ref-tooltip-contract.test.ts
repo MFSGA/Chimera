@@ -59,5 +59,13 @@ test('router Outlet uses one top-level TooltipProvider', () => {
     root,
     /import \{ TooltipProvider \} from '@chimera\/ui\/tooltip'/,
   );
-  assert.match(root, /<TooltipProvider>\s*<Outlet \/>\s*<\/TooltipProvider>/);
+  // Import confirmation and other shared providers may sit between the
+  // TooltipProvider and Outlet; the contract is ancestry, not adjacency.
+  assert.equal([...root.matchAll(/<TooltipProvider(?:\s[^>]*)?>/g)].length, 1);
+  const provider = root.match(
+    /<TooltipProvider(?:\s[^>]*)?>([\s\S]*?)<\/TooltipProvider>/,
+  );
+  assert.ok(provider, 'The shared TooltipProvider must be mounted');
+  assert.match(provider[1], /<Outlet\s*\/>/);
+  assert.equal([...root.matchAll(/<Outlet\s*\/>/g)].length, 1);
 });
