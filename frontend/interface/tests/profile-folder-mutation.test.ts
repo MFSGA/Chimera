@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { commands, type ProfileLayout } from '../src/ipc/bindings.js';
-import { mutations } from '../src/ipc/query-bindings.js';
+import { mutations, queries } from '../src/ipc/query-bindings.js';
 import {
   invokeMutation,
+  invokeQuery,
   MutationUnconfirmedError,
 } from '../src/ipc/query-options.js';
 import { unwrapResult } from '../src/utils/index.js';
@@ -111,12 +112,13 @@ test('remote import command forwards folder to the generated IPC as part of the 
         'https://example.com/subscription',
         null,
         null,
+        null,
         'f-work',
       ]),
     );
     assert.equal(result.value, 'c-import');
     assert.deepEqual(calls, [
-      ['https://example.com/subscription', null, null, 'f-work'],
+      ['https://example.com/subscription', null, null, null, 'f-work'],
     ]);
   } finally {
     commands.importProfile = original;
@@ -195,5 +197,68 @@ test('manual Config creation forwards its folder in the generated request', asyn
     assert.deepEqual(calls, [[request, 'proxies: []\n']]);
   } finally {
     commands.createProfile = original;
+  }
+});
+
+test('remote transform import forwards the transform kind and no folder', async () => {
+  const original = commands.importProfile;
+  const calls: Array<Parameters<typeof commands.importProfile>> = [];
+  commands.importProfile = async (...args) => {
+    calls.push(args);
+    return {
+      status: 'ok',
+      data: {
+        status: 'committed',
+        value: 't-import',
+        commits: [],
+        notifications_pending: false,
+      },
+    };
+  };
+  try {
+    const args: Parameters<typeof commands.importProfile> = [
+      'https://example.com/script.lua',
+      null,
+      null,
+      { type: 'script', runtime: 'lua' },
+      null,
+    ];
+    const result = unwrapResult(
+      await invokeMutation(mutations.importProfile, args),
+    );
+    assert.equal(result.value, 't-import');
+    assert.deepEqual(calls, [args]);
+  } finally {
+    commands.importProfile = original;
+  }
+});
+
+test('probe is a read-only query forwarding URL and options without importing', async () => {
+  const original = commands.probeProfileUrl;
+  const calls: Array<Parameters<typeof commands.probeProfileUrl>> = [];
+  commands.probeProfileUrl = async (...args) => {
+    calls.push(args);
+    return {
+      status: 'ok',
+      data: {
+        classification: { suggested: 'config', evidence: [] },
+        accepted: ['config'],
+        suggested_name: 'example',
+        subscription: {},
+        suggested_update_interval_minutes: null,
+        content: 'proxies: []',
+      },
+    };
+  };
+  try {
+    const url = 'https://example.com/config.yaml';
+    const options = queries.probeProfileUrl(url, null);
+    assert.equal(
+      unwrapResult(await invokeQuery(options)).suggested_name,
+      'example',
+    );
+    assert.deepEqual(calls, [[url, null]]);
+  } finally {
+    commands.probeProfileUrl = original;
   }
 });

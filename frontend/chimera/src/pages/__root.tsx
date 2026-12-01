@@ -28,6 +28,7 @@ import customParseFormat from 'dayjs/plugin/customParseFormat';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import { Notice } from '@/components/base';
 import SchemeProvider from '@/components/layout/scheme-provider';
+import { ImportUrlProvider } from '@/components/profile-import/import-url-provider';
 import { BlockTaskProvider } from '@/components/providers/block-task-provider';
 import CustomCssProvider from '@/components/providers/custom-css-provider';
 import { LanguageProvider } from '@/components/providers/language-provider';
@@ -259,13 +260,15 @@ export default function App() {
       <WindowReadyReporter />
       <MutationDegradationNotifier />
       <StartupStatusNotifier />
-      <SchemeProvider />
       <BlockTaskProvider>
         <LanguageProvider>
           <ExperimentalThemeProvider>
             <CustomCssProvider>
               <TooltipProvider>
-                <Outlet />
+                <ImportUrlProvider>
+                  <SchemeProvider />
+                  <Outlet />
+                </ImportUrlProvider>
               </TooltipProvider>
             </CustomCssProvider>
           </ExperimentalThemeProvider>

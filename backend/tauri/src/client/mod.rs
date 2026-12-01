@@ -793,8 +793,6 @@ impl ChimeraClient {
     }
 
     /// Download and suggest an import kind without committing a source document.
-    // The desktop IPC is introduced with the generated frontend contract.
-    #[allow(dead_code)]
     pub(crate) async fn probe_profile_url(
         &self,
         url: url::Url,

@@ -1,4 +1,9 @@
-import { useProfileSyncLogs, type RunDto } from '@chimera/interface';
+import { type RunDto, type useProfileSyncLogs } from '@chimera/interface';
+import {
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from '@chimera/ui/accordion';
 import { Button } from '@chimera/ui/button';
 import { EmptyState } from '@chimera/ui/empty-state';
 import { CircularProgress } from '@chimera/ui/progress';
@@ -18,7 +23,7 @@ import SyncRounded from '~icons/material-symbols/sync-rounded';
 import UpdateRounded from '~icons/material-symbols/update-rounded';
 import WarningRounded from '~icons/material-symbols/warning-rounded';
 import dayjs from 'dayjs';
-import type { ComponentType, ReactNode } from 'react';
+import { type ComponentType, type ReactNode } from 'react';
 import LogLevelBadge from '@/pages/(main)/main/logs/_modules/log-level-badge';
 import * as m from '@/paraglide/messages';
 import { formatDate } from '@/utils/date';
@@ -38,7 +43,7 @@ const TONE_CLASSES = {
   neutral: 'bg-on-surface-variant/12 text-on-surface-variant',
 } as const satisfies Record<Tone, string>;
 
-type RunStatus = {
+export type RunStatus = {
   label: string;
   icon: IconComponent;
   tone: Tone;
@@ -46,7 +51,7 @@ type RunStatus = {
   busy: boolean;
 };
 
-function runStatus(run: RunDto): RunStatus {
+export function runStatus(run: RunDto): RunStatus {
   switch (run.state.kind) {
     case 'admitted':
       return {
@@ -119,7 +124,10 @@ function runStatus(run: RunDto): RunStatus {
   }
 }
 
-function runTrigger(run: RunDto): { label: string; icon: IconComponent } {
+export function runTrigger(run: RunDto): {
+  label: string;
+  icon: IconComponent;
+} {
   if (run.trigger === 'manual') {
     return { label: m.profile_sync_manual(), icon: PersonRounded };
   }
@@ -148,7 +156,7 @@ function completionDetail(run: RunDto): CompletionDetail | null {
   return null;
 }
 
-function StatusIcon({
+export function StatusIcon({
   status,
   className,
 }: {
@@ -230,18 +238,16 @@ export function Notice({
       )}
     >
       <Icon className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
-      <div className={cn('min-w-0', 'wrap-break-word')}>{children}</div>
+      <div className="min-w-0 wrap-break-word">{children}</div>
     </div>
   );
 }
 
-export function Placeholder({
-  icon: Icon,
+function Placeholder({
   busy,
   className,
   children,
 }: {
-  icon?: IconComponent;
   busy?: boolean;
   className?: string;
   children: ReactNode;
@@ -255,15 +261,7 @@ export function Placeholder({
         className,
       )}
     >
-      {busy ? (
-        <CircularProgress className="size-8" indeterminate />
-      ) : (
-        Icon && (
-          <span className="bg-surface-variant text-primary grid size-12 place-items-center rounded-2xl">
-            <Icon className="size-6" aria-hidden="true" />
-          </span>
-        )
-      )}
+      {busy && <CircularProgress className="size-8" indeterminate />}
       <p>{children}</p>
     </div>
   );
@@ -271,21 +269,20 @@ export function Placeholder({
 
 export function RunEntry({
   run,
+  className,
   children,
-  expanded,
-  onToggle,
 }: {
   run: RunDto;
+  className?: string;
   children: ReactNode;
-  expanded: boolean;
-  onToggle: () => void;
 }) {
   const status = runStatus(run);
   const trigger = runTrigger(run);
   const detail = completionDetail(run);
 
   return (
-    <section
+    <AccordionItem
+      value={run.id}
       data-slot="profile-sync-run"
       data-admission-sequence={run.admission_sequence}
       data-run-status={
@@ -293,14 +290,16 @@ export function RunEntry({
           ? run.state.completion.outcome.kind
           : run.state.kind
       }
-      className="border-b last:border-b-0"
+      // Rows of the detail group: plain surface like its other cards, with
+      // the corner radius the group gives its neighbours.
+      className={cn(
+        'bg-surface data-[state=open]:bg-surface rounded-sm shadow-sm',
+        className,
+      )}
     >
-      <button
-        type="button"
-        aria-expanded={expanded}
+      <AccordionTrigger
+        className="px-5"
         data-slot="profile-sync-run-trigger-button"
-        onClick={onToggle}
-        className="flex w-full items-center gap-3 px-3 py-3 text-left"
       >
         <StatusIcon status={status} />
 
@@ -315,45 +314,47 @@ export function RunEntry({
           </time>
         </span>
 
-        <Chip icon={trigger.icon} className={cn('hidden', '@md:inline-flex')}>
+        <Chip icon={trigger.icon} className="hidden @md:inline-flex">
           {trigger.label}
         </Chip>
 
         <span
           title={trigger.label}
           data-slot="profile-sync-run-trigger"
-          className={cn('text-on-surface-variant', 'shrink-0', '@md:hidden')}
+          className="text-on-surface-variant shrink-0 @md:hidden"
         >
           <trigger.icon className="size-5" />
           <span className="sr-only">{trigger.label}</span>
         </span>
-      </button>
+      </AccordionTrigger>
 
-      {expanded && (
-        <div className="flex flex-col gap-3 px-3 pb-3">
-          {detail && (
-            <Notice
-              tone={detail.tone}
-              role={detail.tone === 'error' ? 'alert' : 'status'}
-            >
-              {detail.message}
-            </Notice>
-          )}
+      <AccordionContent className="px-5">
+        {detail && (
+          <Notice
+            tone={detail.tone}
+            role={detail.tone === 'error' ? 'alert' : 'status'}
+          >
+            {detail.message}
+          </Notice>
+        )}
 
-          {run.dropped_log_count !== '0' && (
-            <p className="text-on-surface-variant text-xs">
-              {m.profile_sync_dropped_logs({ count: run.dropped_log_count })}
-            </p>
-          )}
+        {run.dropped_log_count !== '0' && (
+          <p className="text-on-surface-variant text-xs">
+            {m.profile_sync_dropped_logs({ count: run.dropped_log_count })}
+          </p>
+        )}
 
-          {children}
-        </div>
-      )}
-    </section>
+        {children}
+      </AccordionContent>
+    </AccordionItem>
   );
 }
 
-/** Merge durable and in-flight entries, newest first; preserve equal-sequence order. */
+/**
+ * The newest-first run list. Active inspection contains the current state;
+ * durable admission rows may still say admitted until their owner finalizes
+ * them.
+ */
 export function mergeSyncRuns(
   recorded: RunDto[] = [],
   active: RunDto[] = [],
@@ -402,7 +403,7 @@ export function RunLogs({
                   <LogLevelBadge>{entry.level}</LogLevelBadge>
 
                   <span className="min-w-0 font-mono text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap">
-                    {entry.fields.message ?? entry.fields.stage}
+                    {String(entry.fields.message ?? entry.fields.stage ?? '')}
                   </span>
                 </li>
               )),

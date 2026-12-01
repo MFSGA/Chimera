@@ -48,6 +48,7 @@ macro_rules! build_builder {
                 crate::ipc::test_stun_server,
                 crate::ipc::get_pending_deep_links,
                 crate::ipc::claim_pending_deep_link,
+                crate::ipc::probe_profile_url,
                 crate::ipc::import_profile,
                 crate::ipc::import_profile_with_mode,
                 crate::ipc::view_profile,

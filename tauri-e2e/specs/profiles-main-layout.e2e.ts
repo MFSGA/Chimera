@@ -77,7 +77,7 @@ describe('main profiles reference layout', () => {
     const nameInput = await $('input[name="name"]');
     await nameInput.waitForDisplayed({ timeout: 15_000 });
     await nameInput.setValue(profileName);
-    const confirmButton = await $('//button[normalize-space()="OK"]');
+    const confirmButton = await $('[data-slot="create-profile-submit"]');
     await confirmButton.waitForClickable({ timeout: 15_000 });
     await confirmButton.click();
 

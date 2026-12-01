@@ -205,12 +205,12 @@ describe('Chimera profile runtime product lifecycle', () => {
         const nameInput = await openLocalProfileForm();
         await nameInput.setValue(profileName);
 
-        const descriptionInput = await $('textarea[name="desc"]');
+        const descriptionInput = await $('input[name="desc"]');
         await descriptionInput.setValue(
           'Exercises the checked runtime product lifecycle.',
         );
 
-        const okButton = await $('button=OK');
+        const okButton = await $('[data-slot="create-profile-submit"]');
         await okButton.waitForClickable({ timeout: 15_000 });
         await okButton.click();
 

@@ -9,11 +9,17 @@ const CUSTOM_CSS_COMPILED_KV_KEY = 'custom-css-compiled';
 const STYLE_ID = 'chimera-custom-css';
 
 export default function useCustomCss() {
-  const [customCss, setCustomCss, { isLoading: isCustomCssLoading }] =
-    useKvStorage<string | null>(CUSTOM_CSS_KV_KEY, null);
+  const [
+    customCss,
+    setCustomCss,
+    { isLoading: isCustomCssLoading, readError: customCssReadError },
+  ] = useKvStorage<string | null>(CUSTOM_CSS_KV_KEY, null);
 
-  const [compiledCss, setCompiledCss, { isLoading: isCompiledCssLoading }] =
-    useKvStorage<string | null>(CUSTOM_CSS_COMPILED_KV_KEY, null);
+  const [
+    compiledCss,
+    setCompiledCss,
+    { isLoading: isCompiledCssLoading, readError: compiledCssReadError },
+  ] = useKvStorage<string | null>(CUSTOM_CSS_COMPILED_KV_KEY, null);
 
   const tryInjectCss = useCallback(() => {
     if (compiledCss !== null) {
@@ -25,8 +31,12 @@ export default function useCustomCss() {
   const upsert = useCallback(
     async (rawCss: string) => {
       const compiled = await compileCustomCss(rawCss);
-      await setCustomCss(rawCss);
-      await setCompiledCss(compiled);
+      if (!(await setCustomCss(rawCss))) {
+        throw new Error('Custom CSS source save failed');
+      }
+      if (!(await setCompiledCss(compiled))) {
+        throw new Error('Compiled CSS save failed');
+      }
     },
     [setCustomCss, setCompiledCss],
   );
@@ -35,6 +45,7 @@ export default function useCustomCss() {
     value: customCss,
     upsert,
     isLoading: isCustomCssLoading || isCompiledCssLoading,
+    readError: customCssReadError ?? compiledCssReadError,
     tryInjectCss,
   };
 }

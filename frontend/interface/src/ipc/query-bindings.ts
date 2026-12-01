@@ -60,6 +60,11 @@ export const queries = {
       queryKey: [PROFILES_QUERY_KEY, ...args],
       queryFn: () => commands.getProfiles(...args),
     }),
+  probeProfileUrl: (...args: Parameters<typeof commands.probeProfileUrl>) =>
+    queryOptions({
+      queryKey: ['probeProfileUrl', ...args],
+      queryFn: () => commands.probeProfileUrl(...args),
+    }),
   readProfileFile: (...args: Parameters<typeof commands.readProfileFile>) =>
     queryOptions({
       queryKey: ['readProfileFile', ...args],

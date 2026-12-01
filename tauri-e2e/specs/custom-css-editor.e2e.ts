@@ -90,9 +90,12 @@ describe('custom CSS editor parity', () => {
       const monaco = await $('.monaco-editor');
       await monaco.waitForDisplayed({ timeout: 30_000 });
 
-      const footerButtons = await footer.$$('button');
-      assert.equal(footerButtons.length, 4);
-      const cancel = footerButtons[1];
+      for (const action of ['clear', 'cancel', 'apply', 'save']) {
+        await footer.$(`[data-slot="editor-css-${action}"]`).waitForDisplayed();
+      }
+      await footer.$('[data-slot="editor-status"]').waitForDisplayed();
+      await $('[data-slot="editor-tools"]').waitForDisplayed();
+      const cancel = await footer.$('[data-slot="editor-css-cancel"]');
       await cancel.waitForClickable({ timeout: 15_000 });
       try {
         await cancel.click();

@@ -5,11 +5,9 @@ import {
 } from '@chimera/interface';
 import { BaseDialog, Button, cn } from '@chimera/ui';
 import { useCreation } from 'ahooks';
-import { useAtomValue } from 'jotai';
 import { nanoid } from 'nanoid';
 import { lazy, Suspense } from 'react';
 import * as m from '@/paraglide/messages';
-import { themeMode } from '@/store';
 
 const MonacoDiffEditor = lazy(() => import('./profile-monaco-diff-viewer'));
 
@@ -61,8 +59,6 @@ export default function RuntimeConfigDiffDialog({
       currentProfileUid ? runtimeProfile.refetch() : Promise.resolve(),
     ]);
   };
-
-  const mode = useAtomValue(themeMode);
 
   const originalModelPath = useCreation(() => `${nanoid()}.clash.yaml`, []);
   const modifiedModelPath = useCreation(() => `${nanoid()}.runtime.yaml`, []);
@@ -127,7 +123,6 @@ export default function RuntimeConfigDiffDialog({
             >
               <MonacoDiffEditor
                 language="yaml"
-                theme={mode === 'light' ? 'vs' : 'vs-dark'}
                 original={contentFn.query.data}
                 originalModelPath={originalModelPath}
                 modified={runtimeProfile.data}

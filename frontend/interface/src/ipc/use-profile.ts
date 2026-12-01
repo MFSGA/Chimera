@@ -19,6 +19,7 @@ import {
   type ProxyGroupLayout,
   type RemoteProfileImportMode,
   type RemoteProfileOptionsPatch_Deserialize,
+  type TransformKind,
 } from './bindings.js';
 import { remoteProfileDefinitionOf } from './profile-definition.js';
 import { applyProfileLayout } from './profile-folders.js';
@@ -55,12 +56,10 @@ export const getProfileSource = (
 
 export const getRemoteSource = (
   item: ProfileItem_Serialize,
-): Extract<ProfileSource_Serialize, { type: 'remote' }> | undefined =>
-  isConfigItem(item) &&
-  item.config.type === 'file' &&
-  item.config.source.type === 'remote'
-    ? item.config.source
-    : undefined;
+): Extract<ProfileSource_Serialize, { type: 'remote' }> | undefined => {
+  const source = getProfileSource(item);
+  return source?.type === 'remote' ? source : undefined;
+};
 
 export const isRemoteItem = (item: ProfileItem_Serialize): boolean =>
   getRemoteSource(item) !== undefined;
@@ -102,6 +101,7 @@ export type CreateParams =
         name?: string | null;
         option?: RemoteProfileOptionsPatch_Deserialize | null;
         mode?: RemoteProfileImportMode;
+        transform?: TransformKind | null;
         /** Folder to receive the new Config in the same durable commit. */
         folder?: FolderId | null;
       };
@@ -113,6 +113,30 @@ export type CreateParams =
         fileData: string | null;
       };
     };
+
+/** One fresh download per explicit import attempt; never refetch on focus. */
+export const useProfileUrlProbe = (
+  probe: {
+    url: string;
+    option: RemoteProfileOptionsPatch_Deserialize | null;
+    attempt: number;
+  } | null,
+) => {
+  const options = queries.probeProfileUrl(
+    probe?.url ?? '',
+    probe?.option ?? null,
+  );
+  return useQuery({
+    queryKey: [...options.queryKey, probe?.attempt],
+    queryFn: async () => unwrapResult(await invokeQuery(options)),
+    enabled: probe !== null,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+};
 
 /** The active config's uid; subscribes to the shared Profiles query cache. */
 export const useCurrentProfileUid = () => {
@@ -178,6 +202,9 @@ export const useProfile = (options?: {
     mutationFn: async (params: CreateParams) => {
       if (params.type === 'url') {
         if (params.data.mode) {
+          if (params.data.transform) {
+            throw new Error('Direct import mode supports Config profiles only');
+          }
           return unwrapResult(
             await invokeMutation(importProfileWithMode, [
               params.data.url,
@@ -193,6 +220,7 @@ export const useProfile = (options?: {
             params.data.url,
             params.data.name ?? null,
             params.data.option ?? null,
+            params.data.transform ?? null,
             params.data.folder ?? null,
           ]),
         );

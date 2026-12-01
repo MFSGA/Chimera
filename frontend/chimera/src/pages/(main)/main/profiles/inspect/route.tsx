@@ -1,9 +1,33 @@
-import { queries, unwrapQueryOptions, useProfile } from '@chimera/interface';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  events,
+  queries,
+  unwrapQueryOptions,
+  useKvStorage,
+  useProfile,
+} from '@chimera/interface';
+import { Button } from '@chimera/ui/button';
+import {
+  Drawer,
+  DrawerClose,
+  DrawerContent,
+  DrawerHandle,
+  DrawerTitle,
+} from '@chimera/ui/drawer';
+import { EmptyState } from '@chimera/ui/empty-state';
+import { cn } from '@chimera/utils';
+import {
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import CloseRounded from '~icons/material-symbols/close-rounded';
+import { useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
+import { keepReturn } from '@/components/router/cross-navigation';
 import * as m from '@/paraglide/messages';
+import { formatError } from '@/utils';
+import { profileTypeOf } from '../_modules/utils';
 import {
   buildSteps,
   filterSteps,
@@ -14,36 +38,39 @@ import InspectToolbar, {
   type SnapshotView,
   type StepLayout,
 } from './_modules/inspect-toolbar';
-import StepDetail from './_modules/step-detail';
+import {
+  DEFAULT_INSPECT_VIEW,
+  INSPECT_VIEW_KV_KEY,
+  toInspectView,
+  type InspectView,
+} from './_modules/inspect-view';
+import StepDetail, {
+  defaultTab,
+  type InspectTab,
+} from './_modules/step-detail';
 import StepGraph from './_modules/step-graph';
 import StepRail from './_modules/step-rail';
 
 export const Route = createFileRoute('/(main)/main/profiles/inspect')({
   component: RouteComponent,
   validateSearch: z.object({ step: z.string().optional() }),
+  staticData: { layout: 'fill' },
 });
 
+function invalidateSnapshots(queryClient: QueryClient) {
+  for (const query of [
+    queries.inspectRuntime(),
+    queries.inspectAppliedRuntime(),
+  ]) {
+    queryClient.invalidateQueries({ queryKey: query.queryKey });
+  }
+}
+
 function RouteComponent() {
-  const client = useQueryClient();
+  const queryClient = useQueryClient();
   const navigate = useNavigate({ from: Route.fullPath });
-  const { step: selectedKey } = Route.useSearch();
+  const { step: stepParam } = Route.useSearch();
   const { query: profilesQuery } = useProfile();
-  const [layout, setLayout] = useState<StepLayout>('list');
-  const [view, setView] = useState<SnapshotView>('latest');
-  const [fieldQuery, setFieldQuery] = useState('');
-  const [onlyChanged, setOnlyChanged] = useState(false);
-
-  const query =
-    view === 'applied'
-      ? queries.inspectAppliedRuntime()
-      : queries.inspectRuntime();
-  const inspection = useQuery({
-    ...unwrapQueryOptions(query, query.queryFn!),
-    retry: false,
-    refetchOnWindowFocus: false,
-  });
-  const snapshot = inspection.data;
-
   const profiles = useMemo(
     () =>
       new Map(
@@ -51,17 +78,83 @@ function RouteComponent() {
       ),
     [profilesQuery.data?.items],
   );
-  const steps = useMemo(() => {
-    if (!snapshot) return [];
-    const final = snapshot.final_id;
-    return final === undefined ? [] : buildSteps(snapshot.nodes, final);
-  }, [snapshot]);
-  const selected = resolveStep(steps, selectedKey);
+  const openProfile = (uid: string) => {
+    const profile = profilesQuery.data?.items.find((item) => item.uid === uid);
+    if (profile) {
+      void navigate({
+        to: '/main/profiles/$type/detail/$uid',
+        params: { type: profileTypeOf(profile), uid },
+      });
+    }
+  };
+
+  const [view, setView] = useState<SnapshotView>('latest');
+  const [layout, setLayout] = useState<StepLayout>('list');
+  const [storedInspectView, setInspectView] = useKvStorage(
+    INSPECT_VIEW_KV_KEY,
+    DEFAULT_INSPECT_VIEW,
+    { migrate: toInspectView },
+  );
+  // A storage refusal must not prevent a session-local view change.
+  const [viewOverride, setViewOverride] = useState<Partial<InspectView>>({});
+  const inspectView = { ...storedInspectView, ...viewOverride };
+  const updateView = (update: Partial<InspectView>) => {
+    setViewOverride((previous) => ({ ...previous, ...update }));
+    void setInspectView((previous) => ({
+      ...previous,
+      ...viewOverride,
+      ...update,
+    }));
+  };
+  const { onlyChanged } = inspectView;
+  const setOnlyChanged = (next: boolean) => updateView({ onlyChanged: next });
+  const [fieldQuery, setFieldQuery] = useState('');
+  const [stepsOpen, setStepsOpen] = useState(false);
+  const [tabOverride, setTabOverride] = useState<{
+    key: string;
+    tab: InspectTab;
+  }>();
+
+  const inspectionQuery =
+    view === 'applied'
+      ? queries.inspectAppliedRuntime()
+      : queries.inspectRuntime();
+  const inspection = useQuery({
+    ...unwrapQueryOptions(inspectionQuery, inspectionQuery.queryFn!),
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const snapshot = inspection.data;
+
+  // Every rebuild or apply publishes a configuration status change, so the
+  // snapshots are refetched on it instead of by hand.
+  useEffect(() => {
+    const listener = events.configurationStatusSummaryChanged
+      .listen(() => invalidateSnapshots(queryClient))
+      .then((unlisten) => {
+        invalidateSnapshots(queryClient);
+        return unlisten;
+      })
+      .catch(() => undefined);
+    return () => {
+      listener.then((unlisten) => unlisten?.());
+    };
+  }, [queryClient]);
+
+  const steps = useMemo(
+    () =>
+      snapshot && snapshot.final_id !== undefined
+        ? buildSteps(snapshot.nodes, snapshot.final_id)
+        : [],
+    [snapshot],
+  );
+  // The step lives in the address, so a rebuild or a switch of snapshot keeps
+  // it, and a key that no step has any more falls back to the final one.
+  const selected = resolveStep(steps, stepParam);
   const visibleSteps = filterSteps(steps, {
     onlyChanged,
     selectedKey: selected?.key,
   });
-
   const matchedKeys = useMemo(
     () =>
       fieldQuery.trim()
@@ -74,29 +167,77 @@ function RouteComponent() {
     [steps, fieldQuery],
   );
 
-  const selectStep = (key: string) => {
-    void navigate({
+  const selectStep = (step: string) =>
+    navigate({
       to: '.',
-      search: (previous) => ({ ...previous, step: key }),
+      search: (previous) => ({ ...previous, step }),
       replace: true,
+      state: keepReturn,
     });
-  };
 
+  // Enter in the search steps through the steps that changed a matching field.
   const cycleMatch = (delta: 1 | -1) => {
-    if (!selected || !matchedKeys || matchedKeys.size === 0) return;
+    if (!matchedKeys || !selected) return;
     const matches = steps.filter((step) => matchedKeys.has(step.key));
-    const current = matches.findIndex((step) => step.key === selected.key);
+    if (matches.length === 0) return;
+    const position = steps.indexOf(selected);
     const next =
-      current === -1
-        ? matches[delta === 1 ? 0 : matches.length - 1]
-        : matches[(current + delta + matches.length) % matches.length];
+      delta === 1
+        ? (matches.find((step) => steps.indexOf(step) > position) ?? matches[0])
+        : (matches.findLast((step) => steps.indexOf(step) < position) ??
+          matches.at(-1));
     if (next) selectStep(next.key);
   };
+
+  // Reset the transient logs tab even when a step is revisited.
+  const [previousStep, setPreviousStep] = useState(selected?.key);
+  if (previousStep !== selected?.key) {
+    setPreviousStep(selected?.key);
+    setTabOverride(undefined);
+  }
+
+  const tab =
+    selected && tabOverride?.key === selected.key
+      ? tabOverride.tab
+      : selected && (inspectView.documentTab ?? defaultTab(selected));
+
+  const graph = (className?: string) =>
+    snapshot && (
+      <StepGraph
+        className={className}
+        steps={visibleSteps}
+        allSteps={steps}
+        selectedKey={selected?.key}
+        onSelect={selectStep}
+        profiles={profiles}
+        onlyChanged={onlyChanged}
+        onOnlyChangedChange={setOnlyChanged}
+        matchedKeys={matchedKeys}
+      />
+    );
+
+  const rail = (className?: string, onSelected?: () => void) =>
+    snapshot && (
+      <StepRail
+        className={className}
+        steps={visibleSteps}
+        allSteps={steps}
+        selectedKey={selected?.key}
+        onSelect={(key) => {
+          selectStep(key);
+          onSelected?.();
+        }}
+        profiles={profiles}
+        onlyChanged={onlyChanged}
+        onOnlyChangedChange={setOnlyChanged}
+        matchedKeys={matchedKeys}
+      />
+    );
 
   return (
     <section
       data-slot="inspect-page"
-      className="@container flex min-h-[34rem] min-w-0 flex-1 flex-col overflow-hidden"
+      className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
       <InspectToolbar
         snapshot={snapshot}
@@ -107,80 +248,95 @@ function RouteComponent() {
         fieldQuery={fieldQuery}
         onFieldQueryChange={setFieldQuery}
         onCycleMatch={cycleMatch}
-        onRefresh={() => {
-          void client.invalidateQueries({
-            queryKey: queries.inspectRuntime().queryKey,
-          });
-          void client.invalidateQueries({
-            queryKey: queries.inspectAppliedRuntime().queryKey,
-          });
-        }}
+        onRefresh={() => invalidateSnapshots(queryClient)}
+        onShowSteps={() => setStepsOpen(true)}
         loading={inspection.isFetching}
       />
+
       {inspection.isPending && (
         <p
           role="status"
-          className="text-on-surface-variant flex flex-1 items-center justify-center p-6 text-sm"
+          className="text-on-surface-variant flex flex-1 items-center justify-center text-sm"
         >
           {m.inspect_loading()}
         </p>
       )}
+
       {inspection.isError && (
         <p
           role="alert"
-          className="text-error flex flex-1 items-center justify-center p-6 text-sm"
+          className="flex flex-1 flex-wrap content-center items-center justify-center gap-1 px-4 text-sm"
         >
-          {m.inspect_error()} {String(inspection.error)}
+          {m.inspect_error()} {formatError(inspection.error)}
         </p>
       )}
-      {snapshot === null && (
-        <p
-          role="status"
+
+      {!inspection.isError && snapshot === null && (
+        <EmptyState
+          tone="normal"
           data-slot="inspect-empty"
-          className="text-on-surface-variant flex flex-1 items-center justify-center p-6 text-sm"
-        >
-          {m.inspect_empty()}
-        </p>
+          className="flex-1"
+          message={m.inspect_empty()}
+        />
       )}
-      {snapshot && selected && (
+
+      {!inspection.isError && snapshot && selected && tab && (
         <div
-          className="flex min-h-0 flex-1 flex-col md:flex-row"
           data-slot="inspect-content"
-        >
-          {layout === 'graph' ? (
-            <StepGraph
-              steps={visibleSteps}
-              allSteps={steps}
-              selectedKey={selected.key}
-              onSelect={selectStep}
-              profiles={profiles}
-              matchedKeys={matchedKeys}
-              onlyChanged={onlyChanged}
-              onOnlyChangedChange={setOnlyChanged}
-              className="min-h-0 min-w-0 flex-1 md:max-w-[50%]"
-            />
-          ) : (
-            <StepRail
-              allSteps={steps}
-              steps={visibleSteps}
-              selectedKey={selected.key}
-              onSelect={selectStep}
-              profiles={profiles}
-              matchedKeys={matchedKeys}
-              onlyChanged={onlyChanged}
-              onOnlyChangedChange={setOnlyChanged}
-            />
+          className={cn(
+            'grid min-h-0 flex-1',
+            'grid-rows-[minmax(0,1fr)] @3xl:grid-cols-[20rem_minmax(0,1fr)]',
+            // Stacked, the graph gets the smaller share.
+            layout === 'graph' &&
+              'grid-rows-[minmax(0,2fr)_minmax(0,3fr)] @3xl:grid-rows-[minmax(0,1fr)]',
           )}
+        >
+          {layout === 'graph' ? graph() : rail('hidden @3xl:flex')}
+
           <StepDetail
             key={`${snapshot.snapshot_id}:${selected.key}`}
             snapshotId={snapshot.snapshot_id}
             step={selected}
             steps={steps}
             profiles={profiles}
+            onOpenProfile={openProfile}
+            tab={tab}
+            onTabChange={(next) => {
+              setTabOverride({ key: selected.key, tab: next });
+              if (next !== 'logs') updateView({ documentTab: next });
+            }}
             fieldQuery={fieldQuery}
           />
         </div>
       )}
+
+      <Drawer open={stepsOpen} onOpenChange={setStepsOpen}>
+        <DrawerContent
+          aria-describedby={undefined}
+          className="h-[85dvh] max-h-[85dvh] min-h-0 w-[calc(100%-1rem)] max-w-[960px]"
+        >
+          <DrawerHandle />
+
+          <div className="flex shrink-0 items-center justify-between gap-4 px-4 pt-2">
+            <DrawerTitle className="text-lg font-semibold">
+              {m.inspect_steps()}
+            </DrawerTitle>
+
+            <DrawerClose asChild>
+              <Button
+                variant="raised"
+                className="size-8"
+                icon
+                aria-label={m.inspect_hide_steps()}
+              >
+                <CloseRounded className="size-4" />
+              </Button>
+            </DrawerClose>
+          </div>
+
+          {rail('min-h-0 flex-1', () => setStepsOpen(false))}
+        </DrawerContent>
+      </Drawer>
     </section>
   );
 }

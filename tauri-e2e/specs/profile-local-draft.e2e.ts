@@ -58,10 +58,10 @@ describe('Chimera local profile draft', () => {
     const initialProfileIds = await readProfileIds();
     await nameInput.setValue(draftName);
 
-    const descriptionInput = await $('textarea[name="desc"]');
+    const descriptionInput = await $('input[name="desc"]');
     await descriptionInput.setValue('This draft must be discarded.');
 
-    const closeButton = await $('button=Close');
+    const closeButton = await $('[data-slot="create-profile-cancel"]');
     await closeButton.waitForClickable({ timeout: 15_000 });
     await closeButton.click();
 
@@ -96,7 +96,7 @@ describe('Chimera local profile draft', () => {
     const initialProfileIds = await readProfileIds();
     await nameInput.setValue('');
 
-    const okButton = await $('button=OK');
+    const okButton = await $('[data-slot="create-profile-submit"]');
     await okButton.waitForClickable({ timeout: 15_000 });
     await okButton.click();
 
@@ -110,7 +110,7 @@ describe('Chimera local profile draft', () => {
     assert.equal(await nameInput.isDisplayed(), true);
     await expectProfileIds(initialProfileIds);
 
-    const closeButton = await $('button=Close');
+    const closeButton = await $('[data-slot="create-profile-cancel"]');
     await closeButton.click();
     await browser.refresh();
     await browser.waitUntil(

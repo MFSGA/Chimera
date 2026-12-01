@@ -44,7 +44,7 @@ async function createLocalProfile(name: string): Promise<string> {
   await nameInput.waitForDisplayed({ timeout: 15_000 });
   await nameInput.setValue(name);
 
-  const okButton = await $('button=OK');
+  const okButton = await $('[data-slot="create-profile-submit"]');
   await okButton.waitForClickable({ timeout: 15_000 });
   await okButton.click();
 
