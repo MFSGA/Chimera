@@ -3,7 +3,7 @@ import type { UpdateSource } from '../../frontend/interface/src/ipc/bindings.js'
 import { openMainRoute } from './main-window.js';
 import { invoke, withCleanup } from './profile-fixtures.js';
 
-const aboutPath = '/main/settings/about';
+const aboutPath = '/main/settings/chimera/updates';
 const legacySettingsPath = '/settings';
 const switchSelector = '[data-slot="auto-check-updates-switch"][role="switch"]';
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { clickElement } from './interaction.js';
 import { openMainRoute } from './main-window.js';
 
 describe('main about settings reference layout', () => {
@@ -127,5 +128,36 @@ describe('main about settings reference layout', () => {
       fs.mkdirSync(path.dirname(evidencePath), { recursive: true });
       await browser.saveScreenshot(evidencePath);
     }
+  });
+  it('opens the independent reference Updates page from About', async () => {
+    await openMainRoute('/main/settings/about');
+    const link = await $(
+      '[data-slot="settings-card"] a[href="/main/settings/chimera/updates"]',
+    );
+    await link.waitForDisplayed({ timeout: 15_000 });
+    await clickElement(link);
+    const masonry = await $('[data-slot="updates-masonry"]');
+    await masonry.waitForDisplayed({ timeout: 15_000 });
+    for (const slot of [
+      'about-update-card',
+      'about-package-source-card',
+      'about-update-preferences-card',
+    ]) {
+      await (
+        await masonry.$(`[data-slot="${slot}"]`)
+      ).waitForDisplayed({ timeout: 15_000 });
+    }
+    assert.equal(
+      await masonry.$$('[data-slot="updates-masonry-item"]').length,
+      3,
+    );
+    assert.equal(
+      new URL(await browser.getUrl()).pathname,
+      '/main/settings/chimera/updates',
+    );
+    const primary = await masonry.$(
+      '[data-slot="about-update-primary-action"]',
+    );
+    await primary.waitForDisplayed({ timeout: 15_000 });
   });
 });
