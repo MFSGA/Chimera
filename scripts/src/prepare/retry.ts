@@ -18,7 +18,7 @@ export function prepareRetryDelayMs(
     return Math.min(1_000 * 2 ** Math.max(0, attempt), 8_000);
   }
   const transientHttp =
-    /download failed:.*\((?:408|429|500|502|503|504)\)/.test(error.message);
+    /download failed:.*\((?:408|429|500|502|503|504|618)\)/.test(error.message);
   if (!transientHttp) return 0;
   return Math.min(2_000 * 2 ** Math.max(0, attempt), 16_000);
 }

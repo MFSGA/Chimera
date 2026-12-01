@@ -55,3 +55,13 @@ test('permanent errors do not incur a transient backoff', () => {
     0,
   );
 });
+
+test('expired release redirect failures back off between task retries', () => {
+  const expired = new Error('download failed: jwt:expired (618)');
+  assert.deepEqual(
+    [0, 1, 2, 3, 4].map((attempt) =>
+      prepareRetryDelayMs(expired, attempt, 'geosite'),
+    ),
+    [2000, 4000, 8000, 16000, 16000],
+  );
+});
