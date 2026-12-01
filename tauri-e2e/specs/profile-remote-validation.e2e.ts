@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { clickElement, displayedElement } from './interaction.js';
 import { openMainRoute } from './main-window.js';
 
 const profilesPath = '/main/profiles/profile';
@@ -38,8 +39,7 @@ async function openRemoteProfileForm() {
   );
 
   const createButton = await $('[data-slot="profile-import-toggle"]');
-  await createButton.waitForClickable({ timeout: 15_000 });
-  await createButton.click();
+  await clickElement(createButton);
 
   const remoteImportButton = await $(
     '[data-slot="profile-import-remote-action"]',
@@ -48,10 +48,11 @@ async function openRemoteProfileForm() {
     timeout: 15_000,
     timeoutMsg: 'The profile import menu did not expand.',
   });
-  await remoteImportButton.waitForClickable({ timeout: 15_000 });
-  await remoteImportButton.click();
+  await clickElement(remoteImportButton);
 
-  const urlInput = await $('input[name="url"]');
+  const urlInput = await displayedElement(
+    '[data-slot="create-profile-modal"] input[name="url"]',
+  );
   await urlInput.waitForDisplayed({ timeout: 15_000 });
   return urlInput;
 }

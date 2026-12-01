@@ -22,6 +22,22 @@
     system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto,
     'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Color Emoji Flags',
     'Color Emoji';
+
+  /* Syntax tokens used by the reference YAML worker. */
+  --syntax-foreground: var(--color-on-surface);
+  --syntax-background: transparent;
+  --syntax-token-comment: var(--color-outline);
+  --syntax-token-keyword: var(--color-primary);
+  --syntax-token-function: var(--color-tertiary);
+  --syntax-token-constant: var(--color-warn);
+  --syntax-token-string: var(--color-ok);
+  --syntax-token-string-expression: var(--color-ok);
+  --syntax-token-parameter: var(--color-secondary);
+  --syntax-token-punctuation: var(--color-on-surface-variant);
+  --syntax-token-link: var(--color-primary);
+  --syntax-token-inserted: var(--color-ok);
+  --syntax-token-deleted: var(--color-error);
+  --syntax-token-changed: var(--color-warn);
 }
 
 :root:where(:lang(zh-cn)) {
@@ -277,22 +293,4 @@
       transparent
     );
   }
-}
-
-/* Syntax tokens used by the reference YAML worker; follow the current Material theme. */
-:root {
-  --syntax-foreground: var(--color-on-surface);
-  --syntax-background: transparent;
-  --syntax-token-comment: var(--color-outline);
-  --syntax-token-keyword: var(--color-primary);
-  --syntax-token-function: var(--color-tertiary);
-  --syntax-token-constant: var(--color-warn);
-  --syntax-token-string: var(--color-ok);
-  --syntax-token-string-expression: var(--color-ok);
-  --syntax-token-parameter: var(--color-secondary);
-  --syntax-token-punctuation: var(--color-on-surface-variant);
-  --syntax-token-link: var(--color-primary);
-  --syntax-token-inserted: var(--color-ok);
-  --syntax-token-deleted: var(--color-error);
-  --syntax-token-changed: var(--color-warn);
 }

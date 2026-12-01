@@ -21,27 +21,28 @@ import SettingsEthernetRounded from '~icons/material-symbols/settings-ethernet-r
 import SettingsRounded from '~icons/material-symbols/settings-rounded';
 import SmartToyRounded from '~icons/material-symbols/smart-toy-rounded';
 import TerminalRounded from '~icons/material-symbols/terminal-rounded';
-import { ComponentProps, ReactNode, useMemo } from 'react';
+import { ComponentProps, ReactElement, ReactNode, useMemo } from 'react';
 import { useUiSwitch } from '@/features/ui-switch/use-ui-switch';
 import * as m from '@/paraglide/messages';
+import type { FileRoutesByTo } from '@/routeTree.gen';
 
 function NavbarButton({
   to,
   params,
+  section,
   children,
 }: {
-  to: string;
+  to: keyof FileRoutesByTo;
   params?: Record<string, string>;
+  section?: keyof FileRoutesByTo;
   children: ReactNode;
 }) {
   const matchRoute = useMatchRoute();
-
-  const isActive = !!matchRoute({
-    to,
-    params,
-    fuzzy: true,
-  } as never);
-
+  const isActive = !!matchRoute(
+    (section
+      ? { to: section, fuzzy: true }
+      : { to, params, fuzzy: true }) as Parameters<typeof matchRoute>[0],
+  );
   return (
     <AnimatedTabsItem
       className={cn('md:min-w-max md:flex-none [&_svg]:size-5')}
@@ -83,13 +84,31 @@ const MoblieNavbarContainer = ({
   );
 };
 
-export const DefaultNavbar = () => {
+const ProxiesNavbarButton = (): ReactElement => {
   const { data: proxies } = useNativeProxies();
+  const firstGroup = proxies?.groups[0]?.name;
+  return useMemo(
+    () =>
+      firstGroup ? (
+        <NavbarButton
+          to="/main/proxies/group/$name"
+          params={{ name: firstGroup }}
+          section="/main/proxies"
+        >
+          <Public />
+          <NavbarLabel>{m.navbar_label_proxies()}</NavbarLabel>
+        </NavbarButton>
+      ) : (
+        <NavbarButton to="/main/proxies">
+          <Public />
+          <NavbarLabel>{m.navbar_label_proxies()}</NavbarLabel>
+        </NavbarButton>
+      ),
+    [firstGroup],
+  );
+};
 
-  const fristGroup = useMemo(() => {
-    return proxies?.groups[0]?.name;
-  }, [proxies]);
-
+export const DefaultNavbar = () => {
   return (
     <AnimatedTabs
       className={cn(
@@ -106,22 +125,13 @@ export const DefaultNavbar = () => {
         <NavbarLabel>{m.navbar_label_dashboard()}</NavbarLabel>
       </NavbarButton>
 
-      {fristGroup ? (
-        <NavbarButton
-          to="/main/proxies/group/$name"
-          params={{ name: fristGroup }}
-        >
-          <Public />
-          <NavbarLabel>{m.navbar_label_proxies()}</NavbarLabel>
-        </NavbarButton>
-      ) : (
-        <NavbarButton to="/main/proxies">
-          <Public />
-          <NavbarLabel>{m.navbar_label_proxies()}</NavbarLabel>
-        </NavbarButton>
-      )}
+      <ProxiesNavbarButton />
 
-      <NavbarButton to="/main/profiles/$type" params={{ type: 'profile' }}>
+      <NavbarButton
+        to="/main/profiles/$type"
+        params={{ type: 'profile' }}
+        section="/main/profiles"
+      >
         <GridViewOutlineRounded />
         <NavbarLabel>{m.navbar_label_profiles()}</NavbarLabel>
       </NavbarButton>
@@ -146,7 +156,7 @@ export const DefaultNavbar = () => {
         <NavbarLabel>{m.navbar_label_logs()}</NavbarLabel>
       </NavbarButton>
 
-      <NavbarButton to="/main/settings/system">
+      <NavbarButton to="/main/settings/system" section="/main/settings">
         <SettingsRounded />
         <NavbarLabel>{m.navbar_label_settings()}</NavbarLabel>
       </NavbarButton>
@@ -194,7 +204,7 @@ export const MobileNavbar = () => {
       </MoblieNavbarContainer>
 
       <MoblieNavbarContainer>
-        <NavbarButton to="/main/settings/system">
+        <NavbarButton to="/main/settings/system" section="/main/settings">
           <SettingsRounded />
         </NavbarButton>
         {m.navbar_label_settings()}

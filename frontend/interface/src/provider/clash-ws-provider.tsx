@@ -34,6 +34,20 @@ export const useClashWSContext = () => {
   }
   return context;
 };
+/** A leaving page keeps the stream samples it had before the route changed. */
+export function ClashWSFreezeBoundary({
+  frozen,
+  children,
+}: PropsWithChildren<{ frozen: boolean }>) {
+  const live = useContext(ClashWSContext);
+  const [captured, setCaptured] = useState(live);
+  if (!frozen && captured !== live) setCaptured(live);
+  return (
+    <ClashWSContext.Provider value={frozen ? captured : live}>
+      {children}
+    </ClashWSContext.Provider>
+  );
+}
 export const ClashWSProvider = ({ children }: PropsWithChildren) => {
   const [snapshot, setSnapshot] = useState<ClashWsSnapshot>();
   const [isLoading, setIsLoading] = useState(true);

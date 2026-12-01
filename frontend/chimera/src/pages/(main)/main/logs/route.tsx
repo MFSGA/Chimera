@@ -55,7 +55,7 @@ const LogLevelButton = ({
       data-log-level={inputLevel ?? 'all'}
       renderLink={(content) => (
         <Link
-          to="."
+          to="/main/logs"
           search={{
             source,
             level: inputLevel,

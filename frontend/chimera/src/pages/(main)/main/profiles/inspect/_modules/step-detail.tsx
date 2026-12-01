@@ -10,6 +10,13 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
+import {
+  StepLabel,
+  stepParts,
+  stepSubject,
+  type ProfileLookup,
+} from '@/components/profile-label';
+import { usePageEntered } from '@/components/router/animated-outlet';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
 import { CompactButton } from '../../_modules/compact-controls';
@@ -17,12 +24,7 @@ import LogLevelBadge from '../../../logs/_modules/log-level-badge';
 import ChangedFields from './changed-fields';
 import DiffViewer from './diff-viewer';
 import { FindBar, isFindShortcut } from './find-bar';
-import {
-  stageLabel,
-  stepHeadline,
-  stepMeta,
-  stepSubject,
-} from './inspect-labels';
+import { stageLabel, stepHeadline, stepSub } from './inspect-labels';
 import { FINAL_KEY, type Step } from './inspect-steps';
 import StepPanelSkeleton from './step-panel-skeleton';
 import {
@@ -58,7 +60,7 @@ export default function StepDetail({
   step: Step;
   /** Every step, whatever the page filters, for the position and the baseline. */
   steps: Step[];
-  profiles: ReadonlyMap<string, string>;
+  profiles: ProfileLookup;
   onOpenProfile: (id: string) => void;
   tab: InspectTab;
   onTabChange: (tab: InspectTab) => void;
@@ -102,7 +104,10 @@ export default function StepDetail({
 
   const position = steps.findIndex((item) => item.key === step.key) + 1;
   const subject = stepSubject(step.node.tag);
-  const profileId = subject && profiles.has(subject) ? subject : undefined;
+  const profileId =
+    typeof subject === 'object' && profiles.has(subject.profileId)
+      ? subject.profileId
+      : undefined;
   const parentStep = steps.find(
     (item) => item.node.id === data?.diff?.parent_id,
   );
@@ -160,7 +165,15 @@ export default function StepDetail({
 
         <div className="flex items-center gap-2.5">
           <h2 className="text-on-surface min-w-0 flex-1 truncate text-xl leading-7 font-semibold">
-            {stepHeadline(step, profiles)}
+            {step.key === FINAL_KEY ? (
+              stepHeadline(step, profiles)
+            ) : (
+              <StepLabel
+                parts={stepParts(step.node.tag)}
+                profiles={profiles}
+                onOpenProfile={onOpenProfile}
+              />
+            )}
           </h2>
 
           {profileId && (
@@ -222,7 +235,7 @@ export default function StepDetail({
           >
             {changedCount > 0
               ? m.inspect_summary_changed({ count: changedCount })
-              : stepMeta(step, false)}
+              : stepSub(step, steps, profiles)}
           </span>
         </div>
 
@@ -371,7 +384,8 @@ function DeferredPanel({
   tab: InspectTab;
   children: ReactNode;
 }) {
+  const entered = usePageEntered();
   const shownTab = useDeferredValue(tab);
 
-  return shownTab === tab ? children : <StepPanelSkeleton />;
+  return entered && shownTab === tab ? children : <StepPanelSkeleton />;
 }

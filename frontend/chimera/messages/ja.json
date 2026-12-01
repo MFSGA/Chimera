@@ -1751,5 +1751,8 @@
   "inspect_step_position": "{stage} · ステップ {n} / {total}",
   "inspect_summary_changed": "{count} 項目が変更されました。選ぶとその場所へ移動します",
   "inspect_tab_logs_count": "ログ {count}",
-  "inspect_title": "検査"
+  "inspect_title": "検査",
+  "inspect_base": "組み合わせの基盤",
+  "inspect_contributor": "プロキシの提供元",
+  "inspect_step_sub_position": "{type} · {n} / {total}"
 }

@@ -103,7 +103,7 @@ export function PageTitle({
           'group sticky top-0 z-10',
           'bg-mixed-background',
           'flex items-center gap-4',
-          'h-16 px-4 md:px-6',
+          'h-16 shrink-0 px-4 md:px-6',
           className,
         )}
         data-show-title={showTopTitle}
@@ -130,7 +130,7 @@ export function PageTitle({
       </div>
 
       <div
-        className="group relative z-20 flex h-24 px-6 pt-10 pb-4"
+        className="group relative z-20 flex h-24 shrink-0 px-6 pt-10 pb-4"
         data-slot={slot}
         data-show-title={!showTopTitle}
       >

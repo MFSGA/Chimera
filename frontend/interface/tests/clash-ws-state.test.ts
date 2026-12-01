@@ -1,4 +1,5 @@
-import { expect, test } from 'vitest';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import type { ClashWsEvent, ClashWsSnapshot } from '../src/ipc/bindings';
 import { applyClashWsEvent } from '../src/provider/clash-ws-state.ts';
 
@@ -17,11 +18,11 @@ const log = (sequence: number): ClashWsEvent => ({
 
 test('snapshot ordering ignores buffered old events and detects gaps', () => {
   let state = snapshot(10);
-  expect(applyClashWsEvent(state, log(9))).toBe(state);
-  expect(applyClashWsEvent(state, log(10))).toBe(state);
+  assert.equal(applyClashWsEvent(state, log(9)), state);
+  assert.equal(applyClashWsEvent(state, log(10)), state);
   state = applyClashWsEvent(state, log(11))!;
-  expect(state.traffic[0].down).toBe(11);
-  expect(applyClashWsEvent(state, log(13))).toBe(undefined);
+  assert.equal(state.traffic[0].down, 11);
+  assert.equal(applyClashWsEvent(state, log(13)), undefined);
 });
 
 test('instance reset replaces history and rejects delayed old snapshots', () => {
@@ -30,14 +31,15 @@ test('instance reset replaces history and rejects delayed old snapshots', () => 
     sequence: 20,
     update: { kind: 'reset', data: snapshot(20) },
   })!;
-  expect(state.traffic).toEqual([]);
-  expect(
+  assert.deepEqual(state.traffic, []);
+  assert.equal(
     applyClashWsEvent(state, {
       sequence: 5,
       update: { kind: 'reset', data: snapshot(5) },
     }),
-  ).toBe(state);
-  expect(applyClashWsEvent(state, log(19))).toBe(state);
+    state,
+  );
+  assert.equal(applyClashWsEvent(state, log(19)), state);
 });
 
 test('clear precedes subsequent samples, and replaying it does not erase them', () => {
@@ -48,8 +50,11 @@ test('clear precedes subsequent samples, and replaying it does not erase them', 
   };
   state = applyClashWsEvent(state, clear)!;
   state = applyClashWsEvent(state, log(3))!;
-  expect(state.traffic.map((item) => item.down)).toEqual([3]);
-  expect(applyClashWsEvent(state, clear)).toBe(state);
+  assert.deepEqual(
+    state.traffic.map((item) => item.down),
+    [3],
+  );
+  assert.equal(applyClashWsEvent(state, clear), state);
 });
 
 test('paused recording advances sequence without appending and history is bounded', () => {
@@ -57,8 +62,8 @@ test('paused recording advances sequence without appending and history is bounde
   for (let sequence = 1; sequence <= 1100; sequence++) {
     state = applyClashWsEvent(state, log(sequence))!;
   }
-  expect(state.traffic.length).toBe(32);
-  expect(state.traffic[0].down).toBe(1069);
+  assert.equal(state.traffic.length, 32);
+  assert.equal(state.traffic[0].down, 1069);
   state = applyClashWsEvent(state, {
     sequence: 1101,
     update: {
@@ -67,6 +72,6 @@ test('paused recording advances sequence without appending and history is bounde
     },
   })!;
   state = applyClashWsEvent(state, log(1102))!;
-  expect(state.sequence).toBe(1102);
-  expect(state.traffic.at(-1)?.down).toBe(1100);
+  assert.equal(state.sequence, 1102);
+  assert.equal(state.traffic.at(-1)?.down, 1100);
 });

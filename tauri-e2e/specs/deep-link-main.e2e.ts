@@ -29,13 +29,15 @@ describe('Chimera main UI deep-link import', () => {
     await browser.url(target.href);
     await waitForApp();
 
-    const name = await $('[name="name"]');
-    const url = await $('[name="url"]');
-    const desc = await $('[name="desc"]');
+    const form = await $('[data-slot="create-profile-modal"]');
+    await form.waitForDisplayed({ timeout: 15_000 });
+    const name = await form.$('[name="name"]');
+    const url = await form.$('[name="url"]');
+    const desc = await form.$('[name="desc"]');
 
-    await name.waitForExist({ timeout: 15_000 });
-    await url.waitForExist({ timeout: 15_000 });
-    await desc.waitForExist({ timeout: 15_000 });
+    await name.waitForDisplayed({ timeout: 15_000 });
+    await url.waitForDisplayed({ timeout: 15_000 });
+    await desc.waitForDisplayed({ timeout: 15_000 });
 
     assert.equal(await name.getValue(), 'Deep Link Profile');
     assert.equal(await url.getValue(), 'https://example.com/subscription.yaml');

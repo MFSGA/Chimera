@@ -1752,5 +1752,8 @@
   "inspect_step_position": "{stage} · 第 {n} 步，共 {total} 步",
   "inspect_summary_changed": "變更了 {count} 個欄位，選擇一個即可跳到該處",
   "inspect_tab_logs_count": "記錄 {count}",
-  "inspect_title": "檢查"
+  "inspect_title": "檢查",
+  "inspect_base": "組合基底",
+  "inspect_contributor": "Proxy 貢獻來源",
+  "inspect_step_sub_position": "{type} · 第 {n} / {total} 個"
 }

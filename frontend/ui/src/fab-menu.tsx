@@ -165,6 +165,7 @@ export interface FabMenuItemProps extends Omit<
   'asChild'
 > {
   icon: ReactNode;
+  'data-slot'?: string;
 }
 
 /** Selecting an item runs `onSelect` and then collapses the menu. */
@@ -172,6 +173,7 @@ export function FabMenuItem({
   icon,
   className,
   children,
+  'data-slot': slot = 'fab-menu-item',
   ...props
 }: FabMenuItemProps) {
   return (
@@ -179,7 +181,7 @@ export function FabMenuItem({
       <DropdownMenuPrimitive.Item {...props} asChild>
         <Button
           variant="fab"
-          data-slot="fab-menu-item"
+          data-slot={slot}
           className={cn(
             'flex w-auto items-center gap-2 rounded-full pr-6 pl-4 whitespace-nowrap',
             'focus-visible:ring-primary focus-visible:ring-2',

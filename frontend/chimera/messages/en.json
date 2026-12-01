@@ -1796,5 +1796,8 @@
     }
   ],
   "inspect_tab_logs_count": "Logs {count}",
-  "inspect_title": "Inspect"
+  "inspect_title": "Inspect",
+  "inspect_base": "Composition base",
+  "inspect_contributor": "Proxy contributor",
+  "inspect_step_sub_position": "{type} · {n} of {total}"
 }

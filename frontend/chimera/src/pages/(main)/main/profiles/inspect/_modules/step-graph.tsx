@@ -4,6 +4,7 @@ import FitScreenRounded from '~icons/material-symbols/fit-screen-rounded';
 import RemoveRounded from '~icons/material-symbols/remove-rounded';
 import { cva } from 'class-variance-authority';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ProfileLookup } from '@/components/profile-label';
 import * as m from '@/paraglide/messages';
 import { RowAction } from '../../_modules/compact-controls';
 import { layoutGraph, NODE_HEIGHT, NODE_WIDTH, traceOf } from './inspect-graph';
@@ -12,8 +13,6 @@ import { layoutLanes } from './inspect-lanes';
 import type { Step, StepStatus } from './inspect-steps';
 import OnlyChangedSwitch from './only-changed-switch';
 import StatusIcon from './status-icon';
-
-type ProfileLookup = ReadonlyMap<string, string>;
 
 const ZOOM_STEP = 0.1;
 const MIN_ZOOM = 0.4;

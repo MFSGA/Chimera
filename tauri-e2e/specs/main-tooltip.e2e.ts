@@ -32,7 +32,9 @@ describe('main tooltip reference surface', () => {
   });
 
   it('keeps ref padding on the animated inner surface', async () => {
-    const firstSidebarLink = await $('[data-slot="slider-sidebar"] a');
+    const firstSidebarLink = await $(
+      '[data-slot="navigation-sidebar"] [data-slot="logs-level-filter"]',
+    );
     await firstSidebarLink.waitForDisplayed({ timeout: 15_000 });
     const target = await browser.execute((element) => {
       const rect = element.getBoundingClientRect();

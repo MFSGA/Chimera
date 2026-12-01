@@ -67,12 +67,10 @@ describe('main profiles reference layout', () => {
     selectionCaptured = true;
 
     const importToggle = await $('[data-slot="profile-import-toggle"]');
-    await importToggle.waitForClickable({ timeout: 15_000 });
-    await importToggle.click();
+    await clickElement(importToggle);
 
     const localImport = await $('[data-slot="profile-import-local-action"]');
-    await localImport.waitForClickable({ timeout: 15_000 });
-    await localImport.click();
+    await clickElement(localImport);
 
     const nameInput = await $('input[name="name"]');
     await nameInput.waitForDisplayed({ timeout: 15_000 });
@@ -326,8 +324,7 @@ describe('main profiles reference layout', () => {
   // hover limitation is recorded in docs/testing/contracts/profile-import-accessible-action.md.
   it('exposes the remote profile import action with an accessible name', async () => {
     const importToggle = await $('[data-slot="profile-import-toggle"]');
-    await importToggle.waitForClickable({ timeout: 15_000 });
-    await importToggle.click();
+    await clickElement(importToggle);
 
     const remoteImport = await $('[data-slot="profile-import-remote-action"]');
     await remoteImport.waitForDisplayed({ timeout: 15_000 });

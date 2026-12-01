@@ -1751,5 +1751,8 @@
   "inspect_step_position": "{stage} · 第 {n} 步，共 {total} 步",
   "inspect_summary_changed": "改动了 {count} 个字段，选择一个即可跳转到它",
   "inspect_tab_logs_count": "日志 {count}",
-  "inspect_title": "检查"
+  "inspect_title": "检查",
+  "inspect_base": "组合基底",
+  "inspect_contributor": "代理贡献来源",
+  "inspect_step_sub_position": "{type} · 第 {n} / {total} 个"
 }

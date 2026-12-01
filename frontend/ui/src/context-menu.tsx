@@ -1,6 +1,7 @@
 import { cn } from '@chimera/utils';
-import { ArrowRightRounded, CheckRounded } from '@mui/icons-material';
 import { useControllableState } from '@radix-ui/react-use-controllable-state';
+import ArrowRight from '~icons/material-symbols/arrow-right-rounded';
+import Check from '~icons/material-symbols/check-rounded';
 import { AnimatePresence, motion } from 'motion/react';
 import { ContextMenu as ContextMenuPrimitive } from 'radix-ui';
 import { ComponentProps, createContext, useContext } from 'react';
@@ -151,7 +152,7 @@ export function ContextMenuSubTrigger({
     >
       {children}
 
-      <ArrowRightRounded className="text-outline-variant dark:text-outline size-5" />
+      <ArrowRight className="text-outline-variant dark:text-outline size-5" />
     </ContextMenuPrimitive.SubTrigger>
   );
 }
@@ -179,8 +180,11 @@ export function ContextMenuSubContent({
 export const ContextMenuContent = ({
   children,
   className,
+  variant = 'default',
   ...props
-}: ComponentProps<typeof ContextMenuPrimitive.Content>) => {
+}: ComponentProps<typeof ContextMenuPrimitive.Content> & {
+  variant?: 'default' | 'launcher';
+}) => {
   const { open } = useContextMenuContext();
 
   return (
@@ -189,7 +193,12 @@ export const ContextMenuContent = ({
         <ContextMenuPrimitive.Portal forceMount>
           <ContextMenuPrimitive.Content {...props} asChild>
             <MotionContent
-              className={cn('min-w-40', className)}
+              className={cn(
+                'min-w-40',
+                variant === 'launcher' &&
+                  'flex min-w-60 flex-col gap-1 overflow-visible rounded-none border-0 bg-transparent shadow-none backdrop-blur-none',
+                className,
+              )}
               onContextMenu={(e) => {
                 e.preventDefault();
               }}
@@ -245,7 +254,7 @@ export const ContextMenuCheckboxItem = ({
       {children}
 
       <ContextMenuPrimitive.ItemIndicator>
-        <CheckRounded className="text-primary size-5" />
+        <Check className="text-primary size-5" />
       </ContextMenuPrimitive.ItemIndicator>
     </ContextMenuPrimitive.CheckboxItem>
   );
@@ -273,7 +282,7 @@ export const ContextMenuRadioItem = ({
       {children}
 
       <ContextMenuPrimitive.ItemIndicator>
-        <CheckRounded className="text-primary size-5" />
+        <Check className="text-primary size-5" />
       </ContextMenuPrimitive.ItemIndicator>
     </ContextMenuPrimitive.RadioItem>
   );

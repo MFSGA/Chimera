@@ -1,4 +1,7 @@
-import { ClashConnectionDetailsFreezeBoundary } from '@chimera/interface';
+import {
+  ClashConnectionDetailsFreezeBoundary,
+  ClashWSFreezeBoundary,
+} from '@chimera/interface';
 import {
   Outlet,
   RouterContextProvider,
@@ -14,7 +17,15 @@ import {
   usePresence,
   Variants,
 } from 'motion/react';
-import { ComponentProps, useRef } from 'react';
+import {
+  ComponentProps,
+  createContext,
+  useContext,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { historyDirection } from './cross-navigation';
 
 type TransitionDirection = 1 | -1;
 
@@ -69,12 +80,45 @@ function getDirectionalVariant(direction: TransitionDirection) {
     : directionalSlideVariants.backward;
 }
 
+const PageEnteredContext = createContext(true);
+
+/**
+ * Whether the routed page, and every page it is nested in, has finished
+ * sliding in; true for a page shown without the slide. It turns true once
+ * and stays so.
+ *
+ * A page that mounts a large subtree as it opens makes the slide start late
+ * or stutter, however the subtree is split: committing it and laying it out
+ * holds the main thread. Such a subtree mounts once the page has entered
+ * instead.
+ */
+export function usePageEntered() {
+  return useContext(PageEnteredContext);
+}
+
+export type AnimatedOutletProps = ComponentProps<typeof motion.div> & {
+  /**
+   * Wraps the routed page, for example in a provider of the parent layout's
+   * context. A leaving page keeps the wrapper it had when it started leaving,
+   * so a value given here does not change, nor re-render it, during the slide.
+   */
+  renderOutlet?: (outlet: ReactNode) => ReactNode;
+};
+
 export function AnimatedOutlet({
   ref,
+  renderOutlet,
   onAnimationComplete,
   ...props
-}: ComponentProps<typeof motion.div>) {
+}: AnimatedOutletProps) {
   const [isPresent, safeToRemove] = usePresence();
+  const presence = useContext(PresenceContext);
+  const [slidIn, setSlidIn] = useState(
+    presence === null || presence.initial === false || props.initial === false,
+  );
+  const entered = usePageEntered() && slidIn;
+  const renderOutletRef = useRef(renderOutlet);
+  if (isPresent) renderOutletRef.current = renderOutlet;
 
   const matches = useMatches();
   const prevMatches = useRef(matches);
@@ -200,6 +244,7 @@ export function AnimatedOutlet({
         // its frozen router. Release its own presence registration once its
         // actual slide-out completes, rather than leaving a fully hidden old
         // route (and its duplicate profile cards) mounted indefinitely.
+        if (definition === 'visible') setSlidIn(true);
         if (!isPresent && definition === 'hidden') {
           safeToRemove?.();
         }
@@ -213,33 +258,47 @@ export function AnimatedOutlet({
             can keep an already-hidden page alive after the slide finishes.
             Inner AnimatePresence instances still manage their own children. */}
         <PresenceContext value={null}>
-          <ClashConnectionDetailsFreezeBoundary frozen={!isPresent}>
-            <Outlet />
-          </ClashConnectionDetailsFreezeBoundary>
+          <PageEnteredContext value={entered}>
+            <ClashWSFreezeBoundary frozen={!isPresent}>
+              <ClashConnectionDetailsFreezeBoundary frozen={!isPresent}>
+                {renderOutletRef.current ? (
+                  renderOutletRef.current(<Outlet />)
+                ) : (
+                  <Outlet />
+                )}
+              </ClashConnectionDetailsFreezeBoundary>
+            </ClashWSFreezeBoundary>
+          </PageEnteredContext>
         </PresenceContext>
       </RouterContextProvider>
     </motion.div>
   );
 }
 
-export function AnimatedOutletPreset(props: ComponentProps<typeof motion.div>) {
+export function AnimatedOutletPreset(props: AnimatedOutletProps) {
   const matches = useMatches();
   const match = useMatch({ strict: false });
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
+  });
+  const historyIndex = useRouterState({
+    select: (state) => state.location.state.__TSR_index,
   });
   const nextMatchIndex = matches.findIndex((d) => d.id === match.id) + 1;
   const nextMatch = matches[nextMatchIndex];
 
   const id = nextMatch ? nextMatch.id : '';
   const prevPathRef = useRef(pathname);
+  const prevHistoryIndexRef = useRef(historyIndex);
   const directionRef = useRef<TransitionDirection>(1);
 
   if (prevPathRef.current !== pathname) {
     const prevPath = prevPathRef.current;
     const nextPath = pathname;
 
-    if (nextPath.startsWith(`${prevPath}/`)) {
+    if (historyDirection(prevHistoryIndexRef.current, historyIndex) === -1) {
+      directionRef.current = -1;
+    } else if (nextPath.startsWith(`${prevPath}/`)) {
       directionRef.current = 1;
     } else if (prevPath.startsWith(`${nextPath}/`)) {
       directionRef.current = -1;
@@ -251,6 +310,7 @@ export function AnimatedOutletPreset(props: ComponentProps<typeof motion.div>) {
     prevPathRef.current = pathname;
   }
 
+  prevHistoryIndexRef.current = historyIndex;
   const direction = directionRef.current;
   const selectedVariants = getDirectionalVariant(direction);
 

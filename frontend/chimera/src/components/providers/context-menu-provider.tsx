@@ -7,14 +7,20 @@ import {
   ContextMenuTrigger,
 } from '@chimera/ui/context-menu';
 import {
-  ContentCopyRounded,
-  ContentCutRounded,
-  ContentPasteRounded,
-} from '@mui/icons-material';
-import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
+  LauncherMenuGroup,
+  launcherMenuRowClassName,
+} from '@chimera/ui/launcher-menu';
+import {
+  readText as readClipboardText,
+  writeText as writeClipboardText,
+} from '@tauri-apps/plugin-clipboard-manager';
+import ContentCopy from '~icons/material-symbols/content-copy-rounded';
+import ContentCut from '~icons/material-symbols/content-cut-rounded';
+import ContentPaste from '~icons/material-symbols/content-paste-rounded';
 import {
   Children,
   cloneElement,
+  ComponentProps,
   createContext,
   PropsWithChildren,
   ReactElement,
@@ -25,13 +31,21 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import * as m from '@/paraglide/messages';
 
+type ContextMenuVariant = ComponentProps<typeof ContextMenuContent>['variant'];
+
 type ContextMenuRegistryValue = {
-  registerElement: (el: Element, getChildren: () => ReactNode) => void;
+  registerElement: (
+    el: Element,
+    getChildren: () => ReactNode,
+    getVariant?: () => ContextMenuVariant,
+  ) => void;
   unregisterElement: (el: Element) => void;
 };
 
@@ -81,6 +95,7 @@ export function useRegisterContextMenu<T extends Element>(
 
 type RegisterContextMenuInternalCtxValue = {
   childrenRef: RefObject<ReactNode>;
+  variantRef: RefObject<ContextMenuVariant>;
   setTriggerEl: (el: Element | null) => void;
 };
 
@@ -104,8 +119,10 @@ export function RegisterContextMenu({ children }: PropsWithChildren) {
 
   const triggerElRef = useRef<Element | null>(null);
   const childrenRef = useRef<ReactNode>(null);
+  const variantRef = useRef<ContextMenuVariant>(undefined);
 
   const getChildren = useCallback(() => childrenRef.current, []);
+  const getVariant = useCallback(() => variantRef.current, []);
 
   const setTriggerEl = useCallback(
     (el: Element | null) => {
@@ -114,16 +131,19 @@ export function RegisterContextMenu({ children }: PropsWithChildren) {
       }
       triggerElRef.current = el;
       if (el) {
-        registerElement(el, getChildren);
+        registerElement(el, getChildren, getVariant);
       }
     },
-    [registerElement, unregisterElement, getChildren],
+    [registerElement, unregisterElement, getChildren, getVariant],
+  );
+
+  const value = useMemo(
+    () => ({ childrenRef, variantRef, setTriggerEl }),
+    [setTriggerEl],
   );
 
   return (
-    <RegisterContextMenuInternalCtx.Provider
-      value={{ childrenRef, setTriggerEl }}
-    >
+    <RegisterContextMenuInternalCtx.Provider value={value}>
       {children}
     </RegisterContextMenuInternalCtx.Provider>
   );
@@ -175,8 +195,13 @@ export function RegisterContextMenuTrigger({
   return <span ref={setTriggerEl}>{children}</span>;
 }
 
-export function RegisterContextMenuContent({ children }: PropsWithChildren) {
-  const { childrenRef } = useRegisterContextMenuInternal();
+export function RegisterContextMenuContent({
+  children,
+  variant,
+}: PropsWithChildren<{ variant?: ContextMenuVariant }>) {
+  const { childrenRef, variantRef } = useRegisterContextMenuInternal();
+
+  variantRef.current = variant;
 
   // Update the ref synchronously during render so getChildren() always returns
   // the latest JSX when the menu opens (safe — mutating a ref, not state).
@@ -184,49 +209,73 @@ export function RegisterContextMenuContent({ children }: PropsWithChildren) {
 
   useEffect(() => {
     // Also set in the effect body so that React StrictMode's cleanup+re-invoke
-    // cycle restores the value after the cleanup sets it to null.
+    // cycle restores the value after the cleanup sets it to null. Later
+    // renders update it above, so it runs on mount and unmount only.
     childrenRef.current = children;
 
     return () => {
       childrenRef.current = null;
     };
-  });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [childrenRef]);
 
   return null;
 }
 
 const isEditable = (el: Element | null): boolean => {
-  if (!el || !(el instanceof HTMLElement)) {
-    return false;
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+    return !el.disabled && !el.readOnly && el.selectionStart !== null;
   }
-
-  const tag = el.tagName.toLowerCase();
-
-  if (tag === 'input' || tag === 'textarea') {
-    return true;
-  }
-
-  if (el.isContentEditable) {
-    return true;
-  }
-
-  return false;
+  return el instanceof HTMLElement && el.isContentEditable;
 };
-
+const textControl = (el: Element | null) =>
+  el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+    ? el
+    : null;
+const editableTarget = (el: Element | null): Element | null => {
+  if (!el) return null;
+  if (textControl(el)) return el;
+  if (el instanceof HTMLElement && el.isContentEditable) {
+    return (
+      el.closest(
+        '[contenteditable="true"],[contenteditable=""],[contenteditable="plaintext-only"]',
+      ) ?? el
+    );
+  }
+  return null;
+};
 export default function ContextMenuProvider({ children }: PropsWithChildren) {
   const [hasSelection, setHasSelection] = useState(false);
 
   const [editable, setEditable] = useState(false);
 
   const [customChildren, setCustomChildren] = useState<ReactNode>(null);
+  const [customVariant, setCustomVariant] = useState<ContextMenuVariant>();
 
   const targetRef = useRef<Element | null>(null);
 
   const [open, setOpen] = useState(false);
 
-  const registryRef = useRef(new Map<Element, () => ReactNode>());
+  const [selectionRects, setSelectionRects] = useState<
+    Array<{ left: number; top: number; width: number; height: number }>
+  >([]);
+
+  const registryRef = useRef(
+    new Map<
+      Element,
+      { getChildren: () => ReactNode; getVariant?: () => ContextMenuVariant }
+    >(),
+  );
 
   const lastRightClickTargetRef = useRef<Element | null>(null);
+  const rightClickSelectionRef = useRef('');
+  const rightClickRangeRef = useRef<Range | null>(null);
+  const inputSelectionRef = useRef<{
+    target: HTMLInputElement | HTMLTextAreaElement;
+    start: number;
+    end: number;
+    value: string;
+  } | null>(null);
 
   // Capture the right-clicked element before the context menu opens.
   // Use pointerdown (button === 2) instead of contextmenu so the target is
@@ -234,16 +283,115 @@ export default function ContextMenuProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     const handler = (e: PointerEvent) => {
       if (e.button === 2) {
-        lastRightClickTargetRef.current = e.target as Element;
+        lastRightClickTargetRef.current =
+          e.target instanceof Element ? e.target : null;
+        const selection = window.getSelection();
+        rightClickSelectionRef.current = selection?.toString() ?? '';
+        rightClickRangeRef.current =
+          selection && selection.rangeCount > 0
+            ? selection.getRangeAt(0).cloneRange()
+            : null;
       }
     };
+    const contextHandler = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (lastRightClickTargetRef.current !== target) {
+        const selection = window.getSelection();
+        rightClickSelectionRef.current = selection?.toString() ?? '';
+        rightClickRangeRef.current =
+          selection && selection.rangeCount > 0
+            ? selection.getRangeAt(0).cloneRange()
+            : null;
+      }
+      lastRightClickTargetRef.current = target;
+    };
     document.addEventListener('pointerdown', handler, true);
-    return () => document.removeEventListener('pointerdown', handler, true);
+    document.addEventListener('contextmenu', contextHandler, true);
+    return () => {
+      document.removeEventListener('pointerdown', handler, true);
+      document.removeEventListener('contextmenu', contextHandler, true);
+    };
   }, []);
 
+  useEffect(() => {
+    if (!open || !rightClickRangeRef.current) {
+      return;
+    }
+
+    const updateSelectionRects = () => {
+      const range = rightClickRangeRef.current;
+      if (!range) {
+        return;
+      }
+
+      const textNodes: Text[] = [];
+      if (range.commonAncestorContainer.nodeType === Node.TEXT_NODE) {
+        textNodes.push(range.commonAncestorContainer as Text);
+      } else {
+        const walker = document.createTreeWalker(
+          range.commonAncestorContainer,
+          NodeFilter.SHOW_TEXT,
+        );
+        let node = walker.nextNode();
+        while (node) {
+          textNodes.push(node as Text);
+          node = walker.nextNode();
+        }
+      }
+
+      const rects: Array<{
+        left: number;
+        top: number;
+        width: number;
+        height: number;
+      }> = [];
+
+      for (const node of textNodes) {
+        if (!range.intersectsNode(node)) {
+          continue;
+        }
+
+        const nodeRange = document.createRange();
+        const start = range.startContainer === node ? range.startOffset : 0;
+        const end =
+          range.endContainer === node
+            ? range.endOffset
+            : (node.textContent?.length ?? 0);
+        if (start >= end) {
+          continue;
+        }
+
+        nodeRange.setStart(node, start);
+        nodeRange.setEnd(node, end);
+        rects.push(
+          ...Array.from(
+            nodeRange.getClientRects(),
+            ({ left, top, width, height }) => ({ left, top, width, height }),
+          ),
+        );
+      }
+
+      setSelectionRects(rects);
+    };
+
+    updateSelectionRects();
+
+    window.addEventListener('resize', updateSelectionRects);
+    window.addEventListener('scroll', updateSelectionRects, true);
+
+    return () => {
+      window.removeEventListener('resize', updateSelectionRects);
+      window.removeEventListener('scroll', updateSelectionRects, true);
+    };
+  }, [open]);
+
   const registerElement = useCallback(
-    (el: Element, getChildren: () => ReactNode) => {
-      registryRef.current.set(el, getChildren);
+    (
+      el: Element,
+      getChildren: () => ReactNode,
+      getVariant?: () => ContextMenuVariant,
+    ) => {
+      registryRef.current.set(el, { getChildren, getVariant });
     },
     [],
   );
@@ -255,56 +403,90 @@ export default function ContextMenuProvider({ children }: PropsWithChildren) {
   const handleOpenChange = useCallback((nextOpen: boolean) => {
     setOpen(nextOpen);
 
-    if (nextOpen) {
-      const selection = window.getSelection();
-      setHasSelection(!!selection && selection.toString().length > 0);
-
-      const active = document.activeElement;
-      setEditable(isEditable(active));
-      targetRef.current = active;
-
-      // Traverse up the DOM from the right-clicked element to find registered children.
-      let el: Element | null = lastRightClickTargetRef.current;
-      let found: ReactNode = null;
-      while (el) {
-        const getter = registryRef.current.get(el);
-        if (getter) {
-          found = getter();
-          break;
-        }
-        el = el.parentElement;
-      }
-      setCustomChildren(found);
+    if (!nextOpen) {
+      rightClickSelectionRef.current = '';
+      rightClickRangeRef.current = null;
+      lastRightClickTargetRef.current = null;
+      inputSelectionRef.current = null;
+      setSelectionRects([]);
+      return;
     }
+
+    const selection = window.getSelection();
+    const clicked = lastRightClickTargetRef.current;
+    const active = editableTarget(clicked);
+    const input = textControl(active);
+    inputSelectionRef.current =
+      input && input.selectionStart !== null && input.selectionEnd !== null
+        ? {
+            target: input,
+            start: input.selectionStart,
+            end: input.selectionEnd,
+            value: input.value,
+          }
+        : null;
+    const inputSelection = inputSelectionRef.current;
+    const selectedText = inputSelection
+      ? input instanceof HTMLInputElement && input.type === 'password'
+        ? ''
+        : inputSelection.value.slice(inputSelection.start, inputSelection.end)
+      : selection?.toString() || rightClickSelectionRef.current;
+    rightClickSelectionRef.current = selectedText;
+    setHasSelection(selectedText.length > 0);
+    setEditable(isEditable(active));
+    targetRef.current = active;
+    if (input) rightClickRangeRef.current = null;
+
+    // Traverse up the DOM from the right-clicked element to find registered children.
+    let el: Element | null = lastRightClickTargetRef.current;
+    let found: ReactNode = null;
+    let variant: ContextMenuVariant;
+    while (el) {
+      const registered = registryRef.current.get(el);
+      if (registered) {
+        found = registered.getChildren();
+        variant = registered.getVariant?.();
+        break;
+      }
+      el = el.parentElement;
+    }
+    setCustomChildren(found);
+    setCustomVariant(variant);
   }, []);
 
   const handleCopy = useCallback(async () => {
-    const selection = window.getSelection();
-    const text = selection?.toString() ?? '';
+    const text = rightClickSelectionRef.current;
 
     if (!text) {
       return;
     }
 
-    await writeText(text);
+    await writeClipboardText(text);
   }, []);
 
   const handleCut = useCallback(async () => {
     const selection = window.getSelection();
-    const text = selection?.toString() ?? '';
+    const text = rightClickSelectionRef.current;
+    const range = rightClickRangeRef.current;
 
     if (!text || !editable) {
       return;
     }
 
-    await writeText(text);
-
     const el = targetRef.current;
+    const capturedInput = inputSelectionRef.current;
+    await writeClipboardText(text);
+    if (!el?.isConnected || !isEditable(el)) return;
 
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-      const start = el.selectionStart ?? 0;
-      const end = el.selectionEnd ?? 0;
-      const currentValue = el.value;
+      if (
+        !capturedInput ||
+        capturedInput.target !== el ||
+        capturedInput.value !== el.value
+      ) {
+        return;
+      }
+      const { start, end, value: currentValue } = capturedInput;
 
       const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
         el instanceof HTMLTextAreaElement
@@ -323,24 +505,39 @@ export default function ContextMenuProvider({ children }: PropsWithChildren) {
       return;
     }
 
-    if (el instanceof HTMLElement && el.isContentEditable && selection) {
-      selection.deleteFromDocument();
+    if (
+      el instanceof HTMLElement &&
+      el.isContentEditable &&
+      range &&
+      el.contains(range.commonAncestorContainer)
+    ) {
+      range.deleteContents();
+      range.collapse(true);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      selection?.removeAllRanges();
+      selection?.addRange(range);
     }
   }, [editable]);
 
   const handlePaste = useCallback(async () => {
     try {
-      const text = await readText();
       const el = targetRef.current;
-
-      if (el && isEditable(el)) {
+      const capturedInput = inputSelectionRef.current;
+      const savedRange = rightClickRangeRef.current;
+      const text = await readClipboardText();
+      if (el?.isConnected && isEditable(el)) {
         if (
           el instanceof HTMLInputElement ||
           el instanceof HTMLTextAreaElement
         ) {
-          const start = el.selectionStart ?? 0;
-          const end = el.selectionEnd ?? 0;
-          const currentValue = el.value;
+          if (
+            !capturedInput ||
+            capturedInput.target !== el ||
+            capturedInput.value !== el.value
+          ) {
+            return;
+          }
+          const { start, end, value: currentValue } = capturedInput;
 
           const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
             el instanceof HTMLTextAreaElement
@@ -363,16 +560,26 @@ export default function ContextMenuProvider({ children }: PropsWithChildren) {
           editableEl.focus();
 
           const selection = window.getSelection();
-          if (!selection || selection.rangeCount === 0) {
+          if (!savedRange && (!selection || selection.rangeCount === 0)) {
             return;
           }
 
-          const range = selection.getRangeAt(0);
+          const range =
+            savedRange &&
+            editableEl.contains(savedRange.commonAncestorContainer)
+              ? savedRange
+              : selection?.rangeCount
+                ? selection.getRangeAt(0)
+                : undefined;
+          if (!range || !editableEl.contains(range.commonAncestorContainer)) {
+            return;
+          }
           range.deleteContents();
           range.insertNode(document.createTextNode(text));
           range.collapse(false);
-          selection.removeAllRanges();
-          selection.addRange(range);
+          selection?.removeAllRanges();
+          selection?.addRange(range);
+          editableEl.dispatchEvent(new Event('input', { bubbles: true }));
         }
       }
     } catch {
@@ -380,44 +587,92 @@ export default function ContextMenuProvider({ children }: PropsWithChildren) {
     }
   }, []);
 
+  const launcher = customVariant === 'launcher';
+
+  const itemClassName = launcher ? launcherMenuRowClassName : undefined;
+
+  const registry = useMemo(
+    () => ({ registerElement, unregisterElement }),
+    [registerElement, unregisterElement],
+  );
+  const clipboardItems = (
+    <>
+      <ContextMenuItem
+        className={itemClassName}
+        disabled={!hasSelection || !editable}
+        onSelect={handleCut}
+      >
+        <ContentCut className="size-4" />
+        <span>{m.common_cut()}</span>
+        <ContextMenuShortcut>Ctrl+X</ContextMenuShortcut>
+      </ContextMenuItem>
+
+      <ContextMenuItem
+        className={itemClassName}
+        disabled={!hasSelection}
+        onSelect={handleCopy}
+      >
+        <ContentCopy className="size-4" />
+        <span>{m.common_copy()}</span>
+        <ContextMenuShortcut>Ctrl+C</ContextMenuShortcut>
+      </ContextMenuItem>
+
+      <ContextMenuItem
+        className={itemClassName}
+        disabled={!editable}
+        onSelect={handlePaste}
+      >
+        <ContentPaste className="size-4" />
+        <span>{m.common_paste()}</span>
+        <ContextMenuShortcut>Ctrl+V</ContextMenuShortcut>
+      </ContextMenuItem>
+    </>
+  );
+
   return (
-    <ContextMenuRegistryContext.Provider
-      value={{ registerElement, unregisterElement }}
-    >
+    <ContextMenuRegistryContext.Provider value={registry}>
       <ContextMenu open={open} onOpenChange={handleOpenChange}>
         <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
 
-        <ContextMenuContent>
+        <ContextMenuContent variant={customVariant}>
           {customChildren != null && (
             <>
               {customChildren}
 
-              <ContextMenuSeparator />
+              {!launcher && <ContextMenuSeparator />}
             </>
           )}
 
-          <ContextMenuItem
-            disabled={!hasSelection || !editable}
-            onSelect={handleCut}
-          >
-            <ContentCutRounded className="size-4" />
-            <span>{m.common_cut()}</span>
-            <ContextMenuShortcut>Ctrl+X</ContextMenuShortcut>
-          </ContextMenuItem>
-
-          <ContextMenuItem disabled={!hasSelection} onSelect={handleCopy}>
-            <ContentCopyRounded className="size-4" />
-            <span>{m.common_copy()}</span>
-            <ContextMenuShortcut>Ctrl+C</ContextMenuShortcut>
-          </ContextMenuItem>
-
-          <ContextMenuItem disabled={!editable} onSelect={handlePaste}>
-            <ContentPasteRounded className="size-4" />
-            <span>{m.common_paste()}</span>
-            <ContextMenuShortcut>Ctrl+V</ContextMenuShortcut>
-          </ContextMenuItem>
+          {launcher ? (
+            <LauncherMenuGroup>{clipboardItems}</LauncherMenuGroup>
+          ) : (
+            clipboardItems
+          )}
         </ContextMenuContent>
       </ContextMenu>
+      {selectionRects.length > 0 &&
+        createPortal(
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0"
+            style={{ zIndex: 49 }}
+          >
+            {selectionRects.map((rect) => (
+              <div
+                key={`${rect.left}:${rect.top}:${rect.width}:${rect.height}`}
+                className="absolute rounded-[1px]"
+                style={{
+                  left: rect.left,
+                  top: rect.top,
+                  width: rect.width,
+                  height: rect.height,
+                  backgroundColor: 'rgb(59 130 246 / 38%)',
+                }}
+              />
+            ))}
+          </div>,
+          document.body,
+        )}
     </ContextMenuRegistryContext.Provider>
   );
 }
