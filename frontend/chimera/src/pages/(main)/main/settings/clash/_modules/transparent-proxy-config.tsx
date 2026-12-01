@@ -45,7 +45,7 @@ import {
   SettingsGroup,
   SettingsLabel,
 } from '../../_modules/settings-card';
-import { OptionalPortConfig } from './optional-port-config';
+import { OptionalPortConfig } from '../network/_modules/proxy-port-config';
 import { normalizeTransparentProxyInterfaces } from './transparent-proxy-interfaces';
 
 type EffectiveTransparentProxyConfig = Required<TransparentProxyConfig>;

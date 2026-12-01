@@ -6,6 +6,7 @@ import CoreSecretConfig from '../../web-ui/_modules/core-secret-config';
 import ExternalControllerConfig from '../../web-ui/_modules/external-controller-config';
 import PortStrategySelector from '../../web-ui/_modules/port-strategy-selector';
 import WebUI from '../../web-ui/_modules/web-ui';
+import ControlChannelSettings from './_modules/control-channel-settings';
 
 export const Route = createFileRoute('/(main)/main/settings/clash/control/')({
   component: RouteComponent,
@@ -18,8 +19,10 @@ export const Route = createFileRoute('/(main)/main/settings/clash/control/')({
 });
 
 const ExternalController = () => (
-  <div data-slot="theme-mode-settings-container">
-    <SettingsLabel>{m.settings_label_external_controll()}</SettingsLabel>
+  <div data-slot="external-controller-settings-container">
+    <SettingsLabel>
+      {m.settings_clash_external_controller_label()}
+    </SettingsLabel>
     <SettingsGroup>
       <ExternalControllerConfig />
       <PortStrategySelector />
@@ -33,6 +36,7 @@ function RouteComponent() {
     <>
       <PageTitle legacySlot="settings-title" />
       <div className="space-y-4 px-4 pb-4">
+        <ControlChannelSettings />
         <ExternalController />
         <div data-slot="web-ui-settings-container">
           <SettingsLabel>{m.settings_web_ui_title()}</SettingsLabel>

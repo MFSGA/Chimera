@@ -4,8 +4,6 @@ import * as m from '@/paraglide/messages';
 import AllowLanSwitch from '../_modules/allow-lan-switch';
 import IPv6Switch from '../_modules/ipv6-switch';
 import MipsCongestionControllerSelector from '../_modules/mips-congestion-controller-selector';
-import MixedPortConfig from '../_modules/mixed-port-config';
-import RandomPortSwitch from '../_modules/random-port-switch';
 import TransparentProxyConfigSettings from '../_modules/transparent-proxy-config';
 import TunStackSelector from '../_modules/tun-stack-selector';
 import {
@@ -14,6 +12,10 @@ import {
   SettingsGroup,
   SettingsLabel,
 } from '../../_modules/settings-card';
+import {
+  MixedPortConfig,
+  OptionalPortConfig,
+} from './_modules/proxy-port-config';
 
 export const Route = createFileRoute('/(main)/main/settings/clash/network/')({
   component: RouteComponent,
@@ -30,18 +32,15 @@ const PortSettings = () => (
     <SettingsLabel>{m.settings_clash_settings_port_label()}</SettingsLabel>
     <SettingsGroup>
       <MixedPortConfig />
-      <SettingsCard>
-        <SettingsCardContent>
-          <RandomPortSwitch />
-        </SettingsCardContent>
-      </SettingsCard>
+      <OptionalPortConfig field="socks_port" />
+      <OptionalPortConfig field="http_port" />
     </SettingsGroup>
   </div>
 );
 
 const LanSettings = () => (
   <div data-slot="lan-settings-container">
-    <SettingsLabel>{m.settings_label_network()}</SettingsLabel>
+    <SettingsLabel>{m.settings_clash_network_lan_label()}</SettingsLabel>
     <SettingsGroup>
       <SettingsCard>
         <SettingsCardContent>
@@ -57,6 +56,16 @@ const LanSettings = () => (
   </div>
 );
 
+const TunSettings = () => (
+  <div data-slot="tun-settings-container">
+    <SettingsLabel>{m.settings_system_proxy_tun_mode_label()}</SettingsLabel>
+    <SettingsGroup>
+      <TunStackSelector />
+      <MipsCongestionControllerSelector />
+    </SettingsGroup>
+  </div>
+);
+
 function RouteComponent() {
   return (
     <>
@@ -65,8 +74,7 @@ function RouteComponent() {
         <PortSettings />
         <TransparentProxyConfigSettings />
         <LanSettings />
-        <TunStackSelector />
-        <MipsCongestionControllerSelector />
+        <TunSettings />
       </div>
     </>
   );

@@ -327,6 +327,16 @@ describe('main settings reference layout', () => {
     await clickVisibleSettingsLink('/main/settings/clash/control');
 
     await waitForActiveSettingsLink('/main/settings/clash/control');
+    for (const slot of [
+      'control-channel-settings-container',
+      'control-channel-selector-card',
+      'disable-http-controller-card',
+      'external-controller-settings-container',
+    ]) {
+      await (
+        await visibleElement(`[data-slot="${slot}"]`)
+      ).waitForDisplayed({ timeout: 15_000 });
+    }
 
     assert.equal(
       new URL(await browser.getUrl()).pathname,
@@ -341,6 +351,16 @@ describe('main settings reference layout', () => {
       '[data-slot="port-settings-container"]',
     );
     await portSettings.waitForDisplayed({ timeout: 15_000 });
+    for (const slot of [
+      'mixed-port-config-card',
+      'socks_port-config-card',
+      'http_port-config-card',
+      'tun-settings-container',
+    ]) {
+      await (
+        await visibleElement(`[data-slot="${slot}"]`)
+      ).waitForDisplayed({ timeout: 15_000 });
+    }
 
     await waitForActiveSettingsLink('/main/settings/clash/network');
 

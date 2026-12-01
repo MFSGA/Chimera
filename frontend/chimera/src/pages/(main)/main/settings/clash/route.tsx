@@ -9,9 +9,6 @@ import {
 } from '../_modules/settings-card';
 import AllowLanSwitch from './_modules/allow-lan-switch';
 import CoreManagerCard from './_modules/core-manager-card';
-import ExpandIncludeAllSwitch from './_modules/expand-include-all-switch';
-import FieldFilterCard from './_modules/field-filter-card';
-import FieldFilterSwitch from './_modules/field-filter-switch';
 import IPv6Switch from './_modules/ipv6-switch';
 import LogLevelSelector from './_modules/log-level-selector';
 import ManagedGuardFieldSelector from './_modules/managed-guard-field-selector';
@@ -20,6 +17,9 @@ import MixedPortConfig from './_modules/mixed-port-config';
 import RandomPortSwitch from './_modules/random-port-switch';
 import TransparentProxyConfigSettings from './_modules/transparent-proxy-config';
 import TunStackSelector from './_modules/tun-stack-selector';
+import ExpandIncludeAllSwitch from './runtime/_modules/expand-include-all-switch';
+import FieldFilterCard from './runtime/_modules/field-filter-card';
+import FieldFilterSwitch from './runtime/_modules/field-filter-switch';
 
 export const Route = createFileRoute('/(main)/main/settings/clash')({
   component: RouteComponent,

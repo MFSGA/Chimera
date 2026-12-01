@@ -11,7 +11,7 @@ import {
   ItemLabelText,
   SettingsCard,
   SettingsCardContent,
-} from '../../_modules/settings-card';
+} from '../../../_modules/settings-card';
 
 /** Nyanpasu's include-all runtime setting adapted to Chimera's local settings API. */
 export default function ExpandIncludeAllSwitch() {
@@ -44,6 +44,7 @@ export default function ExpandIncludeAllSwitch() {
             </ItemLabelDescription>
           </ItemLabel>
           <Switch
+            disabled={value === undefined || isPending}
             checked={value !== false}
             onCheckedChange={handleChange}
             loading={isPending}

@@ -2,11 +2,8 @@ import {
   useClashSettings,
   useDnsFeatures,
   useSetting,
-  type ClashConfigPatch_Serialize,
-  type ControlSource,
 } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
-import { Switch } from '@chimera/ui/switch';
 import { createFileRoute } from '@tanstack/react-router';
 import { PageTitle } from '@/components/page-title';
 import { useLockFn } from '@/hooks/use-lock-fn';
@@ -14,20 +11,11 @@ import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
 import { message } from '@/utils/notification';
 import {
-  ItemContainer,
-  ItemLabel,
-  ItemLabelDescription,
-  ItemLabelText,
   SettingsCard,
   SettingsCardContent,
-  SettingsGroup,
-  SettingsLabel,
 } from '../../_modules/settings-card';
-import {
-  DnsDraftProvider,
-  useDnsDraft,
-  useSavedDns,
-} from './_modules/dns-draft';
+import DnsControlSwitches from './_modules/dns-control-switches';
+import { DnsDraftProvider, useSavedDns } from './_modules/dns-draft';
 import DnsGeneralSection from './_modules/dns-general-section';
 import DnsSaveBar from './_modules/dns-save-bar';
 import DnsTools from './_modules/dns-tools';
@@ -43,105 +31,6 @@ export const Route = createFileRoute('/(main)/main/settings/clash/dns/')({
     },
   },
 });
-
-function ControlSwitch({
-  field,
-  label,
-  description,
-  value,
-  pending,
-  onChange,
-}: {
-  field: 'dns_control' | 'hosts_control';
-  label: string;
-  description: string;
-  value: ControlSource | undefined;
-  pending: boolean;
-  onChange: (
-    field: 'dns_control' | 'hosts_control',
-    value: ControlSource,
-  ) => void;
-}) {
-  return (
-    <SettingsCard data-slot="dns-control-switch-card">
-      <SettingsCardContent>
-        <ItemContainer>
-          <ItemLabel>
-            <ItemLabelText>{label}</ItemLabelText>
-            <ItemLabelDescription>{description}</ItemLabelDescription>
-          </ItemLabel>
-          <Switch
-            aria-label={label}
-            checked={value === 'chimera'}
-            data-slot={
-              field === 'dns_control'
-                ? 'dns-control-dns-switch'
-                : 'dns-control-hosts-switch'
-            }
-            disabled={pending || !value}
-            loading={pending}
-            onCheckedChange={(checked) =>
-              onChange(field, checked ? 'chimera' : 'profile')
-            }
-          />
-        </ItemContainer>
-      </SettingsCardContent>
-    </SettingsCard>
-  );
-}
-
-function DnsControlSection({
-  dnsControl,
-  hostsControl,
-}: {
-  dnsControl: ControlSource | undefined;
-  hostsControl: ControlSource | undefined;
-}) {
-  const { draft, dirty } = useDnsDraft();
-  const { upsert } = useClashSettings();
-  const patchControl = useLockFn(
-    async (field: 'dns_control' | 'hosts_control', value: ControlSource) => {
-      try {
-        // A toggle must never activate an older DNS snapshot or discard dirty
-        // edits when the query cache refreshes. Commit the two draft tables and
-        // selector together in one typed patch.
-        const patch: ClashConfigPatch_Serialize = dirty
-          ? { [field]: value, dns: draft.dns, hosts: draft.hosts }
-          : { [field]: value };
-        await upsert.mutateAsync(patch);
-      } catch (error) {
-        message(`${m.dns_control_failed()}\n${formatError(error)}`, {
-          title: m.common_error(),
-          kind: 'error',
-        });
-      }
-    },
-  );
-
-  return (
-    <div data-slot="dns-control-settings">
-      <SettingsLabel>{m.dns_control()}</SettingsLabel>
-      <SettingsGroup>
-        <ControlSwitch
-          field="dns_control"
-          label={m.dns_control_dns()}
-          description={m.dns_control_dns_description()}
-          value={dnsControl}
-          pending={upsert.isPending}
-          onChange={patchControl}
-        />
-        <ControlSwitch
-          field="hosts_control"
-          label={m.dns_control_hosts()}
-          description={m.dns_control_hosts_description()}
-          value={hostsControl}
-          pending={upsert.isPending}
-          onChange={patchControl}
-        />
-      </SettingsGroup>
-    </div>
-  );
-}
 
 function RouteComponent() {
   const core = useSetting('core');
@@ -185,7 +74,7 @@ function RouteComponent() {
           </p>
         )}
         {featureQuery.isSuccess && !supported && core.value !== undefined && (
-          <SettingsCard>
+          <SettingsCard data-slot="dns-unsupported-card">
             <SettingsCardContent className="flex flex-col gap-3">
               <p role="status">{m.dns_core_unsupported()}</p>
               {takeoverActive && (
@@ -204,17 +93,18 @@ function RouteComponent() {
           <>
             {saved ? (
               <DnsDraftProvider saved={saved} features={features}>
-                <DnsControlSection
+                <DnsControlSwitches
                   dnsControl={query.data.dns_control}
                   hostsControl={query.data.hosts_control}
                 />
                 {query.data.dns_control !== 'chimera' && (
-                  <p
-                    className="text-on-surface-variant text-sm"
-                    data-slot="dns-profile-control-notice"
-                  >
-                    {m.dns_profile_controls_notice()}
-                  </p>
+                  <SettingsCard data-slot="dns-profile-control-card">
+                    <SettingsCardContent className="text-on-surface-variant text-sm">
+                      <p data-slot="dns-profile-control-notice">
+                        {m.dns_profile_controls_notice()}
+                      </p>
+                    </SettingsCardContent>
+                  </SettingsCard>
                 )}
                 <DnsGeneralSection />
                 <DnsUpstreamSection />
