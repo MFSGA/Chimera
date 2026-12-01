@@ -1868,5 +1868,53 @@
   "settings_user_interface_theme_color_hex_source": "Исходный цвет (Hex)",
   "settings_user_interface_theme_color_hue": "Оттенок",
   "settings_user_interface_theme_color_presets": "Пресеты",
-  "settings_user_interface_theme_color_tone": "Тон"
+  "settings_user_interface_theme_color_tone": "Тон",
+  "custom_css_legacy_item_name": "Пользовательский CSS",
+  "custom_css_preset_left_aligned_title_bar_description": "Только для macOS. Выравнивает заголовок, логотип и строку меню по левому краю после кнопок окна.",
+  "custom_css_preset_left_aligned_title_bar_name": "Заголовок окна по левому краю",
+  "custom_css_preset_material_you_sidebar_description": "Навигационная рейка Material 3 слева, только значки, со скруглённым индикатором выбора и скруглённой областью содержимого. Используйте вместо вертикальной панели навигации.",
+  "custom_css_preset_material_you_sidebar_name": "Боковая панель Material You",
+  "custom_css_preset_vertical_navbar_description": "Вертикальная боковая панель слева со строками из значка и подписи, капсульным индикатором выбора и скруглённой областью содержимого. Используйте вместо боковой панели Material You.",
+  "custom_css_preset_vertical_navbar_name": "Вертикальная панель навигации",
+  "settings_user_interface_custom_css_add": "Добавить CSS",
+  "settings_user_interface_custom_css_add_title": "Добавить пользовательский CSS",
+  "settings_user_interface_custom_css_delete": "Удалить",
+  "settings_user_interface_custom_css_description": "Включённый CSS применяется в порядке списка; порядок можно менять перетаскиванием. Сначала применяются пресеты, затем ваш CSS.",
+  "settings_user_interface_custom_css_duplicate_title": "Дублировать пресет",
+  "settings_user_interface_custom_css_edit": "Изменить",
+  "settings_user_interface_custom_css_entry_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} элемент CSS",
+        "countPlural=few": "{count} элемента CSS",
+        "countPlural=many": "{count} элементов CSS",
+        "countPlural=other": "{count} элемента CSS"
+      }
+    }
+  ],
+  "settings_user_interface_custom_css_move_down": "Переместить вниз",
+  "settings_user_interface_custom_css_move_up": "Переместить вверх",
+  "settings_user_interface_custom_css_name": "Название",
+  "settings_user_interface_custom_css_new_item_name": "Пользовательский CSS {number}",
+  "settings_user_interface_custom_css_preset_copy_name": "{name} (копия)",
+  "settings_user_interface_custom_css_preset_duplicate": "Дублировать для правки",
+  "settings_user_interface_custom_css_presets_entry_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} пресет",
+        "countPlural=few": "{count} пресета",
+        "countPlural=many": "{count} пресетов",
+        "countPlural=other": "{count} пресета"
+      }
+    }
+  ],
+  "settings_user_interface_custom_css_presets_group": "Встроенные пресеты",
+  "settings_user_interface_custom_css_rename": "Переименовать",
+  "settings_user_interface_custom_css_rename_title": "Переименовать пользовательский CSS",
+  "settings_user_interface_custom_css_reorder": "Изменить порядок: {name}",
+  "settings_user_interface_custom_css_row_actions": "Действия для {name}"
 }

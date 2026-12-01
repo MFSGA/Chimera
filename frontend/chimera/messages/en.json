@@ -1858,5 +1858,49 @@
   "settings_user_interface_theme_color_hex_source": "Hex Source Color",
   "settings_user_interface_theme_color_hue": "Hue",
   "settings_user_interface_theme_color_presets": "Presets",
-  "settings_user_interface_theme_color_tone": "Tone"
+  "settings_user_interface_theme_color_tone": "Tone",
+  "custom_css_legacy_item_name": "Custom CSS",
+  "custom_css_preset_left_aligned_title_bar_description": "macOS only. Aligns the title, logo and menu bar to the left of the title bar, after the window buttons.",
+  "custom_css_preset_left_aligned_title_bar_name": "Left-Aligned Title Bar",
+  "custom_css_preset_material_you_sidebar_description": "A Material 3 navigation rail on the left, icons only, with a rounded active indicator and a rounded content surface. Use it instead of Vertical Navbar.",
+  "custom_css_preset_material_you_sidebar_name": "Material You Sidebar",
+  "custom_css_preset_vertical_navbar_description": "A vertical sidebar on the left with icon and label rows, a pill-shaped active indicator and a rounded content surface. Use it instead of Material You Sidebar.",
+  "custom_css_preset_vertical_navbar_name": "Vertical Navbar",
+  "settings_user_interface_custom_css_add": "Add CSS",
+  "settings_user_interface_custom_css_add_title": "Add custom CSS",
+  "settings_user_interface_custom_css_delete": "Delete",
+  "settings_user_interface_custom_css_description": "Enabled CSS applies in the order listed, and you can drag to reorder. Presets apply first, then your own CSS.",
+  "settings_user_interface_custom_css_duplicate_title": "Duplicate preset",
+  "settings_user_interface_custom_css_edit": "Edit",
+  "settings_user_interface_custom_css_entry_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} CSS item",
+        "countPlural=other": "{count} CSS items"
+      }
+    }
+  ],
+  "settings_user_interface_custom_css_move_down": "Move down",
+  "settings_user_interface_custom_css_move_up": "Move up",
+  "settings_user_interface_custom_css_name": "Name",
+  "settings_user_interface_custom_css_new_item_name": "Custom CSS {number}",
+  "settings_user_interface_custom_css_preset_copy_name": "{name} (copy)",
+  "settings_user_interface_custom_css_preset_duplicate": "Duplicate to edit",
+  "settings_user_interface_custom_css_presets_entry_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} preset",
+        "countPlural=other": "{count} presets"
+      }
+    }
+  ],
+  "settings_user_interface_custom_css_presets_group": "Bundled presets",
+  "settings_user_interface_custom_css_rename": "Rename",
+  "settings_user_interface_custom_css_rename_title": "Rename custom CSS",
+  "settings_user_interface_custom_css_reorder": "Reorder {name}",
+  "settings_user_interface_custom_css_row_actions": "Actions for {name}"
 }

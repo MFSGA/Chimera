@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Key } from 'webdriverio';
+import { clickElement } from './interaction.js';
+import { openMainRoute } from './main-window.js';
 
 const targetPath = '/main/settings/user-interface';
 
@@ -128,5 +131,67 @@ describe('main user interface settings reference layout', () => {
       fs.mkdirSync(path.dirname(evidencePath), { recursive: true });
       await browser.saveScreenshot(evidencePath);
     }
+  });
+  it('previews a reference HCT color and discards it when the picker closes', async () => {
+    await openMainRoute('/main/settings/chimera/interface');
+    const trigger = await $('[data-slot="theme-color-config-trigger"]');
+    await trigger.waitForDisplayed({ timeout: 15_000 });
+    const readCss = () =>
+      browser.execute(
+        () => document.getElementById('custom-theme')?.textContent ?? '',
+      );
+    const before = await readCss();
+    assert.ok(before);
+    await clickElement(trigger);
+    const picker = await $('[data-slot="hct-color-picker"]');
+    await picker.waitForDisplayed({ timeout: 15_000 });
+    const presets = await picker.$$('[data-slot="hct-color-picker-preset"]');
+    assert.ok((await presets.length) > 1);
+    let changed = false;
+    for (let i = 0; i < 2; i++) {
+      await clickElement(presets[i]);
+      const apply = await $('[data-slot="theme-color-config-apply"]');
+      if (await apply.isEnabled()) {
+        changed = true;
+        break;
+      }
+    }
+    assert.equal(changed, true);
+    await browser.waitUntil(async () => (await readCss()) !== before, {
+      timeout: 15_000,
+      timeoutMsg: 'HCT preview did not change the rendered theme',
+    });
+    await browser.keys(Key.Escape);
+    await picker.waitForDisplayed({ reverse: true, timeout: 15_000 });
+    await browser.waitUntil(async () => (await readCss()) === before, {
+      timeout: 15_000,
+      timeoutMsg: 'Closing the preview did not restore the saved theme',
+    });
+  });
+  it('opens the CSS item list and bundled presets through their reference entry rows', async () => {
+    await openMainRoute('/main/settings/chimera/interface');
+    const itemsEntry = await $('[data-slot="custom-css-items-entry"]');
+    await itemsEntry.waitForDisplayed({ timeout: 15_000 });
+    await clickElement(itemsEntry);
+    const addButton = await $('[data-slot="custom-css-add"]');
+    await addButton.waitForDisplayed({ timeout: 15_000 });
+    assert.equal(
+      new URL(await browser.getUrl()).pathname,
+      '/main/settings/chimera/interface/custom-css',
+    );
+
+    await openMainRoute('/main/settings/chimera/interface');
+    const presetsEntry = await $('[data-slot="custom-css-presets-entry"]');
+    await presetsEntry.waitForDisplayed({ timeout: 15_000 });
+    await clickElement(presetsEntry);
+    const presets = await $('[data-slot="custom-css-presets-container"]');
+    await presets.waitForDisplayed({ timeout: 15_000 });
+    assert.ok(
+      (await presets.$$('[data-slot="custom-css-preset"]').length) >= 2,
+    );
+    assert.equal(
+      new URL(await browser.getUrl()).pathname,
+      '/main/settings/chimera/interface/presets',
+    );
   });
 });

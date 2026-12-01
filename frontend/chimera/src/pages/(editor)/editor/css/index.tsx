@@ -9,6 +9,7 @@ import { isMacOS, OS } from '@/consts';
 import useCustomCss from '@/hooks/use-custom-css';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
+import { LEGACY_CUSTOM_CSS_ITEM_ID } from '@/utils/custom-css-items';
 import { registerCssDataSlotCompletion } from '@/utils/monaco-css';
 import { message } from '@/utils/notification';
 import ActionButton from '../_modules/action-button';
@@ -26,28 +27,24 @@ import { getMonacoFontFamily } from '../_modules/utils';
 
 const currentWindow = getCurrentWebviewWindow();
 
-const EMPTY_CSS_TEMPLATE = `/* Welcome to Clash Chimera CSS/LESS Editor! */
-/* You can write standard CSS or LESS syntax to customize the appearance of the app. */
-/* For example, you can target stable data-slot selectors: */
-
-/*
-@primary: #ff69b4;
-
-[data-slot="window-control"] {
-  background-color: @primary;
-}
-*/
-
-/* Feel free to experiment and make the app your own. */
-`;
-
 export const Route = createFileRoute('/(editor)/editor/css/')({
   component: RouteComponent,
+  validateSearch: (search: Record<string, unknown>) => ({
+    uid:
+      typeof search.uid === 'string' ? search.uid : LEGACY_CUSTOM_CSS_ITEM_ID,
+  }),
 });
 
 function RouteComponent() {
   const monacoTheme = useMonacoTheme();
   const customCss = useCustomCss();
+  const { uid } = Route.useSearch();
+  const item = customCss.state.items.find((item) => item.id === uid);
+  const ready =
+    customCss.isMigrated &&
+    !customCss.isLoading &&
+    !customCss.readError &&
+    Boolean(item);
   const [editorValue, setEditorValue] = useState('');
   const [initialized, setInitialized] = useState(false);
   const [savedValue, setSavedValue] = useState('');
@@ -58,17 +55,17 @@ function RouteComponent() {
   const isDirty = initialized && editorValue !== savedValue;
 
   useEffect(() => {
-    if (!initialized && !customCss.isLoading && !customCss.readError) {
-      setEditorValue(customCss.value ?? EMPTY_CSS_TEMPLATE);
-      setSavedValue(customCss.value ?? EMPTY_CSS_TEMPLATE);
+    if (!initialized && ready && item) {
+      setEditorValue(item.source);
+      setSavedValue(item.source);
       setInitialized(true);
     }
-  }, [customCss.value, customCss.isLoading, customCss.readError, initialized]);
+  }, [item, ready, initialized]);
 
   const handleSave = useLockFn(async (close?: boolean) => {
     try {
-      if (!initialized || customCss.readError) return;
-      await customCss.upsert(editorValue);
+      if (!initialized || !ready) return;
+      await customCss.saveSource(uid, editorValue);
       setSavedValue(editorValue);
       if (close) {
         await currentWindow.close();
@@ -79,9 +76,9 @@ function RouteComponent() {
   });
 
   const handleClear = useLockFn(async () => {
-    if (!initialized || customCss.readError) return;
+    if (!initialized || !ready) return;
     try {
-      await customCss.upsert('');
+      await customCss.saveSource(uid, '');
       setEditorValue('');
       setSavedValue('');
     } catch {
@@ -110,7 +107,7 @@ function RouteComponent() {
   return (
     <>
       <Header
-        title="CSS Editor"
+        title={item ? `${item.name}.less` : 'CSS Editor'}
         dirty={isDirty}
         beforeClose={handleBeforeClose}
       />
@@ -130,6 +127,7 @@ function RouteComponent() {
         <MonacoEditor
           className="h-full w-full"
           language="less"
+          path={`file:///custom-css/${encodeURIComponent(uid)}.less`}
           value={editorValue}
           theme={monacoTheme}
           beforeMount={registerCssDataSlotCompletion}
@@ -137,7 +135,7 @@ function RouteComponent() {
           onValidate={setMarkers}
           onChange={(value) => setEditorValue(value ?? '')}
           options={{
-            readOnly: !initialized || Boolean(customCss.readError),
+            readOnly: !initialized || !ready,
             minimap: { enabled: false },
             wordWrap: wordWrap ? 'on' : 'off',
             automaticLayout: true,
@@ -151,7 +149,7 @@ function RouteComponent() {
         <EditorStatus editor={editorInstance} markers={markers} />
         <ActionButton
           data-slot="editor-css-clear"
-          disabled={!initialized || Boolean(customCss.readError)}
+          disabled={!initialized || !ready}
           onClick={() => void handleClear()}
         >
           {m.common_clear()}
@@ -173,7 +171,7 @@ function RouteComponent() {
             className="px-5"
             variant="flat"
             data-slot="editor-css-apply"
-            disabled={!initialized || Boolean(customCss.readError)}
+            disabled={!initialized || !ready}
             onClick={() => void handleSave(false)}
           >
             {m.common_apply()}
@@ -185,7 +183,7 @@ function RouteComponent() {
             className="px-5"
             variant="flat"
             data-slot="editor-css-save"
-            disabled={!initialized || Boolean(customCss.readError)}
+            disabled={!initialized || !ready}
             onClick={() => void handleSave(true)}
           >
             {m.common_save()}

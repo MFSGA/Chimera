@@ -191,14 +191,28 @@ impl EditorWindow {
                     WindowParamsBuilder::new().param("uid", uid).build(),
                 ))
             }
-            EditorWindowType::CssEditor => Ok((
-                Self {
-                    label: "editor-css".into(),
-                    title: "Clash Chimera - CSS Editor",
-                    url: "/editor/css",
-                },
-                None,
-            )),
+            EditorWindowType::CssEditor => {
+                let label = match uid {
+                    Some(uid)
+                        if !uid.is_empty()
+                            && uid
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') =>
+                    {
+                        format!("editor-css-{uid}")
+                    }
+                    Some(_) => return Err(anyhow!("invalid CSS editor uid")),
+                    None => "editor-css".into(),
+                };
+                Ok((
+                    Self {
+                        label,
+                        title: "Clash Chimera - CSS Editor",
+                        url: "/editor/css",
+                    },
+                    uid.and_then(|uid| WindowParamsBuilder::new().param("uid", uid).build()),
+                ))
+            }
         }
     }
 }
@@ -271,6 +285,14 @@ mod tests {
         let (css, params) = EditorWindow::for_type(EditorWindowType::CssEditor, None).unwrap();
         assert_eq!(css.label(), "editor-css");
         assert_eq!(css.url_with_params(params.as_ref()), "/editor/css");
+        let (item_css, params) =
+            EditorWindow::for_type(EditorWindowType::CssEditor, Some("item_123")).unwrap();
+        assert_eq!(item_css.label(), "editor-css-item_123");
+        assert_eq!(
+            item_css.url_with_params(params.as_ref()),
+            "/editor/css?uid=item_123"
+        );
+        assert!(EditorWindow::for_type(EditorWindowType::CssEditor, Some("invalid/item")).is_err());
         assert!(EditorWindow::for_type(EditorWindowType::Profile, None).is_err());
 
         let (profile_with_space, params) =
