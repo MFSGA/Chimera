@@ -8,8 +8,8 @@ bounded UI wait fails instead of passing from the IPC snapshot alone.
 Boundary: Tauri IPC prepares and observes the value; WebView event handling
 and CSS application are exercised in the real desktop app.
 */
-const storageKey = 'custom-css-compiled';
-const styleElementId = 'chimera-custom-css';
+const storageKey = 'custom-css-items';
+const styleElementId = 'chimera-custom-css-item-storage_probe';
 const cssVariable = '--chimera-storage-sync-probe';
 const cacheKey = `nyanpasu-kv-:${btoa(storageKey)}`;
 
@@ -89,6 +89,13 @@ async function attemptCleanup(
 
 describe('Chimera storage event resynchronization', () => {
   beforeEach(async () => {
+    await browser.waitUntil(
+      async () => {
+        const snapshot = await readStorageSnapshot();
+        return snapshot.value !== null && JSON.parse(snapshot.value) !== null;
+      },
+      { timeout: 15_000, timeoutMsg: 'Custom CSS migration did not complete' },
+    );
     const snapshot = await readStorageSnapshot();
     originalValue = snapshot.value;
     originalCache = await browser.execute(
@@ -100,16 +107,6 @@ describe('Chimera storage event resynchronization', () => {
 
   afterEach(async () => {
     if (!stateCaptured) return;
-
-    let originalCss: string | null = null;
-    if (originalValue !== null) {
-      try {
-        const parsed: unknown = JSON.parse(originalValue);
-        if (typeof parsed === 'string') originalCss = parsed;
-      } catch {
-        // Invalid prior data is restored as-is, while its style element is cleared.
-      }
-    }
 
     const cleanupErrors: Error[] = [];
     await attemptCleanup(cleanupErrors, 'backend storage', async () => {
@@ -138,28 +135,15 @@ describe('Chimera storage event resynchronization', () => {
       );
       assert.equal(restoredCache, originalCache);
     });
-    await attemptCleanup(cleanupErrors, 'custom CSS style', async () => {
-      const restoredCss = await browser.execute(
-        (styleId, css) => {
-          let style = document.getElementById(
-            styleId,
-          ) as HTMLStyleElement | null;
-          if (css === null) {
-            style?.remove();
-            return null;
-          }
-          if (!style) {
-            style = document.createElement('style');
-            style.id = styleId;
-            document.head.appendChild(style);
-          }
-          style.textContent = css;
-          return style.textContent;
+    await attemptCleanup(cleanupErrors, 'probe style removal', async () => {
+      await browser.waitUntil(
+        async () =>
+          browser.execute((id) => !document.getElementById(id), styleElementId),
+        {
+          timeout: 15_000,
+          timeoutMsg: 'Probe style did not disappear after restoring storage',
         },
-        styleElementId,
-        originalCss,
       );
-      assert.equal(restoredCss, originalCss);
     });
     stateCaptured = false;
 
@@ -180,14 +164,20 @@ describe('Chimera storage event resynchronization', () => {
       { timeout: 15_000, timeoutMsg: 'The application root did not render.' },
     );
 
-    await invokeStorage('remove_storage_item');
-    await browser.execute(
-      (styleId) => document.getElementById(styleId)?.remove(),
-      styleElementId,
-    );
-
     const css = `:root { ${cssVariable}: 7px; }`;
-    await invokeStorage('set_storage_item', JSON.stringify(css));
+    const value = {
+      enabledPresets: [],
+      items: [
+        {
+          id: 'storage_probe',
+          name: 'Storage probe',
+          enabled: true,
+          source: css,
+          compiled: css,
+        },
+      ],
+    };
+    await invokeStorage('set_storage_item', JSON.stringify(value));
 
     await browser.waitUntil(
       async () =>
@@ -216,10 +206,10 @@ describe('Chimera storage event resynchronization', () => {
       const raw = localStorage.getItem(keyForCache);
       return raw === null ? null : JSON.parse(raw);
     }, storageKey);
-    assert.equal(cachedValue, css);
+    assert.deepEqual(cachedValue, value);
 
     const snapshot = await readStorageSnapshot();
-    assert.equal(snapshot.value, JSON.stringify(css));
+    assert.equal(snapshot.value, JSON.stringify(value));
     assert.equal(Number.isSafeInteger(snapshot.revision), true);
     assert.ok(snapshot.revision > 0);
   });

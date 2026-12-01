@@ -1,0 +1,83 @@
+@media (width >= 900px) {
+  /*
+ * Vertical navbar.
+ *
+ * Turns the navbar into a Material 3 navigation drawer on the left: tall rows
+ * with a pill-shaped active indicator, and the content on a rounded surface
+ * beside it. It replaces the same layout as the Material You Sidebar preset,
+ * so enable one of the two.
+ */
+  [data-slot='app-root'] {
+    --chimera-drawer-width: 248px;
+    --chimera-drawer-item-height: 56px;
+    --chimera-drawer-radius: 28px;
+  }
+
+  /* The frame around the content takes the drawer's surface colour. */
+  [data-slot='app-header'],
+  [data-slot='app-header-macos'],
+  [data-slot='app-content-container'] {
+    background-color: var(--color-surface);
+  }
+
+  [data-slot='app-content-container'] {
+    flex-direction: row;
+    align-items: stretch;
+  }
+
+  [data-slot='app-content'] {
+    background-color: var(--color-mixed-background);
+    border-top-left-radius: var(--chimera-drawer-radius);
+    border-bottom-left-radius: var(--chimera-drawer-radius);
+  }
+
+  /* The navbar wrapper; its `animated-tabs-container` descendant is the tab list. */
+  [data-slot='app-content-container'] > [data-slot='app-navbar'] {
+    flex-shrink: 0;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    width: var(--chimera-drawer-width);
+    height: auto;
+    padding: 12px;
+    background-color: transparent;
+
+    [data-slot='animated-tabs-container'] {
+      flex-direction: column;
+      gap: 4px;
+      width: 100%;
+      height: auto;
+      background-color: transparent;
+      border-radius: 0;
+    }
+
+    [data-slot='animated-tabs-item'] {
+      flex: none;
+      justify-content: flex-start;
+      width: 100%;
+      height: var(--chimera-drawer-item-height) !important;
+      padding: 0 16px;
+      border-radius: var(--chimera-drawer-radius) !important;
+    }
+
+    [data-slot='animated-tabs-indicator'],
+    [data-slot='animated-tabs-hover-layer'] {
+      border-radius: var(--chimera-drawer-radius) !important;
+    }
+
+    [data-slot='animated-tabs-item-label'] {
+      gap: 12px;
+
+      svg {
+        width: 24px;
+        height: 24px;
+      }
+    }
+
+    [data-slot='navbar-label'] {
+      font-size: 14px;
+      font-weight: 500;
+      letter-spacing: 0.1px;
+    }
+  }
+}

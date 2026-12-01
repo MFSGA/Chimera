@@ -22,6 +22,8 @@ export interface UseKvStorageOptions<T> {
    * Use this to transform old data shapes into the current shape.
    */
   migrate?: (value: unknown) => T;
+  /** Do not expose optimistic or failed drafts to an applied-state consumer. */
+  confirmedOnly?: boolean;
 }
 
 type KvStorageView = {
@@ -34,11 +36,13 @@ type KvStorageView = {
 function viewOf(
   entry: KvStorageEntry | undefined,
   cached: string | null,
+  confirmedOnly = false,
 ): KvStorageView {
   if (!entry) return { raw: cached, isLoading: true, readError: null };
   return {
     raw:
-      entry.draft?.value ?? (entry.value === undefined ? cached : entry.value),
+      (confirmedOnly ? undefined : entry.draft?.value) ??
+      (entry.value === undefined ? cached : entry.value),
     isLoading: entry.read.status !== 'done',
     readError: entry.read.error,
   };
@@ -73,6 +77,7 @@ export function useKvStorage<T>(
   },
 ] {
   const store = useKvStorageStore();
+  const confirmedOnly = options?.confirmedOnly ?? false;
 
   const defaultValueRef = useRef(defaultValue);
   const migrateRef = useRef(options?.migrate);
@@ -88,7 +93,7 @@ export function useKvStorage<T>(
     [store, key],
   );
   const view = useSyncExternalStore(subscribe, () => {
-    const next = viewOf(store.peek(key), cached);
+    const next = viewOf(store.peek(key), cached, confirmedOnly);
     const previous = viewRef.current;
     if (
       previous?.raw === next.raw &&
@@ -118,11 +123,17 @@ export function useKvStorage<T>(
   const setValue = useCallback(
     (next: T | ((prev: T) => T)) => {
       // Read the shared value, which may already hold another hook's write.
-      const currentView = viewOf(store.peek(key), cached);
+      const currentView = viewOf(store.peek(key), cached, confirmedOnly);
       const currentValue = decode(currentView.raw);
+      const base = store.peek(key);
+      const draft = base?.draft;
+      if (confirmedOnly && draft && !draft.failed) {
+        return Promise.resolve(false);
+      }
       const expectedRevision = () => {
         const entry = store.peek(key);
         if (!entry || entry.value === undefined) return null;
+        if (confirmedOnly && entry.revision !== base?.revision) return null;
         if (!canWriteKvStorageValue(entry, decode(entry.value).error)) {
           return null;
         }
@@ -137,7 +148,7 @@ export function useKvStorage<T>(
           : next;
       return store.write(key, JSON.stringify(resolved), expectedRevision);
     },
-    [store, key, cached, decode],
+    [store, key, cached, decode, confirmedOnly],
   );
 
   const refresh = useCallback(() => store.refresh(key), [store, key]);

@@ -9,17 +9,17 @@ import {
 } from '@material/material-color-utilities';
 import { ThemeProvider } from '@mui/material/styles';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { isEqual } from 'lodash-es';
 import {
   createContext,
   PropsWithChildren,
   useCallback,
   useContext,
+  useDeferredValue,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
-import { useLocalStorage } from '@/hooks/use-local-storage';
 import { insertStyle } from '@/utils/styled';
 import {
   generateThemeCssVars,
@@ -92,6 +92,8 @@ const applyRootStyleVar = (mode: ResolvedThemeMode, themePalette: Theme) => {
   }
 };
 
+export type ThemePreview = { color?: string; mode?: ThemeMode };
+
 const ThemeContext = createContext<{
   themePalette: Theme;
   themeCssVars: string;
@@ -100,6 +102,7 @@ const ThemeContext = createContext<{
   themeMode: ThemeMode;
   currentThemeMode: ResolvedThemeMode;
   setThemeMode: (mode: ThemeMode) => Promise<void>;
+  setThemePreview: (preview: ThemePreview | null) => void;
 } | null>(null);
 
 export function useExperimentalThemeContext() {
@@ -121,76 +124,74 @@ export function ExperimentalThemeProvider({ children }: PropsWithChildren) {
   const [resolvedThemeMode, setResolvedThemeMode] =
     useState<ResolvedThemeMode>(getSystemThemeMode());
 
-  const [cachedThemePalette, setCachedThemePalette] = useLocalStorage<Theme>(
-    THEME_PALETTE_KEY,
-    themeFromSourceColor(
-      // use default color if theme color is not set
-      argbFromHex(themeColor.value || DEFAULT_COLOR),
-    ),
-  );
-
-  const [cachedThemeCssVars, setCachedThemeCssVars] = useLocalStorage<string>(
-    THEME_CSS_VARS_KEY,
-    // initialize theme css vars from cached theme palette
-    generateThemeCssVars(cachedThemePalette),
-  );
-
-  // automatically insert custom theme css vars into document head
-  useEffect(() => {
-    insertStyle(CUSTOM_THEME_KEY, cachedThemeCssVars);
-  }, [cachedThemeCssVars]);
-
-  useEffect(() => {
-    const nextThemePalette = themeFromSourceColor(
-      argbFromHex(themeColor.value || DEFAULT_COLOR),
+  const [preview, setPreview] = useState<ThemePreview | null>(null);
+  const effectiveColor = useDeferredValue(preview?.color ?? themeColor.value);
+  const effectiveMode = preview?.mode ?? themeMode.value;
+  const [cachedTheme] = useState(() => {
+    try {
+      const palette = localStorage.getItem(THEME_PALETTE_KEY);
+      const cssVars = localStorage.getItem(THEME_CSS_VARS_KEY);
+      if (palette && cssVars) {
+        const parsed = JSON.parse(palette) as Theme;
+        const css = JSON.parse(cssVars);
+        if (
+          parsed?.schemes?.light &&
+          parsed?.schemes?.dark &&
+          typeof css === 'string'
+        ) {
+          return { palette: parsed, cssVars: css };
+        }
+      }
+    } catch {
+      /* fall through to the default */
+    }
+    const palette = themeFromSourceColor(argbFromHex(DEFAULT_COLOR));
+    return { palette, cssVars: generateThemeCssVars(palette) };
+  });
+  const theme = useMemo(() => {
+    if (effectiveColor === undefined) return cachedTheme;
+    const palette = themeFromSourceColor(
+      argbFromHex(effectiveColor || DEFAULT_COLOR),
     );
+    return { palette, cssVars: generateThemeCssVars(palette) };
+  }, [effectiveColor, cachedTheme]);
 
-    if (!isEqual(nextThemePalette, cachedThemePalette)) {
-      setCachedThemePalette(nextThemePalette);
+  useEffect(() => {
+    insertStyle(CUSTOM_THEME_KEY, theme.cssVars);
+  }, [theme.cssVars]);
+  useEffect(() => {
+    // Preview (including the deferred frame after close) never reaches storage.
+    if (theme === cachedTheme || effectiveColor !== themeColor.value) return;
+    try {
+      localStorage.setItem(THEME_PALETTE_KEY, JSON.stringify(theme.palette));
+      localStorage.setItem(THEME_CSS_VARS_KEY, JSON.stringify(theme.cssVars));
+    } catch {
+      /* quota or unavailable storage */
     }
+  }, [theme, cachedTheme, effectiveColor, themeColor.value]);
 
-    const nextThemeCssVars = generateThemeCssVars(nextThemePalette);
-
-    if (nextThemeCssVars !== cachedThemeCssVars) {
-      setCachedThemeCssVars(nextThemeCssVars);
+  const colorRef = useRef(themeColor);
+  colorRef.current = themeColor;
+  const setThemeColor = useCallback(async (color: string) => {
+    const setting = colorRef.current;
+    if (setting.value === undefined) {
+      throw new Error('Theme settings are not loaded');
     }
-  }, [
-    themeColor.value,
-    cachedThemePalette,
-    cachedThemeCssVars,
-    setCachedThemeCssVars,
-    setCachedThemePalette,
-  ]);
-
-  const setThemeColor = useCallback(
-    async (color: string) => {
-      if (color === themeColor.value) {
-        return;
-      } else {
-        await themeColor.upsert(color);
+    if (color !== setting.value) {
+      await setting.upsert(color);
+      const confirmed = await setting.refetch();
+      if (confirmed.data?.theme_color?.toLowerCase() !== color.toLowerCase()) {
+        throw new Error('Theme color save was not confirmed');
       }
-
-      const materialColor = themeFromSourceColor(
-        // use default color if theme color is not set
-        argbFromHex(color || DEFAULT_COLOR),
-      );
-
-      if (isEqual(materialColor, cachedThemePalette)) {
-        return;
-      } else {
-        setCachedThemePalette(materialColor);
-      }
-
-      const themeCssVars = generateThemeCssVars(materialColor);
-      setCachedThemeCssVars(themeCssVars);
-    },
-    [
-      themeColor,
-      cachedThemePalette,
-      setCachedThemeCssVars,
-      setCachedThemePalette,
-    ],
-  );
+    }
+  }, []);
+  const setThemePreview = useCallback((next: ThemePreview | null) => {
+    setPreview((current) =>
+      current?.color === next?.color && current?.mode === next?.mode
+        ? current
+        : next,
+    );
+  }, []);
 
   const applyThemeMode = useCallback((mode: ResolvedThemeMode) => {
     changeHtmlThemeMode(mode);
@@ -199,34 +200,43 @@ export function ExperimentalThemeProvider({ children }: PropsWithChildren) {
 
   // initialize theme mode on mount
   useEffect(() => {
+    let cancelled = false;
     const initializeTheme = async () => {
-      if (themeMode.value === ThemeMode.SYSTEM) {
+      if (effectiveMode === ThemeMode.SYSTEM) {
         // Apply a synchronous system fallback first to avoid a light flash.
         applyThemeMode(getSystemThemeMode());
 
         const systemTheme = await appWindow.theme();
+        if (cancelled) return;
         applyThemeMode(
           systemTheme === ThemeMode.DARK ? ThemeMode.DARK : ThemeMode.LIGHT,
         );
       } else if (
-        themeMode.value === ThemeMode.LIGHT ||
-        themeMode.value === ThemeMode.DARK
+        effectiveMode === ThemeMode.LIGHT ||
+        effectiveMode === ThemeMode.DARK
       ) {
         applyThemeMode(
-          themeMode.value === 'dark' ? ThemeMode.DARK : ThemeMode.LIGHT,
+          effectiveMode === 'dark' ? ThemeMode.DARK : ThemeMode.LIGHT,
         );
       } else {
         // Setting value may still be loading; keep current class to avoid visual flicker.
       }
     };
 
-    initializeTheme();
-  }, [applyThemeMode, themeMode.value]);
+    void initializeTheme().catch(() => {
+      if (!cancelled && effectiveMode === ThemeMode.SYSTEM) {
+        applyThemeMode(getSystemThemeMode());
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [applyThemeMode, effectiveMode]);
 
   // listen to theme changed event and change html theme mode
   useEffect(() => {
     const unlisten = appWindow.onThemeChanged((e) => {
-      if (themeMode.value === ThemeMode.SYSTEM) {
+      if (effectiveMode === ThemeMode.SYSTEM) {
         applyThemeMode(
           e.payload === ThemeMode.DARK ? ThemeMode.DARK : ThemeMode.LIGHT,
         );
@@ -234,9 +244,9 @@ export function ExperimentalThemeProvider({ children }: PropsWithChildren) {
     });
 
     return () => {
-      unlisten.then((fn) => fn());
+      void unlisten.then((fn) => fn()).catch(() => {});
     };
-  }, [applyThemeMode, themeMode.value]);
+  }, [applyThemeMode, effectiveMode]);
 
   const setThemeMode = useCallback(
     async (mode: ThemeMode) => {
@@ -253,37 +263,41 @@ export function ExperimentalThemeProvider({ children }: PropsWithChildren) {
   );
 
   const currentThemeMode = useMemo<ResolvedThemeMode>(() => {
-    if (themeMode.value === ThemeMode.DARK) {
+    if (effectiveMode === ThemeMode.DARK) {
       return ThemeMode.DARK;
     }
 
-    if (themeMode.value === ThemeMode.LIGHT) {
+    if (effectiveMode === ThemeMode.LIGHT) {
       return ThemeMode.LIGHT;
     }
 
     return resolvedThemeMode;
-  }, [resolvedThemeMode, themeMode.value]);
+  }, [resolvedThemeMode, effectiveMode]);
 
   useEffect(() => {
-    applyRootStyleVar(currentThemeMode, cachedThemePalette);
-  }, [cachedThemePalette, currentThemeMode]);
+    applyRootStyleVar(currentThemeMode, theme.palette);
+  }, [theme.palette, currentThemeMode]);
 
   const muiTheme = useMemo(
     () =>
-      createMDYTheme(themeColor.value || DEFAULT_COLOR, DEFAULT_FONT_FAMILY),
-    [themeColor.value],
+      createMDYTheme(
+        effectiveColor || hexFromArgb(theme.palette.source),
+        DEFAULT_FONT_FAMILY,
+      ),
+    [effectiveColor, theme.palette.source],
   );
 
   return (
     <ThemeContext.Provider
       value={{
-        themePalette: cachedThemePalette,
-        themeCssVars: cachedThemeCssVars,
+        themePalette: theme.palette,
+        themeCssVars: theme.cssVars,
         themeColor: themeColor.value || DEFAULT_COLOR,
         setThemeColor,
         themeMode: themeMode.value as ThemeMode,
         currentThemeMode,
         setThemeMode,
+        setThemePreview,
       }}
     >
       <ThemeProvider theme={muiTheme}>{children}</ThemeProvider>

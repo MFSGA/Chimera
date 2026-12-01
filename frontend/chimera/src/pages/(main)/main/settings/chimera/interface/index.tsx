@@ -1,9 +1,12 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { CUSTOM_CSS_PRESETS } from '@/assets/custom-css-presets';
 import { PageTitle } from '@/components/page-title';
+import { OS } from '@/consts';
+import useCustomCss from '@/hooks/use-custom-css';
 import * as m from '@/paraglide/messages';
 import LightenAnimationEffectsSwitch from '../_modules/lighten-animation-effects-switch';
 import { SettingsGroup, SettingsLabel } from '../../_modules/settings-card';
-import CustomCssCard from '../../user-interface/_modules/custom-css-card';
+import { SettingsLinkRow } from '../../_modules/settings-link-row';
 import LanguageSelector from '../../user-interface/_modules/language-selector';
 import ThemeColorConfig from '../../user-interface/_modules/theme-color-config';
 import ThemeModeSelector from '../../user-interface/_modules/theme-mode-selector';
@@ -45,16 +48,51 @@ const ThemeModeSettings = () => (
   </div>
 );
 
-const CustomCssSettings = () => (
-  <div className="space-y-4" data-slot="custom-css-settings-container">
-    <SettingsLabel>
-      {m.settings_user_interface_custom_css_group()}
-    </SettingsLabel>
-    <SettingsGroup>
-      <CustomCssCard />
-    </SettingsGroup>
-  </div>
-);
+const CustomCssPresetsEntry = () => {
+  const { state } = useCustomCss();
+  const enabled = CUSTOM_CSS_PRESETS.filter(
+    (preset) =>
+      (!preset.platform || preset.platform === OS) &&
+      state.enabledPresets.includes(preset.id),
+  ).length;
+  return (
+    <div data-slot="custom-css-presets-section">
+      <SettingsLabel>
+        {m.settings_user_interface_custom_css_presets_group()}
+      </SettingsLabel>
+      <SettingsGroup>
+        <SettingsLinkRow
+          to="/main/settings/chimera/interface/presets"
+          title={m.settings_user_interface_custom_css_presets_group()}
+          description={m.settings_user_interface_custom_css_presets_entry_count(
+            { count: enabled },
+          )}
+          data-slot="custom-css-presets-entry"
+        />
+      </SettingsGroup>
+    </div>
+  );
+};
+const CustomCssItemsEntry = () => {
+  const { state } = useCustomCss();
+  return (
+    <div data-slot="custom-css-items-section">
+      <SettingsLabel>
+        {m.settings_user_interface_custom_css_group()}
+      </SettingsLabel>
+      <SettingsGroup>
+        <SettingsLinkRow
+          to="/main/settings/chimera/interface/custom-css"
+          title={m.settings_user_interface_custom_css_group()}
+          description={m.settings_user_interface_custom_css_entry_count({
+            count: state.items.length,
+          })}
+          data-slot="custom-css-items-entry"
+        />
+      </SettingsGroup>
+    </div>
+  );
+};
 
 function RouteComponent() {
   return (
@@ -63,7 +101,8 @@ function RouteComponent() {
       <div className="space-y-4 px-4 pb-4">
         <LanguageSettings />
         <ThemeModeSettings />
-        <CustomCssSettings />
+        <CustomCssPresetsEntry />
+        <CustomCssItemsEntry />
       </div>
     </>
   );

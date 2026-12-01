@@ -20,7 +20,9 @@ import { useUiSwitch } from '@/features/ui-switch/use-ui-switch';
 import * as m from '@/paraglide/messages';
 import type { Locale } from '@/paraglide/runtime';
 import { atomIsDrawerOnlyIcon } from '@/store';
+import { formatError } from '@/utils';
 import { languageOptions } from '@/utils/language';
+import { message } from '@/utils/notification';
 
 const commonSx = {
   width: 128,
@@ -129,7 +131,12 @@ const ThemeColor = () => {
             startIcon={<Done />}
             onClick={() => {
               if (isHexColor(value)) {
-                void setThemeColor(value);
+                void setThemeColor(value).catch((error) =>
+                  message(formatError(error), {
+                    title: m.common_error(),
+                    kind: 'error',
+                  }),
+                );
               } else {
                 // 如果输入的不是有效的十六进制颜色，则恢复为之前的值
                 setValue(themeColor);

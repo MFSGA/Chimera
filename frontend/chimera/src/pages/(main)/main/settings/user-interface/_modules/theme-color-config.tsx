@@ -1,9 +1,32 @@
-import { cn } from '@chimera/ui';
+import { Button } from '@chimera/ui/button';
 import {
-  DEFAULT_COLOR,
-  useExperimentalThemeContext,
-} from '@/components/providers/theme-provider';
+  HctColorPicker,
+  HctColorPickerHexField,
+  HctColorPickerPreset,
+  HctColorPickerPresets,
+  HctColorPickerSlider,
+  HctColorPickerSliders,
+} from '@chimera/ui/hct-color-picker';
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverTrigger,
+} from '@chimera/ui/popover';
+import {
+  SegmentedButton,
+  SegmentedButtonItem,
+} from '@chimera/ui/segmented-button';
+import ArrowForwardIosRounded from '~icons/material-symbols/arrow-forward-ios-rounded';
+import BrightnessMediumRounded from '~icons/material-symbols/brightness-medium-rounded';
+import DarkModeRounded from '~icons/material-symbols/dark-mode-rounded';
+import LightModeRounded from '~icons/material-symbols/light-mode-rounded';
+import { useEffect, useState } from 'react';
+import { useExperimentalThemeContext } from '@/components/providers/theme-provider';
 import * as m from '@/paraglide/messages';
+import { formatError } from '@/utils';
+import { message } from '@/utils/notification';
+import { ThemeMode } from '@/utils/theme';
 import {
   ItemContainer,
   ItemLabel,
@@ -13,64 +36,230 @@ import {
   SettingsCardContent,
 } from '../../_modules/settings-card';
 
-const PRESET_COLORS = [
-  DEFAULT_COLOR,
-  '#9e1e67',
+const PERSETS = [
+  '#fa89af',
+  '#FF8998',
+  '#F585D3',
+  '#D490FF',
+  '#B89CFF',
   '#3d009e',
   '#00089e',
   '#066b9e',
-  '#9e5a00',
+  '#3e64a7',
+  '#4CC4E1',
+  '#33ccbb',
+  '#61cb93',
+  '#f3a81e',
+  '#ff9565',
 ];
 
+// The system accent color arrives as uppercase `#RRGGBB`; the picker emits
+// lowercase.
+const isSameColor = (a: string, b: string) =>
+  a.toLowerCase() === b.toLowerCase();
+
 export default function ThemeColorConfig() {
-  const { themeColor, setThemeColor } = useExperimentalThemeContext();
+  const { themeColor, themeMode, setThemeColor, setThemePreview } =
+    useExperimentalThemeContext();
+
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(themeColor);
+  const [previewMode, setPreviewMode] = useState<ThemeMode>();
+  const [applying, setApplying] = useState(false);
+  const [closeWhenSaved, setCloseWhenSaved] = useState(false);
+
+  useEffect(() => {
+    setThemePreview(open ? { color: draft, mode: previewMode } : null);
+  }, [open, draft, previewMode, setThemePreview]);
+
+  // Leaving the page with the panel open must not keep the preview.
+  useEffect(() => () => setThemePreview(null), [setThemePreview]);
+
+  // `upsert` resolves before the saved value is refetched; closing (and so
+  // dropping the preview) any earlier would flash the old color.
+  useEffect(() => {
+    if (closeWhenSaved && isSameColor(themeColor, draft)) {
+      setCloseWhenSaved(false);
+      setOpen(false);
+    }
+  }, [closeWhenSaved, themeColor, draft]);
+
+  const modes = [
+    {
+      value: ThemeMode.DARK,
+      label: m.settings_user_interface_theme_mode_dark(),
+      Icon: DarkModeRounded,
+    },
+    {
+      value: ThemeMode.SYSTEM,
+      label: m.settings_user_interface_theme_mode_system(),
+      Icon: BrightnessMediumRounded,
+    },
+    {
+      value: ThemeMode.LIGHT,
+      label: m.settings_user_interface_theme_mode_light(),
+      Icon: LightModeRounded,
+    },
+  ];
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    // Closing mid-save would drop the preview before the color is saved.
+    if (applying || closeWhenSaved) {
+      return;
+    }
+
+    if (nextOpen) {
+      setDraft(themeColor);
+      setPreviewMode(undefined);
+    }
+
+    setCloseWhenSaved(false);
+    setOpen(nextOpen);
+  };
+
+  const handleDraftChange = (color: string) => {
+    if (applying || closeWhenSaved) return;
+    setDraft(color);
+    setCloseWhenSaved(false);
+  };
+
+  const handleModeChange = (value: string) => {
+    // Clicking the selected mode again deselects it; keep one selected.
+    if (value && !applying && !closeWhenSaved) {
+      setPreviewMode(value as ThemeMode);
+    }
+  };
+
+  const handleApply = async () => {
+    if (applying || closeWhenSaved) return;
+    setApplying(true);
+
+    try {
+      await setThemeColor(draft);
+      setCloseWhenSaved(true);
+    } catch (error) {
+      message(`Update theme color failed!\n Error: ${formatError(error)}`, {
+        title: 'Error',
+        kind: 'error',
+      });
+    } finally {
+      setApplying(false);
+    }
+  };
 
   return (
-    <SettingsCard data-slot="theme-color-config-card">
-      <SettingsCardContent>
-        <ItemContainer>
-          <ItemLabel>
-            <ItemLabelText>
-              {m.settings_user_interface_theme_color_label()}
-            </ItemLabelText>
-            <ItemLabelDescription className="flex items-center gap-1.5">
-              <span
-                className="inline-block size-3 rounded-full"
-                style={{ backgroundColor: themeColor }}
-              />
-              <span>{themeColor}</span>
-            </ItemLabelDescription>
-          </ItemLabel>
+    <SettingsCard className="relative" data-slot="theme-color-config-card">
+      <Popover open={open} onOpenChange={handleOpenChange}>
+        <PopoverTrigger asChild>
+          <SettingsCardContent data-slot="theme-color-config-trigger" asChild>
+            <Button className="text-on-surface! h-auto w-full rounded-none px-5 text-left text-base">
+              <ItemContainer>
+                <ItemLabel>
+                  <ItemLabelText>
+                    {m.settings_user_interface_theme_color_label()}
+                  </ItemLabelText>
 
-          <div className="flex items-center gap-2">
-            <div className="hidden items-center gap-1.5 sm:flex">
-              {PRESET_COLORS.map((color) => (
-                <button
-                  type="button"
-                  aria-label={color}
-                  key={color}
-                  className={cn(
-                    'size-7 rounded-full border-2 transition-transform hover:scale-110',
-                    themeColor === color
-                      ? 'border-primary'
-                      : 'border-transparent',
-                  )}
-                  style={{ backgroundColor: color }}
-                  onClick={() => void setThemeColor(color)}
-                />
+                  <ItemLabelDescription className="space-x-1.5">
+                    <span
+                      className="bg-primary inline-block size-3 rounded-full"
+                      data-slot="theme-color-config-colorful-preview"
+                      style={{
+                        backgroundColor: themeColor,
+                      }}
+                    />
+
+                    <span>{themeColor}</span>
+                  </ItemLabelDescription>
+                </ItemLabel>
+
+                <ArrowForwardIosRounded />
+              </ItemContainer>
+            </Button>
+          </SettingsCardContent>
+        </PopoverTrigger>
+
+        {/* Must follow the trigger: Radix registers the trigger as the anchor
+            until it sees a custom one, so this registration has to run last. */}
+        <PopoverAnchor className="pointer-events-none absolute right-0 bottom-0 size-0" />
+
+        {/* A left placement makes Radix slide the panel vertically near the
+            window bottom instead of capping its height under the row. */}
+        <PopoverContent
+          side="left"
+          align="start"
+          sideOffset={0}
+          alignOffset={8}
+          sticky="always"
+          aria-label={m.settings_user_interface_theme_color_label()}
+          className="w-78"
+        >
+          <HctColorPicker
+            className="min-h-0 gap-3 overflow-y-auto p-4 *:shrink-0"
+            value={draft}
+            onValueChange={handleDraftChange}
+          >
+            <HctColorPickerPresets
+              aria-label={m.settings_user_interface_theme_color_presets()}
+            >
+              {PERSETS.map((value) => (
+                <HctColorPickerPreset key={value} value={value} />
               ))}
-            </div>
+            </HctColorPickerPresets>
 
-            <input
-              type="color"
-              aria-label={m.settings_user_interface_theme_color_label()}
-              className="border-outline-variant h-10 w-12 cursor-pointer rounded-xl border bg-transparent p-1"
-              value={themeColor}
-              onChange={(event) => void setThemeColor(event.target.value)}
+            <HctColorPickerHexField
+              label={m.settings_user_interface_theme_color_hex_source()}
             />
-          </div>
-        </ItemContainer>
-      </SettingsCardContent>
+
+            <HctColorPickerSliders>
+              <HctColorPickerSlider
+                channel="hue"
+                label={m.settings_user_interface_theme_color_hue()}
+              />
+
+              <HctColorPickerSlider
+                channel="chroma"
+                label={m.settings_user_interface_theme_color_chroma()}
+              />
+
+              <HctColorPickerSlider
+                channel="tone"
+                label={m.settings_user_interface_theme_color_tone()}
+              />
+            </HctColorPickerSliders>
+
+            <SegmentedButton
+              data-slot="theme-color-config-mode-preview"
+              aria-label={m.settings_user_interface_theme_mode_label()}
+              value={previewMode ?? themeMode}
+              onValueChange={handleModeChange}
+            >
+              {modes.map(({ value, label, Icon }) => (
+                <SegmentedButtonItem
+                  key={value}
+                  value={value}
+                  aria-label={label}
+                  title={label}
+                >
+                  <Icon className="size-5" />
+                </SegmentedButtonItem>
+              ))}
+            </SegmentedButton>
+
+            <Button
+              data-slot="theme-color-config-apply"
+              className="self-end"
+              variant="flat"
+              disabled={
+                applying || closeWhenSaved || isSameColor(draft, themeColor)
+              }
+              loading={applying}
+              onClick={handleApply}
+            >
+              {m.common_apply()}
+            </Button>
+          </HctColorPicker>
+        </PopoverContent>
+      </Popover>
     </SettingsCard>
   );
 }
