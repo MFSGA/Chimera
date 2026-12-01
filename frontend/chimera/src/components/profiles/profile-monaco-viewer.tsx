@@ -1,18 +1,15 @@
 import { openThat } from '@chimera/interface';
 import { cn } from '@chimera/ui';
 import MonacoEditor from '@monaco-editor/react';
-import { useAtomValue } from 'jotai';
-import { type JSONSchema7 } from 'json-schema';
-import nyanpasuMergeSchema from 'meta-json-schema/schemas/clash-nyanpasu-merge-json-schema.json';
-import clashMetaSchema from 'meta-json-schema/schemas/meta-json-schema.json';
 import * as monaco from 'monaco-editor';
-import { configureMonacoYaml } from 'monaco-yaml';
 import { nanoid } from 'nanoid';
 import { useCallback, useMemo, useRef } from 'react';
 import { OS } from '@/consts';
-import { yamlMonaco } from '@/services/monaco';
-// schema
-import { themeMode } from '@/store';
+import { useMonacoTheme } from '@/pages/(editor)/editor/_modules/use-monaco-theme';
+import {
+  beforeEditorMount,
+  getMonacoFontFamily,
+} from '@/pages/(editor)/editor/_modules/utils';
 
 type IMarker = monaco.editor.IMarker;
 type IStandaloneCodeEditor = monaco.editor.IStandaloneCodeEditor;
@@ -25,82 +22,14 @@ export interface ProfileMonacoViewProps {
   readonly?: boolean;
   schemaType?: 'clash' | 'merge';
   onValidate?: (markers: IMarker[]) => void;
+  onMount?: (instance: IStandaloneCodeEditor) => void;
+  wordWrap?: boolean;
+  modelPath?: string;
 }
 
 export interface ProfileMonacoViewRef {
   getValue: () => string | undefined;
 }
-
-let initd = false;
-
-export const beforeEditorMount = () => {
-  if (initd) return;
-
-  monaco.typescript.javascriptDefaults.setCompilerOptions({
-    target: monaco.typescript.ScriptTarget.ES2020,
-    allowNonTsExtensions: true,
-    allowJs: true,
-  });
-
-  configureMonacoYaml(yamlMonaco, {
-    validate: true,
-    enableSchemaRequest: true,
-    completion: true,
-    schemas: [
-      {
-        uri: 'https://chimera.invalid/schemas/clash.json',
-        fileMatch: ['**/*.clash.yaml', '**/*.runtime.yaml'],
-        // @ts-expect-error JSONSchema7 as JSONSchema
-        schema: clashMetaSchema as JSONSchema7,
-      },
-      {
-        uri: 'https://chimera.invalid/schemas/merge.json',
-        fileMatch: ['**/*.merge.yaml'],
-        // @ts-expect-error JSONSchema7 as JSONSchema
-        schema: nyanpasuMergeSchema as JSONSchema7,
-      },
-    ],
-  });
-
-  const registerLinkProvider = (language: string) => {
-    monaco.languages.registerLinkProvider(language, {
-      provideLinks: (model) => {
-        const links = [];
-        const urlRegex = /\b(?:https?:\/\/|www\.)[^\s<>"']*[^<>\s"',.!?]/gi;
-
-        for (let i = 1; i <= model.getLineCount(); i++) {
-          const line = model.getLineContent(i);
-          let match;
-
-          while ((match = urlRegex.exec(line)) !== null) {
-            const url = match[0].startsWith('http')
-              ? match[0]
-              : `https://${match[0]}`;
-            links.push({
-              range: new monaco.Range(
-                i,
-                match.index + 1,
-                i,
-                match.index + match[0].length + 1,
-              ),
-              url,
-            });
-          }
-        }
-
-        return {
-          links,
-          dispose: () => {},
-        };
-      },
-    });
-  };
-
-  registerLinkProvider('javascript');
-  registerLinkProvider('lua');
-  registerLinkProvider('yaml');
-  initd = true;
-};
 
 export default function ProfileMonacoViewer({
   value,
@@ -109,9 +38,12 @@ export default function ProfileMonacoViewer({
   schemaType,
   className,
   onValidate,
+  onMount,
+  wordWrap = false,
+  modelPath,
   ...others
 }: ProfileMonacoViewProps) {
-  const mode = useAtomValue(themeMode);
+  const theme = useMonacoTheme();
 
   const path = useMemo(
     () => `${nanoid()}.${schemaType ? `${schemaType}.` : ''}${language}`,
@@ -132,6 +64,7 @@ export default function ProfileMonacoViewer({
   const handleEditorDidMount = useCallback(
     (editor: IStandaloneCodeEditor, _monaco: typeof monaco) => {
       editorRef.current = editor;
+      onMount?.(editor);
 
       // Enable URL detection and handling
       editor.onMouseDown((e) => {
@@ -173,7 +106,7 @@ export default function ProfileMonacoViewer({
         }
       });
     },
-    [],
+    [onMount],
   );
 
   return (
@@ -181,14 +114,15 @@ export default function ProfileMonacoViewer({
       className={cn(className)}
       value={value}
       language={language}
-      path={path}
-      theme={mode === 'light' ? 'vs' : 'vs-dark'}
+      path={modelPath ?? path}
+      theme={theme}
       beforeMount={beforeEditorMount}
       onMount={handleEditorDidMount}
       onChange={onChange}
       onValidate={onValidate}
       options={{
         readOnly: readonly,
+        wordWrap: wordWrap ? 'on' : 'off',
         mouseWheelZoom: true,
         renderValidationDecorations: 'on',
         tabSize: language === 'yaml' ? 2 : 4,
@@ -196,7 +130,7 @@ export default function ProfileMonacoViewer({
         automaticLayout: true,
         fontLigatures: true,
         smoothScrolling: true,
-        fontFamily: `'Cascadia Code NF', 'Cascadia Code', Fira Code, JetBrains Mono, Roboto Mono, "Source Code Pro", Consolas, Menlo, Monaco, monospace, "Courier New", "Apple Color Emoji"${OS === 'windows' ? ', twemoji mozilla' : ''}`,
+        fontFamily: getMonacoFontFamily(OS),
         quickSuggestions: {
           strings: true,
           comments: true,

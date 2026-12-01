@@ -1,29 +1,10 @@
-/**
- * 配置文件页面父路由
- *
- * 迁移自 ref: `src/pages/(main)/main/profiles/route.tsx`
- *
- * 职责：
- * - 提供双栏布局：左侧侧栏（ProfilesNavigate）+ 右侧内容区（子路由）
- * - 提供 URL search 参数验证（支持从 URL 传递订阅链接）
- * - 通过 AnimatedOutletPreset 渲染子路由过渡动画
- *
- * 当前阶段（Profiles Step 2 — 侧栏导航迁移）：
- * - 添加 Sidebar 双栏布局，匹配 ref 的 profiles/route.tsx
- * - 左侧 SidebarContent 显示 ProfilesNavigate（按配置类型导航）
- * - 右侧使用 AppContentScrollArea + AnimatedOutletPreset
- * - 保留 validateSearch 验证 subscribeUrl/subscribeName/subscribeDesc
- *
- * 后续迁移计划：
- * - 添加 $type 子路由（按 ProfileType 过滤配置列表）
- * - 添加 inspect 子路由（配置内省）
- */
-
 import { AppContentScrollArea } from '@chimera/ui/scroll-area';
 import { Sidebar, SidebarContent } from '@chimera/ui/sidebar';
 import { cn } from '@chimera/utils';
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, useMatches } from '@tanstack/react-router';
+import { cva } from 'class-variance-authority';
 import { AnimatedOutletPreset } from '@/components/router/animated-outlet';
+import * as m from '@/paraglide/messages';
 import ProfilesDndProvider from './_modules/profiles-dnd-provider';
 import ProfilesLayoutProvider from './_modules/profiles-layout-provider';
 import ProfilesNavigate from './_modules/profiles-navigate';
@@ -69,48 +50,53 @@ export const Route = createFileRoute('/(main)/main/profiles')({
     };
   },
   component: RouteComponent,
+  staticData: { crumb: { title: () => m.navbar_label_profiles(), hub: true } },
 });
 
-/**
- * Profiles 页面布局组件
- *
- * 使用 Sidebar 组件提供双栏布局（匹配 ref）：
- * - 左侧：配置类型导航列表（SidebarContent + ProfilesNavigate）
- * - 右侧：配置列表内容区（AppContentScrollArea + AnimatedOutletPreset）
- */
+const profilesContentVariants = cva('mx-auto flex w-full flex-col', {
+  variants: {
+    layout: {
+      scroll: 'container max-w-7xl min-h-full',
+      fill: 'h-full min-h-0',
+    },
+  },
+});
+const profilesOutletVariants = cva('flex flex-1 flex-col', {
+  variants: { layout: { scroll: '', fill: 'min-h-0' } },
+});
+
 function RouteComponent() {
+  const layout = useMatches({
+    select: (matches) => matches.at(-1)?.staticData.layout ?? 'scroll',
+  });
   return (
     <ProfilesLayoutProvider>
       <ProfilesDndProvider>
         <Sidebar data-slot="profiles-container">
-          {/* 左侧侧边栏：配置类型导航 */}
           <SidebarContent
             className="bg-surface-variant/50 min-w-72 dark:bg-transparent [&>div>div]:block!"
             data-slot="profiles-sidebar-scroll-area"
           >
             <ProfilesNavigate />
           </SidebarContent>
-
-          {/*
-        右侧内容区域：配置列表
-        使用 AppContentScrollArea 提供统一的滚动管理
-      */}
           <AppContentScrollArea
             className={cn(
               'group/profiles-content flex-[2.5_1_0%]',
-              // 为 AnimatedOutletPreset 过渡动画保留 overflow-clip
               'overflow-clip',
+              'data-[layout=fill]:[&>[data-slot=scroll-area-viewport]]:overflow-clip!',
+              'data-[layout=fill]:[&>[data-slot=scroll-area-viewport]>div]:h-full!',
+              'data-[layout=fill]:dark:bg-mixed-background',
             )}
+            data-layout={layout}
             data-slot="profiles-content-scroll-area"
           >
             <div
-              className={cn(
-                'container mx-auto w-full max-w-7xl',
-                'flex min-h-full flex-col',
-              )}
+              className={profilesContentVariants({ layout })}
               data-slot="profiles-content"
             >
-              <AnimatedOutletPreset className="flex flex-1 flex-col" />
+              <AnimatedOutletPreset
+                className={profilesOutletVariants({ layout })}
+              />
             </div>
           </AppContentScrollArea>
         </Sidebar>

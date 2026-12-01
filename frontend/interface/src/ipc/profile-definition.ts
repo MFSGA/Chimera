@@ -6,6 +6,11 @@ import type {
 export const remoteProfileDefinitionOf = (
   item: ProfileItem_Serialize,
 ): ProfileDefinition_Deserialize | null => {
+  if (item.type === 'transform') {
+    return item.transform.source.type === 'remote'
+      ? { type: 'transform', transform: item.transform }
+      : null;
+  }
   if (
     item.type !== 'config' ||
     item.config.type !== 'file' ||

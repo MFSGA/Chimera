@@ -145,6 +145,19 @@ export const commands = {
     typedError<boolean, string>(
       __TAURI_INVOKE('claim_pending_deep_link', { id }),
     ),
+  /**  Download and classify a profile URL for confirmation; never write a profile. */
+  probeProfileUrl: (
+    url: string,
+    option: {
+      user_agent?: string | null;
+      with_proxy: boolean | null;
+      self_proxy: boolean | null;
+      update_interval_minutes: RemoteSyncInterval | null;
+    } | null,
+  ) =>
+    typedError<ProfileUrlProbe, string>(
+      __TAURI_INVOKE('probe_profile_url', { url, option }),
+    ),
   importProfile: (
     url: string,
     name: string | null,
@@ -154,10 +167,18 @@ export const commands = {
       self_proxy: boolean | null;
       update_interval_minutes: RemoteSyncInterval | null;
     } | null,
+    transform:
+      { type: 'overlay' } | { type: 'script'; runtime: ScriptRuntime } | null,
     folder: string | null,
   ) =>
     typedError<MutationOutcome<ProfileId>, string>(
-      __TAURI_INVOKE('import_profile', { url, name, option, folder }),
+      __TAURI_INVOKE('import_profile', {
+        url,
+        name,
+        option,
+        transform,
+        folder,
+      }),
     ),
   importProfileWithMode: (
     url: string,
@@ -3101,6 +3122,37 @@ export type IVerge_Serialize = {
   window_type: WindowType | null;
 };
 
+export type ImportClassification = {
+  /**  None when the signals do not settle on a kind. */
+  suggested: ProfileImportKind | null;
+  /**  Every signal found, whether or not it decided the suggestion. */
+  evidence: ImportEvidence[];
+};
+
+export type ImportEvidence = {
+  kind: ProfileImportKind;
+  signal: ImportSignal;
+};
+
+/**  A signal that a downloaded profile is of some kind. */
+export type ImportSignal =
+  /**  `subscription-userinfo` carries the traffic quota of a subscription. */
+  | 'subscription_quota'
+  /**  `profile-title` names a subscription. */
+  | 'profile_title'
+  /**  `profile-update-interval` asks a subscription to be refreshed. */
+  | 'update_interval'
+  /**  The extension of the file name in `Content-Disposition` or the URL path. */
+  | 'file_extension'
+  /**  The media type in `Content-Type`. */
+  | 'content_type'
+  /**  A YAML mapping with `proxies` or `proxy-providers`. */
+  | 'proxies_key'
+  /**  A YAML mapping with `prepend-`, `append-`, `override__` or `filter__` keys. */
+  | 'overlay_directives'
+  /**  Lines that read as the script language. */
+  | 'script_syntax';
+
 /**  The link type of the primary network interface. */
 export type InterfaceKind = 'wifi' | 'ethernet' | 'other';
 
@@ -3727,6 +3779,15 @@ export type ProfileFolder = {
 /**  Stable profile identifier. It is also the key used by [`Profiles::items`]. */
 export type ProfileId = string;
 
+/**  What a downloaded profile can be imported as. */
+export type ProfileImportKind =
+  /**  A Clash config file. */
+  | 'config'
+  /**  A merge: a YAML overlay applied to a config. */
+  | 'overlay'
+  | 'javascript'
+  | 'lua';
+
 /**  One named profile item. */
 export type ProfileItem = ProfileItem_Serialize | ProfileItem_Deserialize;
 
@@ -3896,6 +3957,22 @@ export type ProfileSyncSummary = {
   journal_degraded: boolean;
   has_registration_error: boolean;
   history_limit: number;
+};
+
+/**  A profile URL downloaded once so the user can confirm how to import it. */
+export type ProfileUrlProbe = {
+  classification: ImportClassification;
+  /**  The kinds whose import validation accepts the content. */
+  accepted: ProfileImportKind[];
+  /**  `profile-title`, else the name the import would derive from the URL. */
+  suggested_name: string;
+  subscription: ProfileSubscriptionInfo;
+  suggested_update_interval_minutes: number | null;
+  /**
+   *  Imported as is when the user picks a local import, so it is not
+   *  downloaded twice.
+   */
+  content: string;
 };
 
 export type ProviderName = string;

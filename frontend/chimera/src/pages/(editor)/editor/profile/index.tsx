@@ -1,24 +1,33 @@
 import {
-  getProfileSource,
   isTransformItem,
-  useProfile,
   useProfileContent,
   useRuntimeTransformDiagnostics,
 } from '@chimera/interface';
-import { Button } from '@chimera/ui/button';
-import TextMarquee from '@chimera/ui/text-marquee';
 import { createFileRoute } from '@tanstack/react-router';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { ask } from '@tauri-apps/plugin-dialog';
 import type { editor } from 'monaco-editor';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import ProfileMonacoViewer from '@/components/profiles/profile-monaco-viewer';
 import { useBlockTask } from '@/components/providers/block-task-provider';
+import { isMacOS } from '@/consts';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
 import { message } from '@/utils/notification';
+import ActionButton from '../_modules/action-button';
+import Chip from '../_modules/chip';
+import { EditorFooter } from '../_modules/footer';
 import Header from '../_modules/header';
+import { useCurrentProfile, useDraft } from '../_modules/hooks';
+import LoadingSkeleton from '../_modules/loading-skeleton';
+import { EDITOR_SHORTCUTS, useShortcuts } from '../_modules/shortcuts';
+import { EditorStatus, hasErrors } from '../_modules/status';
+import {
+  EditorToolbar,
+  EditorTools,
+  ShortcutTooltip,
+} from '../_modules/toolbar';
 
 const currentWindow = getCurrentWebviewWindow();
 
@@ -31,51 +40,29 @@ export const Route = createFileRoute('/(editor)/editor/profile/')({
 
 function RouteComponent() {
   const { uid } = Route.useSearch();
-  const { query: profiles } = useProfile();
+  return <ProfileEditor key={uid} uid={uid} />;
+}
+
+function ProfileEditor({ uid }: { uid: string }) {
+  const profiles = useCurrentProfile(uid);
   const content = useProfileContent(uid);
-  const profile = profiles.data?.items.find((item) => item.uid === uid);
+  const profile = profiles.data;
   const isTransform = profile ? isTransformItem(profile) : false;
   const diagnostics = useRuntimeTransformDiagnostics(isTransform);
   const transform =
     profile?.type === 'transform' ? profile.transform : undefined;
-  const source = profile ? getProfileSource(profile) : undefined;
-  const profileFile = source
-    ? source.type === 'remote'
-      ? source.file
-      : source.binding.file
-    : undefined;
   const runtimeFailure =
     diagnostics.data?.failure?.transform_uid === uid
       ? diagnostics.data.failure
       : null;
-  const readOnly = source?.type === 'remote';
-  const language =
-    transform?.type === 'script'
-      ? transform.runtime === 'lua'
-        ? 'lua'
-        : 'javascript'
-      : 'yaml';
-  const schemaType = transform?.type === 'overlay' ? 'merge' : 'clash';
-  const markers = useRef<editor.IMarker[]>([]);
-  const loadedContent = useRef<{ uid: string; value: string } | undefined>(
-    undefined,
-  );
-  const [editorValue, setEditorValue] = useState<string>();
-
-  useEffect(() => {
-    const nextValue = content.query.data;
-    if (typeof nextValue !== 'string') return;
-
-    const previous = loadedContent.current;
-    loadedContent.current = { uid, value: nextValue };
-    setEditorValue((current) => {
-      const switchedProfile = previous?.uid !== uid;
-      const remainedUnedited = current === previous?.value;
-      return current === undefined || switchedProfile || remainedUnedited
-        ? nextValue
-        : current;
-    });
-  }, [content.query.data, uid]);
+  const readOnly = profile?.readOnly ?? true;
+  const language = profile?.language ?? 'yaml';
+  const schemaType = profile?.schemaType;
+  const [markers, setMarkers] = useState<editor.IMarker[]>([]);
+  const [editorInstance, setEditorInstance] =
+    useState<editor.IStandaloneCodeEditor | null>(null);
+  const [wordWrap, setWordWrap] = useState(false);
+  const [editorValue, setEditorValue] = useDraft(content.query.data);
 
   const dirty =
     editorValue !== undefined &&
@@ -91,31 +78,42 @@ function RouteComponent() {
     return confirmDirtyClose();
   }, [confirmDirtyClose]);
 
-  const saveTask = useBlockTask(`save-profile-content-${uid}`, async () => {
-    if (readOnly || editorValue === undefined) return;
-    if (markers.current.some((marker) => marker.severity === 8)) {
-      await message(m.editor_validate_error_message(), {
-        title: m.common_error(),
-        kind: 'error',
-      });
-      return;
-    }
-
-    try {
-      const outcome = await content.upsert.mutateAsync(editorValue);
-      if (outcome?.status === 'committed_degraded') {
-        await diagnostics.refetch();
+  const saveTask = useBlockTask(
+    `save-profile-content-${uid}`,
+    async (close: boolean) => {
+      if (
+        readOnly ||
+        editorValue === undefined ||
+        !dirty ||
+        !profile ||
+        content.query.isError
+      ) {
         return;
       }
-      await currentWindow.close();
-    } catch (error) {
-      await diagnostics.refetch();
-      await message(formatError(error), {
-        title: m.common_error(),
-        kind: 'error',
-      });
-    }
-  });
+      if (hasErrors(markers)) {
+        await message(m.editor_validate_error_message(), {
+          title: m.common_error(),
+          kind: 'error',
+        });
+        return;
+      }
+
+      try {
+        const outcome = await content.upsert.mutateAsync(editorValue);
+        if (outcome?.status === 'committed_degraded') {
+          await diagnostics.refetch();
+          return;
+        }
+        if (close) await currentWindow.close();
+      } catch (error) {
+        await diagnostics.refetch();
+        await message(formatError(error), {
+          title: m.common_error(),
+          kind: 'error',
+        });
+      }
+    },
+  );
   const save = useLockFn(saveTask.execute);
 
   const cancel = useLockFn(async () => {
@@ -125,47 +123,74 @@ function RouteComponent() {
 
   const reset = useCallback(() => {
     setEditorValue(content.query.data ?? '');
-  }, [content.query.data]);
+  }, [content.query.data, setEditorValue]);
 
+  useShortcuts(
+    [
+      [EDITOR_SHORTCUTS.apply, () => void save(false)],
+      [EDITOR_SHORTCUTS.save, () => void save(true)],
+      [EDITOR_SHORTCUTS.close, () => void cancel()],
+      [EDITOR_SHORTCUTS.wordWrap, () => setWordWrap((value) => !value)],
+    ],
+    isMacOS,
+  );
   const loading = profiles.isLoading || content.query.isLoading;
   const error = profiles.error ?? content.query.error;
 
   return (
     <>
-      <Header beforeClose={beforeClose} />
+      <Header
+        title={profile && `${profile.name}.${profile.extension}`}
+        dirty={dirty}
+        beforeClose={beforeClose}
+      />
 
       {loading ? (
-        <div className="text-on-surface-variant grid min-h-0 flex-1 place-items-center text-sm">
-          {m.common_loading()}
-        </div>
+        <LoadingSkeleton />
       ) : !profile || error ? (
         <div className="text-error grid min-h-0 flex-1 place-items-center p-4 text-sm">
           {error ? formatError(error) : `Profile not found: ${uid}`}
         </div>
       ) : (
         <>
-          <div className="bg-primary-container dark:bg-on-primary flex h-12 shrink-0 items-center gap-2 px-3">
-            <TextMarquee className="min-w-0 flex-1 text-sm font-medium">
-              {profile.name}.{profileFile?.split('.').pop() ?? 'yaml'}
-            </TextMarquee>
+          <EditorToolbar>
+            <div
+              className="text-sm font-medium"
+              data-slot="editor-header-language"
+            >
+              {language === 'yaml'
+                ? 'YAML'
+                : language === 'lua'
+                  ? 'Lua'
+                  : 'JavaScript'}
+            </div>
             {readOnly && (
-              <span className="bg-surface rounded-full px-3 py-1 text-xs font-bold">
+              <Chip className="bg-surface/60 dark:bg-primary-container">
                 {m.editor_read_only_chip()}
-              </span>
+              </Chip>
             )}
-          </div>
+            <div className="flex-1" />
+            <EditorTools
+              editor={editorInstance}
+              readOnly={readOnly}
+              canFormat={language !== 'lua'}
+              wordWrap={wordWrap}
+              onWordWrapChange={setWordWrap}
+            />
+          </EditorToolbar>
 
-          <div className="min-h-0 flex-1">
+          <div className="min-h-0 flex-1" data-slot="editor-content">
             <ProfileMonacoViewer
               className="h-full w-full"
               value={editorValue}
               language={language}
-              schemaType={language === 'yaml' ? schemaType : undefined}
+              schemaType={schemaType}
+              modelPath={profile.virtualPath}
               readonly={readOnly}
               onChange={setEditorValue}
-              onValidate={(nextMarkers) => {
-                markers.current = nextMarkers;
-              }}
+              onValidate={setMarkers}
+              onMount={setEditorInstance}
+              wordWrap={wordWrap}
             />
           </div>
 
@@ -191,27 +216,42 @@ function RouteComponent() {
             </div>
           )}
 
-          <div className="bg-background flex h-12 shrink-0 items-center gap-2 px-3">
-            <Button disabled={!dirty || readOnly} onClick={reset}>
-              {m.common_reset()}
-            </Button>
+          <EditorFooter>
+            <EditorStatus editor={editorInstance} markers={markers} />
             <div className="flex-1" />
-            <Button
-              data-slot="profile-editor-cancel"
-              onClick={() => void cancel()}
-            >
-              {m.common_cancel()}
-            </Button>
-            <Button
-              variant="flat"
-              disabled={!dirty || readOnly}
-              loading={saveTask.isPending}
-              data-slot="profile-editor-save"
-              onClick={() => void save()}
-            >
-              {m.common_save()}
-            </Button>
-          </div>
+            <ActionButton disabled={!dirty || readOnly} onClick={reset}>
+              {m.common_reset()}
+            </ActionButton>
+            <ShortcutTooltip shortcut={EDITOR_SHORTCUTS.close}>
+              <ActionButton
+                data-slot="profile-editor-cancel"
+                onClick={() => void cancel()}
+              >
+                {m.common_cancel()}
+              </ActionButton>
+            </ShortcutTooltip>
+            <ShortcutTooltip shortcut={EDITOR_SHORTCUTS.apply}>
+              <ActionButton
+                variant="flat"
+                disabled={!dirty || readOnly}
+                loading={saveTask.isPending}
+                onClick={() => void save(false)}
+              >
+                {m.common_apply()}
+              </ActionButton>
+            </ShortcutTooltip>
+            <ShortcutTooltip shortcut={EDITOR_SHORTCUTS.save}>
+              <ActionButton
+                variant="flat"
+                disabled={!dirty || readOnly}
+                loading={saveTask.isPending}
+                data-slot="profile-editor-save"
+                onClick={() => void save(true)}
+              >
+                {m.common_save()}
+              </ActionButton>
+            </ShortcutTooltip>
+          </EditorFooter>
         </>
       )}
     </>

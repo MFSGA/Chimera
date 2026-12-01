@@ -1,191 +1,209 @@
-import type { FolderId } from '@chimera/interface';
-import { cn } from '@chimera/ui';
-import { Button } from '@chimera/ui/button';
-import { useScrollArea } from '@chimera/ui/scroll-area';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@chimera/ui/tooltip';
+import { type FolderId } from '@chimera/interface';
+import {
+  FabMenu,
+  FabMenuContent,
+  FabMenuItem,
+  FabMenuTrigger,
+} from '@chimera/ui/fab-menu';
+import { Modal, ModalAnchor, useModal } from '@chimera/ui/modal';
+import { cn } from '@chimera/utils';
 import { useMatch, useNavigate } from '@tanstack/react-router';
 import CloudDownloadRounded from '~icons/material-symbols/cloud-download-rounded';
-import FileOpenRounded from '~icons/material-symbols/file-open-rounded';
+import LinkRounded from '~icons/material-symbols/link-rounded';
 import NoteStackAddRounded from '~icons/material-symbols/note-stack-add-rounded';
+import StacksRounded from '~icons/material-symbols/stacks-rounded';
+import UploadFileRounded from '~icons/material-symbols/upload-file-rounded';
 import { useEffect, useMemo, useState } from 'react';
-import {
-  AddProfileContext,
-  ProfileDialog,
-  type AddProfileContextValue,
-} from '@/components/profiles/profile-dialog';
 import * as m from '@/paraglide/messages';
 import { Action, Route as IndexRoute } from '../$type/index';
 import { Route as ProfilesRoute } from '../route';
 import { ProfileType } from './consts';
+import CreateProfileModal from './create-profile-modal';
+import {
+  CONFIG_KINDS,
+  type CreateKind,
+  type CreateSource,
+} from './create-profile-schema';
 
-type ImportType = NonNullable<AddProfileContextValue['type']>;
-
-const SelectButton = ({
-  label,
-  dataSlot,
-  className,
-  onClick,
-  children,
-}: {
-  label: string;
-  dataSlot: 'profile-import-remote-action' | 'profile-import-local-action';
-  className?: string;
-  onClick: () => void;
-  children: React.ReactNode;
-}) => (
-  <Tooltip>
-    <TooltipTrigger asChild>
-      <Button
-        variant="fab"
-        icon
-        aria-label={label}
-        data-slot={dataSlot}
-        className={cn(
-          'bg-primary-container dark:bg-surface-variant/30 flex size-10 items-center justify-center',
-          className,
-        )}
-        onClick={onClick}
-      >
-        {children}
-      </Button>
-    </TooltipTrigger>
-    <TooltipContent side="left">
-      <span>{label}</span>
-    </TooltipContent>
-  </Tooltip>
-);
+const SOURCE_ITEMS = [
+  {
+    source: 'remote',
+    icon: CloudDownloadRounded,
+    label: () => m.profile_source_remote(),
+  },
+  {
+    source: 'local',
+    icon: UploadFileRounded,
+    label: () => m.profile_source_local(),
+  },
+  {
+    source: 'external',
+    icon: LinkRounded,
+    label: () => m.profile_source_external(),
+  },
+] as const satisfies readonly {
+  source: CreateSource;
+  icon: typeof NoteStackAddRounded;
+  label: () => string;
+}[];
 
 export default function ImportButton({ folder }: { folder?: FolderId | null }) {
-  // $type is not matched inside /folder/$folderId. Read the optional match,
-  // not a strict $type route hook, so the same import actions work on both.
   const match = useMatch({ from: IndexRoute.id, shouldThrow: false });
   const type = match?.params.type;
   const action = match?.search.action;
   const { subscribeUrl, subscribeName, subscribeDesc } =
     ProfilesRoute.useSearch();
   const navigate = useNavigate();
-  const { isScrolling } = useScrollArea();
-  const [expanded, setExpanded] = useState(false);
-  const [importType, setImportType] = useState<ImportType | null>(null);
-
-  useEffect(() => {
-    if (action === Action.ImportLocalProfile) {
-      setExpanded(false);
-      setImportType('local');
-    }
-  }, [action]);
-
-  useEffect(() => {
-    if (subscribeUrl) {
-      setExpanded(false);
-      setImportType('remote');
-    }
-  }, [subscribeUrl]);
-
-  useEffect(() => {
-    if (isScrolling && expanded) {
-      setExpanded(false);
-    }
-  }, [expanded, isScrolling]);
-
-  const contextValue = useMemo<AddProfileContextValue | null>(() => {
-    if (!importType) return null;
-
-    if (importType === 'remote' && subscribeUrl) {
-      return {
-        type: 'remote',
-        name: subscribeName ?? null,
-        desc: subscribeDesc ?? null,
-        url: subscribeUrl,
-        folder: folder ?? null,
-      };
-    }
-
-    return {
-      type: importType,
-      name: null,
-      desc: null,
-      url: '',
-      folder: folder ?? null,
-    };
-  }, [folder, importType, subscribeDesc, subscribeName, subscribeUrl]);
-
-  const closeImport = () => {
-    setImportType(null);
-    if (action === Action.ImportLocalProfile || subscribeUrl) {
-      void navigate({
-        replace: true,
-        search: (previous: {
-          action?: Action;
-          subscribeUrl?: string;
-          subscribeName?: string;
-          subscribeDesc?: string;
-        }) => ({
-          ...previous,
-          action: undefined,
-          subscribeUrl: undefined,
-          subscribeName: undefined,
-          subscribeDesc: undefined,
-        }),
-      } as never);
-    }
+  const initialValues = useMemo(
+    () =>
+      subscribeUrl
+        ? {
+            url: subscribeUrl,
+            name: subscribeName ?? '',
+            desc: subscribeDesc ?? '',
+          }
+        : undefined,
+    [subscribeUrl, subscribeName, subscribeDesc],
+  );
+  const clearRequest = () => {
+    if (!subscribeUrl && action !== Action.ImportLocalProfile) return;
+    void navigate({
+      replace: true,
+      search: (previous: Record<string, unknown>) => ({
+        ...previous,
+        action: undefined,
+        subscribeUrl: undefined,
+        subscribeName: undefined,
+        subscribeDesc: undefined,
+      }),
+    } as never);
   };
+  const kind = subscribeUrl
+    ? 'file'
+    : type === ProfileType.JavaScript ||
+        type === ProfileType.Lua ||
+        type === ProfileType.Merge
+      ? type
+      : 'file';
+  return (
+    <Modal
+      onOpenChange={(open) => {
+        if (!open) clearRequest();
+      }}
+    >
+      <ImportButtonContent
+        kind={kind}
+        folder={folder}
+        localImportRequested={action === Action.ImportLocalProfile}
+        initialValues={initialValues}
+      />
+    </Modal>
+  );
+}
 
-  if (type !== ProfileType.Profile && !folder) return null;
+function ImportButtonContent({
+  kind,
+  folder,
+  localImportRequested = false,
+  initialValues,
+}: {
+  /** Initial kind of the create modal. */
+  kind: CreateKind;
+  /** Folder a created Config joins; omitted creates it ungrouped. */
+  folder?: FolderId | null;
+  /** Opens the modal on the local-file source, e.g. from the tray action. */
+  localImportRequested?: boolean;
+  /** Called once the modal opened for `localImportRequested` closes. */
+  initialValues?: { url: string; name: string; desc: string };
+}) {
+  const { setOpen } = useModal();
+
+  const [source, setSource] = useState<CreateSource>(
+    kind === 'file' ? 'remote' : 'local',
+  );
+  const [composition, setComposition] = useState(false);
+
+  const isConfig = (CONFIG_KINDS as readonly CreateKind[]).includes(kind);
+
+  useEffect(() => {
+    if (!localImportRequested && !initialValues) {
+      return;
+    }
+
+    // wait for the route transition before opening the modal
+    const timeout = setTimeout(() => {
+      setComposition(false);
+      setSource(initialValues ? 'remote' : 'local');
+      setOpen(true);
+    }, 150);
+
+    return () => {
+      clearTimeout(timeout);
+    };
+  }, [localImportRequested, initialValues, setOpen]);
 
   return (
-    <AddProfileContext.Provider value={contextValue}>
-      <div
-        className={cn(
-          'absolute right-4 z-20 ml-auto w-fit',
-          'top-[calc(100vh-40px-64px-72px)] sm:top-[calc(100vh-40px-48px-72px)]',
-        )}
-        data-slot="profile-import-button"
-      >
-        <div className="relative">
-          <Button
-            className="z-10"
-            variant="fab"
-            icon
-            aria-label={m.profile_create_title()}
+    <div
+      data-slot="profile-import-button"
+      className={cn(
+        'absolute right-4 z-20 ml-auto w-fit',
+        // The top position is calculated based on the viewport height and the heights of other components (header, tabs, etc.)
+        // DO NOT change these values unless you know what you are doing
+        'top-[calc(100vh-40px-64px-72px)]',
+        'sm:top-[calc(100vh-40px-48px-72px)]',
+        'transition-[bottom] duration-500',
+        'group-data-[scroll-direction=down]/profiles-content:-bottom-18',
+      )}
+    >
+      <FabMenu>
+        <FabMenuContent>
+          {SOURCE_ITEMS.map(({ source: item, icon: Icon, label }) => (
+            <FabMenuItem
+              key={item}
+              data-slot={`profile-import-${item}-action`}
+              aria-label={label()}
+              icon={<Icon className="size-6" />}
+              onSelect={() => {
+                setComposition(false);
+                setSource(item);
+                setOpen(true);
+              }}
+            >
+              {label()}
+            </FabMenuItem>
+          ))}
+
+          {/* Compositions are Configs; transform lists have no such kind. */}
+          {isConfig && (
+            <FabMenuItem
+              data-slot="profile-import-composition-action"
+              aria-label={m.profile_kind_composition()}
+              icon={<StacksRounded className="size-6" />}
+              onSelect={() => {
+                setComposition(true);
+                setOpen(true);
+              }}
+            >
+              {m.profile_kind_composition()}
+            </FabMenuItem>
+          )}
+        </FabMenuContent>
+
+        <ModalAnchor className="w-fit">
+          <FabMenuTrigger
+            icon={<NoteStackAddRounded className="size-6" />}
+            aria-label={m.profile_import_title()}
             data-slot="profile-import-toggle"
-            onClick={() => setExpanded((value) => !value)}
-          >
-            <NoteStackAddRounded className="size-6" />
-          </Button>
+          />
+        </ModalAnchor>
+      </FabMenu>
 
-          <div
-            className={cn(
-              'absolute top-0 flex w-full flex-col items-center gap-4',
-              'scale-0 opacity-0 transition-[top,opacity,scale] duration-300 ease-in-out',
-              expanded && '-top-28 scale-100 opacity-100',
-            )}
-          >
-            <SelectButton
-              label={m.profile_import_remote_title()}
-              dataSlot="profile-import-remote-action"
-              onClick={() => {
-                setExpanded(false);
-                setImportType('remote');
-              }}
-            >
-              <CloudDownloadRounded className="size-5" />
-            </SelectButton>
-            <SelectButton
-              label={m.profile_import_local_title()}
-              dataSlot="profile-import-local-action"
-              onClick={() => {
-                setExpanded(false);
-                setImportType('local');
-              }}
-            >
-              <FileOpenRounded className="size-5" />
-            </SelectButton>
-          </div>
-        </div>
-      </div>
-
-      {importType && <ProfileDialog open onClose={closeImport} />}
-    </AddProfileContext.Provider>
+      <CreateProfileModal
+        kind={composition ? 'composition' : kind}
+        folder={folder}
+        source={source}
+        initialValues={initialValues}
+      />
+    </div>
   );
 }

@@ -29,9 +29,11 @@ import ProfileCardContentSummary from './profile-card-content-summary';
 export function ProfileCardUpdate({
   profile,
   disabled,
+  detail = false,
 }: {
   profile: ProfileQueryResultItem;
   disabled: boolean;
+  detail?: boolean;
 }) {
   const { update } = useProfile();
   const task = useBlockTask(
@@ -57,6 +59,10 @@ export function ProfileCardUpdate({
         disabled={disabled}
         loading={task.isPending}
         aria-label={m.profile_subscription_update()}
+        {...(detail && {
+          'data-slot': 'profile-manual-sync',
+          'data-profile-uid': profile.uid,
+        })}
         onClick={refresh}
       >
         <RefreshRounded className="size-5" aria-hidden />

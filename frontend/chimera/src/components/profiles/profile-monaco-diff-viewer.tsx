@@ -1,7 +1,8 @@
 import '@/services/monaco';
 import * as monaco from 'monaco-editor';
 import { useLayoutEffect, useRef } from 'react';
-import { beforeEditorMount } from './profile-monaco-viewer';
+import { useMonacoTheme } from '@/pages/(editor)/editor/_modules/use-monaco-theme';
+import { beforeEditorMount } from '@/pages/(editor)/editor/_modules/utils';
 
 type ProfileMonacoDiffViewerProps = {
   original?: string;
@@ -9,7 +10,6 @@ type ProfileMonacoDiffViewerProps = {
   originalModelPath: string;
   modifiedModelPath: string;
   language: string;
-  theme: string;
   options?: monaco.editor.IDiffEditorOptions;
 };
 
@@ -21,9 +21,9 @@ export default function ProfileMonacoDiffViewer({
   originalModelPath,
   modifiedModelPath,
   language,
-  theme,
   options,
 }: ProfileMonacoDiffViewerProps) {
+  const theme = useMonacoTheme();
   const container = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
 

@@ -381,6 +381,18 @@ pub async fn claim_pending_deep_link(pending: State<'_, PendingDeepLink>, id: u3
     Ok(pending.claim(id))
 }
 
+/// Download and classify a profile URL for confirmation; never write a profile.
+#[tauri::command]
+#[specta::specta]
+pub async fn probe_profile_url(
+    client: State<'_, ChimeraClient>,
+    url: String,
+    option: Option<chimera_config::profile::RemoteProfileOptionsPatch>,
+) -> Result<chimera_core::profile_import::ProfileUrlProbe> {
+    let url = url::Url::parse(&url).context("failed to parse the url")?;
+    Ok(client.probe_profile_url(url, option).await?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn import_profile(
@@ -388,11 +400,12 @@ pub async fn import_profile(
     url: String,
     name: Option<String>,
     option: Option<chimera_config::profile::RemoteProfileOptionsPatch>,
+    transform: Option<chimera_config::profile::TransformKind>,
     folder: Option<chimera_config::profile::FolderId>,
 ) -> Result<MutationOutcome<chimera_config::profile::ProfileId>> {
     let url = url::Url::parse(&url).context("failed to parse the url")?;
     Ok(client
-        .import_profile_to_folder(url, name, option, folder)
+        .import_profile_with_transform(url, name, option, transform, folder)
         .await?)
 }
 

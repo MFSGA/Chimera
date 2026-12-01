@@ -133,6 +133,16 @@ async function waitForSuccessfulSyncHistory(
     timeout?: number;
   } = {},
 ) {
+  const historySelector = `[data-slot="profile-sync-history"][data-profile-uid="${uid}"]`;
+  const entry = await $(
+    `[data-slot="profile-sync-history-entry"][data-profile-uid="${uid}"]`,
+  );
+  const card = await $(historySelector);
+  if (!(await card.isDisplayed())) {
+    await entry.waitForClickable({ timeout: 15_000 });
+    await entry.click();
+  }
+  await card.waitForDisplayed({ timeout: 15_000 });
   let lastObserved = 'not observed';
   let lastState:
     | {
@@ -147,6 +157,49 @@ async function waitForSuccessfulSyncHistory(
   try {
     await browser.waitUntil(
       async () => {
+        const latestRun = await card.$('[data-slot="profile-sync-run"]');
+        if (await latestRun.isDisplayed()) {
+          const status = await latestRun.getAttribute('data-run-status');
+          const sequence = await latestRun.getAttribute(
+            'data-admission-sequence',
+          );
+          if (
+            status === 'succeeded' &&
+            (admissionSequence === undefined || sequence === admissionSequence)
+          ) {
+            const trigger = await latestRun.$(
+              '[data-slot="profile-sync-run-trigger-button"]',
+            );
+            if (
+              (await trigger.getAttribute('aria-expanded')) !== 'true' &&
+              (await trigger.isClickable())
+            ) {
+              await trigger.click();
+            }
+          }
+          if (minimumSuccessfulRunCount > 3) {
+            const toggle = await card.$(
+              '[data-slot="profile-sync-history-toggle"]',
+            );
+            if (
+              (await toggle.isDisplayed()) &&
+              (await toggle.getAttribute('aria-expanded')) !== 'true'
+            ) {
+              await toggle.click();
+            }
+            const loadMore = await card.$(
+              '[data-slot="profile-sync-history-load-more"]',
+            );
+            if (await loadMore.isClickable()) {
+              const successful = await card.$$(
+                '[data-slot="profile-sync-run"][data-run-status="succeeded"]',
+              );
+              if ((await successful.length) < minimumSuccessfulRunCount) {
+                await loadMore.click();
+              }
+            }
+          }
+        }
         lastState = await browser.execute((profileUid) => {
           const card = document.querySelector<HTMLElement>(
             `[data-slot="profile-sync-history"][data-profile-uid="${profileUid}"]`,
@@ -206,7 +259,15 @@ async function waitForSuccessfulSyncHistory(
     );
   }
   assert.ok(lastState, `Profile ${uid} sync history was not observed.`);
-  return lastState.successfulRunCount;
+  const successfulRunCount = lastState.successfulRunCount;
+  const panel = await $('[data-slot="profile-detail-panel"]');
+  const close = await panel.$(
+    '[data-slot="profile-detail-panel-close"], [data-slot="profile-detail-panel-back"]',
+  );
+  await close.waitForClickable({ timeout: 15_000 });
+  await close.click();
+  await card.waitForDisplayed({ reverse: true, timeout: 15_000 });
+  return successfulRunCount;
 }
 
 async function waitForExternalManualSync(

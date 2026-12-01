@@ -71,7 +71,7 @@ export default function StepRail({
       className={cn(
         'bg-pane flex min-h-0 min-w-0 flex-col',
         'shadow-[inset_-1px_0_0_var(--color-outline-variant)]',
-        'w-full shrink-0 border-b md:w-80 md:border-b-0',
+        'w-full shrink-0',
         className,
       )}
     >

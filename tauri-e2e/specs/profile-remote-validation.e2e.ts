@@ -51,7 +51,7 @@ async function openRemoteProfileForm() {
   await remoteImportButton.waitForClickable({ timeout: 15_000 });
   await remoteImportButton.click();
 
-  const urlInput = await $('textarea[name="url"]');
+  const urlInput = await $('input[name="url"]');
   await urlInput.waitForDisplayed({ timeout: 15_000 });
   return urlInput;
 }
@@ -70,7 +70,7 @@ describe('Chimera remote profile validation', () => {
     const initialProfileIds = await readProfileIds();
     await urlInput.setValue('');
 
-    const okButton = await $('button=OK');
+    const okButton = await $('[data-slot="create-profile-submit"]');
     await okButton.waitForClickable({ timeout: 15_000 });
     await okButton.click();
 
@@ -84,7 +84,7 @@ describe('Chimera remote profile validation', () => {
     assert.equal(await urlInput.isDisplayed(), true);
     await expectProfileIds(initialProfileIds);
 
-    const closeButton = await $('button=Close');
+    const closeButton = await $('[data-slot="create-profile-cancel"]');
     await closeButton.click();
     await browser.refresh();
     await browser.waitUntil(

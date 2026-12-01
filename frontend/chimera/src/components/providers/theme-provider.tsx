@@ -9,7 +9,7 @@ import {
 } from '@material/material-color-utilities';
 import { ThemeProvider } from '@mui/material/styles';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { isEqual, kebabCase } from 'lodash-es';
+import { isEqual } from 'lodash-es';
 import {
   createContext,
   PropsWithChildren,
@@ -21,6 +21,14 @@ import {
 } from 'react';
 import { useLocalStorage } from '@/hooks/use-local-storage';
 import { insertStyle } from '@/utils/styled';
+import {
+  generateThemeCssVars,
+  getThemeScheme,
+  ThemeMode,
+  type ResolvedThemeMode,
+} from '@/utils/theme';
+
+export { ThemeMode } from '@/utils/theme';
 
 const appWindow = getCurrentWebviewWindow();
 
@@ -28,47 +36,10 @@ export const DEFAULT_COLOR = '#1867C0';
 
 const DEFAULT_FONT_FAMILY = `"Roboto", "Helvetica", "Arial", sans-serif, "Color Emoji Flags"," Color Emoji"`;
 
-export enum ThemeMode {
-  LIGHT = 'light',
-  DARK = 'dark',
-  SYSTEM = 'system',
-}
-
-type ResolvedThemeMode = ThemeMode.LIGHT | ThemeMode.DARK;
-
 const CUSTOM_THEME_KEY = 'custom-theme' as const;
 
 const THEME_PALETTE_KEY = 'theme-palette-v1' as const;
 const THEME_CSS_VARS_KEY = 'theme-css-vars-v1' as const;
-
-const generateThemeCssVars = ({ schemes }: Theme) => {
-  let lightCssVars = ':root{';
-  let darkCssVars = ':root.dark{';
-
-  Object.entries(schemes).forEach(([mode, scheme]) => {
-    let inputScheme;
-
-    // Safely convert scheme to JSON if possible, otherwise use as-is
-    if (typeof scheme.toJSON === 'function') {
-      inputScheme = scheme.toJSON();
-    } else {
-      inputScheme = scheme;
-    }
-
-    Object.entries(inputScheme).forEach(([key, value]) => {
-      if (mode === 'light') {
-        lightCssVars += `--color-md-${kebabCase(key)}: ${hexFromArgb(value)};`;
-      } else {
-        darkCssVars += `--color-md-${kebabCase(key)}: ${hexFromArgb(value)};`;
-      }
-    });
-  });
-
-  lightCssVars += '}';
-  darkCssVars += '}';
-
-  return lightCssVars + darkCssVars;
-};
 
 const changeHtmlThemeMode = (mode: Omit<ThemeMode, 'system'>) => {
   const root = document.documentElement;
@@ -90,12 +61,6 @@ const getSystemThemeMode = () => {
   return window.matchMedia('(prefers-color-scheme: dark)').matches
     ? ThemeMode.DARK
     : ThemeMode.LIGHT;
-};
-
-const getThemeScheme = (theme: Theme, mode: ResolvedThemeMode) => {
-  const scheme = theme.schemes[mode];
-
-  return typeof scheme.toJSON === 'function' ? scheme.toJSON() : scheme;
 };
 
 const applyRootStyleVar = (mode: ResolvedThemeMode, themePalette: Theme) => {
