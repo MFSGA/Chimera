@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { ProfileItem_Serialize } from '../frontend/interface/src/ipc/bindings.js';
+import type {
+  MutationOutcome,
+  ProfileItem_Serialize,
+} from '../frontend/interface/src/ipc/bindings.js';
 import { remoteProfileDefinitionOf } from '../frontend/interface/src/ipc/profile-definition.ts';
+import { appliedValue } from './specs/profile-fixtures.ts';
 
 // Pure unit contract: map the committed typed Profile item into a remote
 // definition for editing, preserving source data and scoped transforms.
@@ -119,4 +123,45 @@ test('remote definition conversion preserves zero timestamps and leaves the item
     0,
   );
   assert.deepEqual(profile, snapshot);
+});
+
+test('runtime receipt assertions retain strict applied evidence and disclose safe statuses', () => {
+  const outcome = {
+    status: 'committed',
+    value: null,
+    commits: [
+      {
+        operation_id: 'private-id',
+        domain: 'profiles',
+        source_version: 1,
+        runtime: 'pending',
+      },
+    ],
+    notifications_pending: true,
+  } satisfies MutationOutcome<null>;
+  assert.throws(
+    () => appliedValue(outcome, 'test activation'),
+    (error) => {
+      assert.ok(error instanceof Error);
+      assert.match(
+        error.message,
+        /Runtime statuses: pending; notifications pending: true/,
+      );
+      assert.doesNotMatch(error.message, /private-id/);
+      return true;
+    },
+  );
+  assert.equal(
+    appliedValue(
+      {
+        ...outcome,
+        commits: outcome.commits.map((commit) => ({
+          ...commit,
+          runtime: 'applied',
+        })),
+      },
+      'test activation',
+    ),
+    null,
+  );
 });

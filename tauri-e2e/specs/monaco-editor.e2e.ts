@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Key } from 'webdriverio';
 import type { MutationOutcome } from '../../frontend/interface/src/ipc/bindings.js';
+import { clickElement } from './interaction.js';
 import {
   appliedValue,
   committedValue,
@@ -176,20 +179,57 @@ describe('legacy Monaco YAML worker and diff lifecycle', () => {
           timeoutMsg: 'Fixture YAML did not render',
         },
       );
-      await line.click();
-      await browser.keys([Key.Ctrl, 'a']);
-      await browser.keys(Key.NULL);
-      // A syntactically valid document with a schema-invalid rules field.
-      // A real YAML worker must return a validation marker, not merely render.
-      await browser.keys('rules: 42');
-      await browser.waitUntil(
-        async () =>
-          (await editor.$$('.squiggly-error, .squiggly-warning').length) > 0,
-        {
-          timeout: 20_000,
-          timeoutMsg: 'YAML worker did not produce a schema validation marker',
-        },
-      );
+      // Exercise real input and prove the edited document reached Monaco
+      // before asking the worker for a validation result.
+      try {
+        await clickElement(line);
+        await browser.waitUntil(
+          async () =>
+            browser.execute(() =>
+              Boolean(document.activeElement?.closest('.monaco-editor')),
+            ),
+          {
+            timeout: 10_000,
+            timeoutMsg: 'Monaco did not receive editor focus',
+          },
+        );
+        await browser.keys([Key.Ctrl, 'a']);
+        await browser.keys(Key.NULL);
+        await browser.keys('rules: 42');
+        await browser.waitUntil(
+          async () => (await line.getText()).replace(/\s+/g, '') === 'rules:42',
+          {
+            timeout: 10_000,
+            timeoutMsg: 'The invalid fixture did not reach Monaco',
+          },
+        );
+        await browser.waitUntil(
+          async () =>
+            (await editor.$$('.squiggly-error, .squiggly-warning').length) > 0,
+          {
+            timeout: 20_000,
+            timeoutMsg:
+              'YAML worker did not produce a schema validation marker',
+          },
+        );
+      } catch (error) {
+        // Capture before cleanup closes the editor and deletes the fixture.
+        const directory = process.env.CHIMERA_E2E_ARTIFACT_DIR;
+        if (directory) {
+          try {
+            fs.mkdirSync(directory, { recursive: true });
+            await browser.saveScreenshot(
+              path.join(
+                directory,
+                `monaco-validation-${process.pid}-${Date.now()}.before-cleanup.png`,
+              ),
+            );
+          } catch {
+            // Preserve the original failure even if diagnostics are unavailable.
+          }
+        }
+        throw error;
+      }
       await assertNoEditorErrors();
       await closeEditor(editorSelector);
 

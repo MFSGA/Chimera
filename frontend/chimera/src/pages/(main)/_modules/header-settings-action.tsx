@@ -1,18 +1,17 @@
 import { useProxyMode, type ProxyMode } from '@chimera/interface';
 import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from '@chimera/ui/dropdown-menu';
+  MenubarCheckboxItem,
+  MenubarContent,
+  MenubarMenu,
+  MenubarRadioGroup,
+  MenubarRadioItem,
+  MenubarSeparator,
+  MenubarSub,
+  MenubarSubContent,
+  MenubarSubTrigger,
+  MenubarTrigger,
+} from '@chimera/ui/menubar';
 import { CircularProgress } from '@chimera/ui/progress';
-import type { PropsWithChildren } from 'react';
 import { useLanguage } from '@/components/providers/language-provider';
 import {
   ThemeMode,
@@ -20,6 +19,7 @@ import {
 } from '@/components/providers/theme-provider';
 import {
   useSystemProxyAction,
+  useTransparentProxyAction,
   useTunModeAction,
 } from '@/features/system-proxy/use-proxy-settings';
 import * as m from '@/paraglide/messages';
@@ -29,23 +29,23 @@ const LanguageSelector = () => {
   const { language, setLanguage } = useLanguage();
 
   return (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger>
+    <MenubarSub>
+      <MenubarSubTrigger>
         {m.header_settings_action_language()}
-      </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent>
-        <DropdownMenuRadioGroup
+      </MenubarSubTrigger>
+      <MenubarSubContent>
+        <MenubarRadioGroup
           value={language}
           onValueChange={(value) => void setLanguage(value as Locale)}
         >
           {locales.map((locale) => (
-            <DropdownMenuRadioItem key={locale} value={locale}>
+            <MenubarRadioItem key={locale} value={locale}>
               {m.language({}, { locale })}
-            </DropdownMenuRadioItem>
+            </MenubarRadioItem>
           ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
+        </MenubarRadioGroup>
+      </MenubarSubContent>
+    </MenubarSub>
   );
 };
 
@@ -58,29 +58,30 @@ const ThemeModeSelector = () => {
   } satisfies Record<ThemeMode, string>;
 
   return (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger>
+    <MenubarSub>
+      <MenubarSubTrigger>
         {m.header_settings_action_theme_mode()}
-      </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent>
-        <DropdownMenuRadioGroup
+      </MenubarSubTrigger>
+      <MenubarSubContent>
+        <MenubarRadioGroup
           value={themeMode}
           onValueChange={(value) => void setThemeMode(value as ThemeMode)}
         >
           {Object.entries(labels).map(([mode, label]) => (
-            <DropdownMenuRadioItem key={mode} value={mode}>
+            <MenubarRadioItem key={mode} value={mode}>
               {label}
-            </DropdownMenuRadioItem>
+            </MenubarRadioItem>
           ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
+        </MenubarRadioGroup>
+      </MenubarSubContent>
+    </MenubarSub>
   );
 };
 
 const ProxySettings = () => {
   const systemProxy = useSystemProxyAction();
   const tunMode = useTunModeAction();
+  const transparentProxy = useTransparentProxyAction();
   const proxyMode = useProxyMode();
   const labels = {
     global: m.settings_system_proxy_global_mode_label(),
@@ -93,14 +94,15 @@ const ProxySettings = () => {
   )?.[0];
 
   return (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger data-slot="proxy-settings-trigger">
+    <MenubarSub>
+      <MenubarSubTrigger data-slot="proxy-settings-trigger">
         {m.header_settings_action_proxy_settings()}
-      </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent>
-        <DropdownMenuCheckboxItem
+      </MenubarSubTrigger>
+      <MenubarSubContent>
+        <MenubarCheckboxItem
           className="group relative"
           checked={systemProxy.isActive}
+          disabled={!systemProxy.isReady || systemProxy.isPending}
           onCheckedChange={() => void systemProxy.execute()}
           data-loading={String(systemProxy.isPending)}
         >
@@ -111,11 +113,12 @@ const ProxySettings = () => {
             className="invisible size-4 group-data-[loading=true]:visible"
             indeterminate
           />
-        </DropdownMenuCheckboxItem>
-        <DropdownMenuCheckboxItem
+        </MenubarCheckboxItem>
+        <MenubarCheckboxItem
           className="group relative"
           checked={tunMode.isActive}
-          disabled={tunMode.blocked}
+          disabled={tunMode.blocked || tunMode.isPending}
+          title={tunMode.blockedReason}
           onCheckedChange={() => void tunMode.execute()}
           data-loading={String(tunMode.isPending)}
         >
@@ -126,37 +129,57 @@ const ProxySettings = () => {
             className="invisible size-4 group-data-[loading=true]:visible"
             indeterminate
           />
-        </DropdownMenuCheckboxItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuRadioGroup
+        </MenubarCheckboxItem>
+        {transparentProxy.visible && (
+          <MenubarCheckboxItem
+            className="group relative"
+            checked={transparentProxy.isActive}
+            disabled={transparentProxy.disabled || transparentProxy.isPending}
+            title={transparentProxy.reason}
+            onCheckedChange={() => void transparentProxy.execute()}
+            data-loading={String(transparentProxy.isPending)}
+          >
+            <span className="text-nowrap">
+              {m.settings_clash_transparent_proxy_label()}
+            </span>
+            <CircularProgress
+              className="invisible size-4 group-data-[loading=true]:visible"
+              indeterminate
+            />
+          </MenubarCheckboxItem>
+        )}
+        <MenubarSeparator />
+        <MenubarRadioGroup
           value={activeMode}
           onValueChange={(value) => void proxyMode.upsert(value as ProxyMode)}
         >
           {Object.keys(proxyMode.value).map((mode) => (
-            <DropdownMenuRadioItem
+            <MenubarRadioItem
               key={mode}
               className="[&>div]:pl-1.5"
               value={mode}
               data-proxy-mode={mode}
             >
               {labels[mode as ProxyMode]}
-            </DropdownMenuRadioItem>
+            </MenubarRadioItem>
           ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
+        </MenubarRadioGroup>
+      </MenubarSubContent>
+    </MenubarSub>
   );
 };
 
-export default function HeaderSettingsAction({ children }: PropsWithChildren) {
+export default function HeaderSettingsAction() {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
-      <DropdownMenuContent>
+    <MenubarMenu value="settings">
+      <MenubarTrigger className="min-h-8 py-1" data-slot="header-settings-menu">
+        {m.header_settings_action_title()}
+      </MenubarTrigger>
+      <MenubarContent>
         <LanguageSelector />
         <ThemeModeSelector />
         <ProxySettings />
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </MenubarContent>
+    </MenubarMenu>
   );
 }

@@ -206,7 +206,9 @@ export function appliedValue<T>(
   const value = committedValue(outcome, operation);
   assert.ok(
     outcome.commits.some((commit) => commit.runtime === 'applied'),
-    `${operation} committed without an applied Profile runtime receipt.`,
+    `${operation} committed without an applied Profile runtime receipt. ` +
+      `Runtime statuses: ${outcome.commits.map((commit) => commit.runtime).join(', ') || 'none'}; ` +
+      `notifications pending: ${outcome.notifications_pending}.`,
   );
   return value;
 }
