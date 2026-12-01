@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openMainRoute } from './main-window.js';
 
-describe('main ref dropdown menu', () => {
+describe('main ref menubar', () => {
   it('uses the ref menu geometry without changing the legacy primitive', async () => {
     await browser.setWindowSize(1240, 638);
     await openMainRoute('/main/dashboard');
@@ -32,20 +32,20 @@ describe('main ref dropdown menu', () => {
       JSON.stringify(openState, null, 2),
     );
 
-    const content = await $('[data-slot="main-dropdown-menu-motion-content"]');
+    const content = await $('[data-slot="menubar-content"]');
     await content.waitForDisplayed({ timeout: 15_000 });
     await browser.waitUntil(
       async () =>
         browser.execute(() => {
           const menu = document.querySelector<HTMLElement>(
-            '[data-slot="main-dropdown-menu-motion-content"]',
+            '[data-slot="menubar-content"]',
           );
           const transform = menu ? getComputedStyle(menu).transform : '';
           return (
             transform === 'none' || transform === 'matrix(1, 0, 0, 1, 0, 0)'
           );
         }),
-      { timeout: 15_000, timeoutMsg: 'Dropdown animation did not settle.' },
+      { timeout: 15_000, timeoutMsg: 'Menubar animation did not settle.' },
     );
 
     const evidencePath = process.env.CHIMERA_E2E_EVIDENCE_PATH;
@@ -56,7 +56,7 @@ describe('main ref dropdown menu', () => {
 
     const state = await browser.execute(() => {
       const menu = document.querySelector<HTMLElement>(
-        '[data-slot="main-dropdown-menu-motion-content"]',
+        '[data-slot="menubar-content"]',
       );
       const items = menu ? Array.from(menu.children) : [];
       const style = menu ? getComputedStyle(menu) : null;

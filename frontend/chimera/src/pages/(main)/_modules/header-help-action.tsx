@@ -1,12 +1,11 @@
 import { commands } from '@chimera/interface';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@chimera/ui/dropdown-menu';
+  MenubarContent,
+  MenubarItem,
+  MenubarMenu,
+  MenubarTrigger,
+} from '@chimera/ui/menubar';
 import { Link } from '@tanstack/react-router';
-import type { PropsWithChildren } from 'react';
 import { useUiSwitch } from '@/features/ui-switch/use-ui-switch';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
@@ -19,9 +18,9 @@ const GitHubItem = () => {
   });
 
   return (
-    <DropdownMenuItem onClick={handleClick}>
+    <MenubarItem onSelect={handleClick}>
       {m.header_help_action_github()}
-    </DropdownMenuItem>
+    </MenubarItem>
   );
 };
 
@@ -53,9 +52,9 @@ const IssuesItem = () => {
   });
 
   return (
-    <DropdownMenuItem onClick={handleClick}>
+    <MenubarItem onSelect={handleClick}>
       {m.header_help_action_issues()}
-    </DropdownMenuItem>
+    </MenubarItem>
   );
 };
 
@@ -69,9 +68,9 @@ const CollectLogItem = () => {
   });
 
   return (
-    <DropdownMenuItem onClick={handleClick}>
+    <MenubarItem onSelect={handleClick}>
       {m.header_help_action_collect_logs()}
-    </DropdownMenuItem>
+    </MenubarItem>
   );
 };
 
@@ -79,24 +78,23 @@ const LegacyUiItem = () => {
   const { switchToLegacy, isPending } = useUiSwitch();
 
   return (
-    <DropdownMenuItem
-      disabled={isPending}
-      onClick={() => void switchToLegacy()}
-    >
+    <MenubarItem disabled={isPending} onSelect={() => void switchToLegacy()}>
       Switch to Legacy UI
-    </DropdownMenuItem>
+    </MenubarItem>
   );
 };
 
-export default function HeaderHelpAction({ children }: PropsWithChildren) {
+export default function HeaderHelpAction() {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
+    <MenubarMenu value="help">
+      <MenubarTrigger className="min-h-8 py-1" data-slot="header-help-menu">
+        {m.header_help_action_title()}
+      </MenubarTrigger>
 
-      <DropdownMenuContent>
-        <DropdownMenuItem asChild>
+      <MenubarContent>
+        <MenubarItem asChild>
           <Link to={'/main/assistant' as never}>{m.agent_title()}</Link>
-        </DropdownMenuItem>
+        </MenubarItem>
 
         <GitHubItem />
 
@@ -106,10 +104,10 @@ export default function HeaderHelpAction({ children }: PropsWithChildren) {
 
         <LegacyUiItem />
 
-        <DropdownMenuItem asChild>
+        <MenubarItem asChild>
           <Link to="/main/settings/about">{m.header_help_action_about()}</Link>
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </MenubarItem>
+      </MenubarContent>
+    </MenubarMenu>
   );
 }

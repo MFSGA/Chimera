@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Key } from 'webdriverio';
 import type { MutationOutcome } from '../../frontend/interface/src/ipc/bindings.js';
+import { clickElement } from './interaction.js';
 import {
   appliedValue,
   committedValue,

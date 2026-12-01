@@ -1,24 +1,13 @@
-import { Button, type ButtonProps } from '@chimera/ui/button';
+import { Menubar, menubarTriggerVariants } from '@chimera/ui/menubar';
 import { cn } from '@chimera/utils';
 import { Link } from '@tanstack/react-router';
-import type { ComponentProps } from 'react';
+import { ComponentProps } from 'react';
 import { useChimeraUpdate } from '@/components/providers/chimera-update-provider';
 import { Action as AboutAction } from '@/pages/(main)/main/settings/about/route';
 import * as m from '@/paraglide/messages';
 import HeaderFileAction from './header-file-action';
 import HeaderHelpAction from './header-help-action';
 import HeaderSettingsAction from './header-settings-action';
-
-const MenuButton = ({ className, ...props }: ButtonProps) => (
-  <Button
-    className={cn(
-      'hover:bg-primary-container dark:hover:bg-on-primary h-8 min-w-0 px-3',
-      'data-[state=open]:bg-primary-container dark:data-[state=open]:bg-on-primary',
-      className,
-    )}
-    {...props}
-  />
-);
 
 const UpdateButton = () => {
   const { hasNewVersion } = useChimeraUpdate();
@@ -29,16 +18,13 @@ const UpdateButton = () => {
 
   return (
     <div className="relative">
-      <MenuButton className="flex items-center justify-center" asChild>
-        <Link
-          to="/main/settings/about"
-          search={{
-            action: AboutAction.NEED_UPDATE,
-          }}
-        >
-          {m.header_new_version()}
-        </Link>
-      </MenuButton>
+      <Link
+        to="/main/settings/about"
+        search={{ action: AboutAction.NEED_UPDATE }}
+        className={cn(menubarTriggerVariants(), 'min-h-8 py-1')}
+      >
+        {m.header_new_version()}
+      </Link>
 
       <span className="bg-on-error-container absolute top-1 right-0.5 size-1.5 rounded-full" />
 
@@ -58,25 +44,18 @@ export default function HeaderMenu({
 }: ComponentProps<'div'>) {
   return (
     <div
+      data-slot="header-menu"
       className={cn('flex items-center gap-0.5', className)}
-      data-tauri-drag-region
       {...props}
+      data-tauri-drag-region
     >
-      <HeaderFileAction>
-        <MenuButton>{m.header_file_action_title()}</MenuButton>
-      </HeaderFileAction>
+      <Menubar loop className="gap-0.5 bg-transparent p-0">
+        <HeaderFileAction />
 
-      <HeaderSettingsAction>
-        <MenuButton data-slot="header-settings-menu">
-          {m.header_settings_action_title()}
-        </MenuButton>
-      </HeaderSettingsAction>
+        <HeaderSettingsAction />
 
-      <HeaderHelpAction>
-        <MenuButton data-slot="header-help-menu">
-          {m.header_help_action_title()}
-        </MenuButton>
-      </HeaderHelpAction>
+        <HeaderHelpAction />
+      </Menubar>
 
       <UpdateButton />
     </div>
