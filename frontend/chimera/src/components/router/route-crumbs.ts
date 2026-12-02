@@ -24,7 +24,6 @@ declare module '@tanstack/react-router' {
   interface StaticDataRouteOption {
     crumb?: RouteCrumb;
     /** Existing Chimera fullscreen Profiles layout hint. */
-    layout?: 'fill';
   }
 }
 

@@ -1,14 +1,19 @@
-import type { TrafficRange } from '@chimera/interface';
-import { cn } from '@chimera/ui';
 import { Button } from '@chimera/ui/button';
+import {
+  GlassControlGroup,
+  glassControlGroupVariants,
+} from '@chimera/ui/glass-control-group';
 import { ModalTrigger } from '@chimera/ui/modal';
+import { SearchField } from '@chimera/ui/search-field';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@chimera/ui/tooltip';
+import { cn } from '@chimera/utils';
 import CloseRounded from '~icons/material-symbols/close-rounded';
 import ViewColumnRounded from '~icons/material-symbols/view-column-rounded';
 import type { ReactNode } from 'react';
 import * as m from '@/paraglide/messages';
-import type { SearchFilter } from '../../_modules/traffic-filters';
+import { DataPageToolbar } from '../../_modules/data-page';
 import ConnectionsFilters from './connections-filters';
+import { isFiltered, type ConnectionsSelection } from './use-connection-rows';
 
 export default function ConnectionsToolbar({
   start,
@@ -19,61 +24,69 @@ export default function ConnectionsToolbar({
   onSearchChange,
   onCloseAll,
 }: {
+  /** Rendered before every control, such as the way back after a jump. */
   start?: ReactNode;
-  tabs: ReactNode;
-  selection: { range?: TrafficRange; filters: SearchFilter[] };
-  onSelectionChange: (selection: {
-    range?: TrafficRange;
-    filters: SearchFilter[];
-  }) => void;
+  tabs?: ReactNode;
+  selection: ConnectionsSelection;
+  onSelectionChange: (selection: ConnectionsSelection) => void;
   search: string;
   onSearchChange: (search: string) => void;
+  /** Absent while no live connection is listed. */
   onCloseAll?: () => void;
 }) {
-  const filtered =
-    selection.range !== undefined || selection.filters.length > 0;
+  const filtered = isFiltered(selection);
 
+  // Removable filters have their own floating row beneath the controls.
   return (
-    <div
-      className="bg-mixed-background @container shrink-0"
-      data-slot="connections-toolbar"
-    >
-      <div
-        className="flex min-h-16 flex-wrap items-center gap-3 px-4 py-3 @4xl:flex-nowrap @4xl:py-0"
-        data-slot="connections-toolbar-content"
-      >
-        {start}
-        {tabs}
+    <DataPageToolbar className="@container" data-slot="connections-toolbar">
+      {start}
 
-        {filtered && (
-          <ConnectionsFilters
-            className="order-last basis-full @4xl:order-none @4xl:flex-1 @4xl:basis-0"
-            selection={selection}
-            onSelectionChange={onSelectionChange}
-          />
-        )}
-
-        <input
-          type="text"
-          className={cn(
-            'bg-surface-variant dark:bg-surface-variant/30',
-            'h-10 min-w-48 flex-1 rounded-full px-4 text-sm outline-none',
-            filtered && '@4xl:w-56 @4xl:flex-none @6xl:w-72',
-          )}
-          data-slot="connections-search"
-          placeholder={m.connections_search_placeholder()}
-          value={search}
-          onChange={(event) => onSearchChange(event.target.value)}
+      {filtered && (
+        <ConnectionsFilters
+          className={cn(glassControlGroupVariants(), 'order-last basis-full')}
+          selection={selection}
+          onSelectionChange={onSelectionChange}
         />
+      )}
 
+      <SearchField
+        variant="glass"
+        // Too narrow to read a term, it wraps instead of squeezing.
+        className="min-w-[min(12rem,100%)] flex-1 basis-48"
+        data-slot="connections-search"
+        placeholder={m.connections_search_placeholder()}
+        value={search}
+        onValueChange={onSearchChange}
+        clearLabel={m.common_clear()}
+      />
+
+      {tabs && (
+        <GlassControlGroup
+          className="max-w-full overflow-x-auto"
+          data-slot="data-page-controls"
+        >
+          {tabs}
+        </GlassControlGroup>
+      )}
+
+      <GlassControlGroup
+        className="ml-auto shrink-0"
+        data-slot="connections-actions"
+      >
         <Tooltip>
           <TooltipTrigger asChild>
             <ModalTrigger asChild>
-              <Button icon data-slot="connections-column-settings">
+              <Button
+                variant="glass"
+                aria-label={m.connections_column_settings()}
+                data-slot="connections-column-settings"
+                icon
+              >
                 <ViewColumnRounded />
               </Button>
             </ModalTrigger>
           </TooltipTrigger>
+
           <TooltipContent>{m.connections_column_settings()}</TooltipContent>
         </Tooltip>
 
@@ -81,19 +94,22 @@ export default function ConnectionsToolbar({
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
-                icon
-                data-slot="connections-close-all"
+                variant="glass"
                 onClick={onCloseAll}
+                aria-label={m.connections_close_all_connections()}
+                data-slot="connections-close-all"
+                icon
               >
                 <CloseRounded />
               </Button>
             </TooltipTrigger>
+
             <TooltipContent>
               {m.connections_close_all_connections()}
             </TooltipContent>
           </Tooltip>
         )}
-      </div>
-    </div>
+      </GlassControlGroup>
+    </DataPageToolbar>
   );
 }

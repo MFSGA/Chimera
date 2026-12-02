@@ -33,20 +33,22 @@ function CountBadge({ count }: { count?: number }) {
   );
 }
 
-function StatusTabs({
+export function StatusTabs({
   value,
   onValueChange,
   activeCount,
   closedCount,
+  referenceLayout = true,
 }: {
   value: TrafficScope;
   onValueChange: (value: TrafficScope) => void;
   activeCount?: number;
   closedCount?: number;
+  referenceLayout?: boolean;
 }) {
   return (
     <SegmentedButton
-      variant="tabs"
+      variant={referenceLayout ? 'glass' : 'tabs'}
       size="sm"
       className="w-auto shrink-0"
       value={value}
@@ -84,10 +86,12 @@ export default function ConnectionsStatusTabs({
   value,
   onValueChange,
   selection,
+  referenceLayout = true,
 }: {
   value: TrafficScope;
   onValueChange: (value: TrafficScope) => void;
   selection: ConnectionsSelection;
+  referenceLayout?: boolean;
 }) {
   const { data: samples } = useClashConnections();
   const { data: summary } = useTrafficSummary();
@@ -118,6 +122,7 @@ export default function ConnectionsStatusTabs({
     <StatusTabs
       value={value}
       onValueChange={onValueChange}
+      referenceLayout={referenceLayout}
       activeCount={activeCount}
       closedCount={closedCount}
     />

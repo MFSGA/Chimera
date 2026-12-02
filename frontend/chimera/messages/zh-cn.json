@@ -1876,5 +1876,6 @@
   "settings_about_help_label": "帮助",
   "settings_about_help_wiki_description": "使用指南与文档",
   "settings_about_help_github_description": "源代码与发布版本",
-  "settings_chimera_about_help_issues_description": "提交问题报告"
+  "settings_chimera_about_help_issues_description": "提交问题报告",
+  "settings_list_empty": "没有找到记录"
 }

@@ -1,16 +1,19 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import { keepReturn } from '@/components/router/cross-navigation';
 import { ReturnButton } from '@/components/router/return-button';
 import {
   useCrossNavigate,
   useEntryFocus,
 } from '@/components/router/use-cross-navigate';
+import type { SearchFilter } from '../_modules/traffic-filters';
 import ConnectionsContent, {
   type ConnectionsViewState,
 } from './_modules/connections-content';
 import type { ConnectionDetail } from './_modules/table-row';
 import { Route as ConnectionsRoute } from './route';
+
+const NO_FILTERS: SearchFilter[] = [];
 
 export const Route = createFileRoute('/(main)/main/connections/')({
   component: RouteComponent,
@@ -21,6 +24,14 @@ function RouteComponent() {
   const navigate = ConnectionsRoute.useNavigate();
   const crossNavigate = useCrossNavigate();
   const entryFocus = useEntryFocus();
+  const value = useMemo<ConnectionsViewState>(
+    () => ({
+      ...params,
+      scope: params.scope ?? 'active',
+      filters: params.filters ?? NO_FILTERS,
+    }),
+    [params],
+  );
 
   const onChange = useCallback(
     (patch: Partial<ConnectionsViewState>) =>
@@ -66,11 +77,7 @@ function RouteComponent() {
 
   return (
     <ConnectionsContent
-      value={{
-        ...params,
-        scope: params.scope ?? 'active',
-        filters: params.filters ?? [],
-      }}
+      value={value}
       onChange={onChange}
       start={<ReturnButton />}
       onLocateRule={onLocateRule}

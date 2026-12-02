@@ -23,7 +23,7 @@ import ActiveViewer from './active-viewer';
 import AllViewer from './all-viewer';
 import ClosedViewer from './closed-viewer';
 import ConnectionsToolbar from './connections-toolbar';
-import ConnectionsToolbarRef from './connections-toolbar-ref';
+import LegacyConnectionsToolbar from './legacy-connections-toolbar';
 import ConnectionsStatusTabs from './status-tabs';
 import type { ConnectionDetail } from './table-row';
 import { useTabFocus, type ConnectionsSelection } from './use-connection-rows';
@@ -148,6 +148,7 @@ export default function ConnectionsContent({
         value={scope}
         onValueChange={(next) => onChange({ scope: next })}
         selection={selection}
+        referenceLayout={referenceLayout}
       />
     ),
     selection,
@@ -162,7 +163,7 @@ export default function ConnectionsContent({
       {referenceLayout ? (
         <DataPage
           title={m.navbar_label_connections()}
-          toolbar={<ConnectionsToolbarRef {...toolbarProps} />}
+          toolbar={<ConnectionsToolbar {...toolbarProps} />}
         >
           <DataPageSurface data-connections-container="true">
             {connectionList}
@@ -174,7 +175,7 @@ export default function ConnectionsContent({
           data-slot="connections-container"
         >
           {connectionList}
-          <ConnectionsToolbar {...toolbarProps} />
+          <LegacyConnectionsToolbar {...toolbarProps} />
         </div>
       )}
     </Modal>
