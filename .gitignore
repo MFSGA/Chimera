@@ -67,3 +67,5 @@ target/
 /nul
 
 .direnv/*
+
+/frontend/chimera/src/assets/credits/open-source-credits.json

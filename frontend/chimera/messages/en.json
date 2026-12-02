@@ -1940,5 +1940,20 @@
   "settings_about_help_wiki_description": "Guides and documentation",
   "settings_about_help_github_description": "Source code and releases",
   "settings_chimera_about_help_issues_description": "Open a bug report",
-  "settings_list_empty": "No records found."
+  "settings_list_empty": "No records found.",
+  "settings_about_credits_title": "Open source licenses",
+  "settings_about_credits_description": "Clash Nyanpasu is built on open source software. Here are the libraries and components it ships with, and their licenses.",
+  "settings_about_credits_search": "Search by name or license",
+  "settings_about_credits_search_clear": "Clear search",
+  "settings_about_credits_source_bundled": "Components",
+  "settings_about_credits_source_cargo": "Rust crates",
+  "settings_about_credits_source_npm": "npm packages",
+  "settings_about_credits_no_license": "No license",
+  "settings_about_credits_no_license_text": "The upstream publishes no license; only its source is listed.",
+  "settings_about_credits_homepage": "Homepage",
+  "settings_about_credits_platforms": "Shipped on {platforms} only",
+  "settings_about_credits_no_match": "No package matches the search.",
+  "settings_about_credits_loading": "Loading licenses…",
+  "settings_about_credits_failed": "Failed to load the license list: {error}",
+  "settings_about_credits_missing": "This build does not include the license list."
 }

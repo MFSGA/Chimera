@@ -1877,5 +1877,20 @@
   "settings_about_help_wiki_description": "ガイドとドキュメント",
   "settings_about_help_github_description": "ソースコードとリリース",
   "settings_chimera_about_help_issues_description": "不具合を報告する",
-  "settings_list_empty": "項目がありません"
+  "settings_list_empty": "項目がありません",
+  "settings_about_credits_title": "オープンソースライセンス",
+  "settings_about_credits_description": "Clash Nyanpasu はオープンソースソフトウェアで構築されています。同梱しているライブラリとコンポーネント、およびそのライセンスを示します。",
+  "settings_about_credits_search": "名前またはライセンスで検索",
+  "settings_about_credits_search_clear": "検索をクリア",
+  "settings_about_credits_source_bundled": "コンポーネント",
+  "settings_about_credits_source_cargo": "Rust クレート",
+  "settings_about_credits_source_npm": "npm パッケージ",
+  "settings_about_credits_no_license": "ライセンスなし",
+  "settings_about_credits_no_license_text": "上流はライセンスを公開していないため、入手元のみを記載しています。",
+  "settings_about_credits_homepage": "ホームページ",
+  "settings_about_credits_platforms": "{platforms} のみに同梱",
+  "settings_about_credits_no_match": "検索に一致するパッケージはありません。",
+  "settings_about_credits_loading": "ライセンスを読み込み中…",
+  "settings_about_credits_failed": "ライセンス一覧を読み込めませんでした: {error}",
+  "settings_about_credits_missing": "このビルドにはライセンス一覧が含まれていません。"
 }
