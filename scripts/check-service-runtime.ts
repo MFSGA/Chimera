@@ -18,14 +18,20 @@ const readPackageVersion = async (manifestPath: string): Promise<string> => {
 const ipcManifest = path.join(runtimeRoot, 'chimera_ipc/Cargo.toml');
 const serviceManifest = path.join(runtimeRoot, 'chimera_service/Cargo.toml');
 
-const [ipcVersion, serviceVersion] = await Promise.all([
+const runtimeManifest = path.join(
+  runtimeRoot,
+  'crates/chimera-service-runtime/Cargo.toml',
+);
+
+const [ipcVersion, serviceVersion, runtimeVersion] = await Promise.all([
   readPackageVersion(ipcManifest),
   readPackageVersion(serviceManifest),
+  readPackageVersion(runtimeManifest),
 ]);
 
-if (ipcVersion !== serviceVersion) {
+if (ipcVersion !== serviceVersion || runtimeVersion !== serviceVersion) {
   throw new Error(
-    `chimera runtime version mismatch: chimera-ipc=${ipcVersion}, chimera-service=${serviceVersion}`,
+    `chimera runtime version mismatch: chimera-ipc=${ipcVersion}, chimera-service=${serviceVersion}, chimera-service-runtime=${runtimeVersion}`,
   );
 }
 
