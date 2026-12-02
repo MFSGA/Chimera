@@ -21,6 +21,7 @@ export * from './glass-control-group';
 export * from './hct-color-picker';
 export * from './card';
 export * from './chip';
+export * from './checkbox';
 export * from './circle';
 export * from './progress';
 export * from './ripple';
