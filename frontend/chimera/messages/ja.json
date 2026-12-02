@@ -1876,5 +1876,6 @@
   "settings_about_help_label": "ヘルプ",
   "settings_about_help_wiki_description": "ガイドとドキュメント",
   "settings_about_help_github_description": "ソースコードとリリース",
-  "settings_chimera_about_help_issues_description": "不具合を報告する"
+  "settings_chimera_about_help_issues_description": "不具合を報告する",
+  "settings_list_empty": "項目がありません"
 }

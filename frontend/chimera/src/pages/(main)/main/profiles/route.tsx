@@ -1,9 +1,10 @@
 import { AppContentScrollArea } from '@chimera/ui/scroll-area';
 import { Sidebar, SidebarContent } from '@chimera/ui/sidebar';
 import { cn } from '@chimera/utils';
-import { createFileRoute, useMatches } from '@tanstack/react-router';
+import { createFileRoute } from '@tanstack/react-router';
 import { cva } from 'class-variance-authority';
 import { AnimatedOutletPreset } from '@/components/router/animated-outlet';
+import { useLeafRouteLayout } from '@/components/router/route-layout';
 import * as m from '@/paraglide/messages';
 import ProfilesDndProvider from './_modules/profiles-dnd-provider';
 import ProfilesLayoutProvider from './_modules/profiles-layout-provider';
@@ -66,9 +67,7 @@ const profilesOutletVariants = cva('flex flex-1 flex-col', {
 });
 
 function RouteComponent() {
-  const layout = useMatches({
-    select: (matches) => matches.at(-1)?.staticData.layout ?? 'scroll',
-  });
+  const layout = useLeafRouteLayout() ?? 'scroll';
   return (
     <ProfilesLayoutProvider>
       <ProfilesDndProvider>

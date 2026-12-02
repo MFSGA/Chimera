@@ -1,141 +1,69 @@
 import {
   createContext,
-  PropsWithChildren,
-  useCallback,
   useContext,
-  useRef,
   useState,
+  useSyncExternalStore,
+  type PropsWithChildren,
 } from 'react';
 import { useLockFn } from '@/hooks/use-lock-fn';
+import { createBlockTaskStore, type BlockTask } from './block-task-store';
 
-type BlockTaskStatus = 'idle' | 'pending' | 'success' | 'error';
+const BlockContext = createContext<ReturnType<
+  typeof createBlockTaskStore
+> | null>(null);
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-interface BlockTask<T = any> {
-  id: string;
-  status: BlockTaskStatus;
-  data?: T;
-  error?: Error;
-  startTime: number;
-  endTime?: number;
-}
+const useBlockTaskStore = () => {
+  const store = useContext(BlockContext);
 
-interface BlockTaskContextType {
-  tasks: Record<string, BlockTask>;
-  run: <T>(key: string, fn: (...args: unknown[]) => Promise<T>) => Promise<T>;
-  getTask: (key: string) => BlockTask | undefined;
-  clearTask: (key: string) => void;
-}
-
-const BlockContext = createContext<BlockTaskContextType | null>(null);
-
-export const useBlockTaskContext = () => {
-  const context = useContext(BlockContext);
-
-  if (!context) {
+  if (!store) {
     throw new Error('useBlockContext must be used within a BlockProvider');
   }
 
-  return context;
+  return store;
+};
+
+export const useBlockTaskContext = () => {
+  const store = useBlockTaskStore();
+
+  const tasks = useSyncExternalStore(store.subscribe, store.getTasks);
+
+  return {
+    tasks,
+    run: store.run,
+    getTask: (key: string): BlockTask | undefined => tasks[key],
+    clearTask: store.clearTask,
+  };
 };
 
 export const useBlockTask = <T, Args extends unknown[] = []>(
   key: string,
   fn: (...args: Args) => Promise<T>,
 ) => {
-  const { run, tasks } = useBlockTaskContext();
+  const store = useBlockTaskStore();
+
+  const task = useSyncExternalStore(
+    store.subscribe,
+    () => store.getTasks()[key],
+  );
 
   const execute = useLockFn(async (...args: Args) => {
-    return await run(key, () => fn(...args));
+    return await store.run(key, () => fn(...args));
   });
 
   return {
     execute,
-    isPending: tasks[key]?.status === 'pending',
-    isSuccess: tasks[key]?.status === 'success',
-    isError: tasks[key]?.status === 'error',
-    data: tasks[key]?.data,
-    error: tasks[key]?.error,
+    isPending: task?.status === 'pending',
+    isSuccess: task?.status === 'success',
+    isError: task?.status === 'error',
+    data: task?.data,
+    error: task?.error,
   };
 };
 
 export const BlockTaskProvider = ({ children }: PropsWithChildren) => {
-  const [tasks, setTasks] = useState<Record<string, BlockTask>>({});
-
-  const tasksRef = useRef<Record<string, BlockTask>>({});
-
-  const run = useCallback(
-    async <T,>(key: string, fn: () => Promise<T>): Promise<T> => {
-      const task: BlockTask<T> = {
-        id: key,
-        status: 'pending',
-        startTime: Date.now(),
-      };
-
-      setTasks((prev) => ({ ...prev, [key]: task }));
-      tasksRef.current[key] = task;
-
-      try {
-        const data = await fn();
-
-        const successTask: BlockTask<T> = {
-          ...task,
-          status: 'success',
-          data,
-          endTime: Date.now(),
-        };
-
-        setTasks((prev) => ({
-          ...prev,
-          [key]: successTask,
-        }));
-
-        tasksRef.current[key] = successTask;
-
-        return data;
-      } catch (error) {
-        const errorTask: BlockTask = {
-          ...task,
-          status: 'error',
-          error: error instanceof Error ? error : new Error(String(error)),
-          endTime: Date.now(),
-        };
-
-        setTasks((prev) => ({
-          ...prev,
-          [key]: errorTask,
-        }));
-
-        tasksRef.current[key] = errorTask;
-
-        throw error;
-      }
-    },
-    [],
-  );
-
-  const getTask = useCallback((key: string) => tasks[key], [tasks]);
-
-  const clearTask = useCallback((key: string) => {
-    setTasks((prev) => {
-      const newTasks = { ...prev };
-      delete newTasks[key];
-      return newTasks;
-    });
-
-    delete tasksRef.current[key];
-  }, []);
+  const [store] = useState(createBlockTaskStore);
 
   return (
-    <BlockContext.Provider
-      value={{
-        tasks,
-        run,
-        getTask,
-        clearTask,
-      }}
-    >
-      {children}
-    </BlockContext.Provider>
+    <BlockContext.Provider value={store}>{children}</BlockContext.Provider>
   );
 };

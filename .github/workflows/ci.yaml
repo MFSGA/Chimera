@@ -233,6 +233,7 @@ jobs:
           pnpm --filter chimera-ui test:update-policy
           pnpm --filter chimera-ui test:log-settings
           pnpm --filter chimera-ui test:hotkey-model
+          pnpm --filter chimera-ui test:block-task-store
           pnpm --filter chimera-ui test:subscription-url
           pnpm --filter chimera-ui test:traffic
           pnpm --filter chimera-ui test:profile-sync-history

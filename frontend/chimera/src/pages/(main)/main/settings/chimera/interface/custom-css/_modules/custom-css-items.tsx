@@ -30,7 +30,7 @@ import {
   SettingsListActions,
   SettingsListContent,
   SettingsListItem,
-} from '../../../../_modules/settings-list';
+} from '../../../../../_modules/settings-list';
 import {
   sortableItemVariants,
   useSortableTransition,

@@ -1939,5 +1939,6 @@
   "settings_about_help_label": "Help",
   "settings_about_help_wiki_description": "Guides and documentation",
   "settings_about_help_github_description": "Source code and releases",
-  "settings_chimera_about_help_issues_description": "Open a bug report"
+  "settings_chimera_about_help_issues_description": "Open a bug report",
+  "settings_list_empty": "No records found."
 }

@@ -26,7 +26,7 @@ import {
   SettingsList,
   SettingsListContent,
   SettingsListItem,
-} from '../../../_modules/settings-list';
+} from '../../../../_modules/settings-list';
 import { stunChipVariants } from './stun-capabilities';
 
 function PrivacyNoticeDialog({

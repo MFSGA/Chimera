@@ -24,6 +24,7 @@
     "test:proxies": "tsx --test tests/proxies-node-list.test.ts tests/proxies-member-state.test.ts tests/proxy-group-layout.test.ts tests/group-traffic-speed.test.ts",
     "test:providers": "pnpm generate:i18n && tsx --test tests/providers-subscription.test.tsx tests/providers-actions.test.ts",
     "test:update-policy": "tsx --test tests/update-policy.test.ts",
+    "test:block-task-store": "tsx --test tests/block-task-store.test.ts",
     "test:hotkey-model": "tsx --test tests/hotkey-model.test.ts",
     "test:log-settings": "tsx --test tests/log-settings.test.ts",
     "test:custom-css": "tsx --test tests/custom-css-items.test.ts",

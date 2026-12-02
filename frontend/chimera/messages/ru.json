@@ -1953,5 +1953,6 @@
   "settings_about_help_label": "Помощь",
   "settings_about_help_wiki_description": "Руководства и документация",
   "settings_about_help_github_description": "Исходный код и релизы",
-  "settings_chimera_about_help_issues_description": "Сообщить об ошибке"
+  "settings_chimera_about_help_issues_description": "Сообщить об ошибке",
+  "settings_list_empty": "Записей нет."
 }

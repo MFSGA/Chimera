@@ -1,6 +1,7 @@
 import { EmptyState } from '@chimera/ui/empty-state';
 import { cn } from '@chimera/utils';
 import type { ComponentProps, ReactNode, Ref } from 'react';
+import * as m from '@/paraglide/messages';
 import {
   SettingsCard,
   SettingsCardContent,
@@ -24,13 +25,13 @@ export function SettingsList({
 /** Rows and the explanatory item share the SettingsGroup corner treatment. */
 export function SettingsListContent({
   empty,
-  emptyMessage,
+  emptyMessage = m.settings_list_empty(),
   description,
   children,
   ...props
 }: ComponentProps<typeof SettingsGroup> & {
   empty: boolean;
-  emptyMessage: ReactNode;
+  emptyMessage?: ReactNode;
   description?: ReactNode;
 }) {
   return (
