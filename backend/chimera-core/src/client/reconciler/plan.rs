@@ -403,6 +403,7 @@ mod tests {
             version: Cow::Borrowed("2.0.3"),
             status,
             server: detail.map(|detail| StatusResBody {
+                logs: None,
                 log_query_version: None,
                 version: Cow::Borrowed("2.0.3"),
                 core_infos: CoreInfos {

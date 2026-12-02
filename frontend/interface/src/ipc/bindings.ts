@@ -3327,6 +3327,78 @@ export type LogPageSummary = {
   file_bytes: string;
 };
 
+/**
+ *  Where this service writes logs.
+ *
+ *  These are the service's own facts, not an echo of what the caller passed at
+ *  start-up, which is why they are here and not in [`RuntimeInfos`].
+ *
+ *  **These are locations, not a grant.** The paths may be restricted to the
+ *  service account and local administrators, so an ordinary caller
+ *  may not be able to read them — surface the path
+ *  for a support request rather than building a tail on it. Live core output is
+ *  on the event stream. The service's own files are queried through the bounded
+ *  `/v1/logs/*` session RPCs when `log_query_version` is present; directory
+ *  permissions remain unchanged; legacy event subscribers remain supported.
+ */
+export type LogPathsInfo = LogPathsInfo_Serialize | LogPathsInfo_Deserialize;
+
+/**
+ *  Where this service writes logs.
+ *
+ *  These are the service's own facts, not an echo of what the caller passed at
+ *  start-up, which is why they are here and not in [`RuntimeInfos`].
+ *
+ *  **These are locations, not a grant.** The paths may be restricted to the
+ *  service account and local administrators, so an ordinary caller
+ *  may not be able to read them — surface the path
+ *  for a support request rather than building a tail on it. Live core output is
+ *  on the event stream. The service's own files are queried through the bounded
+ *  `/v1/logs/*` session RPCs when `log_query_version` is present; directory
+ *  permissions remain unchanged; legacy event subscribers remain supported.
+ */
+export type LogPathsInfo_Deserialize = {
+  /**
+   *  The service's own logs: JSON lines from `tracing-appender`, rotated
+   *  daily, seven files kept.
+   */
+  service_dir: string;
+  /**
+   *  The core log archive: one rolling JSONL stream, rotated by size and
+   *  retained by count. Absent when the manager's sink is switched off, in
+   *  which case no such directory exists at all.
+   */
+  core_dir?: string | null;
+};
+
+/**
+ *  Where this service writes logs.
+ *
+ *  These are the service's own facts, not an echo of what the caller passed at
+ *  start-up, which is why they are here and not in [`RuntimeInfos`].
+ *
+ *  **These are locations, not a grant.** The paths may be restricted to the
+ *  service account and local administrators, so an ordinary caller
+ *  may not be able to read them — surface the path
+ *  for a support request rather than building a tail on it. Live core output is
+ *  on the event stream. The service's own files are queried through the bounded
+ *  `/v1/logs/*` session RPCs when `log_query_version` is present; directory
+ *  permissions remain unchanged; legacy event subscribers remain supported.
+ */
+export type LogPathsInfo_Serialize = {
+  /**
+   *  The service's own logs: JSON lines from `tracing-appender`, rotated
+   *  daily, seven files kept.
+   */
+  service_dir: string;
+  /**
+   *  The core log archive: one rolling JSONL stream, rotated by size and
+   *  retained by count. Absent when the manager's sink is switched off, in
+   *  which case no such directory exists at all.
+   */
+  core_dir?: string | null;
+};
+
 export type LogRow = {
   id: string;
   timestamp: string | null;
@@ -4638,6 +4710,7 @@ export type StatusResBody_Deserialize = {
   version: string;
   core_infos: CoreInfos_Deserialize;
   runtime_infos: RuntimeInfos;
+  logs?: LogPathsInfo_Deserialize | null;
 };
 
 export type StatusResBody_Serialize = {
@@ -4645,6 +4718,7 @@ export type StatusResBody_Serialize = {
   version: string;
   core_infos: CoreInfos_Serialize;
   runtime_infos: RuntimeInfos;
+  logs?: LogPathsInfo_Serialize | null;
 };
 
 export type StepLogEntry = {

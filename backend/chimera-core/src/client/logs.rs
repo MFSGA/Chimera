@@ -157,11 +157,11 @@ pub trait ServiceLogsPort: Send + Sync + 'static {
     async fn close(&self, owner: String, session: String) -> LogResult<()>;
 }
 pub struct IpcServiceLogs {
-    client: &'static IpcClient<'static>,
+    client: &'static IpcClient,
     instance: String,
 }
 impl IpcServiceLogs {
-    pub fn new(client: &'static IpcClient<'static>) -> Self {
+    pub fn new(client: &'static IpcClient) -> Self {
         Self {
             client,
             instance: uuid::Uuid::new_v4().to_string(),
@@ -172,7 +172,7 @@ impl IpcServiceLogs {
     }
     async fn bounded<T>(
         &self,
-        future: impl std::future::Future<Output = Result<T, chimera_ipc::client::ClientError<'_>>>,
+        future: impl std::future::Future<Output = Result<T, chimera_ipc::client::ClientError>>,
     ) -> LogResult<T> {
         tokio::time::timeout(Duration::from_secs(5), future)
             .await

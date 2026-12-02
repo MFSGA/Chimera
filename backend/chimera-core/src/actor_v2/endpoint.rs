@@ -490,7 +490,7 @@ pub fn map_service_status(infos: &chimera_ipc::api::status::CoreInfos) -> CoreSt
 /// Service adapter using the app's shared IPC client.
 #[derive(Clone)]
 pub struct ServiceEndpoint {
-    client: &'static Client<'static>,
+    client: &'static Client,
     owner_dirs: Arc<dyn Fn() -> Result<(PathBuf, PathBuf), CoreError> + Send + Sync>,
 }
 
@@ -498,7 +498,7 @@ impl ServiceEndpoint {
     /// The desktop supplies its owner-directory resolver, invoked only for
     /// the owner-fenced Recover command. No global application state here.
     pub fn new(
-        client: &'static Client<'static>,
+        client: &'static Client,
         owner_dirs: impl Fn() -> Result<(PathBuf, PathBuf), CoreError> + Send + Sync + 'static,
     ) -> Self {
         Self {
@@ -518,7 +518,7 @@ impl std::fmt::Debug for ServiceEndpoint {
 
 fn legacy_disabled_transparent_proxy_response(
     mode: chimera_ipc::api::network::transparent_proxy::NetworkTransparentProxyMode,
-    error: &ClientError<'_>,
+    error: &ClientError,
 ) -> Option<chimera_ipc::api::network::transparent_proxy::NetworkTransparentProxyStatus> {
     use chimera_ipc::api::network::transparent_proxy::{
         NetworkTransparentProxyMode::Disabled, NetworkTransparentProxyStatus,
@@ -661,16 +661,16 @@ impl ControlEndpoint for ServiceEndpoint {
     }
 }
 
-fn map_client_error(error: ClientError<'_>) -> CoreError {
+fn map_client_error(error: ClientError) -> CoreError {
     tracing::warn!(%error, "service IPC request failed");
-    if let ClientError::ServerResponseFailed(response) = &error {
+    if let ClientError::Server { msg, .. } = &error {
         let kind = error.server_error_kind().and_then(CoreErrorKind::from_wire);
         let retryable = error
             .server_retryable()
             .unwrap_or_else(|| kind.is_some_and(|kind| kind.default_retryable()));
         return CoreError {
             kind,
-            message: response.msg.to_string(),
+            message: msg.clone(),
             retryable,
             operation_id: None,
         };
@@ -986,7 +986,8 @@ mod service_tests {
 
         let not_found = ClientError::HttpStatus {
             status: 404_u16.try_into().unwrap(),
-            message: "route not found".into(),
+            operation: "/network/transparent-proxy/reconcile",
+            body: Some("route not found".into()),
         };
         let status = legacy_disabled_transparent_proxy_response(
             NetworkTransparentProxyMode::Disabled,
@@ -1006,14 +1007,13 @@ mod service_tests {
 
     #[test]
     fn known_server_error_metadata_maps_without_message_parsing() {
-        let error = ClientError::ServerResponseFailed(chimera_ipc::api::R {
+        let error = ClientError::Server {
+            operation: "/v2/core/submit",
             code: chimera_ipc::api::ResponseCode::OtherError,
-            msg: Cow::Borrowed("stale revision"),
-            data: None,
-            ts: 1,
-            error_kind: Some(Cow::Borrowed("revision_conflict")),
+            msg: "stale revision".into(),
+            error_kind: Some("revision_conflict".into()),
             retryable: Some(false),
-        });
+        };
 
         let mapped = map_client_error(error);
 

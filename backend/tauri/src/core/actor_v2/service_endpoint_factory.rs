@@ -13,11 +13,11 @@ use chimera_core_manager::{CoreError, CoreErrorKind};
 
 /// Supplies Chimera's process-global IPC client without creating an
 /// independent endpoint owner or probing the daemon during construction.
-pub fn ipc_service_endpoint_factory(client: &'static Client<'static>) -> IpcServiceEndpointFactory {
+pub fn ipc_service_endpoint_factory(client: &'static Client) -> IpcServiceEndpointFactory {
     IpcServiceEndpointFactory::new(move || Arc::new(service_endpoint(client)))
 }
 
-pub fn service_endpoint(client: &'static Client<'static>) -> ServiceEndpoint {
+pub fn service_endpoint(client: &'static Client) -> ServiceEndpoint {
     ServiceEndpoint::new(client, || {
         let config_dir = crate::utils::dirs::app_config_dir().map_err(|error| {
             CoreError::new(
