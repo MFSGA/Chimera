@@ -23,7 +23,10 @@ pub fn error_io(error: &(dyn std::error::Error + 'static)) -> Option<IoFailure> 
     }
     if let Some(error) = error.downcast_ref::<chimera_core_manager::Error>() {
         match error {
-            chimera_core_manager::Error::Io(source) => return Some(classify(source)),
+            chimera_core_manager::Error::Io(source)
+            | chimera_core_manager::Error::LogSinkIo { source, .. } => {
+                return Some(classify(source));
+            }
             chimera_core_manager::Error::RuntimeDirectoryOwned(_) => {
                 return Some(IoFailure::Transient);
             }
@@ -40,6 +43,21 @@ mod tests {
 
     use atomicwrites::{AtomicFile, OverwriteBehavior};
     use chimera_contracts::profiles::error::ProfileFileError;
+
+    #[test]
+    fn core_log_io_errors_keep_the_filesystem_classification() {
+        for kind in [
+            io::ErrorKind::Interrupted,
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::Other,
+        ] {
+            let error = chimera_core_manager::Error::LogSinkIo {
+                path: "runtime/logs/core-000001.jsonl".into(),
+                source: io::Error::from(kind),
+            };
+            assert_eq!(error_io(&error), Some(classify(&io::Error::from(kind))));
+        }
+    }
 
     #[test]
     fn atomic_write_errors_keep_hidden_io_classification() {

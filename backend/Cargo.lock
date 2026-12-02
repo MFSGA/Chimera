@@ -1591,6 +1591,7 @@ dependencies = [
 name = "chimera-core-manager"
 version = "1.2.0"
 dependencies = [
+ "backon",
  "camino",
  "chimera-clash-api",
  "chimera-service-core-metadata",
@@ -1657,6 +1658,7 @@ dependencies = [
  "bytes",
  "chimera-logging",
  "chimera-service-core-metadata",
+ "chimera-windows-security",
  "chimera_utils",
  "derive_builder",
  "futures-util",
@@ -2228,6 +2230,14 @@ dependencies = [
  "snafu 0.9.2",
  "specta",
  "tokio",
+]
+
+[[package]]
+name = "chimera-windows-security"
+version = "0.1.5"
+dependencies = [
+ "anyhow",
+ "windows 0.62.2",
 ]
 
 [[package]]
