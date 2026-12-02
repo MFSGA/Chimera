@@ -19,6 +19,7 @@ test('files map to the parts that check them', () => {
     ['frontend/chimera/README.md', ['frontend']],
     ['package.json', ['backend', 'frontend', 'scripts']],
     ['pnpm-lock.yaml', ['backend', 'frontend', 'scripts']],
+    ['credits/components.toml', ['backend', 'frontend', 'scripts']],
     ['frontend/interface/src/ipc/bindings.ts', ['frontend']],
     ['backend/tauri/src/lib.rs', ['backend']],
     ['backend/chimera-runtime', ['backend']],

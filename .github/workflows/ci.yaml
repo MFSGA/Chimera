@@ -307,6 +307,10 @@ jobs:
         if: env.RUN == 'true'
         run: pnpm run test:prepare:node
 
+      - name: Test open source credits generator
+        if: env.RUN == 'true'
+        run: pnpm test:credits
+
       - name: Typecheck CI change classification
         if: env.SCRIPTS == 'true'
         run: pnpm run typecheck:ci

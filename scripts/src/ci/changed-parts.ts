@@ -40,6 +40,7 @@ export const CHANGE_RULES: readonly ChangeRule[] = [
       'pnpm-lock.yaml',
       'pnpm-workspace.yaml',
       '.npmrc',
+      'credits/**',
     ],
     parts: ['frontend', 'backend', 'scripts'],
   },

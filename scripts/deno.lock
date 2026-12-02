@@ -28,10 +28,14 @@
     "npm:picocolors@*": "1.1.1",
     "npm:picocolors@1.1.1": "1.1.1",
     "npm:semver@*": "7.8.1",
+    "npm:smol-toml@1.9.1": "1.9.1",
+    "npm:spdx-expression-parse@5.0.0": "5.0.0",
+    "npm:spdx-license-list@6.12.0": "6.12.0",
     "npm:tar@7.5.20": "7.5.20",
     "npm:undici@8.11.2": "8.11.2",
     "npm:yargs@18.0.0": "18.0.0",
-    "npm:zod@*": "4.4.3"
+    "npm:zod@*": "4.6.7",
+    "npm:zod@4.6.7": "4.6.7"
   },
   "jsr": {
     "@std/assert@1.0.19": {
@@ -541,6 +545,25 @@
     "slash@5.1.0": {
       "integrity": "sha512-ZA6oR3T/pEyuqwMgAKT0/hAv8oAXckzbkmR0UkUosQ+Mc4RxGoJkRmwHgHufaenlyAgE1Mxgpdcrf75y6XcnDg=="
     },
+    "smol-toml@1.9.1": {
+      "integrity": "sha512-j7WyPdf0CJoutMzMoPLF/bVXHtKZIT9Rb4eGeEbWw8X2t5oirjPgpL+OpaENZrILYaXqYwnVH+qgUwVbl+pUJQ=="
+    },
+    "spdx-exceptions@2.5.0": {
+      "integrity": "sha512-PiU42r+xO4UbUS1buo3LPJkjlO7430Xn5SVAhdpzzsPHsjbYVflnnFdATgabnLude+Cqu25p6N+g2lw/PFsa4w=="
+    },
+    "spdx-expression-parse@5.0.0": {
+      "integrity": "sha512-vngmw3Rgn+o2arXNbnZaj5UtOEBuWBfvaI+Wc8GFfykIhA5/vdK9/Sp/XkLv63dykz2rxKDvKEHupF5P0FORcQ==",
+      "dependencies": [
+        "spdx-exceptions",
+        "spdx-license-ids"
+      ]
+    },
+    "spdx-license-ids@3.0.24": {
+      "integrity": "sha512-cLS9TtWkIQFyLkJ3/5aFQAOHOSKTlOs/7WDut/XPSdjom1fJhUdkepeJAKXa9Y05+FabHd0sti+Et559vDtkpQ=="
+    },
+    "spdx-license-list@6.12.0": {
+      "integrity": "sha512-+nUYqm3aZMSHbjsthK+i/HHI2okTElCvqwUd4k8QcSk+FTGgjq+fsdFj2wZOaX6XmR2JdWhf/NeflNnvKOjcnQ=="
+    },
     "string-width@7.2.0": {
       "integrity": "sha512-tsaTIkKW9b4N+AEj+SVA+WhJzV7/zMhcSu78mLKWSk7cXMOSHsBKFWUs0fWwq8QyK3MgJBQRX6Gbi4kYbdvGkQ==",
       "dependencies": [
@@ -626,8 +649,8 @@
         "yargs-parser"
       ]
     },
-    "zod@4.4.3": {
-      "integrity": "sha512-ytENFjIJFl2UwYglde2jchW2Hwm4GJFLDiSXWdTrJQBIN9Fcyp7n4DhxJEiWNAJMV1/BqWfW/kkg71UDcHJyTQ=="
+    "zod@4.6.7": {
+      "integrity": "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="
     }
   },
   "workspace": {
@@ -647,9 +670,13 @@
         "npm:fs-extra@11.4.1",
         "npm:octokit@5.0.5",
         "npm:picocolors@1.1.1",
+        "npm:smol-toml@1.9.1",
+        "npm:spdx-expression-parse@5.0.0",
+        "npm:spdx-license-list@6.12.0",
         "npm:tar@7.5.20",
         "npm:undici@8.11.2",
-        "npm:yargs@18.0.0"
+        "npm:yargs@18.0.0",
+        "npm:zod@4.6.7"
       ]
     }
   }

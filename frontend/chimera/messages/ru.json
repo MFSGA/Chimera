@@ -1954,5 +1954,20 @@
   "settings_about_help_wiki_description": "Руководства и документация",
   "settings_about_help_github_description": "Исходный код и релизы",
   "settings_chimera_about_help_issues_description": "Сообщить об ошибке",
-  "settings_list_empty": "Записей нет."
+  "settings_list_empty": "Записей нет.",
+  "settings_about_credits_title": "Лицензии открытого ПО",
+  "settings_about_credits_description": "Clash Nyanpasu создан на основе открытого ПО. Здесь перечислены поставляемые с ним библиотеки и компоненты и их лицензии.",
+  "settings_about_credits_search": "Поиск по названию или лицензии",
+  "settings_about_credits_search_clear": "Очистить поиск",
+  "settings_about_credits_source_bundled": "Компоненты",
+  "settings_about_credits_source_cargo": "Крейты Rust",
+  "settings_about_credits_source_npm": "Пакеты npm",
+  "settings_about_credits_no_license": "Без лицензии",
+  "settings_about_credits_no_license_text": "Автор не опубликовал лицензию; указан только источник.",
+  "settings_about_credits_homepage": "Домашняя страница",
+  "settings_about_credits_platforms": "Поставляется только для {platforms}",
+  "settings_about_credits_no_match": "Нет пакетов, соответствующих поиску.",
+  "settings_about_credits_loading": "Загрузка лицензий…",
+  "settings_about_credits_failed": "Не удалось загрузить список лицензий: {error}",
+  "settings_about_credits_missing": "Эта сборка не содержит списка лицензий."
 }

@@ -58,6 +58,8 @@
     "dev:prod": "run-p tauri:prod",
     "tauri:prod": "tauri dev -f verge-dev -c ./backend/tauri/tauri.conf.json -c \"{ \\\"build\\\": { \\\"beforeDevCommand\\\": \\\"pnpm run web:prod\\\" } }\"",
     "web:prod": "pnpm --filter=chimera-ui dev:prod",
+    "generate:credits": "node scripts/src/generate/credits/generate-credits.ts",
+    "test:credits": "node --test \"scripts/src/generate/credits/*_test.ts\"",
     "generate:git-info": "tsx scripts/generate-git-info.ts",
     "generate:manifest": "run-p generate:manifest:*",
     "generate:manifest:latest-version": "node scripts/generate-latest-version.ts",

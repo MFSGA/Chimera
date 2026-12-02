@@ -77,6 +77,7 @@ import { Route as mainMainTopologyTargetIndexRouteImport } from './pages/(main)/
 import { Route as trayMenuTrayMenuProxiesGroupNameRouteImport } from './pages/(tray-menu)/tray-menu/proxies/group/$name'
 import { Route as mainMainProfilesTypeDetailUidRouteImport } from './pages/(main)/main/profiles/$type/detail/$uid'
 import { Route as mainMainProfilesFolderFolderIdIndexRouteImport } from './pages/(main)/main/profiles/folder/$folderId/index'
+import { Route as mainMainSettingsAboutCreditsIndexRouteImport } from './pages/(main)/main/settings/about/credits/index'
 import { Route as mainMainSettingsChimeraInterfaceIndexRouteImport } from './pages/(main)/main/settings/chimera/interface/index'
 import { Route as mainMainSettingsChimeraLogsIndexRouteImport } from './pages/(main)/main/settings/chimera/logs/index'
 import { Route as mainMainSettingsChimeraPublicIpIndexRouteImport } from './pages/(main)/main/settings/chimera/public-ip/index'
@@ -467,6 +468,12 @@ const mainMainProfilesFolderFolderIdIndexRoute =
     path: '/folder/$folderId/',
     getParentRoute: () => mainMainProfilesRouteRoute,
   } as any)
+const mainMainSettingsAboutCreditsIndexRoute =
+  mainMainSettingsAboutCreditsIndexRouteImport.update({
+    id: '/credits/',
+    path: '/credits/',
+    getParentRoute: () => mainMainSettingsAboutRouteRoute,
+  } as any)
 const mainMainSettingsChimeraInterfaceIndexRoute =
   mainMainSettingsChimeraInterfaceIndexRouteImport.update({
     id: '/',
@@ -637,6 +644,7 @@ export interface FileRoutesByFullPath {
   '/main/topology/target/': typeof mainMainTopologyTargetIndexRoute
   '/main/profiles/$type/detail/$uid': typeof mainMainProfilesTypeDetailUidRoute
   '/main/profiles/folder/$folderId/': typeof mainMainProfilesFolderFolderIdIndexRoute
+  '/main/settings/about/credits/': typeof mainMainSettingsAboutCreditsIndexRoute
   '/main/settings/chimera/interface/': typeof mainMainSettingsChimeraInterfaceIndexRoute
   '/main/settings/chimera/logs/': typeof mainMainSettingsChimeraLogsIndexRoute
   '/main/settings/chimera/public-ip/': typeof mainMainSettingsChimeraPublicIpIndexRoute
@@ -708,6 +716,7 @@ export interface FileRoutesByTo {
   '/main/topology/target': typeof mainMainTopologyTargetIndexRoute
   '/main/profiles/$type/detail/$uid': typeof mainMainProfilesTypeDetailUidRoute
   '/main/profiles/folder/$folderId': typeof mainMainProfilesFolderFolderIdIndexRoute
+  '/main/settings/about/credits': typeof mainMainSettingsAboutCreditsIndexRoute
   '/main/settings/chimera/interface': typeof mainMainSettingsChimeraInterfaceIndexRoute
   '/main/settings/chimera/logs': typeof mainMainSettingsChimeraLogsIndexRoute
   '/main/settings/chimera/public-ip': typeof mainMainSettingsChimeraPublicIpIndexRoute
@@ -796,6 +805,7 @@ export interface FileRoutesById {
   '/(main)/main/topology/target/': typeof mainMainTopologyTargetIndexRoute
   '/(main)/main/profiles/$type/detail/$uid': typeof mainMainProfilesTypeDetailUidRoute
   '/(main)/main/profiles/folder/$folderId/': typeof mainMainProfilesFolderFolderIdIndexRoute
+  '/(main)/main/settings/about/credits/': typeof mainMainSettingsAboutCreditsIndexRoute
   '/(main)/main/settings/chimera/interface/': typeof mainMainSettingsChimeraInterfaceIndexRoute
   '/(main)/main/settings/chimera/logs/': typeof mainMainSettingsChimeraLogsIndexRoute
   '/(main)/main/settings/chimera/public-ip/': typeof mainMainSettingsChimeraPublicIpIndexRoute
@@ -883,6 +893,7 @@ export interface FileRouteTypes {
     | '/main/topology/target/'
     | '/main/profiles/$type/detail/$uid'
     | '/main/profiles/folder/$folderId/'
+    | '/main/settings/about/credits/'
     | '/main/settings/chimera/interface/'
     | '/main/settings/chimera/logs/'
     | '/main/settings/chimera/public-ip/'
@@ -954,6 +965,7 @@ export interface FileRouteTypes {
     | '/main/topology/target'
     | '/main/profiles/$type/detail/$uid'
     | '/main/profiles/folder/$folderId'
+    | '/main/settings/about/credits'
     | '/main/settings/chimera/interface'
     | '/main/settings/chimera/logs'
     | '/main/settings/chimera/public-ip'
@@ -1041,6 +1053,7 @@ export interface FileRouteTypes {
     | '/(main)/main/topology/target/'
     | '/(main)/main/profiles/$type/detail/$uid'
     | '/(main)/main/profiles/folder/$folderId/'
+    | '/(main)/main/settings/about/credits/'
     | '/(main)/main/settings/chimera/interface/'
     | '/(main)/main/settings/chimera/logs/'
     | '/(main)/main/settings/chimera/public-ip/'
@@ -1545,6 +1558,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof mainMainProfilesFolderFolderIdIndexRouteImport
       parentRoute: typeof mainMainProfilesRouteRoute
     }
+    '/(main)/main/settings/about/credits/': {
+      id: '/(main)/main/settings/about/credits/'
+      path: '/credits'
+      fullPath: '/main/settings/about/credits/'
+      preLoaderRoute: typeof mainMainSettingsAboutCreditsIndexRouteImport
+      parentRoute: typeof mainMainSettingsAboutRouteRoute
+    }
     '/(main)/main/settings/chimera/interface/': {
       id: '/(main)/main/settings/chimera/interface/'
       path: '/'
@@ -1808,11 +1828,14 @@ const mainMainRulesRouteRouteWithChildren =
 
 interface mainMainSettingsAboutRouteRouteChildren {
   mainMainSettingsAboutIndexRoute: typeof mainMainSettingsAboutIndexRoute
+  mainMainSettingsAboutCreditsIndexRoute: typeof mainMainSettingsAboutCreditsIndexRoute
 }
 
 const mainMainSettingsAboutRouteRouteChildren: mainMainSettingsAboutRouteRouteChildren =
   {
     mainMainSettingsAboutIndexRoute: mainMainSettingsAboutIndexRoute,
+    mainMainSettingsAboutCreditsIndexRoute:
+      mainMainSettingsAboutCreditsIndexRoute,
   }
 
 const mainMainSettingsAboutRouteRouteWithChildren =

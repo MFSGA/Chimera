@@ -1878,5 +1878,20 @@
   "settings_about_help_wiki_description": "使用指南與文件",
   "settings_about_help_github_description": "原始碼與發布版本",
   "settings_chimera_about_help_issues_description": "提交問題報告",
-  "settings_list_empty": "找不到記錄"
+  "settings_list_empty": "找不到記錄",
+  "settings_about_credits_title": "開源授權",
+  "settings_about_credits_description": "Clash Nyanpasu 以開源軟體打造。以下是隨應用程式散布的函式庫與元件及其授權條款。",
+  "settings_about_credits_search": "依名稱或授權搜尋",
+  "settings_about_credits_search_clear": "清除搜尋",
+  "settings_about_credits_source_bundled": "隨附元件",
+  "settings_about_credits_source_cargo": "Rust crate",
+  "settings_about_credits_source_npm": "npm 套件",
+  "settings_about_credits_no_license": "無授權條款",
+  "settings_about_credits_no_license_text": "上游未發布授權條款，僅列出來源位址。",
+  "settings_about_credits_homepage": "首頁",
+  "settings_about_credits_platforms": "僅在 {platforms} 中散布",
+  "settings_about_credits_no_match": "沒有符合搜尋的套件。",
+  "settings_about_credits_loading": "正在載入授權清單…",
+  "settings_about_credits_failed": "無法載入授權清單：{error}",
+  "settings_about_credits_missing": "此建置未包含授權清單。"
 }
