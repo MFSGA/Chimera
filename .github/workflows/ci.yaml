@@ -153,11 +153,16 @@ jobs:
       - name: Get pnpm store directory
         if: env.RUN == 'true'
         shell: bash
-        run: echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
+        run: |
+          if store_path="$(pnpm store path)" && [ -n "$store_path" ]; then
+            echo "STORE_PATH=$store_path" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Unable to determine pnpm store path; proceeding without pnpm cache"
+          fi
 
       - uses: actions/cache@v6
         name: Setup pnpm cache
-        if: env.RUN == 'true'
+        if: env.RUN == 'true' && env.STORE_PATH != ''
         with:
           path: ${{ env.STORE_PATH }}
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
