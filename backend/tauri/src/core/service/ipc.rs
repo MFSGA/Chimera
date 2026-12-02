@@ -631,6 +631,7 @@ mod tests {
             version: Cow::Borrowed("1.9.0"),
             status: ServiceStatus::Running,
             server: Some(StatusResBody {
+                logs: None,
                 log_query_version: None,
                 version: Cow::Owned(server_version.to_owned()),
                 core_infos: CoreInfos {

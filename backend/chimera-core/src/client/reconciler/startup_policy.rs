@@ -662,6 +662,7 @@ mod tests {
         owned: bool,
     ) -> ServiceEvidence {
         let server = detail.map(|detail| StatusResBody {
+            logs: None,
             log_query_version: None,
             version: Cow::Borrowed("1.0.0"),
             core_infos: CoreInfos {

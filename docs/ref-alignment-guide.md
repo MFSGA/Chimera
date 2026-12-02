@@ -956,3 +956,36 @@ cargo clippy --manifest-path backend/Cargo.toml --all-targets --all-features
 - 版本仍为 1.12.0。APP_NAME 与 SERVICE_LABEL 固定为原二进制名称/安装标签，CLI name 与旧 stop fallback 使用 APP_NAME，保留 dev 特性、原日志文件名称及 SCM helper。主仓 pin 校验同时检查 IPC、bin、runtime 版本；release 已 workspace bump。Service CI 显式运行 runtime/bin 测试，不发布版本。
 - 主仓 CI 46927365173 Ubuntu Setup pnpm cache 日志显示 path 为空。读取 pnpm store path 改为显式检查返回值及非空输出，空路径仅跳过缓存，仍执行 frozen-lockfile install；未调整构建/测试通过条件。其他平台缓存工作流不在本次范围。
 - L2。验收：Service workspace all-targets/all-features check、bin/runtime 单测、CLI --version/--help、安装身份回归、主仓版本检查。未在实际宿主启动/安装新 Service；Windows/Linux 本轮执行待 CI。回滚独立 Service 拆分提交与主仓 gitlink/版本检查，缓存修复独立提交。
+
+### DIFF-REF-IPC-CONTRACT-MIDDLEWARE：统一 IPC 操作契约
+
+- 基线 master 644069a5、runtime 0d1cbad、ref 9be19c474。直接迁入 ref IpcOperation/OpResponse、RegisterOperation 及请求中间件，所有 19 个现有 HTTP 操作统一注册，client call/call_data 按同一 method/path/body/data 契约发送请求，缺失必要 data 返回 EmptyData，保留原 R error_kind/retryable。现有 restart、effective config、log sessions 和透明代理地址保持不变；不提前注册尚未实现的 diagnostics。
+- 迁入 120s request/response guard、panic envelope、404/405 envelope、x-request-id 与日志 trace；WebSocket 仍不受 request timeout 限制，日志会话仍有独立 4s 限时及 16KiB body limit，不产生循环 viewer poll trace。保留 Hyper/interprocess transport、ClientError 生命周期及旧服务 404 探测语义，尚未迁移上游 reqwest pool 或新 IPC wire 版本。
+- L2。迁入上游 router 测试并覆盖全部 19 个契约路径、request id、日志会话 owner、隔离状态、超时/异常响应。IPC 17 项、Runtime 78 项测试通过；Service CI 增加 IPC all-features 测试。未执行实际宿主 DNS/透明代理变更、未发布 Service。回滚 Service 契约/中间件提交和应用 gitlink。
+
+### DIFF-REF-IPC-REQWEST-CLIENT：统一本地传输层
+
+- 基线 master aa2df4fb、runtime b3b77a7、ref 9be19c474。直接迁入 ref Reqwest IPC Client、request/send/call、WebSocket 客户端及结构化错误，删除旧手写 Hyper transport、body wrapper 与相关直接依赖；保留底层 Hyper 传递依赖。沿用已迁入的 reqwest_ext 与 vendored reqwest-websocket，HTTP/WS 共享 Client，Windows 仅对连接建立前 ERROR_PIPE_BUSY 做有限重试。禁止代理、重定向，不增加 TCP 回退。
+- 保留 CoreRestart、CoreV2EffectiveConfig、透明代理旧版 404 探测及未知 error_kind；应用 endpoint/logs/factory 改用非借用 Client/ClientError。IPC wire 不变，不新增 Diagnostics。Unix roundtrip 使用独立短路径临时 socket（无 root、无已安装服务），Windows 使用独立命名管道。迁入上游 roundtrip 与 pipe busy 测试，新增 404 envelope 与禁止重定向回归。主仓 Core 测试显式声明原由 IPC 间接开启的 axum ws feature。
+- L2。IPC 19 单测及 12 本地传输集成测试通过；Service runtime/bin 83 项测试及 workspace all-targets/all-features check 通过。两个 workspace 锁文件更新。Windows pipe busy 实际执行待 CI，Service 版本保持 1.12.0，不安装或发布服务。回滚需同步应用调用方、锁文件及 runtime gitlink，不单独退回客户端类型。
+
+### DIFF-REF-SERVICE-SHUTDOWN-LOGGER：有界退出与日志实例注入
+
+- 基线 master c3434acf、runtime 2025ad7、ref 9be19c474。Service CI 46933545709 在 workflow 层失败（新增裸 YAML run 标量以 reqwest_ext:: 结尾）；改用 block scalar，Ruby YAML 解析通过，不跳过测试。
+- 直接迁入 ref manager_bridge shutdown，删除本地 DNS_SAFE_SHUTDOWN_RETRY 无限循环和旧策略测试。executor-first 关闭等待 90s，超时记录错误并由下一次 orphan sweep 回收；仅 executor 已退出时才直接调用 manager.shutdown，保留 ref 的该分支，不声称整个 daemon teardown 严格限制在 90s。保留 Service owner fence、Restart、CoreType、macOS 实际 DNS controller。新增真实 router 关闭后拒绝新 work 回归。
+- 采用上游 Logger::new 与 AppState 注入，legacy retrieve/inspect 不再查询全局 logger；保留现有 WS tracing subscriber，调用 subscriber 不持有缓冲区锁。迁入 canonical v2 状态、未启动时 connection/effective config、config/binary not found 和 operation ID 回归。未迁入 status logs 字段、native store owner 安装绑定或透明代理 diagnostics，避免改变当前 IPC 版本和安装用户权限。
+- L2。Service runtime 85 项、bin 5 项测试通过。没有实际停止/安装用户 Service、修改 DNS 或发布新版；Windows/Linux 待 CI。回滚 Service shutdown/logger 提交与应用 gitlink，CI YAML 修复独立。
+
+### DIFF-REF-NATIVE-STORE-OWNER：安装用户绑定与控制通道授权
+
+- 基线 master 6b33aaa2、runtime 218b534、ref 9be19c474。直接迁入 ref native_store_owner.rs（root-owned binding、数据目录 canonicalize、文件权限/硬链接/大小验证、原子持久化、显式用户解析），install 保存绑定；Unix update 可成对传入 --user 与 --nyanpasu-data-dir，--check 只报告计划。
+- daemon 读取可信 binding，已绑定 Unix 与 Windows 注入 FsNativeStore，保留 Chimera 的 application.yaml/旧 chimera-config.yaml 核心身份迁移判断；无 binding 的旧 Unix 安装暂保留既有非 native-store 路径，不使用 daemon UID 推断桌面身份。这是有意保留的发布兼容差异（ref 使用 StoreOwner::Missing 拒绝 native store），待 GUI/Service 发布同步后收敛。无绑定时旧核心数据目录仍可能有旧权限/缓存争用问题。新 Service 未发布，不让当前 GUI 向旧 1.12.0 binary 发送不支持的 update flags。
+- 整体迁入 ref Unix controller access / Linux POSIX ACL 与 Windows host-policy 测试。Service socket 对绑定 UID 采用 660 权限，未绑定延用原 group-only 664；controller group 查找改用实际安装组 chimera（旧代码误用 nyanpasu），保留现有 socket 路径、service label 与 IPC wire。未对宿主执行 chown/chmod/安装/升级。
+- L2。macOS IPC 21 单元 +12 roundtrip、Service runtime 92 + binary 5，共 130 项测试通过；2 项 root-only 绑定测试忽略；Service all-targets/all-features workspace check 通过。Linux ACL、Windows SID、实际跨权限存储交接待验证。回滚 Service owner/ACL 提交及应用 gitlink，已创建的 owner binding 文件须由正式安装流程管理。
+
+### DIFF-REF-SERVICE-COMMANDS-STATUS：服务生命周期与日志目录
+
+- 基线 master 64330797、runtime 84f47072、ref 9be19c474。迁入 ref utils/service.rs、start/stop/restart/uninstall/status/update、test_support 及 service_binary_path；沿用当前 service-manager 0.8 与旧 CLI 名称。macOS 使用 system launchctl bootstrap/bootout、已安装但未加载 plist 归为 Stopped；Linux install/update 统一 /usr/bin/chimera-service，修复旧 update 路径与安装路径不一致。同版本显式 owner 更新会重启，不降级较新 binary；保留 --from 必须为文件及安全版本解析。
+- 不迁入上游 stop 超时后按 cwd 模糊匹配进程的 kill fallback（可能误杀不相关进程）；超时返回错误，不宣称已停止，阻塞 OS 请求可能仍在执行。其他 ref 命令行为保持一致。保留旧安装参数及 Service 1.12.0 版本，GUI 暂不主动发送新 owner-update flags。
+- 迁入 ref LogPathsInfo，/status 返回 Service 与 Manager 实际日志目录；字段可选、缺失不序列化、保留旧 wire 名称和 log_query_version，旧 server 可读。目录位置不授予权限。原 WS 日志订阅保留，主仓 fixture 与 Specta 生成绑定同步。新增 legacy wire 缺字段及目录回归。
+- L2。本地 macOS Service/IPC 137 项通过，2 项 root-only 忽略；Service workspace all-features/all-targets check、主仓 Core/Tauri all-targets check 通过；Linux/Windows 专属命令 mock 测试待 CI。未执行实际 launchctl、安装、升级或停止系统服务。未发布新 Service。回滚需同步 Service 提交、主仓 gitlink 和生成绑定。

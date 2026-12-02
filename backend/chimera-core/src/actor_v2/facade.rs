@@ -1085,6 +1085,7 @@ mod tests {
                 version: Cow::Borrowed("test"),
                 status: ServiceStatus::Running,
                 server: Some(StatusResBody {
+                    logs: None,
                     log_query_version: None,
                     version: Cow::Borrowed("1.11.2"),
                     core_infos: CoreInfos {

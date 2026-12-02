@@ -82,5 +82,5 @@ tracing-subscriber = "0.3"
 chimera-observers = { path = "../chimera-observers", features = ["test-support"] }
 mockall = "0.15"
 tokio = { workspace = true, features = ["full", "test-util"] }
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 chimera-contracts = { path = "../chimera-contracts", features = ["test-support"] }
