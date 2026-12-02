@@ -949,3 +949,10 @@ cargo clippy --manifest-path backend/Cargo.toml --all-targets --all-features
 - 直接迁入 ref windows-security 独立 crate，IPC 原 acl 路径重导出，Service 直接使用 PipeSecurity；移除两个重复实现。上游 Owned 修复 SID 字符串/Token 句柄释放，ACL 校验语义不变。Service CI Windows 增加 security 单元测试，原 lifecycle CI 覆盖 Windows controller access。两个 workspace 锁文件随之更新，无 IPC wire 变更。
 - Service CI 46925342118 的 macOS dropping_live_manager_releases_runtime_ownership 发现 PID 在 stat 后、read 前消失。只将实际文件读取的 NotFound 归一为 None；权限、损坏、其他 IO 保持原错误；隔离恢复仍不能把缺记录当死亡证明。新增两种确定性故障注入（初读/信号后清理），专项 26/26，原失败用例本地通过。Windows/Linux 上一轮 CI 通过。
 - 本地 macOS：Core Manager 153 单元、131 集成通过，15 额外真实核心测试通过（Mihomo 1.19.31、ClashRs 0.10.8；临时配置、loopback 流量、跨 host/core 选择持久化）；无 Meow 二进制，6 项真实 Meow 未运行；2 项原有单元测试仍忽略，Windows-only 测试待 CI。L2。保留原生存储按核心区分、Service 安装权限、DNS best-effort；不发布新 Service、不修改宿主 DNS/真实用户配置。回滚 Service 分组提交及主仓 gitlink/锁文件。
+
+### DIFF-REF-SERVICE-RUNTIME-SPLIT：服务生产架构拆分
+
+- 基线 master 6bce7ce2、runtime 7c7da66、ref 9be19c474。迁移上游独立 service-runtime crate + 薄 CLI/SCM 入口结构。cmds/server/utils/logging/build.rs 整体移入 runtime；lib handler、server_shutdown_token、原 crate target 根名沿用 ref；保留 Chimera 既有运行时实现、透明代理、核心类型、owner fence 和权限处理，不额外修改 IPC wire。
+- 版本仍为 1.12.0。APP_NAME 与 SERVICE_LABEL 固定为原二进制名称/安装标签，CLI name 与旧 stop fallback 使用 APP_NAME，保留 dev 特性、原日志文件名称及 SCM helper。主仓 pin 校验同时检查 IPC、bin、runtime 版本；release 已 workspace bump。Service CI 显式运行 runtime/bin 测试，不发布版本。
+- 主仓 CI 46927365173 Ubuntu Setup pnpm cache 日志显示 path 为空。读取 pnpm store path 改为显式检查返回值及非空输出，空路径仅跳过缓存，仍执行 frozen-lockfile install；未调整构建/测试通过条件。其他平台缓存工作流不在本次范围。
+- L2。验收：Service workspace all-targets/all-features check、bin/runtime 单测、CLI --version/--help、安装身份回归、主仓版本检查。未在实际宿主启动/安装新 Service；Windows/Linux 本轮执行待 CI。回滚独立 Service 拆分提交与主仓 gitlink/版本检查，缓存修复独立提交。
