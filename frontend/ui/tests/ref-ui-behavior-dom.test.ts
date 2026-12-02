@@ -491,3 +491,49 @@ test('dropdown exposes the historical main E2E locator on the reference menu sur
     }
   });
 });
+
+test('reference LazyImage resets on source changes and stops pulsing after an error', async () => {
+  await withFixture(async ({ root, window, load }) => {
+    const { LazyImage } = (await load('lazy-image.tsx')) as {
+      LazyImage: import('react').ComponentType<{
+        src: string;
+        alt: string;
+        onError?: () => void;
+      }>;
+    };
+    const { createRoot } = await import('react-dom/client');
+    const reactRoot = createRoot(root);
+    let errors = 0;
+    const render = (src: string) =>
+      h(LazyImage, {
+        src,
+        alt: 'Test',
+        onError: () => {
+          errors++;
+        },
+      });
+    try {
+      await act(async () => reactRoot.render(render('/first.png')));
+      const placeholder = () =>
+        root.querySelector('[data-slot="lazy-image-placeholder"]')!;
+      const img = () => root.querySelector('img')!;
+      assert.ok(placeholder().classList.contains('animate-pulse'));
+      await act(async () =>
+        img().dispatchEvent(new window.Event('error') as unknown as Event),
+      );
+      assert.equal(placeholder().getAttribute('data-error'), 'true');
+      assert.ok(placeholder().classList.contains('animate-none'));
+      assert.ok(img().classList.contains('hidden'));
+      assert.equal(errors, 1);
+      await act(async () => reactRoot.render(render('/second.png')));
+      assert.equal(placeholder().hasAttribute('data-error'), false);
+      await act(async () =>
+        img().dispatchEvent(new window.Event('load') as unknown as Event),
+      );
+      assert.ok(placeholder().classList.contains('hidden'));
+      assert.ok(img().classList.contains('inline-block'));
+    } finally {
+      await act(async () => reactRoot.unmount());
+    }
+  });
+});

@@ -43,6 +43,18 @@ test(
       const { default: DateTimeField } = await vite.ssrLoadModule(
         '/src/date-time-field.tsx',
       );
+      const { Checkbox } = await vite.ssrLoadModule('/src/checkbox.tsx');
+      const checkbox = renderToStaticMarkup(
+        h(Checkbox, {
+          checked: true,
+          disabled: true,
+          'aria-label': 'Select item',
+        }),
+      );
+      assert.match(checkbox, /role="checkbox"/);
+      assert.match(checkbox, /aria-checked="true"/);
+      assert.match(checkbox, /data-slot="checkbox-indicator"/);
+      assert.match(checkbox, /disabled/);
       const { SharedTooltip } = await vite.ssrLoadModule(
         '/src/shared-tooltip.tsx',
       );
