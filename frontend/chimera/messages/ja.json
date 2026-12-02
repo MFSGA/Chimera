@@ -1871,5 +1871,10 @@
   "settings_about_update_version": "バージョン v{version}",
   "settings_label_updates": "アップデート",
   "settings_label_updates_description": "アップデートの確認、更新元、リリースチャネル",
-  "update_sources_reorder": "ドラッグで並べ替え"
+  "update_sources_reorder": "ドラッグで並べ替え",
+  "settings_chimera_window_close_inherit_effective": "既定に従う（{behavior}）",
+  "settings_about_help_label": "ヘルプ",
+  "settings_about_help_wiki_description": "ガイドとドキュメント",
+  "settings_about_help_github_description": "ソースコードとリリース",
+  "settings_chimera_about_help_issues_description": "不具合を報告する"
 }

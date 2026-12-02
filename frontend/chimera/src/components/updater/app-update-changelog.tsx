@@ -40,6 +40,16 @@ function ChangelogEntry({ entry }: { entry: AppUpdateChangelogEntry }) {
  * Release notes of every version after `from` up to `to`. When none can be
  * resolved, `fallbackBody` (the offered release's own notes) stands in.
  */
+export function useAppUpdateChangelog(from: string, to: string) {
+  return useQuery({
+    queryKey: ['getAppUpdateChangelog', from, to],
+    queryFn: async () =>
+      unwrapResult(await commands.getAppUpdateChangelog(from, to)),
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
 export default function AppUpdateChangelog({
   from,
   to,
@@ -49,13 +59,7 @@ export default function AppUpdateChangelog({
   to: string;
   fallbackBody?: string | null;
 }) {
-  const { data, error, isPending } = useQuery({
-    queryKey: ['getAppUpdateChangelog', from, to],
-    queryFn: async () =>
-      unwrapResult(await commands.getAppUpdateChangelog(from, to)),
-    staleTime: Infinity,
-    retry: false,
-  });
+  const { data, error, isPending } = useAppUpdateChangelog(from, to);
 
   if (isPending) {
     return (

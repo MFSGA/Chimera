@@ -10,11 +10,13 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from '@chimera/ui/dropdown-menu';
-import { Slider } from '@chimera/ui/slider';
 import ArrowForwardIosRounded from '~icons/material-symbols/arrow-forward-ios-rounded';
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
+import { formatError } from '@/utils';
+import { byteUnitLabel } from '@/utils/information-unit';
+import { message } from '@/utils/notification';
 import {
   ItemContainer,
   ItemLabel,
@@ -22,51 +24,9 @@ import {
   ItemLabelText,
   SettingsCard,
   SettingsCardContent,
-} from '../../_modules/settings-card';
-
-function SettingsSliderRow({
-  label,
-  committedValue,
-  min,
-  max,
-  step,
-  unit,
-  onCommit,
-}: {
-  label: string;
-  committedValue: number;
-  min: number;
-  max: number;
-  step: number;
-  unit: string;
-  onCommit: (value: number) => Promise<unknown>;
-}) {
-  const [value, setValue] = useState(committedValue);
-  useEffect(() => setValue(committedValue), [committedValue]);
-  return (
-    <>
-      <div className="flex items-center justify-between">
-        <span>{label}</span>
-        <span>
-          {value}
-          {unit}
-        </span>
-      </div>
-      <Slider
-        value={value}
-        min={min}
-        max={max}
-        step={step}
-        onValueChange={setValue}
-        onValueCommit={(next) => {
-          if (next !== committedValue) {
-            void onCommit(next).catch(() => setValue(committedValue));
-          }
-        }}
-      />
-    </>
-  );
-}
+} from '../../../_modules/settings-card';
+import { SettingsSliderRow } from '../../../_modules/settings-slider-row';
+import { coreLogShardPatch } from './core-log-policy';
 
 // MiB, the bounds `CoreLogSettings::validate` accepts: a shard of at least
 // 4 MiB, and a budget that holds at least two shards.
@@ -84,7 +44,10 @@ const DEFAULT_SETTINGS = {
 } as const satisfies Required<CoreLogSettings>;
 
 export default function CoreLogStorageConfig() {
-  const { value, upsert } = useSetting('core_logs');
+  const { value, upsert, isPending, refetch } = useSetting('core_logs');
+  const [saving, setSaving] = useState(false);
+  const pending = useRef(false);
+  const disabled = !value || isPending || saving;
 
   const settings = { ...DEFAULT_SETTINGS, ...value };
 
@@ -94,21 +57,33 @@ export default function CoreLogStorageConfig() {
     trained: m.settings_clash_settings_core_log_compression_trained(),
   } satisfies Record<CoreLogCompression, string>;
 
-  // The settings are replaced as a whole, so every change carries the rest.
-  // A larger shard raises the budget with it to keep room for two shards.
+  // The owner replaces this settings object as a whole. Do not issue two
+  // overlapping patches built from the same stale snapshot.
+  const commit = async (change: Partial<CoreLogSettings>) => {
+    if (!value || pending.current || isPending) {
+      throw new Error(m.common_loading());
+    }
+    pending.current = true;
+    setSaving(true);
+    try {
+      await upsert({ ...settings, ...change });
+      await refetch();
+    } finally {
+      pending.current = false;
+      setSaving(false);
+    }
+  };
   const handleShardSizeCommit = (shardSize: number) =>
-    upsert({
-      ...settings,
-      shard_size_mib: shardSize,
-      max_size_mib: Math.max(settings.max_size_mib, shardSize * 2),
-    });
-
+    commit(coreLogShardPatch(settings.max_size_mib, shardSize));
   const handleBudgetCommit = (budget: number) =>
-    upsert({ ...settings, max_size_mib: budget });
-
+    commit({ max_size_mib: budget });
   const handleCompressionChange = useLockFn(
     async (compression: CoreLogCompression) => {
-      await upsert({ ...settings, compression });
+      try {
+        await commit({ compression });
+      } catch (error) {
+        await message(formatError(error), { kind: 'error' });
+      }
     },
   );
 
@@ -123,9 +98,10 @@ export default function CoreLogStorageConfig() {
             label={m.settings_clash_settings_core_log_shard_size_label()}
             committedValue={settings.shard_size_mib}
             min={MIN_SHARD_SIZE}
-            max={MAX_SHARD_SIZE}
+            max={Math.max(MAX_SHARD_SIZE, settings.shard_size_mib)}
             step={SHARD_SIZE_STEP}
-            unit=" MiB"
+            unit={` ${byteUnitLabel('MiB')}`}
+            disabled={disabled}
             onCommit={handleShardSizeCommit}
           />
 
@@ -133,9 +109,14 @@ export default function CoreLogStorageConfig() {
             label={m.settings_clash_settings_core_log_max_size_label()}
             committedValue={settings.max_size_mib}
             min={settings.shard_size_mib * 2}
-            max={MAX_BUDGET}
+            max={Math.max(
+              MAX_BUDGET,
+              settings.max_size_mib,
+              settings.shard_size_mib * 2,
+            )}
             step={BUDGET_STEP}
-            unit=" MiB"
+            unit={` ${byteUnitLabel('MiB')}`}
+            disabled={disabled}
             onCommit={handleBudgetCommit}
           />
         </SettingsCardContent>
@@ -148,7 +129,10 @@ export default function CoreLogStorageConfig() {
               data-slot="core-log-compression-selector-trigger"
               asChild
             >
-              <Button className="text-on-surface! h-auto w-full rounded-none px-5 text-left text-base">
+              <Button
+                disabled={disabled}
+                className="text-on-surface! h-auto w-full rounded-none px-5 text-left text-base"
+              >
                 <ItemContainer>
                   <ItemLabel>
                     <ItemLabelText>
@@ -169,6 +153,7 @@ export default function CoreLogStorageConfig() {
           <DropdownMenuContent sideOffset={-16} alignOffset={16}>
             {Object.entries(compressionMessages).map(([key, message]) => (
               <DropdownMenuCheckboxItem
+                disabled={disabled}
                 checked={settings.compression === key}
                 key={key}
                 onSelect={() =>

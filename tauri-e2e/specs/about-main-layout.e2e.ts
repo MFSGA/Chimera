@@ -14,8 +14,8 @@ describe('main about settings reference layout', () => {
     await browser.setWindowSize(1240, 638);
   });
 
-  it('matches the ref title, grid, and version-card CSS contract', async () => {
-    const card = await $('[data-slot="settings-card"]');
+  it('matches the ref title, full-width version hero, and help links', async () => {
+    const card = await $('[data-slot="about-version-card"]');
     await card.waitForDisplayed({ timeout: 15_000 });
 
     const state = await browser.execute(() => {
@@ -25,21 +25,24 @@ describe('main about settings reference layout', () => {
       const stickyTitle = titleSlots[0];
       const mainTitle = titleSlots[1];
       const visibleTitle = mainTitle?.querySelector<HTMLElement>('p');
-      const versionCard = Array.from(
-        document.querySelectorAll<HTMLElement>('[data-slot="settings-card"]'),
-      ).find((candidate) => {
-        const parent = candidate.parentElement;
-        return parent && getComputedStyle(parent).display === 'grid';
-      });
-      const grid = versionCard?.parentElement;
-      const pageContent = grid?.parentElement;
+      const versionCard = document.querySelector<HTMLElement>(
+        '[data-slot="about-version-card"]',
+      );
+      const hero = versionCard?.querySelector<HTMLElement>(
+        '[data-slot="about-version-hero"]',
+      );
+      const pageContent = versionCard?.parentElement;
+      const help = pageContent?.querySelector<HTMLElement>(
+        '[data-slot="about-help-links"]',
+      );
 
       if (
         !stickyTitle ||
         !mainTitle ||
         !visibleTitle ||
         !versionCard ||
-        !grid ||
+        !hero ||
+        !help ||
         !pageContent
       ) {
         throw new Error('About settings reference DOM is incomplete.');
@@ -48,7 +51,7 @@ describe('main about settings reference layout', () => {
       const stickyStyle = getComputedStyle(stickyTitle);
       const mainStyle = getComputedStyle(mainTitle);
       const titleStyle = getComputedStyle(visibleTitle);
-      const gridStyle = getComputedStyle(grid);
+      const heroStyle = getComputedStyle(hero);
       const contentStyle = getComputedStyle(pageContent);
       const cardStyle = getComputedStyle(versionCard);
 
@@ -79,11 +82,19 @@ describe('main about settings reference layout', () => {
           paddingRight: contentStyle.paddingRight,
           paddingBottom: contentStyle.paddingBottom,
         },
-        grid: {
-          display: gridStyle.display,
-          gap: gridStyle.gap,
-          columns: gridStyle.gridTemplateColumns,
+        hero: {
+          display: heroStyle.display,
+          direction: heroStyle.flexDirection,
+          alignItems: heroStyle.alignItems,
+          gap: heroStyle.gap,
         },
+        helpLinks: help.querySelectorAll('[data-slot="about-help-link"]')
+          .length,
+        fullWidth:
+          Math.abs(
+            versionCard.getBoundingClientRect().width -
+              help.getBoundingClientRect().width,
+          ) < 2,
         card: {
           borderRadius: cardStyle.borderRadius,
           width: cardStyle.width,
@@ -118,9 +129,14 @@ describe('main about settings reference layout', () => {
       paddingRight: '16px',
       paddingBottom: '16px',
     });
-    assert.equal(state.grid.display, 'grid');
-    assert.equal(state.grid.gap, '8px');
-    assert.equal(state.grid.columns.split(' ').length, 2);
+    assert.deepEqual(state.hero, {
+      display: 'flex',
+      direction: 'column',
+      alignItems: 'center',
+      gap: '12px',
+    });
+    assert.equal(state.helpLinks, 3);
+    assert.equal(state.fullWidth, true);
     assert.match(state.card.borderRadius, /^\d+(?:\.\d+)?px$/);
 
     const evidencePath = process.env.CHIMERA_E2E_EVIDENCE_PATH;
@@ -132,7 +148,7 @@ describe('main about settings reference layout', () => {
   it('opens the independent reference Updates page from About', async () => {
     await openMainRoute('/main/settings/about');
     const link = await $(
-      '[data-slot="settings-card"] a[href="/main/settings/chimera/updates"]',
+      '[data-slot="about-version-card"] a[href="/main/settings/chimera/updates"]',
     );
     await link.waitForDisplayed({ timeout: 15_000 });
     await clickElement(link);

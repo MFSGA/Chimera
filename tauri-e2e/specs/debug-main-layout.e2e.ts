@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { clickElement } from './interaction.js';
 import { openMainRoute } from './main-window.js';
 
 describe('main debug settings reference layout', () => {
@@ -18,7 +19,12 @@ describe('main debug settings reference layout', () => {
     await advanced.waitForDisplayed({ timeout: 15_000 });
 
     const switchControl = await advanced.$('button[role="switch"]');
-    await switchControl.click();
+    if ((await switchControl.getAttribute('aria-checked')) !== 'true') {
+      await clickElement(switchControl);
+    }
+    await (
+      await $('[data-slot="changelog-preview-form"]')
+    ).waitForExist({ timeout: 15_000 });
 
     const state = await browser.execute(() => {
       const style = (selector: string) => {

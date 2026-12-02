@@ -288,7 +288,7 @@ describe('main settings reference layout', () => {
     );
     assert.ok(state.navigation && state.proxyLink, JSON.stringify(state));
     assert.equal(state.navigationGroups, 4, JSON.stringify(state));
-    assert.equal(state.navigationItems, 16, JSON.stringify(state));
+    assert.equal(state.navigationItems, 18, JSON.stringify(state));
     assert.equal(state.proxyActive, 'true', JSON.stringify(state));
     assert.equal(state.proxyCurrent, 'page', JSON.stringify(state));
     assert.equal(state.outletDisplay, 'flex', JSON.stringify(state));
@@ -387,6 +387,31 @@ describe('main settings reference layout', () => {
       new URL(await browser.getUrl()).pathname,
       '/main/settings/chimera/tray',
     );
+  });
+
+  it('opens the reference log settings and exposes labeled storage sliders', async () => {
+    await clickVisibleSettingsLink('/main/settings/chimera/logs');
+    await waitForActiveSettingsLink('/main/settings/chimera/logs');
+    for (const slot of [
+      'app-log-settings-container',
+      'core-log-settings-container',
+      'traffic-settings-container',
+      'log-file-config-card',
+      'core-log-storage-config-card',
+      'core-log-compression-selector',
+    ]) {
+      await (
+        await visibleElement(`[data-slot="${slot}"]`)
+      ).waitForDisplayed({ timeout: 15_000 });
+    }
+    const storage = await visibleElement(
+      '[data-slot="core-log-storage-config-card"]',
+    );
+    const sliders = await storage.$$('input[type="range"]');
+    assert.equal(await sliders.length, 2);
+    for (const slider of sliders) {
+      assert.ok(await slider.getAttribute('aria-label'));
+    }
   });
 
   it('opens public IP settings while retaining the original controls', async () => {

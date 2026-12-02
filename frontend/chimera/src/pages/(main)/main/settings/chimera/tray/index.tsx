@@ -4,10 +4,10 @@ import { PageTitle } from '@/components/page-title';
 import { isMacOS, OS } from '@/consts';
 import * as m from '@/paraglide/messages';
 import TrayIconConfig from '../_modules/tray-icon-config';
-import TrayProxiesSelector from '../_modules/tray-proxies-selector';
-import WindowCloseBehaviorCards from '../_modules/window-close-behavior';
 import { SettingsGroup, SettingsLabel } from '../../_modules/settings-card';
 import TrayMenuModeSelector from './_modules/tray-menu-mode';
+import TrayProxiesSelector from './_modules/tray-proxies-selector';
+import WindowCloseBehaviorCards from './_modules/window-close-behavior';
 
 export const Route = createFileRoute('/(main)/main/settings/chimera/tray/')({
   component: RouteComponent,

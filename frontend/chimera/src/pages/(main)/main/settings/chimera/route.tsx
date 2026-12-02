@@ -6,16 +6,16 @@ import BreakWhenModeChangeSwitch from './_modules/break-when-mode-change-switch'
 import BreakWhenProfileChangeSwitch from './_modules/break-when-profile-change-switch';
 import BreakWhenProxyChangeSwitch from './_modules/break-when-proxy-change-switch';
 import EnableBuiltinEnhancedSwitch from './_modules/enable-builtin-enhanced-switch';
-import HotkeyManager from './_modules/hotket-manager';
 import LightenAnimationEffectsSwitch from './_modules/lighten-animation-effects-switch';
 import LocalIpProbeSwitch from './_modules/local-ip-probe-switch';
-import LogFileConfig from './_modules/log-file-config';
-import LogLevelSelector from './_modules/log-level-selector';
 import IpLookupProviderList from './_modules/public-ip/ip-lookup-provider-list';
 import StunServerList from './_modules/public-ip/stun-server-list';
-import TrafficRetentionSelector from './_modules/traffic-retention-selector';
-import TrayProxiesSelector from './_modules/tray-proxies-selector';
-import WindowCloseBehaviorCards from './_modules/window-close-behavior';
+import LogLevelSelector from './logs/_modules/app-log-level-selector';
+import LogFileConfig from './logs/_modules/log-file-config';
+import TrafficRetentionSelector from './logs/_modules/traffic-retention-selector';
+import HotkeyManager from './shortcuts/_modules/hotket-manager';
+import TrayProxiesSelector from './tray/_modules/tray-proxies-selector';
+import WindowCloseBehaviorCards from './tray/_modules/window-close-behavior';
 
 export const Route = createFileRoute('/(main)/main/settings/chimera')({
   component: RouteComponent,

@@ -7,8 +7,11 @@ import {
   DropdownMenuTrigger,
 } from '@chimera/ui/dropdown-menu';
 import ArrowForwardIosRounded from '~icons/material-symbols/arrow-forward-ios-rounded';
-import { useCallback, useMemo } from 'react';
+import { useMemo } from 'react';
+import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
+import { formatError } from '@/utils';
+import { message } from '@/utils/notification';
 import {
   ItemContainer,
   ItemLabel,
@@ -16,7 +19,7 @@ import {
   ItemLabelText,
   SettingsCard,
   SettingsCardContent,
-} from '../../_modules/settings-card';
+} from '../../../_modules/settings-card';
 
 const LOG_LEVEL_OPTIONS = {
   debug: 'Debug',
@@ -26,7 +29,7 @@ const LOG_LEVEL_OPTIONS = {
   silent: 'Silent',
 } as const;
 
-export default function LogLevelSelector() {
+export default function CoreLogLevelSelector() {
   const { query, upsert } = useClashConfig();
 
   const value = useMemo(
@@ -34,21 +37,26 @@ export default function LogLevelSelector() {
     [query.data],
   );
 
-  const handleLogLevelChange = useCallback(
-    async (value: string) => {
-      await upsert.mutateAsync({
-        'log-level': value,
-      });
-    },
-    [upsert],
-  );
+  const disabled = !value || upsert.isPending || query.isError;
+  const handleLogLevelChange = useLockFn(async (level: string) => {
+    if (disabled || value === level) return;
+    try {
+      await upsert.mutateAsync({ 'log-level': level });
+      await query.refetch();
+    } catch (error) {
+      await message(formatError(error), { kind: 'error' });
+    }
+  });
 
   return (
     <SettingsCard data-slot="log-level-selector-card">
       <DropdownMenu align="end">
         <DropdownMenuTrigger asChild>
           <SettingsCardContent data-slot="log-level-selector-trigger" asChild>
-            <Button className="text-on-surface! h-auto w-full rounded-none px-5 text-left text-base">
+            <Button
+              disabled={disabled}
+              className="text-on-surface! h-auto w-full rounded-none px-5 text-left text-base"
+            >
               <ItemContainer>
                 <ItemLabel>
                   <ItemLabelText>
@@ -69,6 +77,7 @@ export default function LogLevelSelector() {
         <DropdownMenuContent sideOffset={-16} alignOffset={16}>
           {Object.entries(LOG_LEVEL_OPTIONS).map(([key, label]) => (
             <DropdownMenuCheckboxItem
+              disabled={disabled}
               checked={value === key}
               key={key}
               onSelect={() => void handleLogLevelChange(key)}

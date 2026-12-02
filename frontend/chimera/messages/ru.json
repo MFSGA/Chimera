@@ -1948,5 +1948,10 @@
   "settings_about_update_version": "Версия v{version}",
   "settings_label_updates": "Обновления",
   "settings_label_updates_description": "Проверка обновлений, источники, канал выпуска",
-  "update_sources_reorder": "Перетащите, чтобы изменить порядок источников"
+  "update_sources_reorder": "Перетащите, чтобы изменить порядок источников",
+  "settings_chimera_window_close_inherit_effective": "Как по умолчанию ({behavior})",
+  "settings_about_help_label": "Помощь",
+  "settings_about_help_wiki_description": "Руководства и документация",
+  "settings_about_help_github_description": "Исходный код и релизы",
+  "settings_chimera_about_help_issues_description": "Сообщить об ошибке"
 }

@@ -1,8 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { PageTitle } from '@/components/page-title';
 import * as m from '@/paraglide/messages';
-import HotkeyManager from '../_modules/hotket-manager';
 import { SettingsGroup } from '../../_modules/settings-card';
+import HotkeyManager from './_modules/hotket-manager';
 
 export const Route = createFileRoute(
   '/(main)/main/settings/chimera/shortcuts/',
