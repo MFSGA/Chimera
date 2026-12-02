@@ -459,9 +459,29 @@ mod tests {
             "same fingerprint must reuse the session pick"
         );
 
-        clash.socks_port = Some(fixed(48234));
+        // A fixed literal can be owned by another concurrent test or CI
+        // process. Pick a currently free port distinct from confirmed picks.
+        let mut probes = Vec::new();
+        let socks = loop {
+            let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = probe.local_addr().unwrap().port();
+            probes.push(probe);
+            if port != first.bindings().mixed_port
+                && first
+                    .bindings()
+                    .external_controller
+                    .as_deref()
+                    .and_then(|addr| addr.rsplit(':').next())
+                    .and_then(|port| port.parse::<u16>().ok())
+                    != Some(port)
+            {
+                break port;
+            }
+        };
+        drop(probes);
+        clash.socks_port = Some(fixed(socks));
         let third = resolver.resolve_candidate(&clash).unwrap();
-        assert_eq!(third.bindings().socks_port, Some(48234));
+        assert_eq!(third.bindings().socks_port, Some(socks));
         assert_eq!(
             third.bindings().mixed_port,
             first.bindings().mixed_port,
