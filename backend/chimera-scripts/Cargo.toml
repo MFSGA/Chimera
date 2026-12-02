@@ -31,3 +31,8 @@ oxc_span = { version = '0.152', optional = true }
 oxc_ast = { version = '0.152', optional = true }
 oxc_syntax = { version = '0.152', optional = true }
 oxc_ast_visit = { version = '0.152', optional = true }
+
+[dev-dependencies]
+chimera-profile-transform = { path = '../chimera-profile-transform', features = ['test-support'] }
+chimera-config = { path = '../chimera-config', features = ['default-meta'] }
+tempfile = '3'

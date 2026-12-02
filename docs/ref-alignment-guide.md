@@ -905,3 +905,47 @@ cargo clippy --manifest-path backend/Cargo.toml --all-targets --all-features
 - 基线 master c4ad7b071129ce9e15be687ff85d55af40ca8318，已保留远端版本清单更新；ref 更新至 9be19c474448fb3a28b17d03b6f42b20d03a17de（依赖锁及 zh-tw 变动，未覆盖本地锁或翻译）。
 - 对应 ref reconciler request/round/owner maintenance，迁移实际 round plan、命令分类、Checked apply/background/deferred 入队、Service owner transition gate、release debt scheduling 及 follow-up 优先队列到共享 dispatch.rs；启动与 endpoint recovery 的 lease-before-mailbox worker 迁至共享 worker.rs。保持单一 owner、原队列顺序和状态证明，不引入平行 Actor。原异步 worker、宿主命令及测试适配仍保留，并非逐字复制 ref actor。
 - L2 macOS nightly-2026-11-23：workspace all-features/all-targets check、生产 e2e feature check、shared reconciler 140/140（新增 4 项）、Tauri client 480/480 通过。源码 rename-aware +606/-344，950 行；未为达到 1000 行填充无关代码。上一轮 0cd7e3d6 CI 45542087116 与 E2E 45542087108 均成功。本轮未执行全 workspace tests、真实 GUI E2E、跨平台构建、独立审查。
+
+### DIFF-REF-SCRIPTS-ORDERED-EXPR-GOLDEN：Lua 表达式与真实引擎快照
+
+- 基线 ae3e7264，ref 9be19c474。ItemPredicate / ItemExpression 复用已迁入的 OrderedMap、Lua 沙箱、指令/墙钟/内存限制；保留引擎准入错误和 ConfigValue 顺序。表达式执行不再开放原来未受限的 Lua base API（如 load/pcall）。不更换脚本引擎、配置格式或 IPC。
+- 上游四份 Golden YAML 原样迁入 scripts 集成测试（依赖方向 scripts → profile-transform，不反向依赖）；迁入 composition、builtin gating、真实脚本、白名单与顺序测试。使用本地现有 QuickJS/Lua adapters，不引入 Boa/网络模块加载器。测试固定 Mihomo 默认核心及 secret，显式选择 default-meta 测试特性。Meow 专用 TUN auto-route 回归不直接映射到 Chimera Client；保留既有 MIPS 用例。
+- Golden 检测到旧 ClashRs Lua builtin 删除 ipv6，与 ref 快照不同。直接复制 ref clash_rs_comp.lua，撤销旧 IPv6/allow_lan 前缀，保留 proxy port 类型转换；不修改上游预期 YAML。此项替代前文暂保留旧前缀的决定。meta_guard/config_fixer 仍保留，实际历史 ClashRs 版本兼容性需单独验证。
+- L2。验收：脚本 feature gate、真实引擎、RuntimeBuilder Golden、结构化输出顺序及失败边界；不运行用户实际网络配置，不变更 Service 子模块。回滚独立脚本/测试提交及 ClashRs builtin 对齐提交，不撤销 OrderedMap 及安全预算。
+
+### DIFF-REF-MANAGER-DIFF-LOG-IO：配置差异与日志文件 IO
+
+- 基线 master 8928ce37、runtime e362ff7、ref 9be19c474。直接复制上游 core-manager/config/diff.rs（仅保留 serde_yaml_ng crate 名），不再克隆两份完整根映射，迁入七项差异回归；现有 mapping-order-insensitive semantic hash 保持不变，未解决仅 DNS 顺序变更的应用分类。
+- 迁入 ref log_sink 的临时 IO 重试、目录/文件节点检查、LogSinkIo 错误和实际 fault-injection 回归；CoreManager 构建仅在不安全日志节点/目录类型错误时降级至内存日志广播，权限、未知 IO、重试耗尽仍失败。保留 Premium 日志解析、Chimera DNS/native-store/owner 边界；应用错误分类沿用 IO source。
+- L2。无 IPC wire、Service 版本、核心二进制、用户配置格式变化。Service 子模块提交与应用锁文件/引用分开更新；不发布新 Service，旧已安装 Service 继续使用其自身构建时的管理器，直到后续发行。回滚应用 gitlink/锁文件/错误分类并在 Service 主线另行 revert；不删除日志/用户文件。
+
+### DIFF-REF-DNS-CONVERGENCE：移除本地 DNS 生命周期硬门禁
+
+- 基线 master f7c0c08b、runtime 868d585、ref 9be19c474。按照用户允许删除本地额外 DNS 保护的最新约束，直接采用 ref manager/dns_sync.rs 的记录持久化、收敛及恢复流程；删去 start/apply/switch/replacement 的 DNS 前置激活与恢复阻塞。DNS 失败只记录警告且保留 ownership record，不再覆盖核心事务结果。stop/shutdown/recover_quarantine 采用 best-effort 恢复，保留进程身份 fence 与死亡证明；拒绝且旧 runtime 存活的操作仍无 DNS 副作用。
+- 保留本地兼容 API 的 converge tail（这些调用仍由 manager 管理 DNS）、macOS 真实系统授权及 read-back 实现；ref macOS controller 明确尚未验证，不直接复制其 placeholder。DNS 失败时核心可能继续运行而系统解析未接管，恢复失败时也可能留下失效解析器；此次变更不提供严格 DNS 防泄漏保证。不会实际改动宿主 DNS。
+- L2。替换旧 fail-closed 策略测试为新语义的真实 mock-runtime 回归（核心仍启动/停止、拒绝无副作用、记录保留、持久化失败跳过 DNS、恢复成功清理、启动孤立记录保留）。Core Manager 150 passed/2 ignored；Service workspace all-features/all-targets check 通过。Quarantine typed orphan recovery 尚待迁移 OrphanReapError，并需处理本地 Darwin 精确 PID record 版本。无 IPC/发行版本变化；回滚应用 gitlink 和 Service 本提交。
+
+### DIFF-REF-STARTUP-QUARANTINE：孤立 PID 记录与启动隔离
+
+- 基线 master 320f1247、runtime d954d40、ref 9be19c474。迁入 ref OrphanReapError、record IO 分类与有限重试、read/remove 身份绑定及故障注入测试；迁入完整 manager/quarantine.rs 与构建时 startup quarantine 状态发布。损坏记录保留 .pid.corrupt-* 证据并清理对应 artifacts，无法确认进程死亡则保留记录/配置且隔离该 epoch，真正的 IO 错误仍拒绝构建。仅文件 IO 重试，不重试进程信号。
+- 保留 Darwin v3 亚秒精度与 v2 模糊身份拒绝、原生平台进程验证及 Legacy PID flush，不回退既有进程身份安全边界。ref 测试中无效版本改用 999（本地 macOS 支持 v3）；沿用真实临时目录和一次性测试子进程验证恢复，不引入尚未迁移的 fake-core 二进制。
+- L2。验收：PID 专项 25/25，utils 全量 42 passed/1 ignored，manager 全量 152 passed/2 ignored，Service workspace all-targets/all-features check 通过。Windows/Linux 仍需 CI 验证。不修改 IPC wire 或 Service 发行版本，不执行用户实际核心或网络配置。回滚应用 gitlink 与 Service 两个提交，保留损坏记录备份。
+
+### DIFF-REF-LIFECYCLE-INTEGRATION：真实进程生命周期测试
+
+- 基线 master 02711fee、runtime 167db08、ref 9be19c474。迁入上游 fake-core、manager-host、共享测试工具以及 check_config、fake_core_smoke、graceful_switch、instance_lifecycle、manager_orchestration、orphan_recovery、reconcile、startup_recovery 八套集成测试，使用真实临时目录、测试进程与本地控制端点。
+- 适配 crate/serde 名称、Darwin v3 记录版本（无效版本测试用 999）和 Windows 文件系统 feature；按 ref 将 InstanceBuilder::stop_strategy 公开。辅助二进制和集成测试由已有 test-hooks feature 控制，默认发行不构建。Service CI 三平台显式执行测试。首次 check_config 的 300ms 超时未能观察到启动标记，改为 2s 测试预算，保留 30s 注入挂起、10s 返回上限和启动证明；不改变生产 timeout。
+- L1。完整本地 macOS 运行：152 单元测试通过、2 忽略；68 集成测试通过。Service workspace all-targets/all-features check 与 Core Manager Clippy 通过（已有 warnings）；未执行真实 Mihomo/其他核心、Windows/Linux 运行。保留 owner fence、原生 store 和兼容 API DNS 收敛；不修改 IPC wire、Service 版本。剩余上游 config_apply、control_plane、DNS override、real-core、Windows ACL 等测试套件尚待迁入。回滚应用 gitlink 和 Service 测试相关提交。
+
+### DIFF-REF-CONTROL-PLANE-MEOW：配置事务与 TUN read-back
+
+- 基线 master fd82679f、runtime 2103fae、ref 9be19c474。迁入 capabilities、config_apply、control_plane、dns_override、fake_backend、local_transport_smoke 六套上游集成测试。仅保留 crate/serde 名称适配与 test-hooks 门禁；embedded fake backend 无进程身份时拒绝条件停止，不调用 pre-cancel，兼容本地 RuntimeInstance owner fence。
+- 上游 config_apply 测试首次运行发现 Meow 单独 tun.enable 变更仍按 Switch 处理。直接迁入 ref config/meow.rs、RuntimeProjection 通用 Serialize 验证与 Clash API configs_value 原始 JSON 读取，manager PATCH 按核心类型选择回读。仅在源/有效配置差异满足上游分类器且回读和健康确认成功时保留进程，否则走原有重启/切换路径。其他核心分类规则和 IPC wire 保持不变；不新增 Chimera UI Meow 发行渠道。
+- L2。测试 DNS 通过注入 FakeDns 验证 best-effort 收敛，不修改真实系统 DNS。Meow 专项通过全部六种回读/健康情形。未迁入依赖真实核心的 control_channel、native_store、real_cores、real_mihomo_smoke 和 Windows ACL 套件；未运行真实 Meow。回滚 Service 生产实现/测试提交与应用 gitlink，不改变已安装 Service 版本。
+
+### DIFF-REF-WINDOWS-SECURITY-REAL-CORES：控制通道、原生存储与 Windows 安全库
+
+- 基线 master 57b9e649、runtime 6e420a1、ref 9be19c474。迁入剩余 control_channel/native_store/real_cores/real_mihomo_smoke/windows_controller_access 和共享真实核心/SOCKS5 测试。测试门禁沿用 test-hooks；真实核心仍显式 --ignored，设置 MIHOMO_BIN、CLASH_RS_BIN、MEOW_BIN、CHIMERA_TEST_RESOURCES。保留 Premium/ChimeraClient 旧缓存来源判别参数，测试无旧 cache 时传 None。
+- 直接迁入 ref windows-security 独立 crate，IPC 原 acl 路径重导出，Service 直接使用 PipeSecurity；移除两个重复实现。上游 Owned 修复 SID 字符串/Token 句柄释放，ACL 校验语义不变。Service CI Windows 增加 security 单元测试，原 lifecycle CI 覆盖 Windows controller access。两个 workspace 锁文件随之更新，无 IPC wire 变更。
+- Service CI 46925342118 的 macOS dropping_live_manager_releases_runtime_ownership 发现 PID 在 stat 后、read 前消失。只将实际文件读取的 NotFound 归一为 None；权限、损坏、其他 IO 保持原错误；隔离恢复仍不能把缺记录当死亡证明。新增两种确定性故障注入（初读/信号后清理），专项 26/26，原失败用例本地通过。Windows/Linux 上一轮 CI 通过。
+- 本地 macOS：Core Manager 153 单元、131 集成通过，15 额外真实核心测试通过（Mihomo 1.19.31、ClashRs 0.10.8；临时配置、loopback 流量、跨 host/core 选择持久化）；无 Meow 二进制，6 项真实 Meow 未运行；2 项原有单元测试仍忽略，Windows-only 测试待 CI。L2。保留原生存储按核心区分、Service 安装权限、DNS best-effort；不发布新 Service、不修改宿主 DNS/真实用户配置。回滚 Service 分组提交及主仓 gitlink/锁文件。
