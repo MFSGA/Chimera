@@ -2091,6 +2091,7 @@ dependencies = [
  "async-trait",
  "chimera-config",
  "chimera-profile-transform",
+ "indexmap 2.14.2",
  "mlua",
  "oxc_allocator",
  "oxc_ast",

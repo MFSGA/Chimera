@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "lua")]
+use crate::lua::{create_environment, create_sandbox, install_limits, ordered_map};
 use chimera_config::{
     profile::ScriptRuntime,
     runtime::{
@@ -14,7 +16,7 @@ use chimera_config::{
     },
 };
 #[cfg(feature = "lua")]
-use mlua::{Lua, LuaOptions, LuaSerdeExt, StdLib};
+use mlua::{Lua, Table, chunk::ChunkMode};
 
 use super::runner::{RunnerManager, ScriptRunRequest};
 use crate::{
@@ -142,15 +144,12 @@ impl ScriptRunner for EnhanceScriptRunner {
             }
             .into());
         }
-        let lua = create_eval_lua()?;
-        let value = lua
-            .to_value(&item.to_json())
-            .map_err(|error| format!("item to lua: {error}"))?;
-        lua.globals()
-            .set("item", value)
-            .map_err(|error| format!("set item: {error}"))?;
+        let lua = create_eval_lua("predicate")?;
+        let environment = eval_environment(&lua, "predicate", item)?;
         lua.load(expr)
             .set_name("=predicate")
+            .set_mode(ChunkMode::Text)
+            .set_environment(environment)
             .eval::<bool>()
             .map_err(|error| format!("predicate eval: {error}").into())
     }
@@ -164,22 +163,22 @@ impl ScriptRunner for EnhanceScriptRunner {
             }
             .into());
         }
-        let lua = create_eval_lua()?;
-        let value = lua
-            .to_value(&item.to_json())
-            .map_err(|error| format!("item to lua: {error}"))?;
-        lua.globals()
-            .set("item", value)
-            .map_err(|error| format!("set item: {error}"))?;
+        let lua = create_eval_lua("expression")?;
+        let environment = eval_environment(&lua, "expression", item)?;
         let value = lua
             .load(expr)
             .set_name("=expression")
+            .set_mode(ChunkMode::Text)
+            .set_environment(environment)
             .eval::<mlua::Value>()
             .map_err(|error| format!("expr eval: {error}"))?;
-        let json = lua
-            .from_value::<serde_json::Value>(value)
-            .map_err(|error| format!("lua to json: {error}"))?;
-        ConfigValue::try_from(json).map_err(|error| format!("json to config: {error:?}").into())
+        let yaml =
+            ordered_map::from_lua(&lua, value).map_err(|error| format!("lua to yaml: {error}"))?;
+        let text =
+            serde_yaml::to_string(&yaml).map_err(|error| format!("value to yaml: {error}"))?;
+        let yaml: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text)
+            .map_err(|error| format!("yaml to runtime value: {error}"))?;
+        ConfigValue::try_from(yaml).map_err(|error| format!("yaml to config: {error:?}").into())
     }
     #[cfg(not(feature = "lua"))]
     fn eval_item_predicate(&self, _: &str, _: &ConfigValue) -> Result<bool, PortError> {
@@ -201,12 +200,24 @@ impl ScriptRunner for EnhanceScriptRunner {
 }
 
 #[cfg(feature = "lua")]
-fn create_eval_lua() -> Result<Lua, PortError> {
-    Lua::new_with(
-        StdLib::TABLE | StdLib::STRING | StdLib::UTF8 | StdLib::MATH,
-        LuaOptions::default(),
-    )
-    .map_err(|error| format!("lua context: {error}").into())
+fn create_eval_lua(name: &str) -> Result<Lua, PortError> {
+    let lua = create_sandbox(name).map_err(|error| format!("lua context: {error}"))?;
+    install_limits(&lua, name).map_err(|error| format!("lua limits: {error}"))?;
+    Ok(lua)
+}
+
+#[cfg(feature = "lua")]
+fn eval_environment(lua: &Lua, name: &str, item: &ConfigValue) -> Result<Table, PortError> {
+    let environment =
+        create_environment(lua, name).map_err(|error| format!("lua environment: {error}"))?;
+    let item_yaml =
+        serde_yaml::to_value(item.to_json()).map_err(|error| format!("item to yaml: {error}"))?;
+    let lua_item =
+        ordered_map::to_lua(lua, &item_yaml).map_err(|error| format!("item to lua: {error}"))?;
+    environment
+        .set("item", lua_item)
+        .map_err(|error| format!("set item: {error}"))?;
+    Ok(environment)
 }
 
 #[cfg(test)]
@@ -262,6 +273,27 @@ function main(config) {
 
     #[cfg(feature = "lua")]
     #[test]
+    fn lua_ordered_map_keeps_dns_policy_order_through_runtime_adapter() {
+        let runner = EnhanceScriptRunner::new().unwrap();
+        let result = runner
+            .run(
+                ScriptRuntime::Lua,
+                r#"OrderedMap.insert(config.dns["nameserver-policy"], 1, "p0", "z")
+return config"#,
+                &value("dns:\n  nameserver-policy:\n    p1: a\n    p2: b\n"),
+                &mut Vec::new(),
+            )
+            .unwrap();
+        let json = result.to_json();
+        let policy = json["dns"]["nameserver-policy"].as_object().unwrap();
+        assert_eq!(
+            policy.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["p0", "p1", "p2"]
+        );
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
     fn eval_item_errors_name_the_expression() {
         let runner = EnhanceScriptRunner::new().unwrap();
         let item = value("name: test-node\n");
@@ -277,6 +309,98 @@ function main(config) {
             .to_string();
         assert!(error.contains("expression:1:"), "{error}");
         assert!(!error.contains(".rs:"), "{error}");
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn eval_item_expr_keeps_the_item_key_order() {
+        let runner = EnhanceScriptRunner::new().unwrap();
+        let item = value("name: node\ntype: ss\nserver: example.com\nport: 443\n");
+        let renamed = runner
+            .eval_item_expr(
+                r#"(function() item.name = "renamed"; return item end)()"#,
+                &item,
+            )
+            .unwrap();
+        assert_eq!(
+            serde_yaml_ng::to_string(&to_yaml(&renamed)).unwrap(),
+            "name: renamed\ntype: ss\nserver: example.com\nport: 443\n"
+        );
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn item_evaluation_uses_the_same_sandbox_limits_as_transforms() {
+        let runner = EnhanceScriptRunner::new().unwrap();
+        let item = value("a: 1\nb: 2\n");
+        assert!(runner.eval_item_predicate("io == nil and os == nil and package == nil and load == nil and pcall == nil and debug == nil and coroutine == nil", &item).unwrap());
+        assert!(
+            runner
+                .eval_item_predicate(
+                    "(function() local k = next(item); return k == 'a' end)()",
+                    &item
+                )
+                .unwrap()
+        );
+        for error in [
+            runner
+                .eval_item_predicate("while true do end", &item)
+                .unwrap_err(),
+            runner
+                .eval_item_expr("while true do end", &item)
+                .unwrap_err(),
+        ] {
+            let error = error.to_string();
+            assert!(
+                error.contains("instruction limit") || error.contains("execution time limit"),
+                "{error}"
+            );
+        }
+        let error = runner
+            .eval_item_expr("return string.rep('x', 33554433)", &item)
+            .unwrap_err();
+        assert!(
+            error.to_string().to_lowercase().contains("memory"),
+            "{error}"
+        );
+        let error = runner
+            .eval_item_expr("item.self = item; return item", &item)
+            .unwrap_err();
+        assert!(error.to_string().contains("recursive table"), "{error}");
+    }
+
+    #[cfg(feature = "lua")]
+    #[test]
+    fn item_expression_preserves_nested_order_and_scalar_results() {
+        let runner = EnhanceScriptRunner::new().unwrap();
+        let item = value("z: 1\ndns:\n  nameserver-policy:\n    p1: a\n    p2: b\na: 2\n");
+        let result = runner
+            .eval_item_expr(
+                "OrderedMap.insert(item.dns['nameserver-policy'], 1, 'p0', 'z'); return item",
+                &item,
+            )
+            .unwrap();
+        assert_eq!(
+            serde_yaml_ng::to_string(&to_yaml(&result)).unwrap(),
+            "z: 1\ndns:\n  nameserver-policy:\n    p0: z\n    p1: a\n    p2: b\na: 2\n"
+        );
+        assert_eq!(
+            runner.eval_item_expr("return item.z", &item).unwrap(),
+            value("1")
+        );
+        assert_eq!(
+            runner.eval_item_expr("return {1,2}", &item).unwrap(),
+            value("[1,2]")
+        );
+        assert_eq!(
+            runner.eval_item_expr("return nil", &item).unwrap(),
+            value("null")
+        );
+        assert!(
+            runner
+                .eval_item_expr("return OrderedMap.new({{1, 'not a string key'}})", &item)
+                .is_err()
+        );
     }
 
     #[cfg(feature = "lua")]

@@ -218,6 +218,89 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn local_sources_use_the_public_address_of_their_family() {
+        let countries = Countries::of(&[("203.0.113.7", "JP"), ("2001:db8::7", "US")]);
+        let local = LocalSourceIps {
+            ipv4: Some("203.0.113.7".parse().unwrap()),
+            ipv6: Some("2001:db8::7".parse().unwrap()),
+        };
+        for source in [
+            "127.0.0.1",
+            "127.7.8.9",
+            "10.0.0.1",
+            "172.16.0.1",
+            "172.31.255.254",
+            "192.168.1.2",
+            "169.254.1.2",
+            "0.0.0.0",
+            "::ffff:192.168.1.2",
+            "local",
+            "LAN",
+        ] {
+            let meta = meta(serde_json::json!({ "sourceIP": source }));
+            assert_eq!(
+                locate_source(&meta, Some(&countries), local),
+                "JP",
+                "{source}"
+            );
+        }
+        for source in ["::1", "::", "fc00::1", "fd12::7", "fe80::1"] {
+            let meta = meta(serde_json::json!({ "sourceIP": source }));
+            assert_eq!(
+                locate_source(&meta, Some(&countries), local),
+                "US",
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn local_mapping_requires_an_answer_and_an_index() {
+        let countries = Countries::of(&[("203.0.113.7", "JP")]);
+        let ipv4_only = LocalSourceIps {
+            ipv4: Some("203.0.113.7".parse().unwrap()),
+            ipv6: None,
+        };
+        for source in ["192.168.1.2", "local", "::1"] {
+            let meta = meta(serde_json::json!({ "sourceIP": source, "sourceGeoIP": ["cn"] }));
+            assert_eq!(
+                locate_source(&meta, Some(&countries), LocalSourceIps::default()),
+                UNKNOWN
+            );
+            assert_eq!(locate_source(&meta, None, ipv4_only), UNKNOWN);
+        }
+        let meta = meta(serde_json::json!({ "sourceIP": "::1" }));
+        assert_eq!(locate_source(&meta, Some(&countries), ipv4_only), UNKNOWN);
+    }
+
+    #[test]
+    fn public_and_invalid_sources_are_never_replaced() {
+        let countries = Countries::of(&[
+            ("8.8.8.8", "US"),
+            ("172.32.0.1", "DE"),
+            ("203.0.113.7", "JP"),
+        ]);
+        let local = LocalSourceIps {
+            ipv4: Some("203.0.113.7".parse().unwrap()),
+            ipv6: None,
+        };
+        for (source, expected) in [
+            ("8.8.8.8", "US"),
+            ("::ffff:8.8.8.8", "US"),
+            ("172.32.0.1", "DE"),
+            ("", UNKNOWN),
+            ("invalid", UNKNOWN),
+        ] {
+            let meta = meta(serde_json::json!({ "sourceIP": source }));
+            assert_eq!(
+                locate_source(&meta, Some(&countries), local),
+                expected,
+                "{source}"
+            );
+        }
+    }
+
     /// Peer, resolved destination, and proxy entry each map to a distinct country.
     fn countries() -> Countries {
         Countries::of(&[
