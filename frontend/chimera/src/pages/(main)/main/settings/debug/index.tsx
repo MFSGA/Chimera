@@ -10,6 +10,7 @@ import {
 } from '../_modules/settings-card';
 import AdvanceToolsSwitch from './_modules/advance-tools-switch';
 import BlockTaskViewer from './_modules/block-task-viewer';
+import ChangelogPreview from './_modules/changelog-preview';
 import ConfigurationStatus from './_modules/configuration-status';
 import { useDebugContext } from './_modules/debug-provider';
 import KVStorage from './_modules/kv-storage';
@@ -53,6 +54,7 @@ const AdvanceToolsSettings = () => {
               <BlockTaskViewer />
 
               <KVStorage />
+              <ChangelogPreview />
             </>
           )}
         </AnimatePresence>

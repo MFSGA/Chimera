@@ -9,6 +9,8 @@ import {
 import ArrowForwardIosRounded from '~icons/material-symbols/arrow-forward-ios-rounded';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
+import { formatError } from '@/utils';
+import { message } from '@/utils/notification';
 import {
   ItemContainer,
   ItemLabel,
@@ -16,13 +18,20 @@ import {
   ItemLabelText,
   SettingsCard,
   SettingsCardContent,
-} from '../../_modules/settings-card';
+} from '../../../_modules/settings-card';
 
 export default function TrafficRetentionSelector() {
-  const { value, upsert } = useSetting('traffic_retention');
+  const { value, upsert, isPending, refetch } = useSetting('traffic_retention');
 
+  const disabled = value == null || isPending;
   const handleChange = useLockFn(async (retention: TrafficRetention) => {
-    await upsert(retention);
+    if (disabled || value === retention) return;
+    try {
+      await upsert(retention);
+      await refetch();
+    } catch (error) {
+      await message(formatError(error), { kind: 'error' });
+    }
   });
 
   const messages = {
@@ -41,7 +50,10 @@ export default function TrafficRetentionSelector() {
             data-slot="traffic-retention-selector-trigger"
             asChild
           >
-            <Button className="text-on-surface! h-auto w-full rounded-none px-5 text-left text-base">
+            <Button
+              disabled={disabled}
+              className="text-on-surface! h-auto w-full rounded-none px-5 text-left text-base"
+            >
               <ItemContainer>
                 <ItemLabel>
                   <ItemLabelText>
@@ -63,6 +75,7 @@ export default function TrafficRetentionSelector() {
         <DropdownMenuContent sideOffset={-16} alignOffset={16}>
           {Object.entries(messages).map(([key, label]) => (
             <DropdownMenuCheckboxItem
+              disabled={disabled}
               checked={value === key}
               key={key}
               onSelect={() => void handleChange(key as TrafficRetention)}

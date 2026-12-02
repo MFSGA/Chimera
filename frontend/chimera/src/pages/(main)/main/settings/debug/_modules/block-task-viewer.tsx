@@ -51,7 +51,12 @@ export default function BlockTaskViewer() {
                       </CardContent>
                       <CardFooter className="gap-2">
                         <ModalClose>{m.common_close()}</ModalClose>
-                        <Button onClick={() => clearTask(key)}>Clear</Button>
+                        <Button
+                          disabled={task.status === 'pending'}
+                          onClick={() => clearTask(key)}
+                        >
+                          Clear
+                        </Button>
                       </CardFooter>
                     </Card>
                   </ModalContent>
@@ -62,7 +67,14 @@ export default function BlockTaskViewer() {
         </SettingsCardContent>
         {entries.length > 0 && (
           <SettingsCardFooter>
-            <Button onClick={() => entries.forEach(([key]) => clearTask(key))}>
+            <Button
+              disabled={entries.every(([, task]) => task.status === 'pending')}
+              onClick={() =>
+                entries.forEach(([key, task]) => {
+                  if (task.status !== 'pending') clearTask(key);
+                })
+              }
+            >
               Clear All
             </Button>
           </SettingsCardFooter>

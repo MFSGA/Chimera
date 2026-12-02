@@ -1,4 +1,4 @@
-import { useSetting, type ProxiesSelectorMode } from '@chimera/interface';
+import { useSetting, type LoggingLevel_Serialize } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
 import {
   DropdownMenu,
@@ -9,6 +9,8 @@ import {
 import ArrowForwardIosRounded from '~icons/material-symbols/arrow-forward-ios-rounded';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
+import { formatError } from '@/utils';
+import { message } from '@/utils/notification';
 import {
   ItemContainer,
   ItemLabel,
@@ -16,34 +18,44 @@ import {
   ItemLabelText,
   SettingsCard,
   SettingsCardContent,
-} from '../../_modules/settings-card';
+} from '../../../_modules/settings-card';
 
-export default function TrayProxiesSelector() {
-  const { value, upsert } = useSetting('tray_selector_mode');
+export default function AppLogLevelSelector() {
+  const { value, upsert, isPending, refetch } = useSetting('app_log_level');
 
-  const handleChange = useLockFn(async (mode: ProxiesSelectorMode) => {
-    await upsert(mode);
+  const disabled = value == null || isPending;
+  const handleChange = useLockFn(async (mode: LoggingLevel_Serialize) => {
+    if (disabled || value === mode) return;
+    try {
+      await upsert(mode);
+      await refetch();
+    } catch (error) {
+      await message(formatError(error), { kind: 'error' });
+    }
   });
 
   const messages = {
-    normal: m.settings_chimera_tray_type_normal(),
-    hidden: m.settings_chimera_tray_type_hidden(),
-    submenu: m.settings_chimera_tray_type_submenu(),
-  } satisfies Record<ProxiesSelectorMode, string>;
+    trace: 'Trace',
+    debug: 'Debug',
+    info: 'Info',
+    warn: 'Warn',
+    error: 'Error',
+    silent: 'Silent',
+  } satisfies Record<LoggingLevel_Serialize, string>;
 
   return (
-    <SettingsCard data-slot="tray-proxies-selector">
+    <SettingsCard data-slot="log-level-selector">
       <DropdownMenu align="end">
         <DropdownMenuTrigger asChild>
-          <SettingsCardContent
-            data-slot="tray-proxies-selector-trigger"
-            asChild
-          >
-            <Button className="text-on-surface! h-auto w-full rounded-none px-5 text-left text-base">
+          <SettingsCardContent data-slot="log-level-selector-trigger" asChild>
+            <Button
+              disabled={disabled}
+              className="text-on-surface! h-auto w-full rounded-none px-5 text-left text-base"
+            >
               <ItemContainer>
                 <ItemLabel>
                   <ItemLabelText>
-                    {m.settings_chimera_tray_type()}
+                    {m.settings_chimera_app_log_level_label()}
                   </ItemLabelText>
 
                   <ItemLabelDescription>
@@ -60,9 +72,10 @@ export default function TrayProxiesSelector() {
         <DropdownMenuContent sideOffset={-16} alignOffset={16}>
           {Object.entries(messages).map(([key, label]) => (
             <DropdownMenuCheckboxItem
+              disabled={disabled}
               checked={value === key}
               key={key}
-              onSelect={() => void handleChange(key as ProxiesSelectorMode)}
+              onSelect={() => void handleChange(key as LoggingLevel_Serialize)}
             >
               {label}
             </DropdownMenuCheckboxItem>

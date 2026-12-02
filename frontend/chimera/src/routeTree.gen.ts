@@ -64,6 +64,7 @@ import { Route as mainMainProfilesFolderIndexRouteImport } from './pages/(main)/
 import { Route as mainMainProvidersProxiesKeyRouteImport } from './pages/(main)/main/providers/proxies/$key'
 import { Route as mainMainProvidersRulesKeyRouteImport } from './pages/(main)/main/providers/rules/$key'
 import { Route as mainMainProxiesGroupNameRouteImport } from './pages/(main)/main/proxies/group/$name'
+import { Route as mainMainSettingsAboutIndexRouteImport } from './pages/(main)/main/settings/about/index'
 import { Route as mainMainSettingsChimeraInterfaceRouteRouteImport } from './pages/(main)/main/settings/chimera/interface/route'
 import { Route as mainMainSettingsDebugIndexRouteImport } from './pages/(main)/main/settings/debug/index'
 import { Route as mainMainTopologyExitIndexRouteImport } from './pages/(main)/main/topology/exit/index'
@@ -388,6 +389,12 @@ const mainMainProxiesGroupNameRoute =
     path: '/group/$name',
     getParentRoute: () => mainMainProxiesRouteRoute,
   } as any)
+const mainMainSettingsAboutIndexRoute =
+  mainMainSettingsAboutIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => mainMainSettingsAboutRouteRoute,
+  } as any)
 const mainMainSettingsChimeraInterfaceRouteRoute =
   mainMainSettingsChimeraInterfaceRouteRouteImport.update({
     id: '/interface',
@@ -591,7 +598,7 @@ export interface FileRoutesByFullPath {
   '/tray-menu/': typeof trayMenuTrayMenuIndexRoute
   '/main/profiles/global': typeof mainMainProfilesGlobalRouteRoute
   '/main/profiles/inspect': typeof mainMainProfilesInspectRouteRoute
-  '/main/settings/about': typeof mainMainSettingsAboutRouteRoute
+  '/main/settings/about': typeof mainMainSettingsAboutRouteRouteWithChildren
   '/main/settings/chimera': typeof mainMainSettingsChimeraRouteRouteWithChildren
   '/main/settings/clash': typeof mainMainSettingsClashRouteRouteWithChildren
   '/main/settings/debug': typeof mainMainSettingsDebugRouteRouteWithChildren
@@ -619,6 +626,7 @@ export interface FileRoutesByFullPath {
   '/tray-menu/proxies/group/$name': typeof trayMenuTrayMenuProxiesGroupNameRoute
   '/main/profiles/$type/': typeof mainMainProfilesTypeIndexRoute
   '/main/profiles/folder/': typeof mainMainProfilesFolderIndexRoute
+  '/main/settings/about/': typeof mainMainSettingsAboutIndexRoute
   '/main/settings/debug/': typeof mainMainSettingsDebugIndexRoute
   '/main/topology/exit/': typeof mainMainTopologyExitIndexRoute
   '/main/topology/flow/': typeof mainMainTopologyFlowIndexRoute
@@ -664,7 +672,6 @@ export interface FileRoutesByTo {
   '/tray-menu': typeof trayMenuTrayMenuIndexRoute
   '/main/profiles/global': typeof mainMainProfilesGlobalRouteRoute
   '/main/profiles/inspect': typeof mainMainProfilesInspectRouteRoute
-  '/main/settings/about': typeof mainMainSettingsAboutRouteRoute
   '/main/settings/chimera': typeof mainMainSettingsChimeraRouteRouteWithChildren
   '/main/settings/clash': typeof mainMainSettingsClashRouteRouteWithChildren
   '/main/settings/system': typeof mainMainSettingsSystemRouteRouteWithChildren
@@ -690,6 +697,7 @@ export interface FileRoutesByTo {
   '/tray-menu/proxies/group/$name': typeof trayMenuTrayMenuProxiesGroupNameRoute
   '/main/profiles/$type': typeof mainMainProfilesTypeIndexRoute
   '/main/profiles/folder': typeof mainMainProfilesFolderIndexRoute
+  '/main/settings/about': typeof mainMainSettingsAboutIndexRoute
   '/main/settings/debug': typeof mainMainSettingsDebugIndexRoute
   '/main/topology/exit': typeof mainMainTopologyExitIndexRoute
   '/main/topology/flow': typeof mainMainTopologyFlowIndexRoute
@@ -749,7 +757,7 @@ export interface FileRoutesById {
   '/(tray-menu)/tray-menu/': typeof trayMenuTrayMenuIndexRoute
   '/(main)/main/profiles/global': typeof mainMainProfilesGlobalRouteRoute
   '/(main)/main/profiles/inspect': typeof mainMainProfilesInspectRouteRoute
-  '/(main)/main/settings/about': typeof mainMainSettingsAboutRouteRoute
+  '/(main)/main/settings/about': typeof mainMainSettingsAboutRouteRouteWithChildren
   '/(main)/main/settings/chimera': typeof mainMainSettingsChimeraRouteRouteWithChildren
   '/(main)/main/settings/clash': typeof mainMainSettingsClashRouteRouteWithChildren
   '/(main)/main/settings/debug': typeof mainMainSettingsDebugRouteRouteWithChildren
@@ -777,6 +785,7 @@ export interface FileRoutesById {
   '/(tray-menu)/tray-menu/proxies/group/$name': typeof trayMenuTrayMenuProxiesGroupNameRoute
   '/(main)/main/profiles/$type/': typeof mainMainProfilesTypeIndexRoute
   '/(main)/main/profiles/folder/': typeof mainMainProfilesFolderIndexRoute
+  '/(main)/main/settings/about/': typeof mainMainSettingsAboutIndexRoute
   '/(main)/main/settings/debug/': typeof mainMainSettingsDebugIndexRoute
   '/(main)/main/topology/exit/': typeof mainMainTopologyExitIndexRoute
   '/(main)/main/topology/flow/': typeof mainMainTopologyFlowIndexRoute
@@ -863,6 +872,7 @@ export interface FileRouteTypes {
     | '/tray-menu/proxies/group/$name'
     | '/main/profiles/$type/'
     | '/main/profiles/folder/'
+    | '/main/settings/about/'
     | '/main/settings/debug/'
     | '/main/topology/exit/'
     | '/main/topology/flow/'
@@ -908,7 +918,6 @@ export interface FileRouteTypes {
     | '/tray-menu'
     | '/main/profiles/global'
     | '/main/profiles/inspect'
-    | '/main/settings/about'
     | '/main/settings/chimera'
     | '/main/settings/clash'
     | '/main/settings/system'
@@ -934,6 +943,7 @@ export interface FileRouteTypes {
     | '/tray-menu/proxies/group/$name'
     | '/main/profiles/$type'
     | '/main/profiles/folder'
+    | '/main/settings/about'
     | '/main/settings/debug'
     | '/main/topology/exit'
     | '/main/topology/flow'
@@ -1020,6 +1030,7 @@ export interface FileRouteTypes {
     | '/(tray-menu)/tray-menu/proxies/group/$name'
     | '/(main)/main/profiles/$type/'
     | '/(main)/main/profiles/folder/'
+    | '/(main)/main/settings/about/'
     | '/(main)/main/settings/debug/'
     | '/(main)/main/topology/exit/'
     | '/(main)/main/topology/flow/'
@@ -1443,6 +1454,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof mainMainProxiesGroupNameRouteImport
       parentRoute: typeof mainMainProxiesRouteRoute
     }
+    '/(main)/main/settings/about/': {
+      id: '/(main)/main/settings/about/'
+      path: '/'
+      fullPath: '/main/settings/about/'
+      preLoaderRoute: typeof mainMainSettingsAboutIndexRouteImport
+      parentRoute: typeof mainMainSettingsAboutRouteRoute
+    }
     '/(main)/main/settings/chimera/interface': {
       id: '/(main)/main/settings/chimera/interface'
       path: '/interface'
@@ -1788,6 +1806,20 @@ const mainMainRulesRouteRouteChildren: mainMainRulesRouteRouteChildren = {
 const mainMainRulesRouteRouteWithChildren =
   mainMainRulesRouteRoute._addFileChildren(mainMainRulesRouteRouteChildren)
 
+interface mainMainSettingsAboutRouteRouteChildren {
+  mainMainSettingsAboutIndexRoute: typeof mainMainSettingsAboutIndexRoute
+}
+
+const mainMainSettingsAboutRouteRouteChildren: mainMainSettingsAboutRouteRouteChildren =
+  {
+    mainMainSettingsAboutIndexRoute: mainMainSettingsAboutIndexRoute,
+  }
+
+const mainMainSettingsAboutRouteRouteWithChildren =
+  mainMainSettingsAboutRouteRoute._addFileChildren(
+    mainMainSettingsAboutRouteRouteChildren,
+  )
+
 interface mainMainSettingsChimeraInterfaceRouteRouteChildren {
   mainMainSettingsChimeraInterfaceIndexRoute: typeof mainMainSettingsChimeraInterfaceIndexRoute
   mainMainSettingsChimeraInterfaceCustomCssIndexRoute: typeof mainMainSettingsChimeraInterfaceCustomCssIndexRoute
@@ -1903,7 +1935,7 @@ const mainMainSettingsSystemRouteRouteWithChildren =
   )
 
 interface mainMainSettingsRouteRouteChildren {
-  mainMainSettingsAboutRouteRoute: typeof mainMainSettingsAboutRouteRoute
+  mainMainSettingsAboutRouteRoute: typeof mainMainSettingsAboutRouteRouteWithChildren
   mainMainSettingsChimeraRouteRoute: typeof mainMainSettingsChimeraRouteRouteWithChildren
   mainMainSettingsClashRouteRoute: typeof mainMainSettingsClashRouteRouteWithChildren
   mainMainSettingsDebugRouteRoute: typeof mainMainSettingsDebugRouteRouteWithChildren
@@ -1914,7 +1946,7 @@ interface mainMainSettingsRouteRouteChildren {
 }
 
 const mainMainSettingsRouteRouteChildren: mainMainSettingsRouteRouteChildren = {
-  mainMainSettingsAboutRouteRoute: mainMainSettingsAboutRouteRoute,
+  mainMainSettingsAboutRouteRoute: mainMainSettingsAboutRouteRouteWithChildren,
   mainMainSettingsChimeraRouteRoute:
     mainMainSettingsChimeraRouteRouteWithChildren,
   mainMainSettingsClashRouteRoute: mainMainSettingsClashRouteRouteWithChildren,

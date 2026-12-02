@@ -10,16 +10,24 @@ import {
 } from '../../_modules/settings-card';
 
 export default function ChimeraVersion() {
-  const { currentVersion, hasNewVersion, isReady } = useChimeraUpdate();
+  const { currentVersion, isReady, hasNewVersion } = useChimeraUpdate();
+
   return (
-    <SettingsCard className="space-y-2">
-      <SettingsCardContent className="items-center gap-4">
-        <div className="p-4">
+    <SettingsCard data-slot="about-version-card">
+      <SettingsCardContent className="p-3">
+        <div
+          className="flex flex-col items-center gap-3 px-5 py-6"
+          data-slot="about-version-hero"
+        >
           <AnimatedLogo className="size-32" indeterminate />
-        </div>
-        <div className="truncate text-base font-bold">Clash Chimera</div>
-        <div className="text-sm font-semibold">
-          {m.settings_label_about_version({ version: currentVersion })}
+
+          <div className="text-on-surface max-w-full truncate text-xl font-semibold">
+            Clash Chimera
+          </div>
+
+          <span className="bg-surface-variant text-on-surface-variant rounded-full px-3 py-1 text-sm font-medium">
+            {m.settings_label_about_version({ version: currentVersion })}
+          </span>
         </div>
       </SettingsCardContent>
       <SettingsCardFooter>

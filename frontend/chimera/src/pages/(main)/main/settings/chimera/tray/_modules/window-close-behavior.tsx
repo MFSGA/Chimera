@@ -13,7 +13,10 @@ import {
   DropdownMenuTrigger,
 } from '@chimera/ui/dropdown-menu';
 import ArrowForwardIosRounded from '~icons/material-symbols/arrow-forward-ios-rounded';
+import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
+import { formatError } from '@/utils';
+import { message } from '@/utils/notification';
 import {
   ItemContainer,
   ItemLabel,
@@ -21,7 +24,7 @@ import {
   ItemLabelText,
   SettingsCard,
   SettingsCardContent,
-} from '../../_modules/settings-card';
+} from '../../../_modules/settings-card';
 
 const DEFAULT_SETTINGS = {
   global: 'destroy',
@@ -83,6 +86,7 @@ function WindowCloseRow<V extends string>({
         <DropdownMenuContent sideOffset={-16} alignOffset={16}>
           {Object.entries(messages).map(([key, message]) => (
             <DropdownMenuCheckboxItem
+              disabled={disabled}
               checked={key === value}
               key={key}
               onSelect={() => onChange(key as V)}
@@ -103,7 +107,16 @@ function WindowCloseRow<V extends string>({
 export default function WindowCloseBehaviorCards({
   showTrayMenu = false,
 }: { showTrayMenu?: boolean } = {}) {
-  const { value, upsert, isPending } = useSetting('window_close');
+  const { value, upsert, isPending, refetch } = useSetting('window_close');
+  const save = useLockFn(async (patch: WindowCloseSettingsPatch_Serialize) => {
+    if (!value || isPending) return;
+    try {
+      await upsert(patch);
+      await refetch();
+    } catch (error) {
+      await message(formatError(error), { kind: 'error' });
+    }
+  });
   const settings = { ...DEFAULT_SETTINGS, ...value };
 
   const behaviors = {
@@ -112,7 +125,9 @@ export default function WindowCloseBehaviorCards({
   } satisfies Record<WindowCloseBehavior, string>;
 
   const overrides = {
-    inherit: m.settings_chimera_window_close_inherit(),
+    inherit: m.settings_chimera_window_close_inherit_effective({
+      behavior: behaviors[settings.global],
+    }),
     ...behaviors,
   } satisfies Record<WindowCloseOverride, string>;
 
@@ -136,7 +151,7 @@ export default function WindowCloseBehaviorCards({
         value={settings.global}
         messages={behaviors}
         disabled={!value || isPending}
-        onChange={(global) => void upsert({ global })}
+        onChange={(global) => void save({ global })}
       />
       {kinds.map(({ kind, label }) => (
         <WindowCloseRow
@@ -146,7 +161,7 @@ export default function WindowCloseBehaviorCards({
           value={settings[kind]}
           messages={overrides}
           disabled={!value || isPending}
-          onChange={(behavior) => void upsert(changeOf(kind, behavior))}
+          onChange={(behavior) => void save(changeOf(kind, behavior))}
         />
       ))}
       <SettingsCard data-slot="window-close-behavior-description-card">

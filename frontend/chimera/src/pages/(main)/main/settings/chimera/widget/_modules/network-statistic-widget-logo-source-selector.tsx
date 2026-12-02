@@ -1,5 +1,5 @@
 import {
-  useSetting,
+  type NetworkStatisticWidgetLogo,
   type NetworkStatisticWidgetLogoSource,
 } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
@@ -10,7 +10,6 @@ import {
   DropdownMenuTrigger,
 } from '@chimera/ui/dropdown-menu';
 import ArrowForwardIosRounded from '~icons/material-symbols/arrow-forward-ios-rounded';
-import { useLockFn } from '@/hooks/use-lock-fn';
 import { m } from '@/paraglide/messages';
 import {
   ItemContainer,
@@ -21,17 +20,15 @@ import {
   SettingsCardContent,
 } from '../../../_modules/settings-card';
 
-export default function NetworkStatisticWidgetLogoSourceSelector() {
-  const { value, upsert } = useSetting('network_statistic_widget_logo');
-
-  const handleChange = useLockFn(
-    async (source: NetworkStatisticWidgetLogoSource) => {
-      if (!value) return;
-
-      await upsert({ ...value, source });
-    },
-  );
-
+export default function NetworkStatisticWidgetLogoSourceSelector({
+  logo: value,
+  disabled,
+  onChange,
+}: {
+  logo: NetworkStatisticWidgetLogo | undefined;
+  disabled: boolean;
+  onChange: (value: NetworkStatisticWidgetLogoSource) => Promise<void>;
+}) {
   const messages = {
     tray: m.settings_chimera_network_statistic_widget_logo_source_tray(),
     widget: m.settings_chimera_network_statistic_widget_logo_source_widget(),
@@ -47,7 +44,10 @@ export default function NetworkStatisticWidgetLogoSourceSelector() {
             data-slot="network-statistic-widget-logo-source-selector-trigger"
             asChild
           >
-            <Button className="text-on-surface! h-auto w-full rounded-none px-5 text-left text-base">
+            <Button
+              disabled={disabled}
+              className="text-on-surface! h-auto w-full rounded-none px-5 text-left text-base"
+            >
               <ItemContainer>
                 <ItemLabel>
                   <ItemLabelText>
@@ -68,11 +68,10 @@ export default function NetworkStatisticWidgetLogoSourceSelector() {
         <DropdownMenuContent sideOffset={-16} alignOffset={16}>
           {Object.entries(messages).map(([key, message]) => (
             <DropdownMenuCheckboxItem
+              disabled={disabled}
               checked={current === key}
               key={key}
-              onSelect={() =>
-                handleChange(key as NetworkStatisticWidgetLogoSource)
-              }
+              onSelect={() => onChange(key as NetworkStatisticWidgetLogoSource)}
             >
               {message}
             </DropdownMenuCheckboxItem>

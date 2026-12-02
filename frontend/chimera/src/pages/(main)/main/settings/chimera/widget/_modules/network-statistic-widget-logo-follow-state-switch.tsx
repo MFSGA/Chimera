@@ -1,6 +1,5 @@
-import { useSetting } from '@chimera/interface';
+import type { NetworkStatisticWidgetLogo } from '@chimera/interface';
 import { Switch } from '@chimera/ui/switch';
-import { useLockFn } from '@/hooks/use-lock-fn';
 import { m } from '@/paraglide/messages';
 import {
   ItemContainer,
@@ -11,15 +10,15 @@ import {
   SettingsCardContent,
 } from '../../../_modules/settings-card';
 
-export default function NetworkStatisticWidgetLogoFollowStateSwitch() {
-  const logo = useSetting('network_statistic_widget_logo');
-
-  const handleChange = useLockFn(async (followState: boolean) => {
-    if (!logo.value) return;
-
-    await logo.upsert({ ...logo.value, follow_state: followState });
-  });
-
+export default function NetworkStatisticWidgetLogoFollowStateSwitch({
+  logo,
+  disabled,
+  onChange,
+}: {
+  logo: NetworkStatisticWidgetLogo | undefined;
+  disabled: boolean;
+  onChange: (value: boolean) => Promise<void>;
+}) {
   return (
     <SettingsCard data-slot="network-statistic-widget-logo-follow-state-switch">
       <SettingsCardContent>
@@ -36,10 +35,10 @@ export default function NetworkStatisticWidgetLogoFollowStateSwitch() {
 
           <Switch
             aria-label={m.settings_chimera_network_statistic_widget_logo_follow_state_label()}
-            checked={Boolean(logo.value?.follow_state)}
-            disabled={logo.value === undefined}
-            onCheckedChange={handleChange}
-            loading={logo.isPending}
+            checked={Boolean(logo?.follow_state)}
+            disabled={disabled}
+            onCheckedChange={onChange}
+            loading={disabled && !!logo}
           />
         </ItemContainer>
       </SettingsCardContent>

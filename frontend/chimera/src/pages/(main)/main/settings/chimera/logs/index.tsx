@@ -1,12 +1,12 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { PageTitle } from '@/components/page-title';
 import * as m from '@/paraglide/messages';
-import CoreLogStorageConfig from '../_modules/core-log-storage-config';
-import LogFileConfig from '../_modules/log-file-config';
-import AppLogLevelSelector from '../_modules/log-level-selector';
-import TrafficRetentionSelector from '../_modules/traffic-retention-selector';
 import { SettingsGroup, SettingsLabel } from '../../_modules/settings-card';
-import CoreLogLevelSelector from '../../clash/_modules/log-level-selector';
+import AppLogLevelSelector from './_modules/app-log-level-selector';
+import CoreLogLevelSelector from './_modules/core-log-level-selector';
+import CoreLogStorageConfig from './_modules/core-log-storage-config';
+import LogFileConfig from './_modules/log-file-config';
+import TrafficRetentionSelector from './_modules/traffic-retention-selector';
 
 export const Route = createFileRoute('/(main)/main/settings/chimera/logs/')({
   component: RouteComponent,

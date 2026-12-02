@@ -14,6 +14,8 @@ import {
 import ArrowForwardIosRounded from '~icons/material-symbols/arrow-forward-ios-rounded';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import { m } from '@/paraglide/messages';
+import { formatError } from '@/utils';
+import { message as notify } from '@/utils/notification';
 import {
   ItemContainer,
   ItemLabel,
@@ -24,10 +26,18 @@ import {
 } from '../../../_modules/settings-card';
 
 export default function NetworkStatisticWidgetSelector() {
-  const { value, upsert } = useSetting('network_statistic_widget');
+  const { value, upsert, isPending, refetch } = useSetting(
+    'network_statistic_widget',
+  );
 
   const handleChange = useLockFn(async (mode: NetworkStatisticWidgetOption) => {
-    await upsert(fromNetworkStatisticWidgetOption(mode));
+    if (!value || isPending) return;
+    try {
+      await upsert(fromNetworkStatisticWidgetOption(mode));
+      await refetch();
+    } catch (error) {
+      await notify(formatError(error), { kind: 'error' });
+    }
   });
 
   const messages = {
@@ -46,7 +56,10 @@ export default function NetworkStatisticWidgetSelector() {
             data-slot="network-statistic-widget-selector-trigger"
             asChild
           >
-            <Button className="text-on-surface! h-auto w-full rounded-none px-5 text-left text-base">
+            <Button
+              disabled={!value || isPending}
+              className="text-on-surface! h-auto w-full rounded-none px-5 text-left text-base"
+            >
               <ItemContainer>
                 <ItemLabel>
                   <ItemLabelText>
@@ -67,6 +80,7 @@ export default function NetworkStatisticWidgetSelector() {
         <DropdownMenuContent sideOffset={-16} alignOffset={16}>
           {Object.entries(messages).map(([key, message]) => (
             <DropdownMenuCheckboxItem
+              disabled={!value || isPending}
               checked={current === key}
               key={key}
               onSelect={() => handleChange(key as NetworkStatisticWidgetOption)}

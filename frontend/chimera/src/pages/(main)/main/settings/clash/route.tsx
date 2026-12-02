@@ -7,10 +7,10 @@ import {
   SettingsGroup,
   SettingsLabel,
 } from '../_modules/settings-card';
+import LogLevelSelector from '../chimera/logs/_modules/core-log-level-selector';
 import AllowLanSwitch from './_modules/allow-lan-switch';
 import CoreManagerCard from './_modules/core-manager-card';
 import IPv6Switch from './_modules/ipv6-switch';
-import LogLevelSelector from './_modules/log-level-selector';
 import ManagedGuardFieldSelector from './_modules/managed-guard-field-selector';
 import MipsCongestionControllerSelector from './_modules/mips-congestion-controller-selector';
 import MixedPortConfig from './_modules/mixed-port-config';

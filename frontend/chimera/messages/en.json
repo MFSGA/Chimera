@@ -1934,5 +1934,10 @@
   "settings_about_update_version": "Version v{version}",
   "settings_label_updates": "Updates",
   "settings_label_updates_description": "Check for updates, update sources, release channel",
-  "update_sources_reorder": "Drag to reorder sources"
+  "update_sources_reorder": "Drag to reorder sources",
+  "settings_chimera_window_close_inherit_effective": "Follow Default ({behavior})",
+  "settings_about_help_label": "Help",
+  "settings_about_help_wiki_description": "Guides and documentation",
+  "settings_about_help_github_description": "Source code and releases",
+  "settings_chimera_about_help_issues_description": "Open a bug report"
 }

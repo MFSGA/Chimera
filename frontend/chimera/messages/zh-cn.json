@@ -1871,5 +1871,10 @@
   "settings_about_update_version": "版本 v{version}",
   "settings_label_updates": "更新",
   "settings_label_updates_description": "检查更新、更新源、发布通道",
-  "update_sources_reorder": "拖动以调整来源顺序"
+  "update_sources_reorder": "拖动以调整来源顺序",
+  "settings_chimera_window_close_inherit_effective": "跟随默认 ({behavior})",
+  "settings_about_help_label": "帮助",
+  "settings_about_help_wiki_description": "使用指南与文档",
+  "settings_about_help_github_description": "源代码与发布版本",
+  "settings_chimera_about_help_issues_description": "提交问题报告"
 }
