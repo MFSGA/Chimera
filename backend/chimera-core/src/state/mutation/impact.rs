@@ -15,12 +15,11 @@ use chimera_config::{
 };
 use indexmap::{IndexMap, IndexSet};
 
-use crate::client::{
-    effects::plan::{
-        ApplicationEffect, ApplicationEffectInputs, ApplicationEffectPlan, EffectKind,
-    },
-    runtime_build_port::current_profile_closure,
+use crate::client::effects::plan::{
+    ApplicationEffect, ApplicationEffectInputs, ApplicationEffectPlan, EffectKind,
 };
+
+use crate::state::profiles::ProfilesActor;
 
 /// Runtime projections supplied by each source domain.
 pub trait RuntimeDomain {
@@ -45,7 +44,7 @@ impl RuntimeDomain for Profiles {
             || before.is_none()
             || before != after
             || touched.iter().any(|path| {
-                closure_files(candidate, &current_profile_closure(candidate)).contains(path)
+                closure_files(candidate, &ProfilesActor::current_closure(candidate)).contains(path)
             })
     }
 }
@@ -181,7 +180,7 @@ pub fn clash_target(candidate: &ClashConfig) -> Option<String> {
 ///
 /// Captured content is combined with this structural projection by the runtime inputs.
 pub fn profiles_target(candidate: &Profiles) -> Option<String> {
-    let closure = current_profile_closure(candidate);
+    let closure = ProfilesActor::current_closure(candidate);
     digest(&ProfilesRuntimeInputs {
         current: candidate.current.as_ref(),
         global_transforms: &candidate.global_transforms,
@@ -883,8 +882,8 @@ mod ref_profile_tests {
         candidate.global_transforms.reverse();
 
         assert_eq!(
-            current_profile_closure(&previous),
-            current_profile_closure(&candidate),
+            ProfilesActor::current_closure(&previous),
+            ProfilesActor::current_closure(&candidate),
             "the closure must be set-equal for this test to mean anything"
         );
         assert!(reaches_runtime(&previous, &candidate, &[]));

@@ -4,7 +4,7 @@ use chimera_config::profile::Profiles;
 use chimera_config::{
     application::{ChimeraAppConfig, ClashCore},
     clash::config::ClashConfig,
-    runtime::executor::{ResolvedPortBindings, TransformFailure},
+    runtime::executor::{BuiltinTransform, ResolvedPortBindings, TransformFailure},
 };
 use chimera_config::{
     profile::{ManagedProfilePath, ScriptRuntime},
@@ -324,13 +324,11 @@ where
         tokio::task::spawn_blocking(move || {
             let scripts =
                 make_scripts().map_err(|source| RuntimeBuildError::StartScriptRunner { source })?;
-            let artifact = build_artifact(
-                &input,
-                &content,
-                scripts.as_ref(),
-                &builtins,
-                strict_transforms,
-            )?;
+            let artifact =
+                RuntimeBuilder::build_with_builtins(&input, &builtins, &content, scripts.as_ref())?;
+            if strict_transforms {
+                RuntimeBuilder::validate_transforms(&artifact)?;
+            }
             let names = builtins
                 .iter()
                 .map(|builtin| builtin.name.clone())

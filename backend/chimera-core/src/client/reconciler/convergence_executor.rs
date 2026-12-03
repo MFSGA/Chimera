@@ -119,14 +119,7 @@ pub async fn reconcile_with_trigger(
     if let Some(before) = host.convergence_profiles_version() {
         // Capture both the authoritative committed document and its managed
         // file bytes under the same publication fence, as in ref.
-        let (target, app, clash, current, content) = {
-            let inputs = host
-                .capture_committed_profile_inputs_for(app, clash)
-                .await?;
-            let target = inputs.checked_target_key()?;
-            let (app, clash, current, content) = inputs.into_parts()?;
-            (target, app, clash, current, content)
-        };
+        let (target, inputs) = super::startup_convergence::capture_target(host, app, clash).await?;
         let captured = host
             .convergence_profiles_version()
             .ok_or_else(|| anyhow::anyhow!("Profiles owner disappeared during convergence"))?;
@@ -137,7 +130,7 @@ pub async fn reconcile_with_trigger(
             }
             .into());
         }
-        let run_type = committed_run_type(host, app.enable_service_mode, trigger).await?;
+        let run_type = committed_run_type(host, inputs.app.enable_service_mode, trigger).await?;
         let execution_host = match run_type {
             RunType::Service => ExecutionHost::Service,
             RunType::Normal | RunType::Elevated => ExecutionHost::Local,
@@ -166,12 +159,21 @@ pub async fn reconcile_with_trigger(
                         host.progress().lock().stage(target.clone(), execution_host);
                         let prepared = match run_type {
                             RunType::Normal => {
-                                host.try_reconcile_prepared_local(&target, &app, &clash, run_type)
-                                    .await
+                                host.try_reconcile_prepared_local(
+                                    &target,
+                                    &inputs.app,
+                                    &inputs.clash,
+                                    run_type,
+                                )
+                                .await
                             }
                             RunType::Service => {
-                                host.try_reconcile_prepared_service(&target, &app, &clash)
-                                    .await
+                                host.try_reconcile_prepared_service(
+                                    &target,
+                                    &inputs.app,
+                                    &inputs.clash,
+                                )
+                                .await
                             }
                             RunType::Elevated => None,
                         };
@@ -184,6 +186,7 @@ pub async fn reconcile_with_trigger(
                                 // Only a missing/unproven legacy S3/S4
                                 // plan may use inline Core reconciliation.
                                 host.progress().lock().invalidate_selection();
+                                let (app, clash, current, content) = inputs.into_parts()?;
                                 host.core()
                                     .reconcile_profiles(
                                         clash,

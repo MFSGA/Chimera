@@ -8,12 +8,12 @@ use crate::{
     state::{PersistentStateManager, ReplaceIfVersionResult, Version},
 };
 use chimera_config::profile::{
-    ExternalMode, ExternalProfilePath, FolderId, LocalBinding, ManagedProfilePath,
-    NewProfileRequest, ProfileDefinition, ProfileDependencyIndex, ProfileFolder, ProfileId,
-    ProfileItem, ProfileLayout, ProfileMetadata, ProfileMetadataPatch, ProfileRevisionError,
-    ProfileSource, ProfileValidationError, Profiles, ProxyGroupFolder, ProxyGroupLayout,
-    RemoteProfileOptions, RemoteProfileOptionsPatch, RemoteSyncInterval, ScriptRuntime,
-    SubscriptionInfo, TransformDefinition, TransformKind,
+    ConfigDefinition, ExternalMode, ExternalProfilePath, FolderId, LocalBinding,
+    ManagedProfilePath, NewProfileRequest, ProfileDefinition, ProfileDependencyIndex,
+    ProfileFolder, ProfileId, ProfileItem, ProfileLayout, ProfileMetadata, ProfileMetadataPatch,
+    ProfileRevisionError, ProfileSource, ProfileValidationError, Profiles, ProxyGroupFolder,
+    ProxyGroupLayout, RemoteProfileOptions, RemoteProfileOptionsPatch, RemoteSyncInterval,
+    ScriptRuntime, SubscriptionInfo, TransformDefinition, TransformKind,
 };
 use chimera_contracts::profiles::{
     command_failure::{
@@ -658,7 +658,40 @@ impl ProfilesActor {
     }
 
     pub fn current_closure(profiles: &Profiles) -> indexmap::IndexSet<ProfileId> {
-        crate::client::runtime_build_port::current_profile_closure(profiles)
+        let mut closure: indexmap::IndexSet<ProfileId> =
+            profiles.global_transforms.iter().cloned().collect();
+        let Some(current) = &profiles.current else {
+            return closure;
+        };
+
+        closure.insert(current.clone());
+        let mut configs = vec![current.clone()];
+        if let Some(item) = profiles.items.get(current)
+            && let ProfileDefinition::Config {
+                config: ConfigDefinition::Composition(composition),
+            } = &item.definition
+        {
+            if let Some(base) = &composition.base {
+                closure.insert(base.clone());
+                configs.push(base.clone());
+            }
+            for member in &composition.extend_proxies_from {
+                closure.insert(member.clone());
+                configs.push(member.clone());
+            }
+        }
+
+        for config in configs {
+            if let Some(item) = profiles.items.get(&config)
+                && let ProfileDefinition::Config { config } = &item.definition
+            {
+                for transform in config.transforms() {
+                    closure.insert(transform.clone());
+                }
+            }
+        }
+
+        closure
     }
 
     fn evaluate_affects(rule: &AffectsRule, before: &Profiles, after: &Profiles) -> bool {
@@ -3336,5 +3369,153 @@ mod tests {
         assert_eq!(synced_name(true, &Some("Server Name".into())), None);
         assert_eq!(synced_name(false, &None), None);
         assert_eq!(synced_name(false, &Some("   ".into())), None);
+    }
+}
+
+#[cfg(test)]
+mod current_closure_tests {
+    use super::ProfilesActor;
+    use crate::client::reconciler::inputs::FrozenProfileContent;
+    use chimera_config::profile::{
+        CompositionConfig, ConfigDefinition, FileConfig, LocalBinding, MaterializedFile,
+        ProfileItem, ProfileMetadata, ProfileSource,
+    };
+    use chimera_config::profile::{ProfileDefinition, ProfileId, Profiles};
+    use chimera_config::{
+        profile::ManagedProfilePath,
+        runtime::executor::{PortError, ProfileContentSource},
+    };
+    use std::collections::BTreeMap;
+
+    struct MemorySource(BTreeMap<String, String>);
+    impl ProfileContentSource for MemorySource {
+        fn read(&self, path: &ManagedProfilePath) -> Result<String, PortError> {
+            self.0
+                .get(&path.to_string())
+                .cloned()
+                .ok_or_else(|| format!("missing captured source: {path}").into())
+        }
+    }
+
+    fn file_profile(id: &str, file: &str, transforms: &[&str]) -> ProfileItem {
+        ProfileItem {
+            uid: ProfileId(id.into()),
+            metadata: ProfileMetadata {
+                name: id.into(),
+                desc: None,
+                custom_name: true,
+            },
+            definition: ProfileDefinition::Config {
+                config: ConfigDefinition::File(FileConfig {
+                    source: ProfileSource::Local {
+                        binding: LocalBinding::Managed {
+                            materialized: MaterializedFile {
+                                file: ManagedProfilePath::new(file).unwrap(),
+                                updated_at: None,
+                            },
+                        },
+                    },
+                    transforms: transforms
+                        .iter()
+                        .map(|id| ProfileId((*id).into()))
+                        .collect(),
+                }),
+            },
+        }
+    }
+
+    #[test]
+    fn closure_retains_global_current_and_selected_transforms_in_order() {
+        let mut profiles = Profiles::default();
+        profiles.global_transforms = vec![ProfileId("global".into())];
+        profiles.current = Some(ProfileId("selected".into()));
+        profiles.items.insert(
+            ProfileId("selected".into()),
+            file_profile("selected", "selected.yaml", &["local", "global"]),
+        );
+        let ids: Vec<_> = ProfilesActor::current_closure(&profiles)
+            .into_iter()
+            .map(|id| id.0)
+            .collect();
+        assert_eq!(ids, ["global", "selected", "local"]);
+    }
+
+    #[test]
+    fn composition_closure_includes_base_contributors_and_their_scoped_transforms() {
+        let mut profiles = Profiles::default();
+        profiles.global_transforms = vec![ProfileId("global".into())];
+        profiles.current = Some(ProfileId("composed".into()));
+        profiles.items.insert(
+            ProfileId("composed".into()),
+            ProfileItem {
+                uid: ProfileId("composed".into()),
+                metadata: ProfileMetadata {
+                    name: "composed".into(),
+                    desc: None,
+                    custom_name: true,
+                },
+                definition: ProfileDefinition::Config {
+                    config: ConfigDefinition::Composition(CompositionConfig {
+                        base: Some(ProfileId("base".into())),
+                        extend_proxies_from: vec![ProfileId("extra".into())],
+                        transforms: vec![ProfileId("after".into())],
+                    }),
+                },
+            },
+        );
+        profiles.items.insert(
+            ProfileId("base".into()),
+            file_profile("base", "base.yaml", &["base-script"]),
+        );
+        profiles.items.insert(
+            ProfileId("extra".into()),
+            file_profile("extra", "extra.yaml", &["extra-script"]),
+        );
+        let ids: Vec<_> = ProfilesActor::current_closure(&profiles)
+            .into_iter()
+            .map(|id| id.0)
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "global",
+                "composed",
+                "base",
+                "extra",
+                "after",
+                "base-script",
+                "extra-script"
+            ]
+        );
+    }
+
+    #[test]
+    fn capture_keeps_read_errors_until_a_matching_staged_override_replaces_them() {
+        let mut profiles = Profiles::default();
+        profiles.current = Some(ProfileId("selected".into()));
+        profiles.items.insert(
+            ProfileId("selected".into()),
+            file_profile("selected", "selected.yaml", &[]),
+        );
+        let missing = MemorySource(BTreeMap::new());
+        let frozen = FrozenProfileContent::capture_content(&profiles, &missing, BTreeMap::new());
+        let path = ManagedProfilePath::new("selected.yaml").unwrap();
+        assert!(frozen.read(&path).is_err());
+
+        let frozen = FrozenProfileContent::capture_content(
+            &profiles,
+            &missing,
+            BTreeMap::from([
+                ("selected.yaml".into(), "proxies: []".into()),
+                ("unused.yaml".into(), "ignored".into()),
+            ]),
+        );
+        assert_eq!(frozen.read(&path).unwrap(), "proxies: []");
+        assert!(!frozen.0.contains_key("unused.yaml"));
+        assert!(
+            frozen
+                .read(&ManagedProfilePath::new("not-captured.yaml").unwrap())
+                .is_err()
+        );
     }
 }

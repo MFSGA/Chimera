@@ -94,7 +94,11 @@ impl CoreLifecycleState {
         Arc<chimera_config::profile::Profiles>,
         std::collections::BTreeMap<String, String>,
     )> {
-        crate::client::reconciler::startup_convergence::capture_target(self, app, clash).await
+        let (target, inputs) =
+            crate::client::reconciler::startup_convergence::capture_target(self, app, clash)
+                .await?;
+        let (app, clash, profiles, content) = inputs.into_parts()?;
+        Ok((target, app, clash, profiles, content))
     }
 
     pub async fn startup_target_identity(&self) -> anyhow::Result<String> {
