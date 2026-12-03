@@ -2,7 +2,7 @@
 //! Runtime mutation admission and its single mailbox live in reconciler.
 
 pub(crate) mod adapters;
-pub(in crate::client) mod apply;
+pub(in crate::client) use chimera_core::client::core_lifecycle::apply;
 mod ownership;
 pub(crate) mod ports;
 mod service;

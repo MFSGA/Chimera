@@ -5,9 +5,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use crate::client::core_spec::CoreSpecError;
 use crate::client::reconciler::ports::ScriptRunnerFactory;
 use async_trait::async_trait;
-use chimera_config::runtime::executor::{
-    BuiltinTransform, PortError, ProfileContentSource, RuntimeArtifact, ScriptRunner,
-};
+use chimera_config::runtime::executor::{PortError, ProfileContentSource, ScriptRunner};
 use chimera_contracts::publish::PublishRuntimeError;
 use chimera_profile_transform::StartScriptRunnerSnafu;
 pub use chimera_profile_transform::{
@@ -33,28 +31,6 @@ pub struct RuntimeBuildService {
     core_specs: Arc<CoreSpecResolver>,
     paths: runtime::RuntimePaths,
     scripts: Arc<ScriptRunnerFactory>,
-}
-
-fn selected_builtins(input: &RuntimeBuildInput) -> Vec<BuiltinTransform> {
-    if input.app.enable_builtin_enhanced {
-        builtin_transforms_for(input.app.core)
-    } else {
-        Vec::new()
-    }
-}
-
-fn build_artifact(
-    input: &RuntimeBuildInput,
-    content: &dyn ProfileContentSource,
-    scripts: &dyn ScriptRunner,
-    builtins: &[BuiltinTransform],
-    strict_transforms: bool,
-) -> Result<RuntimeArtifact, RuntimeBuildError> {
-    let artifact = RuntimeBuilder::build_with_builtins(input, builtins, content, scripts)?;
-    if strict_transforms {
-        RuntimeBuilder::validate_transforms(&artifact)?;
-    }
-    Ok(artifact)
 }
 
 impl RuntimeBuildService {
@@ -104,14 +80,10 @@ impl RuntimeBuildService {
         let core = input.app.core;
         let builtin_enabled = input.app.enable_builtin_enhanced;
         let scripts = make_scripts().context(StartScriptRunnerSnafu)?;
-        let builtins = selected_builtins(&input);
-        let artifact = build_artifact(
-            &input,
-            content,
-            scripts.as_ref(),
-            &builtins,
-            strict_transforms,
-        )?;
+        let artifact = RuntimeBuilder::build(&input, content, scripts.as_ref())?;
+        if strict_transforms {
+            RuntimeBuilder::validate_transforms(&artifact)?;
+        }
         let data =
             runtime_snapshot_data_from_artifact(artifact, &input.profiles, core, builtin_enabled)?;
         Ok(Arc::new(runtime::RuntimeSnapshot::from_data(

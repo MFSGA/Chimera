@@ -2,38 +2,30 @@
 //! No new actor, lease, or runtime product writer is created.
 use super::{
     apply_executor::ApplyHost, attempt::CommittedTargetAdvanced,
-    convergence_executor::ConvergenceHost, decision::same_core_status, plan::Trigger,
-    startup::CommittedRound,
+    convergence_executor::ConvergenceHost, decision::same_core_status, inputs::RuntimeInputs,
+    plan::Trigger, startup::CommittedRound,
 };
 use crate::client::core_lifecycle::{
     ports::CoreLifecyclePort,
     state::CoreLifecycleState,
     status::{CoreStatusSnapshot, RunType},
 };
-use chimera_config::{
-    application::ChimeraAppConfig, clash::config::ClashConfig, profile::Profiles,
-};
+use chimera_config::{application::ChimeraAppConfig, clash::config::ClashConfig};
 use chimera_contracts::execution_host::ExecutionHost;
-use std::{collections::BTreeMap, sync::Arc};
 
-/// Preserve the fallible frozen-file read and exact target identity.
+/// Capture one committed target with its frozen content (including read
+/// errors), as ref does when beginning a reconcile round. Only the legacy
+/// inline-build boundary needs to convert these inputs into staged strings.
 pub async fn capture_target(
     host: &(impl ConvergenceHost + ?Sized),
     app: ChimeraAppConfig,
     clash: ClashConfig,
-) -> anyhow::Result<(
-    String,
-    ChimeraAppConfig,
-    ClashConfig,
-    Arc<Profiles>,
-    BTreeMap<String, String>,
-)> {
+) -> anyhow::Result<(String, RuntimeInputs)> {
     let inputs = host
         .capture_committed_profile_inputs_for(app, clash)
         .await?;
     let target = inputs.checked_target_key()?;
-    let (app, clash, profiles, content) = inputs.into_parts()?;
-    Ok((target, app, clash, profiles, content))
+    Ok((target, inputs))
 }
 
 /// Startup S2/S3 established and, if necessary, retired the Local Core
@@ -52,17 +44,17 @@ pub async fn try_startup_prepared_selected(
         Ok(clash) => clash,
         Err(error) => return Some(Err(error)),
     };
-    let (target, app, clash, ..) = match capture_target(host, app.clone(), clash).await {
+    let (target, inputs) = match capture_target(host, app.clone(), clash).await {
         Ok(committed) => committed,
         Err(error) => return Some(Err(error)),
     };
     match run_type {
         RunType::Normal => {
-            host.try_reconcile_prepared_local(&target, &app, &clash, run_type)
+            host.try_reconcile_prepared_local(&target, &inputs.app, &inputs.clash, run_type)
                 .await
         }
         RunType::Service => {
-            host.try_reconcile_prepared_service(&target, &app, &clash)
+            host.try_reconcile_prepared_service(&target, &inputs.app, &inputs.clash)
                 .await
         }
         RunType::Elevated => None,
@@ -86,7 +78,7 @@ pub async fn recover_committed_startup(
     let selected_host = crate::client::reconciler::proof::host_for(observed.run_type);
     let result = async {
         let clash = host.convergence_clash()?;
-        let (target, app, clash, ..) =
+        let (target, inputs) =
             capture_target(host, host.startup_application_config(), clash).await?;
         if !same_core_status(observed, &host.core().status().await?) {
             return Err(
@@ -113,8 +105,8 @@ pub async fn recover_committed_startup(
                 super::apply_executor::reconcile_prepared_selected_with_policy(
                     host,
                     &target,
-                    &app,
-                    &clash,
+                    &inputs.app,
+                    &inputs.clash,
                     observed.run_type,
                     false,
                 )
@@ -182,7 +174,7 @@ pub async fn reconcile_application_after_service_release(
         host.canonical_convergence_session() || allow_legacy_fixture,
         "Service release requires the canonical Reconciler"
     );
-    let (target, app, clash, profiles, staged_content) = capture_target(host, app, clash).await?;
+    let (target, inputs) = capture_target(host, app, clash).await?;
 
     if expected_target.is_some_and(|expected| expected != target) {
         return Err(CommittedTargetAdvanced.into());
@@ -221,7 +213,7 @@ pub async fn reconcile_application_after_service_release(
         // Once S2 has moved the owner, missing Core/source proof must be
         // Waiting, not a license for a second legacy submit or handoff.
         return host
-            .try_reconcile_prepared_local(&target, &app, &clash, RunType::Normal)
+            .try_reconcile_prepared_local(&target, &inputs.app, &inputs.clash, RunType::Normal)
             .await
             .unwrap_or_else(|| {
                 Err(
@@ -247,6 +239,7 @@ pub async fn reconcile_application_after_service_release(
         .into());
     }
 
+    let (app, clash, profiles, staged_content) = inputs.into_parts()?;
     state
         .core
         .reconcile_profiles_after_service_release(

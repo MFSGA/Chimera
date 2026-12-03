@@ -9,27 +9,26 @@ pub(crate) use actor::{
 };
 
 pub(crate) mod apply;
-pub(crate) mod attempt;
-pub(in crate::client) mod authority;
-pub(in crate::client) mod check;
-pub(in crate::client) mod checked;
-pub(crate) mod committed;
+pub(crate) use chimera_core::client::reconciler::attempt;
+pub(in crate::client) use chimera_core::client::reconciler::authority;
+pub(in crate::client) use chimera_core::client::reconciler::check;
+pub(in crate::client) use chimera_core::client::reconciler::checked;
+pub(crate) use chimera_core::client::reconciler::committed;
 pub(crate) mod composition;
-pub(crate) mod decision;
-pub(in crate::client) mod inputs;
+pub(crate) use chimera_core::client::reconciler::decision;
+pub(in crate::client) use chimera_core::client::reconciler::inputs;
 // Only isolated test fixtures still need the old CoreLifecycle validator.
 #[cfg(test)]
 pub(crate) mod legacy_check;
 pub(in crate::client) mod legacy_source;
-pub(crate) mod mutation;
-pub(in crate::client) mod ports;
-pub(in crate::client) mod preparation;
-pub(crate) mod proof;
-pub(crate) mod release;
+pub(crate) use chimera_core::client::reconciler::mutation;
+pub(in crate::client) use chimera_core::client::reconciler::ports;
+pub(in crate::client) use chimera_core::client::reconciler::preparation;
+pub(crate) use chimera_core::client::reconciler::release;
 
-pub(crate) mod startup;
-pub(crate) mod state;
-pub(crate) mod status;
+pub(crate) use chimera_core::client::reconciler::startup;
+pub(crate) use chimera_core::client::reconciler::state;
+pub(crate) use chimera_core::client::reconciler::status;
 
 // Pure upstream planner is already the single shared implementation in chimera-core.
 pub(crate) use chimera_core::client::reconciler::plan::Conclusion;
