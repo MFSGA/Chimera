@@ -3,9 +3,9 @@
 //! The host adapter supplies the single Core owner and Service observations.
 
 use super::{
-    attempt::CommittedTargetAdvanced,
+    attempt::{CommittedTargetAdvanced, OwnershipTransitionPending, PlannedTargetRefused},
     decision::{same_core_status, service_prepared_owner_proven, stable_owner_facts},
-    plan::Trigger,
+    plan::{Conclusion, Step, Trigger},
     service_evidence::ServiceEvidence as ObservedServiceEvidence,
     startup::CommittedRound,
     startup_executor::StartupHost,
@@ -22,6 +22,7 @@ use chimera_ipc::api::status::CoreState;
 /// Ownership moves remain with the one startup handoff actor.
 pub async fn planned_committed_round<H: StartupHost + ?Sized>(
     lifecycle: &H,
+    operation_id: chimera_core_manager::OperationId,
     target: &str,
     host: ExecutionHost,
     trigger: Trigger,
@@ -216,7 +217,6 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
             previous,
             trigger,
         );
-        use crate::client::reconciler::decision::{CommittedStepAction, classify_committed_step};
         let Some(step) = step else {
             if canonical_session || stopped_for_replacement {
                 return Ok(CommittedRound::Settled(Err(
@@ -228,8 +228,8 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
             }
             return Ok(CommittedRound::LegacyRecovery);
         };
-        return match classify_committed_step(step) {
-            CommittedStepAction::Apply => {
+        return match step {
+            Step::Apply => {
                 // Ref plans a snapshot of committed Facts. A newer source
                 // could have arrived during the asynchronous Service probe:
                 // the stable owner cannot submit that obsolete target.
@@ -246,7 +246,7 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
                 }
                 Ok(CommittedRound::Apply)
             }
-            CommittedStepAction::Converged => {
+            Step::Idle(Conclusion::Converged) => {
                 // A verified receipt belongs to its actual source target.
                 // Do not claim a stale captured target converged when
                 // another source commit arrived during owner probing.
@@ -263,23 +263,17 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
                 }
                 Ok(CommittedRound::Settled(Ok(())))
             }
-            CommittedStepAction::Owner(plan) => Ok(CommittedRound::Settled(Err(
+            Step::Owner(plan) => Ok(CommittedRound::Settled(Err(
                 crate::client::reconciler::attempt::OwnershipTransitionPending::owner(plan).into(),
             ))),
-            CommittedStepAction::Wait(cause) => Ok(CommittedRound::Settled(Err(
-                crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
-                    cause.to_string(),
+            Step::Idle(conclusion) => Ok(settled_idle(conclusion)),
+            Step::Stop { intent: true } => Ok(CommittedRound::Settled(Err(
+                OwnershipTransitionPending::waiting(
+                    "an explicit Stop decision cannot authorize a committed Runtime Apply",
                 )
                 .into(),
             ))),
-            CommittedStepAction::Refused(cause) => Ok(CommittedRound::Settled(Err(
-                crate::client::reconciler::attempt::PlannedTargetRefused { cause }.into(),
-            ))),
-            CommittedStepAction::Blocked(reason) => Ok(CommittedRound::Settled(Err(
-                crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(reason)
-                    .into(),
-            ))),
-            CommittedStepAction::StopForReplacement => {
+            Step::Stop { intent: false } => {
                 // Compatibility ports cannot yet build the canonical
                 // PreparedCandidate after stopping an unreceipted Core.
                 // Keep their old recovery path until those ports migrate.
@@ -323,7 +317,7 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
                 stopped_for_replacement = true;
                 continue;
             }
-            CommittedStepAction::FallBackToLocal => {
+            Step::FallBackToLocal => {
                 let refusal =
                     anyhow::anyhow!("previously refused committed Service target: {target}");
                 if trigger == Trigger::Startup {
@@ -334,7 +328,7 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
                 } else {
                     Ok(CommittedRound::Settled(
                         lifecycle
-                            .fallback_after_service_refusal(target, refusal)
+                            .fallback_after_service_refusal(operation_id, target, refusal)
                             .await,
                     ))
                 }
@@ -347,4 +341,69 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
         )
         .into(),
     )))
+}
+
+/// Ref's Step::Idle settles the current round without a Core submission.
+/// Keep the typed refusal cause; unsupported terminal states of a Running
+/// committed round cannot be treated as Apply or legacy admission.
+fn settled_idle(conclusion: Conclusion) -> CommittedRound {
+    let result = match conclusion {
+        Conclusion::Converged => Ok(()),
+        Conclusion::NotInEffect { cause } => Err(PlannedTargetRefused { cause }.into()),
+        Conclusion::Waiting { cause } => {
+            Err(OwnershipTransitionPending::waiting(cause.to_string()).into())
+        }
+        Conclusion::Inactive => Err(OwnershipTransitionPending::waiting(
+            "an inactive Core plan cannot authorize a committed Runtime Apply",
+        )
+        .into()),
+        Conclusion::Unknown { .. } => Err(OwnershipTransitionPending::waiting(
+            "an unknown Core plan requires recovery before Runtime Apply",
+        )
+        .into()),
+        Conclusion::Closed => Err(OwnershipTransitionPending::waiting(
+            "a closed reconciler cannot authorize a committed Runtime Apply",
+        )
+        .into()),
+    };
+    CommittedRound::Settled(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chimera_contracts::runtime_error::RuntimeError;
+    use std::sync::Arc;
+
+    #[test]
+    fn idle_conclusions_settle_without_admitting_another_core_operation() {
+        let cause = Arc::new(RuntimeError::new("committed target was refused"));
+        assert!(matches!(
+            settled_idle(Conclusion::Converged),
+            CommittedRound::Settled(Ok(()))
+        ));
+        let CommittedRound::Settled(Err(error)) = settled_idle(Conclusion::NotInEffect {
+            cause: cause.clone(),
+        }) else {
+            panic!("a refusal must settle without admission");
+        };
+        let refusal = error.downcast_ref::<PlannedTargetRefused>().unwrap();
+        assert!(Arc::ptr_eq(&refusal.cause, &cause));
+        for conclusion in [
+            Conclusion::Waiting {
+                cause: cause.clone(),
+            },
+            Conclusion::Unknown {
+                cause: cause.clone(),
+            },
+            Conclusion::Inactive,
+            Conclusion::Closed,
+        ] {
+            let CommittedRound::Settled(Err(error)) = settled_idle(conclusion) else {
+                panic!("a nonconverged idle step cannot admit a Core operation");
+            };
+            let pending = error.downcast_ref::<OwnershipTransitionPending>().unwrap();
+            assert!(pending.plan.is_none());
+        }
+    }
 }

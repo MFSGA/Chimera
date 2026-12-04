@@ -355,23 +355,9 @@ impl LocalRuntimeHost {
         endpoint: &dyn ControlEndpoint,
         expected_owner: (ExecutionHost, u64),
     ) -> anyhow::Result<crate::client::core_lifecycle::ports::PreparedCoreSettlement> {
-        use crate::client::core_lifecycle::ports::{PreparedRolledBack, PreparedSubmission};
-        match self
-            .reconcile_prepared_submission(prepared, core_spec, endpoint, expected_owner)
+        self.reconcile_prepared_submission(prepared, core_spec, endpoint, expected_owner)
             .await?
-        {
-            PreparedSubmission::Applied(applied) => Ok(applied),
-            PreparedSubmission::RolledBack(report) => {
-                let reason = report
-                    .failed_apply
-                    .clone()
-                    .unwrap_or_else(|| "the host returned no rollback detail".into());
-                Err(PreparedRolledBack { report, reason }.into())
-            }
-            PreparedSubmission::Unknown(error)
-            | PreparedSubmission::Unchanged(error)
-            | PreparedSubmission::NotSubmitted(error) => Err(error.into()),
-        }
+            .into_applied()
     }
 
     pub async fn reconcile_prepared_submission(

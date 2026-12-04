@@ -34,9 +34,14 @@ pub trait LifecycleHost: Send + Sync {
     fn progress(&self) -> &parking_lot::Mutex<RuntimeProgress>;
     fn clear_round_effects(&self);
     fn canonical_convergence_session(&self) -> bool;
-    async fn reconcile_with_trigger(&self, trigger: Trigger) -> anyhow::Result<()>;
+    async fn reconcile_with_trigger(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        trigger: Trigger,
+    ) -> anyhow::Result<()>;
     async fn apply_checked_runtime(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         prepared: PreparedRuntime,
         core_spec: CoreSpec,
         domain: SourceDomain,
@@ -44,7 +49,11 @@ pub trait LifecycleHost: Send + Sync {
         authority: Arc<dyn RuntimeSourceAuthority>,
         interrupt_mode: bool,
     ) -> anyhow::Result<()>;
-    async fn retry_deferred_profiles(&self, digest: &str) -> anyhow::Result<()>;
+    async fn retry_deferred_profiles(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        digest: &str,
+    ) -> anyhow::Result<()>;
     async fn reconcile_profiles(
         &self,
         profiles: Arc<Profiles>,
@@ -71,6 +80,7 @@ pub trait LifecycleHost: Send + Sync {
 
 pub async fn execute<H: LifecycleHost + ?Sized>(
     host: &H,
+    operation_id: chimera_core_manager::OperationId,
     command: Command<H::SystemProxy>,
     extension_state: &mut H::ExtensionState,
 ) -> anyhow::Result<()> {
@@ -85,6 +95,7 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
                 replaced: Some(false),
                 context: super::apply::prepare_apply(
                     host.core(),
+                    operation_id,
                     super::apply::RuntimeApplyOptions {
                         interrupt_connections: Some(crate::connections::ConnectionScope::All),
                     },
@@ -111,9 +122,18 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
         host.progress().lock().invalidate_selection();
     }
     let result = match command {
-        Command::RecoverCore => host.reconcile_with_trigger(Trigger::CoreChanged).await,
-        Command::Reconcile => host.reconcile_with_trigger(Trigger::Retry).await,
-        Command::ReconcileSource => host.reconcile_with_trigger(Trigger::SourceCommitted).await,
+        Command::RecoverCore => {
+            host.reconcile_with_trigger(operation_id, Trigger::CoreChanged)
+                .await
+        }
+        Command::Reconcile => {
+            host.reconcile_with_trigger(operation_id, Trigger::Retry)
+                .await
+        }
+        Command::ReconcileSource => {
+            host.reconcile_with_trigger(operation_id, Trigger::SourceCommitted)
+                .await
+        }
         Command::ApplyChecked {
             prepared,
             core_spec,
@@ -123,6 +143,7 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
             interrupt_mode,
         } => {
             host.apply_checked_runtime(
+                operation_id,
                 prepared,
                 core_spec,
                 domain,
@@ -132,8 +153,13 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
             )
             .await
         }
-        Command::StartCore => host.reconcile_with_trigger(Trigger::Start).await,
-        Command::RetryDeferredProfiles { digest } => host.retry_deferred_profiles(&digest).await,
+        Command::StartCore => {
+            host.reconcile_with_trigger(operation_id, Trigger::Start)
+                .await
+        }
+        Command::RetryDeferredProfiles { digest } => {
+            host.retry_deferred_profiles(operation_id, &digest).await
+        }
         Command::ReconcileProfiles {
             profiles,
             staged_content,
@@ -160,22 +186,42 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
                 );
                 let _ = degradations.send(result);
             }),
-        Command::ReplaceCoreBinary(artifact) => super::binary::replace_binary(host, artifact).await,
+        Command::ReplaceCoreBinary(artifact) => {
+            super::binary::replace_binary(host, operation_id, artifact).await
+        }
         Command::InstallService(mut transition) => transition.install_daemon().await,
         Command::UninstallService(mut transition) => {
-            super::service::uninstall_service(host, transition.as_mut()).await
+            super::service::uninstall_service(host, operation_id, transition.as_mut()).await
         }
         Command::UpdateService(mut transition) => transition.update_daemon().await,
         Command::StartService {
             mut transition,
             ready_timeout,
-        } => super::service::start_service(host, transition.as_mut(), false, ready_timeout).await,
+        } => {
+            super::service::start_service(
+                host,
+                operation_id,
+                transition.as_mut(),
+                false,
+                ready_timeout,
+            )
+            .await
+        }
         Command::RestartService {
             mut transition,
             ready_timeout,
-        } => super::service::start_service(host, transition.as_mut(), true, ready_timeout).await,
+        } => {
+            super::service::start_service(
+                host,
+                operation_id,
+                transition.as_mut(),
+                true,
+                ready_timeout,
+            )
+            .await
+        }
         Command::StopService(mut transition) => {
-            super::service::stop_service(host, transition.as_mut()).await
+            super::service::stop_service(host, operation_id, transition.as_mut()).await
         }
         Command::MaintainServiceRelease => host.maintain_service_release().await,
         Command::ServiceEndpointDown(mut transition) => {

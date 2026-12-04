@@ -17,48 +17,6 @@ use crate::client::{
     runtime::RuntimeApplyReceipt,
 };
 
-/// A fully observed ref S2/S3/S4 step must not become a legacy Core submit
-/// merely because the old workflow does not implement the step. Only Apply
-/// explicitly authorizes S4, and StopForReplacement must first prove a
-/// terminal Stopped Core. Legacy recovery is reserved for a *missing* plan.
-#[derive(Debug)]
-pub enum CommittedStepAction {
-    Apply,
-    Converged,
-    Wait(Arc<RuntimeError>),
-    Refused(Arc<RuntimeError>),
-    Owner(OwnerPlan),
-    StopForReplacement,
-    FallBackToLocal,
-    Blocked(&'static str),
-}
-
-pub fn classify_committed_step(step: Step) -> CommittedStepAction {
-    match step {
-        Step::Apply => CommittedStepAction::Apply,
-        Step::Idle(Conclusion::Converged) => CommittedStepAction::Converged,
-        Step::Idle(Conclusion::Waiting { cause }) => CommittedStepAction::Wait(cause),
-        Step::Idle(Conclusion::NotInEffect { cause }) => CommittedStepAction::Refused(cause),
-        Step::Owner(plan) => CommittedStepAction::Owner(plan),
-        Step::Stop { intent: false } => CommittedStepAction::StopForReplacement,
-        Step::FallBackToLocal => CommittedStepAction::FallBackToLocal,
-        // The committed planner always requests Running. These cases
-        // indicate a stale/unsupported plan, not permission for S4.
-        Step::Stop { intent: true } => CommittedStepAction::Blocked(
-            "an explicit Stop decision cannot authorize a committed Runtime Apply",
-        ),
-        Step::Idle(Conclusion::Inactive) => CommittedStepAction::Blocked(
-            "an inactive Core plan cannot authorize a committed Runtime Apply",
-        ),
-        Step::Idle(Conclusion::Unknown { .. }) => CommittedStepAction::Blocked(
-            "an unknown Core plan requires recovery before Runtime Apply",
-        ),
-        Step::Idle(Conclusion::Closed) => CommittedStepAction::Blocked(
-            "a closed reconciler cannot authorize a committed Runtime Apply",
-        ),
-    }
-}
-
 /// The same Core instance must still own the selected endpoint after an
 /// asynchronous ServiceActor probe. Merely observing Running both times is
 /// not a proof of the same selected Core.
@@ -312,57 +270,6 @@ mod tests {
     }
 
     #[test]
-    fn explicit_ref_plan_actions_never_fall_through_to_core_apply() {
-        let cause = Arc::new(RuntimeError::new("committed target was refused"));
-        assert!(matches!(
-            classify_committed_step(Step::Apply),
-            CommittedStepAction::Apply
-        ));
-        assert!(matches!(
-            classify_committed_step(Step::Idle(Conclusion::Converged)),
-            CommittedStepAction::Converged
-        ));
-        assert!(matches!(
-            classify_committed_step(Step::Stop { intent: false }),
-            CommittedStepAction::StopForReplacement
-        ));
-        assert!(matches!(
-            classify_committed_step(Step::FallBackToLocal),
-            CommittedStepAction::FallBackToLocal
-        ));
-        assert!(matches!(
-            classify_committed_step(Step::Idle(Conclusion::NotInEffect {
-                cause: cause.clone(),
-            })),
-            CommittedStepAction::Refused(actual) if Arc::ptr_eq(&actual, &cause)
-        ));
-        assert!(matches!(
-            classify_committed_step(Step::Idle(Conclusion::Waiting {
-                cause: cause.clone(),
-            })),
-            CommittedStepAction::Wait(actual) if Arc::ptr_eq(&actual, &cause)
-        ));
-        assert!(matches!(
-            classify_committed_step(Step::Idle(Conclusion::Unknown {
-                cause: cause.clone(),
-            })),
-            CommittedStepAction::Blocked(_)
-        ));
-        assert!(matches!(
-            classify_committed_step(Step::Idle(Conclusion::Inactive)),
-            CommittedStepAction::Blocked(_)
-        ));
-        assert!(matches!(
-            classify_committed_step(Step::Idle(Conclusion::Closed)),
-            CommittedStepAction::Blocked(_)
-        ));
-        assert!(matches!(
-            classify_committed_step(Step::Stop { intent: true }),
-            CommittedStepAction::Blocked(_)
-        ));
-    }
-
-    #[test]
     fn observed_refusal_is_a_non_submittable_committed_step() {
         let refused = Arc::new(RuntimeError::new("original ref refusal"));
         let current = CoreStatusSnapshot {
@@ -388,8 +295,8 @@ mod tests {
         )
         .expect("stable stopped Local runtime must give a definite ref plan");
         assert!(matches!(
-            classify_committed_step(planned),
-            CommittedStepAction::Refused(actual) if Arc::ptr_eq(&actual, &refused)
+            planned,
+            Step::Idle(Conclusion::NotInEffect { cause: actual }) if Arc::ptr_eq(&actual, &refused)
         ));
         let retry = plan_committed_target(
             "refused-target",
@@ -406,10 +313,7 @@ mod tests {
             }),
             Trigger::Retry,
         );
-        assert!(matches!(
-            retry.map(classify_committed_step),
-            Some(CommittedStepAction::Apply)
-        ));
+        assert!(matches!(retry, Some(Step::Apply)));
     }
 
     #[test]

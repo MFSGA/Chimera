@@ -190,9 +190,9 @@ mod tests {
         progress.settle_with_verdict(&verdict, false);
 
         let mut status = super::super::status::ReconcilerStatus::default();
-        status.begin(9);
+        status.begin(crate::client::reconciler::mailbox::test_operation_id(9));
         status.finish_with_verdict(
-            9,
+            crate::client::reconciler::mailbox::test_operation_id(9),
             Trigger::SourceCommitted,
             &super::super::committed::SourceVersions::default(),
             RunIntent::Running,
@@ -233,9 +233,9 @@ mod tests {
         progress.settle_with_verdict(&verdict, false);
 
         let mut status = super::super::status::ReconcilerStatus::default();
-        status.begin(10);
+        status.begin(crate::client::reconciler::mailbox::test_operation_id(10));
         status.finish_with_verdict(
-            10,
+            crate::client::reconciler::mailbox::test_operation_id(10),
             Trigger::Retry,
             &super::super::committed::SourceVersions::default(),
             RunIntent::Running,
@@ -272,9 +272,9 @@ mod tests {
         progress.settle_with_verdict(&verdict, false);
 
         let mut status = super::super::status::ReconcilerStatus::default();
-        status.begin(11);
+        status.begin(crate::client::reconciler::mailbox::test_operation_id(11));
         status.finish_with_verdict(
-            11,
+            crate::client::reconciler::mailbox::test_operation_id(11),
             Trigger::SourceCommitted,
             &super::super::committed::SourceVersions::default(),
             RunIntent::Running,

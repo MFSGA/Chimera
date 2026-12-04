@@ -247,6 +247,21 @@ impl CoreLifecycleWorkflow {
         command: Command,
         #[cfg(test)] startup_retry_target: &mut Option<StartupRetryTarget>,
     ) -> anyhow::Result<()> {
+        self.execute_with_operation_id(
+            chimera_core_manager::OperationId::generate(),
+            command,
+            #[cfg(test)]
+            startup_retry_target,
+        )
+        .await
+    }
+
+    pub(in crate::client) async fn execute_with_operation_id(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        command: Command,
+        #[cfg(test)] startup_retry_target: &mut Option<StartupRetryTarget>,
+    ) -> anyhow::Result<()> {
         #[cfg(test)]
         let refresh_startup_retry_identity =
             matches!(&command, Command::PatchApplicationConfig { .. });
@@ -275,6 +290,7 @@ impl CoreLifecycleWorkflow {
         let startup_retry_target = &mut startup_retry_target;
         let result = chimera_core::client::core_lifecycle::executor::execute(
             self,
+            operation_id,
             command,
             startup_retry_target,
         )
@@ -367,7 +383,7 @@ impl CoreLifecycleWorkflow {
         let error = result
             .as_ref()
             .expect_err("failed reconciliation has an error");
-        let operation_id = 0;
+        let operation_id = chimera_core::client::reconciler::startup::UNOBSERVED_STARTUP_OPERATION;
         let outcome = if self.core.outcome_uncertain() {
             StartupOutcome::RecoveryRequired {
                 reason: format!("runtime target reconciliation is uncertain: {error:#}"),
@@ -409,7 +425,11 @@ impl CoreLifecycleWorkflow {
     }
 
     pub(in crate::client) async fn reconcile(&self) -> anyhow::Result<()> {
-        self.reconcile_with_trigger(Trigger::ServiceOperation).await
+        self.reconcile_with_trigger(
+            chimera_core_manager::OperationId::generate(),
+            Trigger::ServiceOperation,
+        )
+        .await
     }
 
     /// Test-only Direct-client bridge. Startup execution itself delegates to
@@ -417,7 +437,7 @@ impl CoreLifecycleWorkflow {
     #[cfg(test)]
     pub(in crate::client) async fn startup_reconcile(
         &self,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         transition: Box<dyn ServiceTransitionLease>,
         startup_retry_target: &mut Option<StartupRetryTarget>,
     ) -> StartupReport {
@@ -436,7 +456,7 @@ impl CoreLifecycleWorkflow {
     #[cfg(test)]
     pub(in crate::client) async fn recover_startup(
         &self,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         transition: Box<dyn ServiceTransitionLease>,
         startup_retry_target: &mut Option<StartupRetryTarget>,
     ) -> StartupReport {
@@ -453,7 +473,7 @@ impl CoreLifecycleWorkflow {
     #[cfg(test)]
     pub(in crate::client) async fn retry_startup(
         &self,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         identity: String,
         transition: Box<dyn ServiceTransitionLease>,
         startup_retry_target: &mut Option<StartupRetryTarget>,
@@ -686,10 +706,7 @@ mod checked_connection_effect_tests {
             (ApiError::Timeout, InterruptFailure::Timeout),
         ];
         for (error, expected) in cases {
-            let degradation = CheckedConnectionEffect::from_error(
-                SelectionChange::Mode,
-                anyhow::Error::new(error),
-            );
+            let degradation = CheckedConnectionEffect::from_error(SelectionChange::Mode, error);
             assert!(
                 matches!(degradation.reason, DegradationReason::ModeInterruptionFailed { cause } if cause == expected)
             );
@@ -709,7 +726,7 @@ mod checked_connection_effect_tests {
             replaced: Some(false),
             context:
                 chimera_core::client::core_lifecycle::apply::RuntimeApplyContext::from_captured(
-                    Err(anyhow::Error::new(ApiError::Stale)),
+                    Err(ApiError::Stale),
                 ),
         };
         let degradation = effect.deferred("newer Profiles source reached mailbox");
@@ -757,11 +774,18 @@ impl chimera_core::client::core_lifecycle::executor::LifecycleHost for CoreLifec
     fn canonical_convergence_session(&self) -> bool {
         self.canonical_convergence_session()
     }
-    async fn reconcile_with_trigger(&self, trigger: Trigger) -> anyhow::Result<()> {
-        self.shared_state().reconcile_with_trigger(trigger).await
+    async fn reconcile_with_trigger(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        trigger: Trigger,
+    ) -> anyhow::Result<()> {
+        self.shared_state()
+            .reconcile_with_trigger(operation_id, trigger)
+            .await
     }
     async fn apply_checked_runtime(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
         core_spec: chimera_core_manager::CoreSpec,
         domain: crate::client::reconciler::committed::SourceDomain,
@@ -771,6 +795,7 @@ impl chimera_core::client::core_lifecycle::executor::LifecycleHost for CoreLifec
     ) -> anyhow::Result<()> {
         self.shared_state()
             .apply_checked_runtime(
+                operation_id,
                 prepared,
                 core_spec,
                 domain,
@@ -780,8 +805,14 @@ impl chimera_core::client::core_lifecycle::executor::LifecycleHost for CoreLifec
             )
             .await
     }
-    async fn retry_deferred_profiles(&self, digest: &str) -> anyhow::Result<()> {
-        self.shared_state().retry_deferred_profiles(digest).await
+    async fn retry_deferred_profiles(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        digest: &str,
+    ) -> anyhow::Result<()> {
+        self.shared_state()
+            .retry_deferred_profiles(operation_id, digest)
+            .await
     }
     async fn reconcile_profiles(
         &self,

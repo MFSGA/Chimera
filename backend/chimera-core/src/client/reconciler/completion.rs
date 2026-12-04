@@ -91,7 +91,7 @@ pub async fn observe_completed<P, H, F>(
     mailbox: &mut super::mailbox::Mailbox<P>,
     runtime: &RuntimeReconcilerState,
     host: &H,
-    id: u64,
+    id: chimera_core_manager::OperationId,
     result: anyhow::Result<()>,
     workflow_panicked: bool,
     lower_outcome_uncertain: bool,

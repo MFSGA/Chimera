@@ -69,11 +69,12 @@ impl ApplicationWorkflow {
     #[cfg(test)]
     pub(in crate::client) async fn execute_lifecycle(
         &mut self,
+        operation_id: chimera_core_manager::OperationId,
         command: CoreCommand,
     ) -> anyhow::Result<bool> {
         use chimera_core::client::reconciler::application_command::ApplicationCommandOutcome;
         let lifecycle = self.lifecycle_handle();
-        match self.shared.execute_command(command).await? {
+        match self.shared.execute_command(operation_id, command).await? {
             ApplicationCommandOutcome::Settled {
                 service_reconnected,
             } => Ok(service_reconnected),
@@ -389,14 +390,19 @@ impl chimera_core::client::reconciler::application_command::ApplicationCommandHo
     #[cfg(any(target_os = "android", target_os = "ios"))]
     type SystemProxy = ();
 
-    async fn execute_lower(&self, command: CoreCommand) -> anyhow::Result<()> {
+    async fn execute_lower(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        command: CoreCommand,
+    ) -> anyhow::Result<()> {
         #[cfg(test)]
         {
-            self.execute(command, &mut None).await
+            self.execute_with_operation_id(operation_id, command, &mut None)
+                .await
         }
         #[cfg(not(test))]
         {
-            self.execute(command).await
+            self.execute_with_operation_id(operation_id, command).await
         }
     }
     async fn effect_port_binding(

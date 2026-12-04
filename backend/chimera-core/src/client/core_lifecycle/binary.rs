@@ -10,6 +10,7 @@ use chimera_ipc::api::status::CoreState;
 
 pub async fn replace_binary(
     host: &(impl LifecycleHost + ?Sized),
+    operation_id: chimera_core_manager::OperationId,
     artifact: PreparedCoreBinary,
 ) -> anyhow::Result<()> {
     let desired_core = host.application_config().core;
@@ -77,7 +78,7 @@ pub async fn replace_binary(
     host.installer().install(&request).await?;
     if restart == RestartIntent::Owed {
         artifact.progress.restarting();
-        host.reconcile_with_trigger(Trigger::ServiceOperation)
+        host.reconcile_with_trigger(operation_id, Trigger::ServiceOperation)
             .await?;
     }
     Ok(())

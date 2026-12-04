@@ -26,7 +26,7 @@ use std::{
     marker::PhantomData,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -47,7 +47,6 @@ pub struct RuntimeReconcilerArgs<W> {
     pub reconciler: tokio::sync::watch::Sender<ReconcilerStatus>,
     pub workflow: W,
     pub host: super::actor_state::HostHooks,
-    pub next_id: Arc<AtomicU64>,
     pub status: Arc<parking_lot::Mutex<CoreLifecycleStatus>>,
     pub service_status: ServiceHostWatch,
     pub service: Arc<dyn ServiceLifecyclePort>,
@@ -103,11 +102,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
         args: Self::Arguments,
     ) -> Result<Self::State, ActorProcessingErr> {
         Ok(RuntimeReconcilerMailbox {
-            mailbox: Mailbox::new(
-                args.next_id,
-                args.status,
-                args.startup_owner_unproven_shared,
-            ),
+            mailbox: Mailbox::new(args.status, args.startup_owner_unproven_shared),
             timers: MailboxTimers::new(&myself, RECOVERY_INTERVAL, || Message::ServiceRecoveryTick),
             reconciler: args.reconciler,
             workflow: Some(args.workflow),
@@ -392,7 +387,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                         .schedule_service_release(active.trigger == Trigger::Retry)
                         .await;
                 } else {
-                    tracing::warn!(id, "ignoring stale core lifecycle completion");
+                    tracing::warn!(%id, "ignoring stale core lifecycle completion");
                 }
             }
             Message::ReadStartupReport { reply } => {
@@ -440,7 +435,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     state.publish_maintenance();
                     let service = state.service.clone();
                     let actor = myself.clone();
-                    let operation_id = state.mailbox.allocate_operation_id();
+                    let operation_id = chimera_core_manager::OperationId::generate();
                     spawn_service_recovery_lease(
                         actor,
                         service,
@@ -572,7 +567,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     StartupRetryAdmission::AcquireLease => {
                         let service = state.service.clone();
                         let actor = myself.clone();
-                        let operation_id = state.mailbox.allocate_operation_id();
+                        let operation_id = chimera_core_manager::OperationId::generate();
                         let observer = state.startup_retry_lease_failure_observer.take();
                         spawn_startup_retry_lease(
                             actor,

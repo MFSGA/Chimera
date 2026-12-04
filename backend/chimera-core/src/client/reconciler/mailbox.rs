@@ -14,19 +14,23 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
 
-pub type OperationId = u64;
+pub use chimera_core_manager::OperationId;
 pub const MAX_PENDING: usize = 32;
 const COMPLETED_LIMIT: usize = 32;
 pub const DIRTY_WINDOW: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Default, serde::Serialize, specta::Type)]
 pub struct CoreLifecycleStatus {
+    #[serde(serialize_with = "serialize_optional_operation_id")]
+    #[specta(type = Option<String>)]
     pub active: Option<OperationId>,
+    #[serde(serialize_with = "serialize_operation_ids")]
+    #[specta(type = Vec<String>)]
     pub queued: Vec<OperationId>,
     pub uncertain: bool,
     pub shutting_down: bool,
@@ -35,8 +39,41 @@ pub struct CoreLifecycleStatus {
 
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct CoreLifecycleOperationResult {
+    #[serde(serialize_with = "serialize_operation_id")]
+    #[specta(type = String)]
     pub id: OperationId,
     pub error: Option<String>,
+}
+
+fn serialize_operation_id<S: serde::Serializer>(
+    id: &OperationId,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(id)
+}
+fn serialize_optional_operation_id<S: serde::Serializer>(
+    id: &Option<OperationId>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(&id.map(|id| id.to_string()), serializer)
+}
+fn serialize_operation_ids<S: serde::Serializer>(
+    ids: &[OperationId],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(
+        &ids.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        serializer,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn test_operation_id(nanos: u64) -> OperationId {
+    OperationId {
+        nanos,
+        pid: 0,
+        counter: 0,
+    }
 }
 
 pub struct Response {
@@ -107,7 +144,6 @@ pub enum ShutdownAdmission {
 pub struct Mailbox<C> {
     pub active: Option<ActiveOperation>,
     pub pending: VecDeque<Request<C>>,
-    pub next_id: Arc<AtomicU64>,
     pub status: Arc<Mutex<CoreLifecycleStatus>>,
     pub uncertain: bool,
     pub startup_owner_unproven: bool,
@@ -119,14 +155,12 @@ pub struct Mailbox<C> {
 
 impl<C> Mailbox<C> {
     pub fn new(
-        next_id: Arc<AtomicU64>,
         status: Arc<Mutex<CoreLifecycleStatus>>,
         startup_owner_unproven_shared: Arc<AtomicBool>,
     ) -> Self {
         Self {
             active: None,
             pending: VecDeque::new(),
-            next_id,
             status,
             uncertain: false,
             startup_owner_unproven: false,
@@ -315,10 +349,6 @@ impl<C> Mailbox<C> {
         status.shutting_down = true;
     }
 
-    pub fn allocate_operation_id(&self) -> OperationId {
-        self.next_id.fetch_add(1, Ordering::Relaxed)
-    }
-
     pub fn publish(&self) {
         let mut status = self.status.lock();
         status.active = self.active.as_ref().map(|operation| operation.response.id);
@@ -346,7 +376,7 @@ impl<C> Mailbox<C> {
         if let Some(reply) = response.reply {
             let _ = reply.send(result);
         } else if let Err(error) = result {
-            tracing::warn!(%error, id = response.id, "background core lifecycle operation failed");
+            tracing::warn!(%error, id = %response.id, "background core lifecycle operation failed");
         }
     }
 }
@@ -471,7 +501,6 @@ mod tests {
     use super::*;
     fn mailbox() -> Mailbox<RequestKind> {
         Mailbox::new(
-            Arc::new(AtomicU64::new(1)),
             Arc::new(Mutex::new(CoreLifecycleStatus::default())),
             Arc::new(AtomicBool::new(false)),
         )
@@ -479,9 +508,37 @@ mod tests {
     fn request(id: u64, command: RequestKind) -> Request<RequestKind> {
         Request {
             command,
-            response: Response { id, reply: None },
+            response: Response {
+                id: test_operation_id(id),
+                reply: None,
+            },
             deferred_retry: None,
         }
+    }
+
+    #[test]
+    fn lifecycle_status_uses_the_same_lossless_operation_identity_on_the_wire() {
+        let id = OperationId::generate();
+        let next = OperationId::generate();
+        let status = CoreLifecycleStatus {
+            active: Some(id),
+            queued: vec![next],
+            completed: vec![CoreLifecycleOperationResult { id, error: None }],
+            ..Default::default()
+        };
+        let wire = serde_json::to_value(&status).unwrap();
+        assert_eq!(wire["active"], id.to_string());
+        assert_eq!(wire["queued"][0], next.to_string());
+        assert_eq!(wire["completed"][0]["id"], id.to_string());
+        assert_eq!(
+            wire["active"]
+                .as_str()
+                .unwrap()
+                .parse::<OperationId>()
+                .unwrap(),
+            id
+        );
+        assert!(serde_json::to_value(CoreLifecycleStatus::default()).unwrap()["active"].is_null());
     }
 
     #[test]
@@ -534,14 +591,23 @@ mod tests {
                 .map(|(r, reason)| (r.response.id, *reason))
                 .collect::<Vec<_>>(),
             [
-                (1, AdmissionFailure::StartupUnproven),
-                (3, AdmissionFailure::ApplicationRecovery)
+                (test_operation_id(1), AdmissionFailure::StartupUnproven),
+                (test_operation_id(3), AdmissionFailure::ApplicationRecovery)
             ]
         );
         m.publish();
-        assert_eq!(m.status.lock().queued, [2, 4]);
-        assert_eq!(m.take_next(|| RequestKind::Other).unwrap().response.id, 2);
-        assert_eq!(m.take_next(|| RequestKind::Other).unwrap().response.id, 4);
+        assert_eq!(
+            m.status.lock().queued,
+            [test_operation_id(2), test_operation_id(4)]
+        );
+        assert_eq!(
+            m.take_next(|| RequestKind::Other).unwrap().response.id,
+            test_operation_id(2)
+        );
+        assert_eq!(
+            m.take_next(|| RequestKind::Other).unwrap().response.id,
+            test_operation_id(4)
+        );
     }
 
     #[test]
@@ -552,7 +618,10 @@ mod tests {
             m.shutdown_admission(),
             ShutdownAdmission::Wait { first: true }
         ));
-        m.enqueue_shutdown_waiter(Response { id: 2, reply: None });
+        m.enqueue_shutdown_waiter(Response {
+            id: test_operation_id(2),
+            reply: None,
+        });
         assert_eq!(m.close().len(), 1);
         assert_eq!(
             m.admit_request(RequestKind::SourceOnly),
@@ -562,9 +631,12 @@ mod tests {
             m.shutdown_admission(),
             ShutdownAdmission::Wait { first: false }
         ));
-        m.enqueue_shutdown_waiter(Response { id: 3, reply: None });
+        m.enqueue_shutdown_waiter(Response {
+            id: test_operation_id(3),
+            reply: None,
+        });
         let next = m.take_next(|| RequestKind::Other).unwrap();
-        assert_eq!(next.response.id, 3);
+        assert_eq!(next.response.id, test_operation_id(3));
         m.complete_shutdown(next.response, Err(anyhow::anyhow!("stop unconfirmed")));
         assert!(m.take_next(|| RequestKind::Other).is_none());
         assert!(
@@ -573,7 +645,7 @@ mod tests {
         let status = m.status.lock();
         assert_eq!(
             status.completed.iter().map(|r| r.id).collect::<Vec<_>>(),
-            [3, 2]
+            [test_operation_id(3), test_operation_id(2)]
         );
         assert!(
             status
@@ -616,10 +688,16 @@ mod tests {
     fn history_is_bounded_and_lost_worker_never_publishes_success() {
         let mut m = mailbox();
         for id in 0..(COMPLETED_LIMIT as u64 + 3) {
-            m.settle(Response { id, reply: None }, Ok(()));
+            m.settle(
+                Response {
+                    id: test_operation_id(id),
+                    reply: None,
+                },
+                Ok(()),
+            );
         }
         assert_eq!(m.status.lock().completed.len(), COMPLETED_LIMIT);
-        assert_eq!(m.status.lock().completed[0].id, 3);
+        assert_eq!(m.status.lock().completed[0].id, test_operation_id(3));
         m.mark_worker_lost();
         let status = m.status.lock();
         assert!(status.uncertain && status.shutting_down);

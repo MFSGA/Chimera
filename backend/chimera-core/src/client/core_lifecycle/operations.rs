@@ -26,7 +26,11 @@ impl CoreLifecycleState {
         self.application.get_typed()
     }
     pub async fn reconcile(&self) -> anyhow::Result<()> {
-        self.reconcile_with_trigger(Trigger::ServiceOperation).await
+        self.reconcile_with_trigger(
+            chimera_core_manager::OperationId::generate(),
+            Trigger::ServiceOperation,
+        )
+        .await
     }
 }
 impl CoreLifecycleState {
@@ -302,11 +306,13 @@ impl CoreLifecycleState {
 
     pub async fn reconcile_application_after_service_release(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         app: ChimeraAppConfig,
         expected_target: Option<&str>,
     ) -> anyhow::Result<()> {
         crate::client::reconciler::startup_convergence::reconcile_application_after_service_release(
             self,
+            operation_id,
             self,
             self.allow_legacy_fixture,
             app,
@@ -330,9 +336,14 @@ impl CoreLifecycleState {
             .await
     }
 
-    pub async fn retry_deferred_profiles(&self, expected_digest: &str) -> anyhow::Result<()> {
+    pub async fn retry_deferred_profiles(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        expected_digest: &str,
+    ) -> anyhow::Result<()> {
         crate::client::reconciler::convergence_executor::retry_deferred_profiles(
             self,
+            operation_id,
             expected_digest,
         )
         .await
@@ -390,6 +401,7 @@ impl CoreLifecycleState {
 impl CoreLifecycleState {
     pub async fn apply_checked_runtime(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         prepared: PreparedRuntime,
         core_spec: chimera_core_manager::CoreSpec,
         domain: crate::client::reconciler::committed::SourceDomain,
@@ -399,6 +411,7 @@ impl CoreLifecycleState {
     ) -> anyhow::Result<()> {
         crate::client::reconciler::apply_executor::apply_checked_runtime(
             self,
+            operation_id,
             prepared,
             core_spec,
             domain,
@@ -421,15 +434,15 @@ impl CoreLifecycleState {
     /// no second legacy submit may replay the candidate.
     pub async fn try_reconcile_prepared_local(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         target: &str,
-        app: &ChimeraAppConfig,
-        clash: &chimera_config::clash::config::ClashConfig,
+        inputs: &RuntimeInputs,
         run_type: RunType,
     ) -> Option<anyhow::Result<()>> {
         if run_type != RunType::Normal {
             return None;
         }
-        self.try_reconcile_prepared_selected(target, app, clash, run_type)
+        self.try_reconcile_prepared_selected(operation_id, target, inputs, run_type)
             .await
     }
 
@@ -438,46 +451,51 @@ impl CoreLifecycleState {
     /// readiness can authorize admission; no host selection occurs here.
     pub async fn try_reconcile_prepared_service(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         target: &str,
-        app: &ChimeraAppConfig,
-        clash: &chimera_config::clash::config::ClashConfig,
+        inputs: &RuntimeInputs,
     ) -> Option<anyhow::Result<()>> {
-        self.try_reconcile_prepared_selected(target, app, clash, RunType::Service)
+        self.try_reconcile_prepared_selected(operation_id, target, inputs, RunType::Service)
             .await
     }
 
     pub async fn try_reconcile_prepared_selected(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         target: &str,
-        app: &ChimeraAppConfig,
-        clash: &chimera_config::clash::config::ClashConfig,
+        inputs: &RuntimeInputs,
         run_type: RunType,
     ) -> Option<anyhow::Result<()>> {
-        self.reconcile_prepared_selected_with_policy(target, app, clash, run_type, false)
+        self.reconcile_prepared_selected_with_policy(operation_id, target, inputs, run_type, false)
             .await
     }
 
     pub async fn try_reconcile_deferred_prepared(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         target: &str,
-        app: &ChimeraAppConfig,
-        clash: &chimera_config::clash::config::ClashConfig,
+        inputs: &RuntimeInputs,
         run_type: RunType,
     ) -> Option<anyhow::Result<()>> {
-        self.reconcile_prepared_selected_with_policy(target, app, clash, run_type, true)
+        self.reconcile_prepared_selected_with_policy(operation_id, target, inputs, run_type, true)
             .await
     }
 
     async fn reconcile_prepared_selected_with_policy(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         target: &str,
-        app: &ChimeraAppConfig,
-        clash: &chimera_config::clash::config::ClashConfig,
+        inputs: &RuntimeInputs,
         run_type: RunType,
         deferred: bool,
     ) -> Option<anyhow::Result<()>> {
         crate::client::reconciler::apply_executor::reconcile_prepared_selected_with_policy(
-            self, target, app, clash, run_type, deferred,
+            self,
+            operation_id,
+            target,
+            inputs,
+            run_type,
+            deferred,
         )
         .await
     }
@@ -486,12 +504,17 @@ impl CoreLifecycleState {
 impl CoreLifecycleState {
     pub async fn planned_committed_round(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         target: &str,
         host: ExecutionHost,
         trigger: Trigger,
     ) -> anyhow::Result<CommittedRound> {
         crate::client::reconciler::committed_round::planned_committed_round(
-            self, target, host, trigger,
+            self,
+            operation_id,
+            target,
+            host,
+            trigger,
         )
         .await
     }
@@ -500,25 +523,35 @@ impl CoreLifecycleState {
 impl CoreLifecycleState {
     pub async fn try_startup_prepared_selected(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         app: &ChimeraAppConfig,
         run_type: RunType,
     ) -> Option<anyhow::Result<()>> {
         crate::client::reconciler::startup_convergence::try_startup_prepared_selected(
-            self, app, run_type,
+            self,
+            operation_id,
+            app,
+            run_type,
         )
         .await
     }
 
     pub async fn recover_committed_startup(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         observed: &CoreStatusSnapshot,
     ) -> Option<anyhow::Result<()>> {
-        crate::client::reconciler::startup_convergence::recover_committed_startup(self, observed)
-            .await
+        crate::client::reconciler::startup_convergence::recover_committed_startup(
+            self,
+            operation_id,
+            observed,
+        )
+        .await
     }
 
     pub async fn startup_reconcile_application(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         app: ChimeraAppConfig,
         service_connected: bool,
     ) -> anyhow::Result<()> {
@@ -527,7 +560,9 @@ impl CoreLifecycleState {
         } else {
             RunType::Normal
         };
-        let result = if let Some(result) = self.try_startup_prepared_selected(&app, selected).await
+        let result = if let Some(result) = self
+            .try_startup_prepared_selected(operation_id, &app, selected)
+            .await
         {
             result
         } else if self.canonical_convergence_session() {
@@ -553,11 +588,12 @@ impl CoreLifecycleState {
 
     pub async fn startup_reconcile_application_after_service_release(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         app: ChimeraAppConfig,
         expected_target: Option<&str>,
     ) -> anyhow::Result<()> {
         let result = self
-            .reconcile_application_after_service_release(app, expected_target)
+            .reconcile_application_after_service_release(operation_id, app, expected_target)
             .await;
         self.refresh_service_recovery_host().await;
         result
@@ -570,19 +606,32 @@ impl CoreLifecycleState {
     /// pre-commit candidate. No second host controller is created here.
     pub async fn fallback_after_service_refusal(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         target: &str,
         refusal: anyhow::Error,
     ) -> anyhow::Result<()> {
         crate::client::reconciler::convergence_executor::fallback_after_service_refusal(
-            self, target, refusal,
+            self,
+            operation_id,
+            target,
+            refusal,
         )
         .await
     }
 }
 
 impl CoreLifecycleState {
-    pub async fn reconcile_with_trigger(&self, trigger: Trigger) -> anyhow::Result<()> {
-        crate::client::reconciler::convergence_executor::reconcile_with_trigger(self, trigger).await
+    pub async fn reconcile_with_trigger(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        trigger: Trigger,
+    ) -> anyhow::Result<()> {
+        crate::client::reconciler::convergence_executor::reconcile_with_trigger(
+            self,
+            operation_id,
+            trigger,
+        )
+        .await
     }
 }
 
@@ -606,31 +655,31 @@ impl crate::client::reconciler::convergence_executor::ConvergenceHost for CoreLi
     }
     async fn try_reconcile_prepared_local(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         target: &str,
-        app: &chimera_config::application::ChimeraAppConfig,
-        clash: &chimera_config::clash::config::ClashConfig,
+        inputs: &RuntimeInputs,
         run_type: RunType,
     ) -> Option<anyhow::Result<()>> {
-        self.try_reconcile_prepared_local(target, app, clash, run_type)
+        self.try_reconcile_prepared_local(operation_id, target, inputs, run_type)
             .await
     }
     async fn try_reconcile_prepared_service(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         target: &str,
-        app: &chimera_config::application::ChimeraAppConfig,
-        clash: &chimera_config::clash::config::ClashConfig,
+        inputs: &RuntimeInputs,
     ) -> Option<anyhow::Result<()>> {
-        self.try_reconcile_prepared_service(target, app, clash)
+        self.try_reconcile_prepared_service(operation_id, target, inputs)
             .await
     }
     async fn try_reconcile_deferred_prepared(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         target: &str,
-        app: &chimera_config::application::ChimeraAppConfig,
-        clash: &chimera_config::clash::config::ClashConfig,
+        inputs: &RuntimeInputs,
         run_type: RunType,
     ) -> Option<anyhow::Result<()>> {
-        self.try_reconcile_deferred_prepared(target, app, clash, run_type)
+        self.try_reconcile_deferred_prepared(operation_id, target, inputs, run_type)
             .await
     }
     async fn legacy_retry_deferred_profiles(
@@ -674,10 +723,12 @@ impl crate::client::reconciler::startup_executor::StartupHost for CoreLifecycleS
     }
     async fn fallback_after_service_refusal(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         target: &str,
         refusal: anyhow::Error,
     ) -> anyhow::Result<()> {
-        CoreLifecycleState::fallback_after_service_refusal(self, target, refusal).await
+        CoreLifecycleState::fallback_after_service_refusal(self, operation_id, target, refusal)
+            .await
     }
     async fn startup_service_command_settled(&self) -> bool {
         self.startup_service_command_settled().await
@@ -696,27 +747,37 @@ impl crate::client::reconciler::startup_executor::StartupHost for CoreLifecycleS
     }
     async fn recover_committed_startup(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         observed: &CoreStatusSnapshot,
     ) -> Option<anyhow::Result<()>> {
-        CoreLifecycleState::recover_committed_startup(self, observed).await
+        CoreLifecycleState::recover_committed_startup(self, operation_id, observed).await
     }
     async fn startup_reconcile_application(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         app: chimera_config::application::ChimeraAppConfig,
         service_connected: bool,
     ) -> anyhow::Result<()> {
-        CoreLifecycleState::startup_reconcile_application(self, app, service_connected).await
+        CoreLifecycleState::startup_reconcile_application(
+            self,
+            operation_id,
+            app,
+            service_connected,
+        )
+        .await
     }
     async fn release_service_owner(&self) -> Result<ServiceEvidence, String> {
         CoreLifecycleState::release_service_owner(self).await
     }
     async fn startup_reconcile_application_after_service_release(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         app: chimera_config::application::ChimeraAppConfig,
         expected_target: Option<&str>,
     ) -> anyhow::Result<()> {
         CoreLifecycleState::startup_reconcile_application_after_service_release(
             self,
+            operation_id,
             app,
             expected_target,
         )
@@ -773,8 +834,12 @@ pub type Command = super::command::Command<crate::client::system_proxy::SystemPr
 pub type Command = super::command::Command<()>;
 
 impl CoreLifecycleState {
-    pub async fn execute(&self, command: Command) -> anyhow::Result<()> {
-        super::executor::execute(self, command, &mut ()).await
+    pub async fn execute(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        command: Command,
+    ) -> anyhow::Result<()> {
+        super::executor::execute(self, operation_id, command, &mut ()).await
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     async fn disable_stale_system_proxy(
@@ -935,11 +1000,16 @@ impl crate::client::core_lifecycle::executor::LifecycleHost for CoreLifecycleSta
     fn canonical_convergence_session(&self) -> bool {
         self.canonical_convergence_session()
     }
-    async fn reconcile_with_trigger(&self, trigger: Trigger) -> anyhow::Result<()> {
-        self.reconcile_with_trigger(trigger).await
+    async fn reconcile_with_trigger(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        trigger: Trigger,
+    ) -> anyhow::Result<()> {
+        self.reconcile_with_trigger(operation_id, trigger).await
     }
     async fn apply_checked_runtime(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         prepared: PreparedRuntime,
         core_spec: chimera_core_manager::CoreSpec,
         domain: crate::client::reconciler::committed::SourceDomain,
@@ -948,6 +1018,7 @@ impl crate::client::core_lifecycle::executor::LifecycleHost for CoreLifecycleSta
         interrupt_mode: bool,
     ) -> anyhow::Result<()> {
         self.apply_checked_runtime(
+            operation_id,
             prepared,
             core_spec,
             domain,
@@ -957,8 +1028,12 @@ impl crate::client::core_lifecycle::executor::LifecycleHost for CoreLifecycleSta
         )
         .await
     }
-    async fn retry_deferred_profiles(&self, digest: &str) -> anyhow::Result<()> {
-        self.retry_deferred_profiles(digest).await
+    async fn retry_deferred_profiles(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        digest: &str,
+    ) -> anyhow::Result<()> {
+        self.retry_deferred_profiles(operation_id, digest).await
     }
     async fn reconcile_profiles(
         &self,
@@ -1055,8 +1130,12 @@ impl crate::client::reconciler::application_command::ApplicationCommandHost for 
     #[cfg(any(target_os = "android", target_os = "ios"))]
     type SystemProxy = ();
 
-    async fn execute_lower(&self, command: Command) -> anyhow::Result<()> {
-        self.execute(command).await
+    async fn execute_lower(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        command: Command,
+    ) -> anyhow::Result<()> {
+        self.execute(operation_id, command).await
     }
     async fn effect_port_binding(
         &self,

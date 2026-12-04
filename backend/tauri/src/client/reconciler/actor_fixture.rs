@@ -72,8 +72,12 @@ fn completed_from_startup_report(report: StartupReport) -> CompletedLifecycleOpe
 
 #[async_trait::async_trait]
 impl WorkerWorkflow<Command> for ApplicationWorkflow {
-    async fn execute_lifecycle_command(&mut self, command: Command) -> anyhow::Result<bool> {
-        self.execute_lifecycle(command).await
+    async fn execute_lifecycle_command(
+        &mut self,
+        operation_id: OperationId,
+        command: Command,
+    ) -> anyhow::Result<bool> {
+        self.execute_lifecycle(operation_id, command).await
     }
 
     async fn recover_worker_panic(&mut self, message: String) {
@@ -99,7 +103,7 @@ impl WorkerWorkflow<Command> for ApplicationWorkflow {
     }
 
     #[cfg(test)]
-    async fn run_command(&mut self, command: Command) -> WorkerResult {
+    async fn run_command(&mut self, operation_id: OperationId, command: Command) -> WorkerResult {
         match command {
             Command::ProfileMutation(mut mutation) => {
                 // Ref's recoverable panic flag must cover each future
@@ -141,7 +145,7 @@ impl WorkerWorkflow<Command> for ApplicationWorkflow {
                     request_runtime_rebuild: rebuild,
                 }
             }
-            command => run_lifecycle(self, command).await,
+            command => run_lifecycle(self, operation_id, command).await,
         }
     }
 }
@@ -359,7 +363,7 @@ impl chimera_core::client::reconciler::actor_state::MailboxWorkflow<ProxyHandle>
                 let result =
                     result.ok_or_else(|| anyhow::anyhow!("application workflow is unavailable"));
                 if let Ok((_, digest)) = &result {
-                    let id = state.mailbox.allocate_operation_id();
+                    let id = OperationId::generate();
                     state.mailbox.pending.push_back(Request {
                         command: Command::RetryDeferredProfiles {
                             digest: digest.clone(),
@@ -783,10 +787,8 @@ impl RuntimeReconcilerClient {
         request: crate::client::application_workflow::mutation::MutationRequest,
     ) -> anyhow::Result<()> {
         match self.0.as_ref() {
-            ClientInner::Actor(ActorClient {
-                actor_ref, next_id, ..
-            }) => {
-                let id = next_id.fetch_add(1, Ordering::Relaxed);
+            ClientInner::Actor(ActorClient { actor_ref, .. }) => {
+                let id = OperationId::generate();
                 actor_ref
                     .cast(Message::Request(Request {
                         command: Command::ProfileMutation(Box::new(request)),
@@ -1042,6 +1044,7 @@ impl RuntimeReconcilerClient {
                 if let Some(report) = workflow.lock().await.startup_report() {
                     return Ok(completed_from_startup_report(report));
                 }
+                let operation_id = chimera_core_manager::OperationId::generate();
                 let transition = match service.begin_transition().await {
                     Ok(transition) => transition,
                     Err(error) => {
@@ -1050,7 +1053,7 @@ impl RuntimeReconcilerClient {
                         let workflow = workflow.lock().await;
                         startup_state.lock().await.mark_owner_unproven();
                         let report = StartupReport {
-                            operation_id: 1,
+                            operation_id,
                             observation: None,
                             outcome: StartupOutcome::Unsettled { reason },
                         };
@@ -1066,7 +1069,7 @@ impl RuntimeReconcilerClient {
                 let result = workflow
                     .execute(
                         Command::StartupReconcile {
-                            operation_id: 1,
+                            operation_id,
                             transition,
                         },
                         startup_state.retry_target_mut(),
@@ -1084,7 +1087,7 @@ impl RuntimeReconcilerClient {
                             });
                         startup_state.mark_owner_unproven();
                         let report = StartupReport {
-                            operation_id: 1,
+                            operation_id,
                             observation: None,
                             outcome: StartupOutcome::Unsettled { reason },
                         };
@@ -1476,9 +1479,7 @@ impl RuntimeReconcilerClient {
                 let transition = service.begin_transition().await?;
                 let workflow = workflow.lock().await;
                 let mut startup_state = startup_state.lock().await;
-                let operation_id = workflow
-                    .startup_report()
-                    .map_or(1, |report| report.operation_id.saturating_add(1));
+                let operation_id = chimera_core_manager::OperationId::generate();
                 workflow
                     .execute(
                         Command::RecoverStartup {

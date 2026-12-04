@@ -34,6 +34,7 @@ pub async fn capture_target(
 /// owner and authoritative source reader are available.
 pub async fn try_startup_prepared_selected(
     host: &(impl ConvergenceHost + ApplyHost + ?Sized),
+    operation_id: chimera_core_manager::OperationId,
     app: &ChimeraAppConfig,
     run_type: RunType,
 ) -> Option<anyhow::Result<()>> {
@@ -50,11 +51,11 @@ pub async fn try_startup_prepared_selected(
     };
     match run_type {
         RunType::Normal => {
-            host.try_reconcile_prepared_local(&target, &inputs.app, &inputs.clash, run_type)
+            host.try_reconcile_prepared_local(operation_id, &target, &inputs, run_type)
                 .await
         }
         RunType::Service => {
-            host.try_reconcile_prepared_service(&target, &inputs.app, &inputs.clash)
+            host.try_reconcile_prepared_service(operation_id, &target, &inputs)
                 .await
         }
         RunType::Elevated => None,
@@ -66,6 +67,7 @@ pub async fn try_startup_prepared_selected(
 /// None is reserved for the pre-canonical compatibility path.
 pub async fn recover_committed_startup(
     host: &(impl ConvergenceHost + ApplyHost + ?Sized),
+    operation_id: chimera_core_manager::OperationId,
     observed: &CoreStatusSnapshot,
 ) -> Option<anyhow::Result<()>> {
     if !host.canonical_convergence_session()
@@ -90,6 +92,7 @@ pub async fn recover_committed_startup(
         }
         let result = match super::committed_round::planned_committed_round(
             host,
+            operation_id,
             &target,
             selected_host,
             Trigger::Startup,
@@ -104,9 +107,9 @@ pub async fn recover_committed_startup(
                 host.progress().lock().stage(target.clone(), selected_host);
                 super::apply_executor::reconcile_prepared_selected_with_policy(
                     host,
+                    operation_id,
                     &target,
-                    &inputs.app,
-                    &inputs.clash,
+                    &inputs,
                     observed.run_type,
                     false,
                 )
@@ -143,6 +146,7 @@ pub async fn recover_committed_startup(
 /// The caller holds the original transition lease and has already proved Service release.
 pub async fn reconcile_application_after_service_release(
     state: &CoreLifecycleState,
+    operation_id: chimera_core_manager::OperationId,
     host: &(impl ConvergenceHost + ApplyHost + ?Sized),
     allow_legacy_fixture: bool,
     app: ChimeraAppConfig,
@@ -213,7 +217,7 @@ pub async fn reconcile_application_after_service_release(
         // Once S2 has moved the owner, missing Core/source proof must be
         // Waiting, not a license for a second legacy submit or handoff.
         return host
-            .try_reconcile_prepared_local(&target, &inputs.app, &inputs.clash, RunType::Normal)
+            .try_reconcile_prepared_local(operation_id, &target, &inputs, RunType::Normal)
             .await
             .unwrap_or_else(|| {
                 Err(

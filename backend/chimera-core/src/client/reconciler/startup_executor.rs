@@ -33,6 +33,7 @@ pub trait StartupHost: Send + Sync {
     fn progress(&self) -> &parking_lot::Mutex<super::state::RuntimeProgress>;
     async fn fallback_after_service_refusal(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         target: &str,
         refusal: anyhow::Error,
     ) -> anyhow::Result<()>;
@@ -43,16 +44,19 @@ pub trait StartupHost: Send + Sync {
     async fn startup_target_identity(&self) -> anyhow::Result<String>;
     async fn recover_committed_startup(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         observed: &CoreStatusSnapshot,
     ) -> Option<anyhow::Result<()>>;
     async fn startup_reconcile_application(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         app: ChimeraAppConfig,
         service_connected: bool,
     ) -> anyhow::Result<()>;
     async fn release_service_owner(&self) -> Result<ServiceEvidence, String>;
     async fn startup_reconcile_application_after_service_release(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         app: ChimeraAppConfig,
         expected_target: Option<&str>,
     ) -> anyhow::Result<()>;
@@ -67,7 +71,11 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
     pub fn new(host: &'a H, startup: &'a StartupWorkflowState) -> Self {
         Self { host, startup }
     }
-    pub async fn run(&self, operation_id: u64, allow_receipt_reuse: bool) -> StartupReport {
+    pub async fn run(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        allow_receipt_reuse: bool,
+    ) -> StartupReport {
         use crate::actor_v2::endpoint::ExecutionHost;
 
         let lifecycle = self.host;
@@ -570,7 +578,9 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
                 None
             };
         let canonical_recovery = if allow_receipt_reuse && current.state_changed_at > 0 {
-            lifecycle.recover_committed_startup(&current).await
+            lifecycle
+                .recover_committed_startup(operation_id, &current)
+                .await
         } else {
             None
         };
@@ -684,6 +694,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
             self.startup.mark_owner_proven();
             lifecycle
                 .startup_reconcile_application(
+                    operation_id,
                     lifecycle.startup_application_config(),
                     desired == ExecutionHost::Service,
                 )
@@ -734,6 +745,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
                         self.startup.mark_owner_proven();
                         result = lifecycle
                             .startup_reconcile_application_after_service_release(
+                                operation_id,
                                 lifecycle.startup_application_config(),
                                 recovery_target.as_deref(),
                             )
@@ -783,7 +795,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
 
     fn finish_startup_report(
         &self,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         observation: StartupObservation,
         result: anyhow::Result<()>,
     ) -> StartupReport {
@@ -830,7 +842,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
 
     async fn startup_failure(
         &self,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         observation: StartupObservation,
         error: anyhow::Error,
     ) -> StartupReport {
@@ -865,7 +877,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
 
     fn startup_owner_failure_report(
         &self,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         observation: StartupObservation,
         failure: StartupOwnerFailure,
     ) -> StartupReport {

@@ -35,7 +35,7 @@ struct RuntimeSettlement {
 #[derive(Debug, Clone)]
 pub struct ReconcilerStatus {
     pub seq: u64,
-    pub active: Option<u64>,
+    pub active: Option<chimera_core_manager::OperationId>,
     pub seen: EngineVersions,
     runtime_settlement: Option<RuntimeSettlement>,
     pub conclusion: Conclusion,
@@ -172,7 +172,7 @@ impl ReconcilerStatus {
         self.conclusion = Conclusion::Closed;
     }
 
-    pub fn begin(&mut self, operation_id: u64) {
+    pub fn begin(&mut self, operation_id: chimera_core_manager::OperationId) {
         self.seq = self.seq.saturating_add(1);
         self.active = Some(operation_id);
         // REF: degradations describe the current Core round, not errors
@@ -241,7 +241,7 @@ impl ReconcilerStatus {
     #[allow(clippy::too_many_arguments)]
     pub fn finish(
         &mut self,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         trigger: Trigger,
         observed_sources: &SourceVersions,
         intent: RunIntent,
@@ -274,7 +274,7 @@ impl ReconcilerStatus {
     #[allow(clippy::too_many_arguments)]
     pub fn finish_observed(
         &mut self,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         trigger: Trigger,
         observed_sources: &SourceVersions,
         intent: RunIntent,
@@ -305,7 +305,7 @@ impl ReconcilerStatus {
     #[allow(clippy::too_many_arguments)]
     pub fn finish_with_verdict(
         &mut self,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         trigger: Trigger,
         observed_sources: &SourceVersions,
         intent: RunIntent,
@@ -427,9 +427,9 @@ mod tests {
             cause: cause.clone(),
         };
         let generic = Err(anyhow::anyhow!("legacy Core error lost rollback details"));
-        status.begin(11);
+        status.begin(super::super::mailbox::test_operation_id(11));
         status.finish_observed(
-            11,
+            super::super::mailbox::test_operation_id(11),
             Trigger::SourceCommitted,
             &SourceVersions::default(),
             RunIntent::Running,
@@ -451,12 +451,12 @@ mod tests {
         ));
         // If a newer source arrived in the mailbox, its independent source
         // fence wins over the older terminal's original refusal.
-        status.begin(12);
+        status.begin(super::super::mailbox::test_operation_id(12));
         let superseded = Err(anyhow::Error::new(
             crate::client::reconciler::attempt::CommittedTargetAdvanced,
         ));
         status.finish_observed(
-            12,
+            super::super::mailbox::test_operation_id(12),
             Trigger::SourceCommitted,
             &SourceVersions::default(),
             RunIntent::Running,
@@ -478,9 +478,9 @@ mod tests {
                 operation_id: Some("original-op-id".into()),
             },
         });
-        status.begin(13);
+        status.begin(super::super::mailbox::test_operation_id(13));
         status.finish_observed(
-            13,
+            super::super::mailbox::test_operation_id(13),
             Trigger::Retry,
             &SourceVersions::default(),
             RunIntent::Running,
@@ -504,9 +504,9 @@ mod tests {
             Degradation as SharedDegradation, DegradationPhase, DegradationReason, InterruptFailure,
         };
         let mut status = ReconcilerStatus::default();
-        status.begin(1);
+        status.begin(super::super::mailbox::test_operation_id(1));
         status.finish(
-            1,
+            super::super::mailbox::test_operation_id(1),
             Trigger::SourceCommitted,
             &SourceVersions::default(),
             RunIntent::Running,
@@ -534,7 +534,7 @@ mod tests {
         );
         assert_eq!(status.degradations[0].phase, DegradationPhase::SystemEffect);
         assert!(!status.degradations[0].retryable);
-        status.begin(2);
+        status.begin(super::super::mailbox::test_operation_id(2));
         assert!(
             status.degradations.is_empty(),
             "a new round must not inherit the previous effect failure"
@@ -598,9 +598,9 @@ mod tests {
         assert!(matches!(status.conclusion, Conclusion::Converged));
 
         for id in 0..45 {
-            status.begin(id);
+            status.begin(super::super::mailbox::test_operation_id(id));
             status.finish(
-                id,
+                super::super::mailbox::test_operation_id(id),
                 Trigger::Retry,
                 &SourceVersions::default(),
                 RunIntent::Running,
@@ -613,7 +613,10 @@ mod tests {
             );
         }
         assert_eq!(status.recent.len(), HISTORY_LEN);
-        assert_eq!(status.recent.front().unwrap().operation_id, 13);
+        assert_eq!(
+            status.recent.front().unwrap().operation_id,
+            super::super::mailbox::test_operation_id(13)
+        );
         assert!(status.active.is_none());
     }
 
@@ -623,9 +626,9 @@ mod tests {
 
         let mut status = ReconcilerStatus::default();
         let sampled = SourceVersions::default();
-        status.begin(30);
+        status.begin(super::super::mailbox::test_operation_id(30));
         status.finish(
-            30,
+            super::super::mailbox::test_operation_id(30),
             Trigger::Startup,
             &sampled,
             RunIntent::Running,
@@ -637,9 +640,9 @@ mod tests {
             false,
         );
         assert!(matches!(status.conclusion, Conclusion::NotInEffect { .. }));
-        status.begin(31);
+        status.begin(super::super::mailbox::test_operation_id(31));
         status.finish(
-            31,
+            super::super::mailbox::test_operation_id(31),
             Trigger::ServiceReadiness,
             &sampled,
             RunIntent::Running,
@@ -651,9 +654,9 @@ mod tests {
             false,
         );
         assert!(matches!(status.conclusion, Conclusion::Waiting { .. }));
-        status.begin(32);
+        status.begin(super::super::mailbox::test_operation_id(32));
         status.finish(
-            32,
+            super::super::mailbox::test_operation_id(32),
             Trigger::SourceCommitted,
             &sampled,
             RunIntent::Running,
@@ -665,9 +668,9 @@ mod tests {
             false,
         );
         assert!(matches!(status.conclusion, Conclusion::Unknown { .. }));
-        status.begin(33);
+        status.begin(super::super::mailbox::test_operation_id(33));
         status.finish(
-            33,
+            super::super::mailbox::test_operation_id(33),
             Trigger::Startup,
             &sampled,
             RunIntent::Running,
@@ -682,9 +685,9 @@ mod tests {
             matches!(status.conclusion, Conclusion::Waiting { .. }),
             "a legacy Ok without a Running receipt must not claim Converged"
         );
-        status.begin(34);
+        status.begin(super::super::mailbox::test_operation_id(34));
         status.finish(
-            34,
+            super::super::mailbox::test_operation_id(34),
             Trigger::Startup,
             &sampled,
             RunIntent::Running,
@@ -713,11 +716,11 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            status.begin(id as u64);
+            status.begin(super::super::mailbox::test_operation_id(id as u64));
             let outcome =
                 Err(CoreError::new(kind, "the runtime host is temporarily busy", false).into());
             status.finish(
-                id as u64,
+                super::super::mailbox::test_operation_id(id as u64),
                 Trigger::SourceCommitted,
                 &observed,
                 RunIntent::Running,
@@ -740,9 +743,9 @@ mod tests {
         let mut status = ReconcilerStatus::default();
         let mut sampled = SourceVersions::default();
         sampled.observe(SourceDomain::Profiles, 1);
-        status.begin(9);
+        status.begin(super::super::mailbox::test_operation_id(9));
         status.finish(
-            9,
+            super::super::mailbox::test_operation_id(9),
             Trigger::SourceCommitted,
             &sampled,
             RunIntent::Running,
@@ -755,9 +758,9 @@ mod tests {
         );
         assert_eq!(status.seen.version(SourceDomain::Profiles), Some(1));
         assert!(matches!(status.conclusion, Conclusion::Waiting { .. }));
-        status.begin(10);
+        status.begin(super::super::mailbox::test_operation_id(10));
         status.finish(
-            10,
+            super::super::mailbox::test_operation_id(10),
             Trigger::Stop,
             &sampled,
             RunIntent::Stopped,
@@ -816,9 +819,9 @@ mod ref_outcome_tests {
         assert!(status.settled_for(domain, 5));
         assert!(status.runtime_settlement_for(domain, 5).is_none());
         // A later source-only or interruption round cannot publish new Apply evidence.
-        status.begin(2);
+        status.begin(super::super::mailbox::test_operation_id(2));
         status.finish_with_verdict(
-            2,
+            super::super::mailbox::test_operation_id(2),
             Trigger::InterruptConnections,
             &status.seen.clone(),
             RunIntent::Running,
@@ -847,7 +850,7 @@ mod ref_outcome_tests {
         let settled = waiter.await.unwrap().unwrap();
         assert!(matches!(settled.conclusion, Conclusion::Converged));
         assert_eq!(settled.degradations.len(), 1);
-        tx.send_modify(|status| status.begin(3));
+        tx.send_modify(|status| status.begin(super::super::mailbox::test_operation_id(3)));
         let last = tx.borrow().runtime_settlement_for(domain, 5).unwrap();
         assert_eq!(last.degradations.len(), 1);
     }

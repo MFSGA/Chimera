@@ -134,11 +134,11 @@ mod tests {
         workflow.conclude_attempt(Some("startup result is unresolved".into()));
 
         let recover = crate::client::core_lifecycle::Command::RecoverStartup {
-            operation_id: 1,
+            operation_id: chimera_core_manager::OperationId::generate(),
             transition: Box::new(NoopTransition),
         };
         let retry_tick = crate::client::core_lifecycle::Command::RetryStartup {
-            operation_id: 1,
+            operation_id: chimera_core_manager::OperationId::generate(),
             identity: "startup-target".into(),
             transition: Box::new(NoopTransition),
         };

@@ -3,6 +3,13 @@ use crate::{actor_v2::CoreStatusProjection, client::convergence::ConvergenceHeal
 use chimera_contracts::{execution_host::ExecutionHost, runtime_error::RuntimeError};
 use chimera_core_manager::OperationId;
 use std::sync::Arc;
+
+/// No startup transaction was observed (used only for synthesized failure reports).
+pub const UNOBSERVED_STARTUP_OPERATION: OperationId = OperationId {
+    nanos: 0,
+    pid: 0,
+    counter: 0,
+};
 /// The first startup round, returned unchanged on subsequent startup calls.
 #[derive(Debug, Clone)]
 pub struct StartupReport {

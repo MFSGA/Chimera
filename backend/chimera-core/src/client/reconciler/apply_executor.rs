@@ -1,6 +1,7 @@
 //! Shared S4 selected-owner execution. The caller is the existing reconciler
 //! worker; this module has no mailbox, host selection, or product writer.
 
+use super::inputs::RuntimeInputs;
 use super::{
     apply::{CheckedConnectionEffect, apply_checked, submit_prepared},
     attempt::{CommittedTargetAdvanced, OwnershipTransitionPending},
@@ -14,7 +15,6 @@ use crate::client::core_lifecycle::{
     ports::{CoreLifecyclePort, PreparedCoreSettlement, PreparedRuntime},
     status::RunType,
 };
-use chimera_config::{application::ChimeraAppConfig, clash::config::ClashConfig};
 use chimera_contracts::execution_host::ExecutionHost;
 use chimera_ipc::api::status::CoreState;
 use std::sync::Arc;
@@ -51,6 +51,7 @@ async fn submit_prepared_verdict<H: ApplyHost + ?Sized>(
 /// started instance.
 pub async fn apply_checked_runtime<H: ApplyHost + ?Sized>(
     lifecycle: &H,
+    operation_id: chimera_core_manager::OperationId,
     prepared: PreparedRuntime,
     core_spec: chimera_core_manager::CoreSpec,
     domain: crate::client::reconciler::committed::SourceDomain,
@@ -61,6 +62,7 @@ pub async fn apply_checked_runtime<H: ApplyHost + ?Sized>(
     let previous = lifecycle.progress().lock().selection();
     let result = apply_checked(
         lifecycle.core(),
+        operation_id,
         prepared,
         core_spec,
         domain,
@@ -95,9 +97,9 @@ pub async fn apply_checked_runtime<H: ApplyHost + ?Sized>(
 
 pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
     lifecycle: &H,
+    operation_id: chimera_core_manager::OperationId,
     target: &str,
-    app: &ChimeraAppConfig,
-    clash: &ClashConfig,
+    inputs: &RuntimeInputs,
     run_type: RunType,
     deferred: bool,
 ) -> Option<anyhow::Result<()>> {
@@ -158,11 +160,11 @@ pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
     let result = async {
         let preparation = if deferred {
             gate.prepare_deferred_committed_candidate(
-                app.clone(), clash.clone(), target, previous.as_ref(),
+                inputs.clone(), target, previous.as_ref(),
             ).await
         } else {
             gate.prepare_committed_candidate(
-                app.clone(), clash.clone(), target, previous.as_ref(),
+                inputs.clone(), target, previous.as_ref(),
             ).await
         };
         let (candidate, core_spec) = match preparation {
@@ -223,7 +225,7 @@ pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
                 .into(),
             );
         }
-        let context = crate::client::core_lifecycle::apply::prepare_apply(lifecycle.core(),
+        let context = crate::client::core_lifecycle::apply::prepare_apply(lifecycle.core(), operation_id,
             crate::client::core_lifecycle::apply::RuntimeApplyOptions {
                 interrupt_connections: candidate.interruption.map(|_| crate::connections::ConnectionScope::All),
             },

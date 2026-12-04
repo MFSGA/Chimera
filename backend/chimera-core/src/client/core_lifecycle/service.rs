@@ -58,6 +58,7 @@ use chimera_ipc::api::status::CoreState;
 
 pub async fn uninstall_service(
     host: &(impl LifecycleHost + ?Sized),
+    operation_id: chimera_core_manager::OperationId,
     transition: &mut dyn ServiceTransitionLease,
 ) -> anyhow::Result<()> {
     host.service_recovery().lock().suppress();
@@ -69,7 +70,7 @@ pub async fn uninstall_service(
 
     let before = host.core().status().await?;
     if !matches!(before.state, CoreState::Running) || before.run_type == RunType::Service {
-        host.reconcile_with_trigger(Trigger::ServiceOperation)
+        host.reconcile_with_trigger(operation_id, Trigger::ServiceOperation)
             .await?;
     }
 
@@ -83,6 +84,7 @@ pub async fn uninstall_service(
 
 pub async fn start_service(
     host: &(impl LifecycleHost + ?Sized),
+    operation_id: chimera_core_manager::OperationId,
     transition: &mut dyn ServiceTransitionLease,
     restart: bool,
     ready_timeout: std::time::Duration,
@@ -100,7 +102,7 @@ pub async fn start_service(
     transition.confirm_ready(ready_timeout).await?;
     let before = host.core().status().await?;
     if !matches!(before.state, CoreState::Running) || before.run_type != RunType::Service {
-        host.reconcile_with_trigger(Trigger::ServiceOperation)
+        host.reconcile_with_trigger(operation_id, Trigger::ServiceOperation)
             .await?;
     }
 
@@ -117,6 +119,7 @@ pub async fn start_service(
 
 pub async fn stop_service(
     host: &(impl LifecycleHost + ?Sized),
+    operation_id: chimera_core_manager::OperationId,
     transition: &mut dyn ServiceTransitionLease,
 ) -> anyhow::Result<()> {
     host.service_recovery().lock().suppress();
@@ -128,7 +131,7 @@ pub async fn stop_service(
 
     let before = host.core().status().await?;
     if !matches!(before.state, CoreState::Running) || before.run_type == RunType::Service {
-        host.reconcile_with_trigger(Trigger::ServiceOperation)
+        host.reconcile_with_trigger(operation_id, Trigger::ServiceOperation)
             .await?;
     }
 

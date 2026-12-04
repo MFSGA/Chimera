@@ -28,14 +28,18 @@ pub enum ApplyOutcome {
 /// A completed round, independent of source commit identities.
 #[derive(Debug, Clone)]
 pub struct RoundRecord {
-    pub operation_id: u64,
+    pub operation_id: chimera_core_manager::OperationId,
     pub trigger: String,
     pub conclusion: String,
     pub cause: Option<Arc<RuntimeError>>,
 }
 
 impl RoundRecord {
-    pub fn new(operation_id: u64, trigger: &str, conclusion: &super::plan::Conclusion) -> Self {
+    pub fn new(
+        operation_id: chimera_core_manager::OperationId,
+        trigger: &str,
+        conclusion: &super::plan::Conclusion,
+    ) -> Self {
         let (label, cause) = match conclusion {
             super::plan::Conclusion::Converged => ("Converged", None),
             super::plan::Conclusion::Inactive => ("Inactive", None),
@@ -61,7 +65,11 @@ mod tests {
 
     #[test]
     fn ref_round_history_records_closed_as_a_real_shutdown_cause() {
-        let record = RoundRecord::new(1, "Shutdown", &super::super::plan::Conclusion::Closed);
+        let record = RoundRecord::new(
+            super::super::mailbox::test_operation_id(1),
+            "Shutdown",
+            &super::super::plan::Conclusion::Closed,
+        );
         assert_eq!(record.conclusion, "Closed");
         assert!(matches!(
             record.cause.as_deref(),
@@ -77,7 +85,7 @@ mod tests {
             message: "invalid candidate".into(),
         });
         let record = RoundRecord::new(
-            1,
+            super::super::mailbox::test_operation_id(1),
             "SourceCommitted",
             &super::super::plan::Conclusion::NotInEffect {
                 cause: cause.clone(),

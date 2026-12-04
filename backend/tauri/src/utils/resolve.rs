@@ -239,7 +239,7 @@ pub fn resolve_setup(app: &mut App) {
     });
     if let Some(observation) = &report.observation {
         tracing::info!(
-            operation_id = report.operation_id,
+            operation_id = %report.operation_id,
             desired = ?observation.desired,
             service = ?observation.service,
             runtime = ?observation.runtime,
@@ -250,14 +250,14 @@ pub fn resolve_setup(app: &mut App) {
         StartupOutcome::Ready => {
             app.state::<AppStartupStatus>().finish(true);
             tracing::info!(
-                operation_id = report.operation_id,
+                operation_id = %report.operation_id,
                 "startup reconciliation ready"
             );
         }
         outcome => {
             app.state::<AppStartupStatus>().finish(false);
             tracing::warn!(
-                operation_id = report.operation_id,
+                operation_id = %report.operation_id,
                 ?outcome,
                 "startup reconciliation did not reach ready"
             );

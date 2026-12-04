@@ -31,11 +31,12 @@ impl chimera_core::client::reconciler::startup_executor::StartupHost for CoreLif
     }
     async fn fallback_after_service_refusal(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         target: &str,
         refusal: anyhow::Error,
     ) -> anyhow::Result<()> {
         self.shared_state()
-            .fallback_after_service_refusal(target, refusal)
+            .fallback_after_service_refusal(operation_id, target, refusal)
             .await
     }
     async fn startup_service_command_settled(&self) -> bool {
@@ -57,19 +58,21 @@ impl chimera_core::client::reconciler::startup_executor::StartupHost for CoreLif
     }
     async fn recover_committed_startup(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         observed: &CoreStatusSnapshot,
     ) -> Option<anyhow::Result<()>> {
         self.shared_state()
-            .recover_committed_startup(observed)
+            .recover_committed_startup(operation_id, observed)
             .await
     }
     async fn startup_reconcile_application(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         app: chimera_config::application::ChimeraAppConfig,
         service_connected: bool,
     ) -> anyhow::Result<()> {
         self.shared_state()
-            .startup_reconcile_application(app, service_connected)
+            .startup_reconcile_application(operation_id, app, service_connected)
             .await
     }
     async fn release_service_owner(&self) -> Result<ServiceEvidence, String> {
@@ -77,11 +80,12 @@ impl chimera_core::client::reconciler::startup_executor::StartupHost for CoreLif
     }
     async fn startup_reconcile_application_after_service_release(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         app: chimera_config::application::ChimeraAppConfig,
         expected_target: Option<&str>,
     ) -> anyhow::Result<()> {
         self.shared_state()
-            .startup_reconcile_application_after_service_release(app, expected_target)
+            .startup_reconcile_application_after_service_release(operation_id, app, expected_target)
             .await
     }
     fn service_recovery_blocks_handoff(&self) -> bool {

@@ -34,7 +34,7 @@ impl ApplicationWorkflow {
     #[cfg(test)]
     pub(in crate::client) async fn startup_reconcile(
         &mut self,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         _transition: Box<dyn crate::client::core_lifecycle::ServiceTransitionLease>,
     ) -> StartupReport {
         let lifecycle = self.lifecycle_handle();
@@ -45,7 +45,7 @@ impl ApplicationWorkflow {
     #[cfg(test)]
     pub(in crate::client) async fn recover_startup(
         &mut self,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         _transition: Box<dyn crate::client::core_lifecycle::ServiceTransitionLease>,
     ) -> StartupReport {
         let lifecycle = self.lifecycle_handle();
@@ -56,7 +56,7 @@ impl ApplicationWorkflow {
     #[cfg(test)]
     pub(in crate::client) async fn retry_startup(
         &mut self,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         identity: String,
         _transition: Box<dyn crate::client::core_lifecycle::ServiceTransitionLease>,
     ) -> StartupReport {

@@ -8,6 +8,7 @@ use super::{
     plan::Trigger,
     preparation::RuntimePreparation,
 };
+use crate::client::runtime_error::core_failure;
 use crate::{
     actor_v2::facade::{ReconcileReport, ReconcileResult},
     client::{
@@ -17,21 +18,10 @@ use crate::{
         runtime::RuntimeSnapshot,
     },
 };
-use chimera_contracts::runtime_error::{CoreFailure, RuntimeError};
+use chimera_contracts::runtime_error::RuntimeError;
 use chimera_core_manager::{CoreError, CoreErrorKind};
 use chimera_ipc::api::core::v2::{OperationOutputInfo, ReconcileOutcomeKind};
 use std::{future::Future, sync::Arc};
-
-/// Ref's exact source-carrying conversion (the Core manager owns retryable
-/// and operation_id; the application must never guess either).
-fn core_failure(error: CoreError) -> CoreFailure {
-    CoreFailure {
-        kind: error.kind,
-        message: error.message,
-        retryable: error.retryable,
-        operation_id: error.operation_id.map(|operation| operation.to_string()),
-    }
-}
 
 /// Pinned ref's `PreparedCandidate` preserves the selected profile/mode and
 /// interruption decision; it has not yet submitted anything to the Core.
@@ -56,13 +46,30 @@ pub async fn prepare_committed_candidate(
         inputs.target_key().as_deref() == Some(expected_target),
         "committed runtime inputs changed during prepared build capture"
     );
-    let selection = Selection::of(&inputs);
-    let interruption = selection.interruption(previous, &inputs.clash);
-    let runtime = preparation.prepare_inputs(inputs).await?;
+    let (candidate, spec) = prepare_candidate(preparation, &mut None, previous, inputs).await?;
     anyhow::ensure!(
-        runtime.target.as_deref() == Some(expected_target),
+        candidate.runtime.target.as_deref() == Some(expected_target),
         "prepared runtime was built for a different source target"
     );
+    Ok((candidate, spec))
+}
+
+/// Pinned ref `RuntimeReconciler::prepare_candidate` with owner dependencies
+/// explicit. Checked products may only be supplied by their owning inbox;
+/// committed convergence calls this with no uncommitted proposal.
+pub async fn prepare_candidate(
+    preparation: &RuntimePreparation,
+    checked: &mut Option<PreparedRuntime>,
+    applied_selection: Option<&Selection>,
+    inputs: RuntimeInputs,
+) -> Result<(PreparedCandidate, chimera_core_manager::CoreSpec), RuntimeError> {
+    let selection = Selection::of(&inputs);
+    let interruption = selection.interruption(applied_selection, &inputs.clash);
+    let target = inputs.target_key();
+    let runtime = match take_checked_for_target(checked, target.as_deref()) {
+        Some(prepared) => prepared,
+        None => preparation.prepare_inputs(inputs).await?,
+    };
     let spec = preparation
         .core_spec(&runtime.snapshot.target_core)
         .map_err(|source| RuntimeError::ResolveCoreBinary { source })?;
@@ -74,40 +81,6 @@ pub async fn prepare_committed_candidate(
         },
         spec,
     ))
-}
-
-/// Pinned ref `RuntimeReconciler::prepare_candidate` body with its owner
-/// dependencies explicit, pending the single Actor mailbox cutover.
-pub async fn prepare_candidate(
-    preparation: &RuntimePreparation,
-    checked: &mut Option<PreparedRuntime>,
-    applied_selection: Option<&Selection>,
-    inputs: RuntimeInputs,
-) -> Result<PreparedCandidate, ApplyOutcome> {
-    let selection = Selection::of(&inputs);
-    let interruption = selection.interruption(applied_selection, &inputs.clash);
-    let target = inputs.target_key();
-    let runtime = match take_checked_for_target(checked, target.as_deref()) {
-        Some(prepared) => prepared,
-        None => {
-            preparation
-                .prepare_inputs(inputs)
-                .await
-                .map_err(|error| ApplyOutcome::Refused {
-                    cause: Arc::new(error),
-                })?
-        }
-    };
-    preparation
-        .core_spec(&runtime.snapshot.target_core)
-        .map_err(|source| ApplyOutcome::Refused {
-            cause: Arc::new(RuntimeError::ResolveCoreBinary { source }),
-        })?;
-    Ok(PreparedCandidate {
-        runtime,
-        selection,
-        interruption,
-    })
 }
 
 /// The exact `checked` reuse fence from pinned ref
@@ -185,16 +158,10 @@ impl CheckedConnectionEffect {
 
     pub fn from_error(
         change: SelectionChange,
-        error: anyhow::Error,
+        error: crate::actor_v2::api::ApiError,
     ) -> chimera_contracts::runtime::Degradation {
-        use crate::actor_v2::api::ApiError;
-        use chimera_contracts::runtime::InterruptFailure;
-        // Keep REF's typed API failure identity; avoid parsing error strings.
-        let cause = error
-            .downcast_ref::<ApiError>()
-            .map(InterruptFailure::from)
-            .unwrap_or(InterruptFailure::Unavailable);
-        Self::degradation(change, format!("{error:#}"), cause)
+        let cause = chimera_contracts::runtime::InterruptFailure::from(&error);
+        Self::degradation(change, error.to_string(), cause)
     }
 
     /// An obsolete or unverified Core result must never close the old API;
@@ -329,38 +296,24 @@ pub fn settle_prepared_submission(
     Option<ApplyOutcome>,
     anyhow::Result<crate::client::core_lifecycle::ports::PreparedCoreSettlement>,
 ) {
-    use crate::client::core_lifecycle::ports::{PreparedRolledBack, PreparedSubmission};
+    use crate::client::core_lifecycle::ports::PreparedSubmission;
     let mapped = prepared_submission_outcome(&verdict);
-    let result = match verdict {
-        PreparedSubmission::Applied(applied) => {
-            if let Some(ApplyOutcome::Applied(candidate)) = mapped.as_ref() {
-                if applied.replaced != Some(candidate.replaced)
-                    || !applied
-                        .product
-                        .as_ref()
-                        .is_some_and(|product| Arc::ptr_eq(product, &candidate.product))
-                {
-                    return (
-                        mapped,
-                        Err(anyhow::anyhow!(
-                            "upstream AppliedCandidate is not the exact confirmed Core settlement"
-                        )),
-                    );
-                }
-            }
-            Ok(applied)
-        }
-        PreparedSubmission::RolledBack(report) => {
-            let reason = report
-                .failed_apply
-                .clone()
-                .unwrap_or_else(|| "the host returned no rollback detail".into());
-            Err(PreparedRolledBack { report, reason }.into())
-        }
-        PreparedSubmission::Unknown(error)
-        | PreparedSubmission::NotSubmitted(error)
-        | PreparedSubmission::Unchanged(error) => Err(error.into()),
-    };
+    if let PreparedSubmission::Applied(applied) = &verdict
+        && let Some(ApplyOutcome::Applied(candidate)) = mapped.as_ref()
+        && (applied.replaced != Some(candidate.replaced)
+            || !applied
+                .product
+                .as_ref()
+                .is_some_and(|product| Arc::ptr_eq(product, &candidate.product)))
+    {
+        return (
+            mapped,
+            Err(anyhow::anyhow!(
+                "upstream AppliedCandidate is not the exact confirmed Core settlement"
+            )),
+        );
+    }
+    let result = verdict.into_applied();
     (mapped, result)
 }
 
@@ -418,12 +371,10 @@ pub fn prepared_submission_outcome(
                 .ok()?;
             let report = settlement.report.as_ref()?.as_ref().clone();
             let product = settlement.product.as_ref()?.clone();
-            let replaced = settlement.replaced?;
-            Some(ApplyOutcome::Applied(AppliedCandidate {
-                replaced,
+            Some(submission_outcome(
+                ReconcileResult::Reconciled(report),
                 product,
-                report: Box::new(report),
-            }))
+            ))
         }
         PreparedSubmission::RolledBack(outcome) => Some(ApplyOutcome::Refused {
             cause: Arc::new(RuntimeError::CoreRolledBack {
@@ -474,6 +425,7 @@ pub fn submission_outcome(result: ReconcileResult, product: Arc<RuntimeSnapshot>
 /// Core cannot settle its selection or one-shot connection effect.
 pub async fn apply_checked(
     core: &(impl CoreLifecyclePort + ?Sized),
+    operation_id: chimera_core_manager::OperationId,
     prepared: PreparedRuntime,
     core_spec: chimera_core_manager::CoreSpec,
     domain: super::committed::SourceDomain,
@@ -510,6 +462,7 @@ pub async fn apply_checked(
         // capture is a post-commit effect degradation, not a Core refusal.
         let context = crate::client::core_lifecycle::apply::prepare_apply(
             core,
+            operation_id,
             crate::client::core_lifecycle::apply::RuntimeApplyOptions {
                 interrupt_connections: interruption
                     .map(|_| crate::connections::ConnectionScope::All),
@@ -905,7 +858,7 @@ mod desktop_regression_tests {
             change: SelectionChange::Mode,
             replaced: Some(false),
             context: crate::client::core_lifecycle::apply::RuntimeApplyContext::from_captured(Err(
-                anyhow::Error::new(crate::actor_v2::api::ApiError::Stale),
+                crate::actor_v2::api::ApiError::Stale,
             )),
         };
 
@@ -949,7 +902,7 @@ mod desktop_regression_tests {
             change: SelectionChange::Profile,
             replaced: Some(true),
             context: crate::client::core_lifecycle::apply::RuntimeApplyContext::from_captured(Err(
-                anyhow::anyhow!("old API already gone"),
+                crate::actor_v2::api::ApiError::Unavailable("old API already gone".into()),
             )),
         };
         assert!(
@@ -962,7 +915,7 @@ mod desktop_regression_tests {
             change: SelectionChange::Profile,
             replaced: Some(false),
             context: crate::client::core_lifecycle::apply::RuntimeApplyContext::from_captured(Err(
-                anyhow::Error::new(crate::actor_v2::api::ApiError::Stale),
+                crate::actor_v2::api::ApiError::Stale,
             )),
         };
         let failed = finish_connection_effect(in_place, &Ok(()), true, false)
@@ -1196,16 +1149,17 @@ mod desktop_regression_tests {
         let (preparation, builder, inputs) = build_preparation().await;
         let mut checked = Some(checked_fixture(inputs.target_key().as_deref()));
         let original = checked.as_ref().unwrap().snapshot.clone();
-        let accepted = prepare_candidate(&preparation, &mut checked, None, inputs.clone())
+        let (accepted, spec) = prepare_candidate(&preparation, &mut checked, None, inputs.clone())
             .await
             .unwrap_or_else(|outcome| panic!("checked candidate was not accepted: {outcome:?}"));
+        assert_eq!(spec.kind, chimera_core_manager::CoreKind::Mihomo);
         assert!(Arc::ptr_eq(&accepted.runtime.snapshot, &original));
         assert!(checked.is_none());
         assert!(accepted.interruption.is_none());
         assert_eq!(builder.0.load(Ordering::Relaxed), 0);
 
         let mut stale = Some(checked_fixture(Some("stale-target")));
-        let accepted = prepare_candidate(&preparation, &mut stale, None, inputs)
+        let (accepted, _) = prepare_candidate(&preparation, &mut stale, None, inputs)
             .await
             .unwrap_or_else(|outcome| panic!("fresh target was not rebuilt: {outcome:?}"));
         assert_eq!(builder.0.load(Ordering::Relaxed), 1);

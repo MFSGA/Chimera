@@ -72,6 +72,24 @@ pub struct PreparedRolledBack {
     pub reason: String,
 }
 
+impl PreparedSubmission {
+    pub fn into_applied(self) -> anyhow::Result<PreparedCoreSettlement> {
+        match self {
+            Self::Applied(applied) => Ok(applied),
+            Self::RolledBack(report) => {
+                let reason = report
+                    .failed_apply
+                    .clone()
+                    .unwrap_or_else(|| "the host returned no rollback detail".into());
+                Err(PreparedRolledBack { report, reason }.into())
+            }
+            Self::NotSubmitted(error) | Self::Unchanged(error) | Self::Unknown(error) => {
+                Err(error.into())
+            }
+        }
+    }
+}
+
 impl PreparedCoreSettlement {
     /// The real accepted candidate carries one exact source, Core revision,
     /// product and digest. Old test/compatibility adapters are explicitly
@@ -405,8 +423,10 @@ pub trait CoreLifecyclePort: Send + Sync {
     /// whichever Core happens to be running after the apply.
     async fn capture_interruption_source(
         &self,
-    ) -> anyhow::Result<Option<crate::actor_v2::api::ApiClient>> {
-        anyhow::bail!("this Core port cannot prove the pre-apply API instance")
+    ) -> Result<Option<crate::actor_v2::api::ApiClient>, crate::actor_v2::api::ApiError> {
+        Err(crate::actor_v2::api::ApiError::Unavailable(
+            "this Core port cannot prove the pre-apply API instance".into(),
+        ))
     }
 
     /// Stop a Service-hosted Core after startup evidence proved that this
