@@ -14,7 +14,7 @@ use chimera_ipc::{
 // Use the upstream RuntimeError owner rather than flattening every Core
 // failure into an unclassified string. The Tauri UI projection remains a
 // separate compatibility boundary; the reconciler retains typed causes.
-use chimera_contracts::runtime_error::CoreFailure;
+use crate::client::runtime_error::core_failure;
 pub use chimera_contracts::runtime_error::RuntimeError;
 
 /// Convert the real Core Manager error at the executor/observer boundary.
@@ -22,12 +22,7 @@ pub use chimera_contracts::runtime_error::RuntimeError;
 /// diagnostic reason as ConfigurationNotInEffect until a domain type exists.
 pub fn runtime_apply_error(error: &anyhow::Error, uncertain: bool) -> RuntimeError {
     if let Some(core_error) = error.downcast_ref::<CoreError>() {
-        let failure = CoreFailure {
-            kind: core_error.kind,
-            message: core_error.message.clone(),
-            retryable: core_error.retryable,
-            operation_id: core_error.operation_id.as_ref().map(ToString::to_string),
-        };
+        let failure = core_failure(core_error.clone());
         if uncertain {
             RuntimeError::SubmissionUnobserved { failure }
         } else {
