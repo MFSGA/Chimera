@@ -455,7 +455,7 @@ impl LocalRuntimeHost {
             core_type: Some(prepared.intent.core_type.clone()),
         };
         let outcome = match self
-            .submit_and_wait_terminal(endpoint, submission, operation_id.clone())
+            .submit_and_wait_terminal(endpoint, submission, operation_id, &status)
             .await
         {
             Ok(ObservedReconcile::Applied(outcome)) => outcome,
@@ -920,7 +920,7 @@ impl LocalRuntimeHost {
             core_type: Some((&target_core).into()),
         };
         let reconcile_outcome = match self
-            .submit_and_wait(endpoint, submission, operation_id)
+            .submit_and_wait(endpoint, submission, operation_id, &status)
             .await
         {
             Ok(outcome) => outcome,
@@ -1196,7 +1196,7 @@ impl LocalRuntimeHost {
             core_type: Some((&receipt.target_core).into()),
         };
         let reconcile_outcome = match self
-            .submit_and_wait(endpoint, submission, operation_id)
+            .submit_and_wait(endpoint, submission, operation_id, &status)
             .await
         {
             Ok(outcome) => outcome,
@@ -1283,9 +1283,10 @@ impl LocalRuntimeHost {
         endpoint: &dyn ControlEndpoint,
         submission: CoreSubmission,
         operation_id: OperationId,
+        expected: &crate::actor_v2::endpoint::CoreStatusSnapshot,
     ) -> anyhow::Result<ReconcileOutcomeInfo> {
         match self
-            .submit_and_wait_terminal(endpoint, submission, operation_id)
+            .submit_and_wait_terminal(endpoint, submission, operation_id, expected)
             .await?
         {
             ObservedReconcile::Applied(outcome) => Ok(outcome),
@@ -1306,6 +1307,7 @@ impl LocalRuntimeHost {
         endpoint: &dyn ControlEndpoint,
         submission: CoreSubmission,
         operation_id: OperationId,
+        expected: &crate::actor_v2::endpoint::CoreStatusSnapshot,
     ) -> anyhow::Result<ObservedReconcile> {
         let mut operation = match endpoint.submit(submission).await {
             Ok(operation) => operation,
@@ -1399,7 +1401,17 @@ impl LocalRuntimeHost {
                     self.outcome_uncertain.store(true, Ordering::Release);
                     return Err(cause.into());
                 }
-                Ok(ObservedReconcile::Unchanged(cause))
+                // Ref: a terminal failure is Unchanged only if a fresh
+                // observation proves the same runtime version. The endpoint
+                // is pinned by this submission's existing owner fence.
+                if endpoint.status().await.as_ref().is_ok_and(|observed| {
+                    super::facade::same_runtime_snapshot(Some(expected), Some(observed))
+                }) {
+                    return Ok(ObservedReconcile::Unchanged(cause));
+                }
+                self.ports.invalidate();
+                self.outcome_uncertain.store(true, Ordering::Release);
+                Err(cause.into())
             }
             (OperationPhase::Queued | OperationPhase::Running, _) => {
                 self.ports.invalidate();
@@ -1837,6 +1849,7 @@ mod tests {
         /// A registered command that remains Running after bounded wait.
         lose_result: bool,
         terminal_error: Option<chimera_ipc::api::core::v2::OperationErrorInfo>,
+        advance_on_failure: bool,
     }
 
     #[async_trait::async_trait]
@@ -1884,6 +1897,10 @@ mod tests {
                 .push((bytes, request.options.local_ipc, submission.expected_owner));
 
             if let Some(error) = self.terminal_error.clone() {
+                if self.advance_on_failure {
+                    let mut status = self.status.lock().unwrap();
+                    status.revision.as_mut().unwrap().generation += 1;
+                }
                 return Ok(OperationInfo {
                     id: operation_id.to_string(),
                     phase: OperationPhase::Failed,
@@ -2025,6 +2042,7 @@ mod tests {
             rolled_back: false,
             lose_result: false,
             terminal_error: None,
+            advance_on_failure: false,
         }
     }
 
@@ -2571,6 +2589,39 @@ mod tests {
         assert_eq!(cause.message, "fixture terminal refusal");
         assert!(cause.retryable && cause.operation_id.is_some());
         assert!(!host.outcome_uncertain());
+        assert!(host.confirmed_runtime_receipt().is_none());
+        assert_eq!(endpoint.submitted.lock().unwrap().len(), 1);
+        host.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn prepared_terminal_failure_with_changed_revision_is_unknown() {
+        use crate::client::core_lifecycle::ports::PreparedSubmission;
+        let (_root, host, _paths) = runtime_host_fixture().await;
+        let (prepared, spec) = prepared_runtime_fixture(Arc::from("mode: rule\n"));
+        let mut endpoint = recording_endpoint(false);
+        endpoint.advance_on_failure = true;
+        endpoint.terminal_error = Some(chimera_ipc::api::core::v2::OperationErrorInfo {
+            kind: Some("revision_conflict".into()),
+            message: "fixture terminal refusal after revision advanced".into(),
+            retryable: true,
+        });
+        let result = host
+            .reconcile_prepared_submission(&prepared, spec, &endpoint, (ExecutionHost::Local, 3))
+            .await
+            .unwrap();
+        let PreparedSubmission::Unknown(cause) = result else {
+            panic!(
+                "a failed command cannot prove an unchanged runtime after its revision advanced"
+            );
+        };
+        assert_eq!(cause.kind, Some(CoreErrorKind::RevisionConflict));
+        assert_eq!(
+            cause.message,
+            "fixture terminal refusal after revision advanced"
+        );
+        assert!(cause.retryable && cause.operation_id.is_some());
+        assert!(host.outcome_uncertain());
         assert!(host.confirmed_runtime_receipt().is_none());
         assert_eq!(endpoint.submitted.lock().unwrap().len(), 1);
         host.shutdown().await.unwrap();

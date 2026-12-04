@@ -863,14 +863,15 @@ impl CoreFacade {
 fn same_runtime_version(expected: &CoreStatusProjection, observed: &CoreStatusProjection) -> bool {
     expected.host == observed.host
         && expected.generation == observed.generation
-        && expected
-            .snapshot
-            .as_ref()
-            .map(|s| (&s.revision, &s.source_hash, &s.state, &s.applied_kind))
-            == observed
-                .snapshot
-                .as_ref()
-                .map(|s| (&s.revision, &s.source_hash, &s.state, &s.applied_kind))
+        && same_runtime_snapshot(expected.snapshot.as_ref(), observed.snapshot.as_ref())
+}
+
+pub(super) fn same_runtime_snapshot(
+    expected: Option<&super::endpoint::CoreStatusSnapshot>,
+    observed: Option<&super::endpoint::CoreStatusSnapshot>,
+) -> bool {
+    expected.map(|s| (&s.revision, &s.source_hash, &s.state, &s.applied_kind))
+        == observed.map(|s| (&s.revision, &s.source_hash, &s.state, &s.applied_kind))
 }
 
 fn terminal_output(info: OperationInfo, id: OperationId) -> Result<OperationOutputInfo, CoreError> {
