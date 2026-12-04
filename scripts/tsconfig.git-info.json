@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.prepare.json",
+  "files": [
+    "src/generate/generate-git-info.ts",
+    "src/generate/generate-git-info_test.ts"
+  ],
+  "include": [
+    "src/generate/generate-git-info.ts",
+    "src/generate/generate-git-info_test.ts",
+    "src/shared/*.ts"
+  ],
+  "exclude": []
+}

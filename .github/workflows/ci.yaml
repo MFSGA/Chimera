@@ -35,6 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          persist-credentials: false
           fetch-depth: 2
 
       - name: Install Node.js
@@ -79,18 +80,17 @@ jobs:
         if: needs.changes.result != 'success'
         run: exit 1
 
+      - name: Set git to use LF
+        if: env.RUN == 'true'
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
       - uses: actions/checkout@v7
         if: env.RUN == 'true'
         with:
+          persist-credentials: false
           submodules: true
-
-      - name: Normalize service runtime line endings
-        if: startsWith(matrix.targets.os, 'windows-') && env.BACKEND == 'true'
-        shell: bash
-        run: |
-          git -C backend/chimera-runtime config core.autocrlf false
-          git -C backend/chimera-runtime config core.eol lf
-          git -C backend/chimera-runtime checkout-index -a -f
 
       - name: Rust
         if: env.BACKEND == 'true'
@@ -324,6 +324,14 @@ jobs:
         if: env.SCRIPTS == 'true'
         run: pnpm run test:changed-parts
 
+      - name: Typecheck Git metadata generation
+        if: env.RUN == 'true'
+        run: pnpm run typecheck:git-info
+
+      - name: Test Git metadata generation
+        if: env.RUN == 'true'
+        run: pnpm run test:git-info
+
       - name: Typecheck data-slot generation
         if: env.SCRIPTS == 'true'
         run: pnpm run typecheck:data-slots
@@ -374,9 +382,16 @@ jobs:
       BACKEND: ${{ needs.changes.outputs.backend }}
       RUN: ${{ needs.changes.outputs.backend == 'true' || (startsWith(matrix.targets.os, 'ubuntu-') && needs.changes.outputs.frontend == 'true') }}
     steps:
+      - name: Set git to use LF
+        if: env.RUN == 'true'
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
       - uses: actions/checkout@v7
         if: env.RUN == 'true'
         with:
+          persist-credentials: false
           submodules: true
 
       - name: Tauri dependencies
