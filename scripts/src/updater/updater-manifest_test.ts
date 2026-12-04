@@ -141,7 +141,10 @@ test('ignores release assets that are not updater payloads', () => {
 
 test('uploads the Tauri v2 Linux updater signature with the AppImage', () => {
   const workflow = readFileSync(
-    new URL('../.github/workflows/deps-build-linux.yaml', import.meta.url),
+    new URL(
+      '../../../.github/workflows/deps-build-linux.yaml',
+      import.meta.url,
+    ),
     'utf8',
   );
 

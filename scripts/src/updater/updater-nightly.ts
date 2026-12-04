@@ -2,8 +2,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
 import { Octokit } from 'octokit';
-import { runCommand } from './src/shared/command.ts';
-import { colorize, consola } from './src/shared/logger.ts';
+import { runCommand } from '../shared/command.ts';
+import { colorize, consola } from '../shared/logger.ts';
 import {
   assertUpdaterManifest,
   matchStableUpdaterAsset,

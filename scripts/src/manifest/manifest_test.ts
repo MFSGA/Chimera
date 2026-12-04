@@ -3,12 +3,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
+import type { ArchMapping } from '../prepare/types.ts';
 import {
   buildVersionManifest,
   generateLatestVersion,
 } from './generate-latest-version.ts';
 import { resolveChimeraClient, resolveChimeraClientAlpha } from './manifest.ts';
-import type { ArchMapping } from './src/prepare/types.ts';
 
 const names = [
   'mihomo',

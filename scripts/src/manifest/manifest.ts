@@ -1,14 +1,14 @@
-import { githubApiHeaders } from './github-api.ts';
-import { resolveChimeraClientAlphaFromGithub } from './src/prepare/chimera-client-alpha.ts';
-import type { ArchMapping } from './src/prepare/types.ts';
+import { githubApiHeaders } from '../../github-api.ts';
+import { resolveChimeraClientAlphaFromGithub } from '../prepare/chimera-client-alpha.ts';
+import type { ArchMapping } from '../prepare/types.ts';
 import {
   extractVersionFromAssetList,
   fetchText as fetchVersionText,
   isValidVersion,
-} from './src/prepare/versions.ts';
-import { consola } from './src/shared/logger.ts';
+} from '../prepare/versions.ts';
+import { consola } from '../shared/logger.ts';
 
-export type { ArchMapping } from './src/prepare/types.ts';
+export type { ArchMapping } from '../prepare/types.ts';
 
 // === Types ===
 

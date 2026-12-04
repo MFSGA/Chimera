@@ -1,10 +1,13 @@
 {
   "extends": "./tsconfig.prepare.json",
-  "files": ["updater-nightly.ts", "updater-nightly_test.ts"],
+  "files": [
+    "src/updater/updater-nightly.ts",
+    "src/updater/updater-nightly_test.ts"
+  ],
   "include": [
-    "updater-nightly.ts",
-    "updater-nightly_test.ts",
-    "updater-manifest.ts",
+    "src/updater/updater-nightly.ts",
+    "src/updater/updater-nightly_test.ts",
+    "src/updater/updater-manifest.ts",
     "src/shared/*.ts"
   ],
   "exclude": []

@@ -6,14 +6,14 @@ import { hideBin } from 'yargs/helpers';
 import {
   fetchReleaseAssetSignature,
   resolveReleaseByTag,
-} from './github-release.ts';
+} from '../../github-release.ts';
+import { colorize, consola } from '../shared/logger.ts';
 import {
   assertUpdaterManifest,
   matchStableUpdaterAsset,
   releaseAssetDownloadUrl,
   requiredStableUpdaterTargets,
 } from './updater-manifest.ts';
-import { colorize, consola } from './utils/logger';
 
 const UPDATE_TAG_NAME = 'updater';
 const UPDATE_JSON_FILE = 'update.json';
