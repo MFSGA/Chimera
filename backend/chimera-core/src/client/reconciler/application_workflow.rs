@@ -281,10 +281,11 @@ impl<L: ApplicationLifecycleHost> ApplicationWorkflow<L> {
 
     pub async fn execute_lifecycle(
         &mut self,
+        operation_id: OperationId,
         command: Command<L::SystemProxy>,
     ) -> anyhow::Result<bool> {
         let lifecycle = self.lifecycle_handle();
-        match self.execute_command(command).await? {
+        match self.execute_command(operation_id, command).await? {
             super::application_command::ApplicationCommandOutcome::Settled {
                 service_reconnected,
             } => Ok(service_reconnected),
@@ -297,6 +298,7 @@ impl<L: ApplicationLifecycleHost> ApplicationWorkflow<L> {
 
     pub async fn execute_command(
         &mut self,
+        operation_id: OperationId,
         command: Command<L::SystemProxy>,
     ) -> anyhow::Result<super::application_command::ApplicationCommandOutcome> {
         let lifecycle = self.lifecycle_handle();
@@ -304,6 +306,7 @@ impl<L: ApplicationLifecycleHost> ApplicationWorkflow<L> {
             &mut self.progress,
             lifecycle.as_ref(),
             self.notifications.as_deref(),
+            operation_id,
             command,
         )
         .await
@@ -344,9 +347,10 @@ pub type NativeApplicationWorkflow = ApplicationWorkflow<Lifecycle>;
 impl super::worker::WorkerWorkflow<Command<ProxyHandle>> for NativeApplicationWorkflow {
     async fn execute_lifecycle_command(
         &mut self,
+        operation_id: OperationId,
         command: Command<ProxyHandle>,
     ) -> anyhow::Result<bool> {
-        self.execute_lifecycle(command).await
+        self.execute_lifecycle(operation_id, command).await
     }
 
     async fn recover_worker_panic(&mut self, message: String) {

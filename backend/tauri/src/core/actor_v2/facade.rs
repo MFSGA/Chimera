@@ -293,23 +293,9 @@ impl CoreFacade {
         prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
         core_spec: chimera_core_manager::CoreSpec,
     ) -> anyhow::Result<crate::client::core_lifecycle::ports::PreparedCoreSettlement> {
-        use crate::client::core_lifecycle::ports::{PreparedRolledBack, PreparedSubmission};
-        match self
-            .reconcile_prepared_submission(prepared, core_spec)
+        self.reconcile_prepared_submission(prepared, core_spec)
             .await?
-        {
-            PreparedSubmission::Applied(applied) => Ok(applied),
-            PreparedSubmission::RolledBack(report) => {
-                let reason = report
-                    .failed_apply
-                    .clone()
-                    .unwrap_or_else(|| "the host returned no rollback detail".into());
-                Err(PreparedRolledBack { report, reason }.into())
-            }
-            PreparedSubmission::Unknown(error)
-            | PreparedSubmission::Unchanged(error)
-            | PreparedSubmission::NotSubmitted(error) => Err(error.into()),
-        }
+            .into_applied()
     }
 
     pub(crate) async fn reconcile_prepared_submission(
@@ -1236,6 +1222,42 @@ impl CoreFacade {
             "the core changed while resolving its API connection"
         );
         Ok((endpoint, connection))
+    }
+
+    pub(crate) async fn api_client_if_running(
+        &self,
+    ) -> Result<Option<chimera_core::actor_v2::api::ApiClient>, chimera_core::actor_v2::api::ApiError>
+    {
+        // The native router owns the instance-bound controller in production.
+        // Retain the existing non-router fixture boundary until its migration.
+        let Some(router) = &self.core_router else {
+            use chimera_core::actor_v2::api::ApiError;
+            if self
+                .active_runtime_receipt()
+                .await
+                .map_err(|error| ApiError::Unavailable(error.to_string()))?
+                .is_none()
+            {
+                return Ok(None);
+            }
+            return self
+                .clash_api_client()
+                .await
+                .map(|client| Some(client.core_client()))
+                .map_err(|error| ApiError::Unavailable(error.to_string()));
+        };
+        let status = router.refresh_status().await.map_err(|error| {
+            chimera_core::actor_v2::api::ApiError::Unavailable(error.to_string())
+        })?;
+        // Only an authoritative Stopped state proves there were no source connections.
+        // Unknown state must still try the binding instead of silently skipping policy.
+        if matches!(
+            status.snapshot.and_then(|s| s.state),
+            Some(chimera_ipc::api::status::CoreStateDetail::Stopped { .. })
+        ) {
+            return Ok(None);
+        }
+        router.api_client().await.map(Some)
     }
 
     pub(crate) async fn clash_api_client(&self) -> anyhow::Result<ApiClient> {

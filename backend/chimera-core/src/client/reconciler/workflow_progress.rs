@@ -365,7 +365,11 @@ impl WorkflowProgress {
     }
 
     /// Cache startup refusal once; late callers must not replace proven startup.
-    pub fn cache_startup_unsettled(&mut self, operation_id: u64, reason: String) -> bool {
+    pub fn cache_startup_unsettled(
+        &mut self,
+        operation_id: chimera_core_manager::OperationId,
+        reason: String,
+    ) -> bool {
         use super::startup_policy::StartupOutcome;
         if self.startup_report.is_some() {
             return false;
@@ -381,14 +385,18 @@ impl WorkflowProgress {
 
     /// Source-only saves and Shutdown cannot discard an unresolved attempt.
     /// Return whether this command borrowed the existing unresolved attempt.
-    pub fn begin_lifecycle_attempt(&mut self, may_preserve: bool) -> bool {
+    pub fn begin_lifecycle_attempt(
+        &mut self,
+        operation_id: OperationId,
+        may_preserve: bool,
+    ) -> bool {
         let preserve = may_preserve && self.has_unresolved_attempt();
         if !preserve {
             debug_assert!(
                 self.live.is_none(),
                 "an unresolved attempt is never replaced"
             );
-            self.live = Some(LiveAttempt::lifecycle(OperationId::generate()));
+            self.live = Some(LiveAttempt::lifecycle(operation_id));
             self.advance_attempt(AttemptStage::TryingCritical);
         }
         preserve

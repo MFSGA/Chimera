@@ -12,7 +12,11 @@ use chimera_config::runtime::executor::ResolvedPortBindings;
 #[async_trait::async_trait]
 pub trait ApplicationCommandHost: StartupTransactionHost {
     type SystemProxy: Send + 'static;
-    async fn execute_lower(&self, command: Command<Self::SystemProxy>) -> anyhow::Result<()>;
+    async fn execute_lower(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        command: Command<Self::SystemProxy>,
+    ) -> anyhow::Result<()>;
     async fn effect_port_binding(&self) -> Option<ResolvedPortBindings>;
     fn take_service_recovery_reconnected(&self) -> bool;
 }
@@ -28,6 +32,7 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
     progress: &mut WorkflowProgress,
     lifecycle: &H,
     notifications: Option<&dyn CommitNotifications>,
+    operation_id: chimera_core_manager::OperationId,
     command: Command<H::SystemProxy>,
 ) -> anyhow::Result<ApplicationCommandOutcome> {
     match command {
@@ -74,13 +79,15 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
             })
         }
         command @ Command::InterruptConnections { .. } => {
-            lifecycle.execute_lower(command).await?;
+            lifecycle.execute_lower(operation_id, command).await?;
             Ok(ApplicationCommandOutcome::Settled {
                 service_reconnected: false,
             })
         }
         Command::RecoverCore => {
-            lifecycle.execute_lower(Command::RecoverCore).await?;
+            lifecycle
+                .execute_lower(operation_id, Command::RecoverCore)
+                .await?;
             Ok(ApplicationCommandOutcome::RecoverPrevious)
         }
         command @ (Command::Reconcile | Command::ReconcileSource)
@@ -89,7 +96,7 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
             // Preserve the original ref trigger when recovering a legacy
             // committed target: explicit Retry is forced, whereas a
             // SourceCommitted notice must not replay a known refusal.
-            lifecycle.execute_lower(command).await?;
+            lifecycle.execute_lower(operation_id, command).await?;
             Ok(ApplicationCommandOutcome::RecoverPrevious)
         }
         Command::CacheStartupUnsettled {
@@ -115,6 +122,7 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
                     application_patch_requires_reconcile(patch, *service_connected)
             );
             let preserve_unresolved_attempt = progress.begin_lifecycle_attempt(
+                operation_id,
                 source_only_patch || matches!(&command, Command::Shutdown),
             );
             let refresh_startup_retry_identity =
@@ -138,7 +146,7 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
                 ),
                 _ => false,
             };
-            let result = lifecycle.execute_lower(command).await;
+            let result = lifecycle.execute_lower(operation_id, command).await;
             if refresh_startup_target {
                 progress
                     .refresh_startup_retry_target_after_reconcile(lifecycle, &result)

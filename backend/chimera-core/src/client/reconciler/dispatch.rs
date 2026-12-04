@@ -306,7 +306,7 @@ impl<P> Mailbox<Command<P>> {
         authority: Arc<dyn super::authority::RuntimeSourceAuthority>,
         reply: Option<ractor::RpcReplyPort<anyhow::Result<()>>>,
     ) {
-        let id = self.allocate_operation_id();
+        let id = chimera_core_manager::OperationId::generate();
         self.pending.push_back(Request {
             command: Command::ApplyChecked {
                 prepared: checked.prepared,
@@ -356,7 +356,7 @@ impl<P> Mailbox<Command<P>> {
         self.pending.push_back(Request {
             command,
             response: Response {
-                id: self.allocate_operation_id(),
+                id: chimera_core_manager::OperationId::generate(),
                 reply: None,
             },
             deferred_retry: None,
@@ -374,7 +374,7 @@ impl<P> Mailbox<Command<P>> {
                 digest: digest.clone(),
             },
             response: Response {
-                id: self.allocate_operation_id(),
+                id: chimera_core_manager::OperationId::generate(),
                 reply: None,
             },
             deferred_retry: Some(digest),
@@ -394,7 +394,7 @@ impl<P> Mailbox<Command<P>> {
             return;
         }
         runtime.service_handoff_maintenance = Some("Service owner handoff is pending".into());
-        let operation_id = self.allocate_operation_id();
+        let operation_id = chimera_core_manager::OperationId::generate();
         // The lease is already held; run before later Core mutations.
         self.pending.push_front(Request {
             command: Command::FollowService {
@@ -585,11 +585,9 @@ mod tests {
     use super::super::mailbox::{CoreLifecycleStatus, MAX_PENDING};
     use super::*;
     use parking_lot::Mutex;
-    use std::sync::atomic::AtomicU64;
 
     fn mailbox() -> Mailbox<Command<()>> {
         Mailbox::new(
-            Arc::new(AtomicU64::new(1)),
             Arc::new(Mutex::new(CoreLifecycleStatus::default())),
             Arc::new(AtomicBool::new(false)),
         )
@@ -599,7 +597,7 @@ mod tests {
         Request {
             command,
             response: Response {
-                id: 42,
+                id: chimera_core_manager::OperationId::generate(),
                 reply: None,
             },
             deferred_retry: None,
@@ -789,7 +787,7 @@ mod tests {
         let stop = prepare_round(&request(Command::StopCore), false);
         assert!(!stop.plan.reconciled);
         let source = request(Command::CacheStartupUnsettled {
-            operation_id: 42,
+            operation_id: chimera_core_manager::OperationId::generate(),
             reason: "owner unknown".into(),
         });
         assert_eq!(request_kind(&source.command), RequestKind::SourceOnly);

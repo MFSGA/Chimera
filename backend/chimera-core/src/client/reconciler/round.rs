@@ -123,7 +123,7 @@ impl Round {
         self,
         progress: &parking_lot::Mutex<RuntimeProgress>,
         status: &tokio::sync::watch::Sender<super::status::ReconcilerStatus>,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         trigger: Trigger,
         observed_sources: &super::committed::SourceVersions,
         intent: crate::client::reconciler::plan::RunIntent,

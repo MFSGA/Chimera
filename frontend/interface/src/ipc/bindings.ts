@@ -395,7 +395,7 @@ export const commands = {
       __TAURI_INVOKE('get_transparent_proxy_status'),
     ),
   getCoreLifecycleStatus: () =>
-    typedError<CoreLifecycleStatus, string>(
+    typedError<CoreLifecycleStatus_Serialize, string>(
       __TAURI_INVOKE('get_core_lifecycle_status'),
     ),
   urlDelayTest: (url: string, expectedStatus: number) =>
@@ -2274,17 +2274,37 @@ export type CoreInfos_Serialize = {
   detail?: CoreStateDetail | null;
 };
 
-export type CoreLifecycleOperationResult = {
-  id: number;
+export type CoreLifecycleOperationResult =
+  | CoreLifecycleOperationResult_Serialize
+  | CoreLifecycleOperationResult_Deserialize;
+
+export type CoreLifecycleOperationResult_Deserialize = {
+  id: string;
   error: string | null;
 };
 
-export type CoreLifecycleStatus = {
-  active: number | null;
-  queued: number[];
+export type CoreLifecycleOperationResult_Serialize = {
+  id: string;
+  error: string | null;
+};
+
+export type CoreLifecycleStatus =
+  CoreLifecycleStatus_Serialize | CoreLifecycleStatus_Deserialize;
+
+export type CoreLifecycleStatus_Deserialize = {
+  active: string | null;
+  queued: string[];
   uncertain: boolean;
   shutting_down: boolean;
-  completed: CoreLifecycleOperationResult[];
+  completed: CoreLifecycleOperationResult_Deserialize[];
+};
+
+export type CoreLifecycleStatus_Serialize = {
+  active: string | null;
+  queued: string[];
+  uncertain: boolean;
+  shutting_down: boolean;
+  completed: CoreLifecycleOperationResult_Serialize[];
 };
 
 export type CoreLogCompression = 'none' | 'preset' | 'trained';

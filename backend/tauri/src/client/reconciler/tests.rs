@@ -4381,7 +4381,7 @@ async fn mailbox_serializes_stop_and_core_selection() {
         .send_message(Message::Request(Request {
             command: Command::SelectCore(ClashCore::Mihomo),
             response: Response {
-                id: 2,
+                id: chimera_core_manager::OperationId::generate(),
                 reply: Some(reply.into()),
             },
             deferred_retry: None,
@@ -4773,7 +4773,7 @@ async fn shutdown_drains_pending_queue_before_final_stop() {
     let select_client = client.clone();
     let select = tokio::spawn(async move { select_client.select_core(ClashCore::Mihomo).await });
     tokio::time::timeout(Duration::from_secs(1), async {
-        while !client.status().queued.contains(&2) {
+        while client.status().queued.is_empty() {
             tokio::task::yield_now().await;
         }
     })
@@ -5393,7 +5393,11 @@ async fn waiting_service_submission_never_retires_owned_core_for_local_fallback(
         false,
     );
     let error = workflow
-        .fallback_after_service_refusal(&target, failure.clone().into())
+        .fallback_after_service_refusal(
+            chimera_core_manager::OperationId::generate(),
+            &target,
+            failure.clone().into(),
+        )
         .await
         .unwrap_err();
     assert_eq!(
@@ -5450,7 +5454,11 @@ async fn postcommit_service_refusal_retires_owned_core_before_local_apply() {
         CoreState::Stopped(_)
     ));
     workflow
-        .fallback_after_service_refusal(&target, refusal)
+        .fallback_after_service_refusal(
+            chimera_core_manager::OperationId::generate(),
+            &target,
+            refusal,
+        )
         .await
         .expect("a safely retired Service owner allows one Local application");
 
@@ -5516,7 +5524,11 @@ async fn postcommit_service_fallback_waits_on_lease_without_starting_local() {
         .await
         .unwrap_err();
     let error = workflow
-        .fallback_after_service_refusal(&target, refusal)
+        .fallback_after_service_refusal(
+            chimera_core_manager::OperationId::generate(),
+            &target,
+            refusal,
+        )
         .await
         .expect_err("fallback must wait while the Service owner lease is unavailable");
     assert!(error.downcast_ref::<ServiceFallbackDeferred>().is_some());
@@ -5526,7 +5538,11 @@ async fn postcommit_service_fallback_waits_on_lease_without_starting_local() {
     assert!(!events.lock().unwrap().contains(&"service-core-retire"));
 
     workflow
-        .fallback_after_service_refusal(&target, anyhow::anyhow!("same refused Service target"))
+        .fallback_after_service_refusal(
+            chimera_core_manager::OperationId::generate(),
+            &target,
+            anyhow::anyhow!("same refused Service target"),
+        )
         .await
         .expect("another event can safely retry the owner release");
     assert!(!service_running.load(AtomicOrdering::Acquire));
@@ -5562,7 +5578,11 @@ async fn service_failure_with_still_running_core_never_falls_back() {
     );
     let target = workflow.startup_target_identity().await.unwrap();
     let error = workflow
-        .fallback_after_service_refusal(&target, anyhow::anyhow!("application rejected"))
+        .fallback_after_service_refusal(
+            chimera_core_manager::OperationId::generate(),
+            &target,
+            anyhow::anyhow!("application rejected"),
+        )
         .await
         .expect_err("still-running Service Core must not be retired on an unproven failure");
     assert!(error.to_string().contains("application rejected"));
@@ -5979,7 +5999,7 @@ async fn service_stop_unconfirmed_does_not_trust_error_stopped_projection() {
 
     let report = workflow
         .startup_reconcile(
-            1,
+            chimera_core_manager::OperationId::generate(),
             Box::new(RecordingServiceTransition {
                 events: events.clone(),
             }),
@@ -6120,7 +6140,7 @@ async fn startup_recovers_error_stopped_service_before_local_apply() {
 
     let report = workflow
         .startup_reconcile(
-            1,
+            chimera_core_manager::OperationId::generate(),
             Box::new(RecordingServiceTransition {
                 events: events.clone(),
             }),
@@ -6174,7 +6194,7 @@ async fn foreign_error_stopped_service_is_not_recovered_or_replaced() {
 
     let report = workflow
         .startup_reconcile(
-            1,
+            chimera_core_manager::OperationId::generate(),
             Box::new(RecordingServiceTransition {
                 events: events.clone(),
             }),
@@ -6233,7 +6253,7 @@ async fn service_owner_change_during_recovery_blocks_local_apply() {
 
     let report = workflow
         .startup_reconcile(
-            1,
+            chimera_core_manager::OperationId::generate(),
             Box::new(RecordingServiceTransition {
                 events: events.clone(),
             }),
@@ -6292,7 +6312,7 @@ async fn unresolved_service_quarantine_prevents_local_apply() {
 
     let report = workflow
         .startup_reconcile(
-            1,
+            chimera_core_manager::OperationId::generate(),
             Box::new(RecordingServiceTransition {
                 events: events.clone(),
             }),
@@ -7833,32 +7853,44 @@ async fn timed_out_wait_does_not_cancel_admitted_operation() {
         .execute_with_timeout(Command::StopCore, Duration::from_millis(1))
         .await
         .unwrap_err();
-    assert!(error.to_string().contains("operation 1 timed out"));
     tokio::time::timeout(Duration::from_secs(1), stop_started.notified())
         .await
         .expect("timed-out operation should still be executing");
 
-    assert_eq!(client.status().active, Some(1));
+    let active_id = client
+        .status()
+        .active
+        .expect("timed-out operation remains active");
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("operation {active_id} timed out"))
+    );
     let queued_client = client.clone();
     let queued = tokio::spawn(async move {
         queued_client.select_core(ClashCore::Mihomo).await.unwrap();
     });
-    tokio::time::timeout(Duration::from_secs(1), async {
+    let queued_id = tokio::time::timeout(Duration::from_secs(1), async {
         loop {
-            if client.status().queued.contains(&2) {
-                break;
+            if let Some(id) = client.status().queued.first().copied() {
+                break id;
             }
             tokio::task::yield_now().await;
         }
     })
     .await
     .expect("second lifecycle operation should be visible in the queue");
-    assert_eq!(client.status().active, Some(1));
+    assert_eq!(client.status().active, Some(active_id));
     release_stop.notify_one();
 
     tokio::time::timeout(Duration::from_secs(1), async {
         loop {
-            if client.status().completed.iter().any(|entry| entry.id == 2) {
+            if client
+                .status()
+                .completed
+                .iter()
+                .any(|entry| entry.id == queued_id)
+            {
                 break;
             }
             tokio::task::yield_now().await;
@@ -7871,7 +7903,7 @@ async fn timed_out_wait_does_not_cancel_admitted_operation() {
     let completed = status
         .completed
         .iter()
-        .find(|entry| entry.id == 1)
+        .find(|entry| entry.id == active_id)
         .expect("operation should be recorded");
     assert!(completed.error.is_none());
     assert!(status.active.is_none());
@@ -9128,7 +9160,7 @@ async fn late_startup_recovery_after_explicit_stop_cannot_restart_core() {
     let events = Arc::new(Mutex::new(Vec::new()));
     client
         .execute(Command::RetryStartup {
-            operation_id: 1001,
+            operation_id: chimera_core_manager::OperationId::generate(),
             identity: "stale-after-stop".into(),
             transition: Box::new(RecordingServiceTransition {
                 events: events.clone(),
@@ -9138,7 +9170,7 @@ async fn late_startup_recovery_after_explicit_stop_cannot_restart_core() {
         .unwrap();
     client
         .execute(Command::FollowService {
-            operation_id: 1002,
+            operation_id: chimera_core_manager::OperationId::generate(),
             transition: Box::new(RecordingServiceTransition { events }),
         })
         .await
@@ -10447,9 +10479,10 @@ fn superseded_source_does_not_publish_stale_effect_ports_or_assert_convergence()
     let mut status = ReconcilerStatus::default();
     let mut observed = SourceVersions::default();
     observed.observe(SourceDomain::Profiles, 3);
-    status.begin(1);
+    let operation_id = chimera_core_manager::OperationId::generate();
+    status.begin(operation_id);
     status.finish(
-        1,
+        operation_id,
         chimera_core::client::reconciler::plan::Trigger::SourceCommitted,
         &observed,
         RunIntent::Running,
@@ -11386,7 +11419,11 @@ async fn service_startup_submits_one_prepared_core_only_for_ready_owned_service(
     assert!(workflow.startup_service_refusal_stopped().await);
 
     let unavailable = workflow
-        .startup_reconcile_application(app.clone(), true)
+        .startup_reconcile_application(
+            chimera_core_manager::OperationId::generate(),
+            app.clone(),
+            true,
+        )
         .await
         .expect_err("a disconnected Service must not submit Core bytes");
     assert!(
@@ -11398,7 +11435,11 @@ async fn service_startup_submits_one_prepared_core_only_for_ready_owned_service(
 
     ready.store(true, AtomicOrdering::Release);
     workflow
-        .startup_reconcile_application(app.clone(), true)
+        .startup_reconcile_application(
+            chimera_core_manager::OperationId::generate(),
+            app.clone(),
+            true,
+        )
         .await
         .expect("S2-confirmed ready Service must reuse exact prepared bytes");
     assert_eq!(inner.submissions.load(AtomicOrdering::Acquire), 1);
@@ -11423,7 +11464,7 @@ async fn service_startup_submits_one_prepared_core_only_for_ready_owned_service(
     // cannot authorize a second running Service mutation.
     assert!(
         workflow
-            .startup_reconcile_application(app, true)
+            .startup_reconcile_application(chimera_core_manager::OperationId::generate(), app, true)
             .await
             .is_err()
     );
@@ -11532,6 +11573,7 @@ async fn service_release_selects_local_before_one_prepared_core_apply() {
 
     let stale = workflow
         .startup_reconcile_application_after_service_release(
+            chimera_core_manager::OperationId::generate(),
             app.clone(),
             Some("previous-refused-source"),
         )
@@ -11546,7 +11588,11 @@ async fn service_release_selects_local_before_one_prepared_core_apply() {
     assert_eq!(core.handbacks.load(AtomicOrdering::Acquire), 0);
 
     let failure = workflow
-        .startup_reconcile_application_after_service_release(app.clone(), Some(&target))
+        .startup_reconcile_application_after_service_release(
+            chimera_core_manager::OperationId::generate(),
+            app.clone(),
+            Some(&target),
+        )
         .await
         .unwrap_err();
     assert!(
@@ -11562,7 +11608,11 @@ async fn service_release_selects_local_before_one_prepared_core_apply() {
     // source must abort before selecting or mutating the Local owner.
     authority.current.lock().unwrap().2 = "a-newer-committed-target".into();
     let advanced = workflow
-        .startup_reconcile_application_after_service_release(app.clone(), Some(&target))
+        .startup_reconcile_application_after_service_release(
+            chimera_core_manager::OperationId::generate(),
+            app.clone(),
+            Some(&target),
+        )
         .await
         .unwrap_err();
     assert!(
@@ -11576,7 +11626,11 @@ async fn service_release_selects_local_before_one_prepared_core_apply() {
     authority.current.lock().unwrap().2 = target.clone();
     core.block_handoff.store(false, AtomicOrdering::Release);
     workflow
-        .startup_reconcile_application_after_service_release(app, Some(&target))
+        .startup_reconcile_application_after_service_release(
+            chimera_core_manager::OperationId::generate(),
+            app,
+            Some(&target),
+        )
         .await
         .expect("a released Service owner must hand back before submitting prepared bytes");
     assert_eq!(core.handbacks.load(AtomicOrdering::Acquire), 1);
@@ -11686,13 +11740,22 @@ async fn stable_local_reconcile_uses_one_prepared_core_submission_and_source_fen
 
     assert!(
         workflow
-            .try_reconcile_prepared_local(&target, &app, &clash, RunType::Service)
+            .try_reconcile_prepared_local(
+                chimera_core_manager::OperationId::generate(),
+                &target,
+                &target_inputs,
+                RunType::Service
+            )
             .await
             .is_none(),
         "Service owner selection still belongs to S2, never the Local prepared helper"
     );
     workflow
-        .startup_reconcile_application(app.clone(), false)
+        .startup_reconcile_application(
+            chimera_core_manager::OperationId::generate(),
+            app.clone(),
+            false,
+        )
         .await
         .expect("S2-proven Local Startup must reuse the prepared Core path");
     assert_eq!(core.submissions.load(AtomicOrdering::Acquire), 1);
@@ -11714,7 +11777,12 @@ async fn stable_local_reconcile_uses_one_prepared_core_submission_and_source_fen
     // a second Core command, even while the old accepted Core is running.
     authority.current.lock().unwrap().2 = "superseded-source".into();
     let err = workflow
-        .try_reconcile_prepared_local(&target, &app, &clash, RunType::Normal)
+        .try_reconcile_prepared_local(
+            chimera_core_manager::OperationId::generate(),
+            &target,
+            &target_inputs,
+            RunType::Normal,
+        )
         .await
         .expect("source rejection is a real result, not a fallback license")
         .unwrap_err();
@@ -11884,9 +11952,12 @@ impl CoreLifecyclePort for ExplicitModeEffectCore {
     }
     async fn capture_interruption_source(
         &self,
-    ) -> anyhow::Result<Option<chimera_core::actor_v2::api::ApiClient>> {
+    ) -> Result<Option<chimera_core::actor_v2::api::ApiClient>, chimera_core::actor_v2::api::ApiError>
+    {
         self.captures.fetch_add(1, AtomicOrdering::Relaxed);
-        anyhow::bail!("fixture: previous Core API unavailable")
+        Err(chimera_core::actor_v2::api::ApiError::Unavailable(
+            "fixture: previous Core API unavailable".into(),
+        ))
     }
     async fn stop(&self) -> anyhow::Result<()> {
         Ok(())

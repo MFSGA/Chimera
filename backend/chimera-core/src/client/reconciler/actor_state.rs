@@ -255,7 +255,6 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         let startup_owner_unproven = self.mailbox.startup_owner_unproven_shared.clone();
         schedule_startup_recovery(
             myself.clone(),
-            self.mailbox.next_id.clone(),
             self.service.clone(),
             self.startup_recovery_pending.clone(),
             move || startup_owner_unproven.load(Ordering::Acquire),

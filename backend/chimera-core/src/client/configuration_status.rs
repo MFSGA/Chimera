@@ -149,15 +149,17 @@ mod tests {
         let mut status = ReconcilerStatus::default();
         status.seq = 3;
         status.conclusion = Conclusion::Converged;
-        status
-            .recent
-            .push_back(RoundRecord::new(1, "Retry", &Conclusion::Converged));
         status.recent.push_back(RoundRecord::new(
-            2,
+            crate::client::reconciler::mailbox::test_operation_id(1),
+            "Retry",
+            &Conclusion::Converged,
+        ));
+        status.recent.push_back(RoundRecord::new(
+            crate::client::reconciler::mailbox::test_operation_id(2),
             "SourceCommitted",
             &Conclusion::Inactive,
         ));
-        status.begin(3);
+        status.begin(crate::client::reconciler::mailbox::test_operation_id(3));
         status.set_maintenance(Some("private diagnostic".into()));
         let effects = EffectsSnapshot {
             event_seq: 5,
@@ -204,14 +206,21 @@ mod tests {
         );
         assert_eq!(result.event_seq, status.seq + 5 + 8 + 10);
         assert_eq!(result.runtime.health, ConvergenceHealth::Pending);
-        assert_eq!(result.runtime.operation_id.as_deref(), Some("3"));
+        assert_eq!(
+            result.runtime.operation_id.as_deref(),
+            Some(
+                crate::client::reconciler::mailbox::test_operation_id(3)
+                    .to_string()
+                    .as_str()
+            )
+        );
         assert_eq!(
             result
                 .recent_operations
                 .iter()
                 .map(|r| r.operation_id.as_str())
                 .collect::<Vec<_>>(),
-            ["2", "1"]
+            [2, 1].map(|n| crate::client::reconciler::mailbox::test_operation_id(n).to_string())
         );
         assert_eq!(
             result.effects[0].code,

@@ -345,13 +345,9 @@ impl CoreLifecyclePort for LegacyCoreBridge {
 
     async fn capture_interruption_source(
         &self,
-    ) -> anyhow::Result<Option<chimera_core::actor_v2::api::ApiClient>> {
-        // Active runtime receipt is fenced against the selected owner and
-        // its instance/revision. Never use the process-global ClashInfo cache.
-        if self.facade().active_runtime_receipt().await?.is_none() {
-            return Ok(None);
-        }
-        Ok(Some(self.facade().clash_api_client().await?.core_client()))
+    ) -> Result<Option<chimera_core::actor_v2::api::ApiClient>, chimera_core::actor_v2::api::ApiError>
+    {
+        self.facade().api_client_if_running().await
     }
 
     async fn retire_service_core(

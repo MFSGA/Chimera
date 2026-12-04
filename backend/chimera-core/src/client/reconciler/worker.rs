@@ -14,7 +14,7 @@ use std::{
     panic::AssertUnwindSafe,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -77,7 +77,11 @@ pub struct WorkerCompletion<W> {
 
 #[async_trait::async_trait]
 pub trait WorkerWorkflow<C: Send + 'static>: Send + Sync + 'static {
-    async fn execute_lifecycle_command(&mut self, command: C) -> anyhow::Result<bool>;
+    async fn execute_lifecycle_command(
+        &mut self,
+        operation_id: OperationId,
+        command: C,
+    ) -> anyhow::Result<bool>;
     async fn recover_worker_panic(&mut self, message: String);
     fn observe_worker(&self) -> WorkerEvidence;
     fn take_terminal(&self) -> WorkerTerminal {
@@ -86,19 +90,22 @@ pub trait WorkerWorkflow<C: Send + 'static>: Send + Sync + 'static {
     async fn probe_worker_service(&self)
     -> anyhow::Result<chimera_ipc::types::StatusInfo<'static>>;
 
-    async fn run_command(&mut self, command: C) -> WorkerResult {
-        run_lifecycle(self, command).await
+    async fn run_command(&mut self, operation_id: OperationId, command: C) -> WorkerResult {
+        run_lifecycle(self, operation_id, command).await
     }
 }
 
 pub async fn run_lifecycle<C: Send + 'static, W: WorkerWorkflow<C> + ?Sized>(
     workflow: &mut W,
+    operation_id: OperationId,
     command: C,
 ) -> WorkerResult {
     // The recoverable panic flag covers each poll, not a whole Tokio await.
     let (result, workflow_panicked, request_runtime_rebuild) =
-        match chimera_panics::catch_recoverable_future(workflow.execute_lifecycle_command(command))
-            .await
+        match chimera_panics::catch_recoverable_future(
+            workflow.execute_lifecycle_command(operation_id, command),
+        )
+        .await
         {
             Ok(Ok(rebuild)) => (Ok(()), false, rebuild),
             Ok(Err(error)) => (Err(error), false, false),
@@ -131,7 +138,7 @@ pub async fn execute_worker<C: Send + 'static, W: WorkerWorkflow<C>>(
         result,
         workflow_panicked,
         request_runtime_rebuild,
-    } = workflow.run_command(command).await;
+    } = workflow.run_command(plan.id, command).await;
     if let Some(progress) = plan.progress {
         let error = result.as_ref().err().map(ToString::to_string);
         finish_binary_progress(progress.as_ref(), error.as_deref());
@@ -195,7 +202,7 @@ pub fn spawn_worker<C: Send + 'static, W: WorkerWorkflow<C>, M: ractor::Message>
         let completion = execute_worker(workflow, command, plan).await;
         if actor.cast(completed(completion)).is_err() {
             tracing::error!(
-                id,
+                %id,
                 "core lifecycle actor stopped before operation completion"
             );
         }
@@ -211,11 +218,12 @@ impl Drop for PendingRecovery {
 
 pub fn schedule_startup_recovery<M: ractor::Message, C: Send + 'static>(
     actor_ref: ActorRef<M>,
-    next_id: Arc<AtomicU64>,
     service: Arc<dyn ServiceLifecyclePort>,
     startup_recovery_pending: Arc<AtomicBool>,
     is_needed: impl Fn() -> bool + Send + Sync + 'static,
-    command: impl FnOnce(u64, Box<dyn ServiceTransitionLease>) -> C + Send + 'static,
+    command: impl FnOnce(chimera_core_manager::OperationId, Box<dyn ServiceTransitionLease>) -> C
+    + Send
+    + 'static,
     request: impl FnOnce(Request<C>) -> M + Send + 'static,
     finished: impl FnOnce(bool) -> M + Send + 'static,
 ) {
@@ -244,12 +252,15 @@ pub fn schedule_startup_recovery<M: ractor::Message, C: Send + 'static>(
                 if !is_needed() {
                     return Ok(());
                 }
-                let operation_id = next_id.fetch_add(1, Ordering::Relaxed);
+                let operation_id = chimera_core_manager::OperationId::generate();
                 return match actor_ref
                     .call(
                         |reply| {
                             request(Request {
-                                command: command(operation_id, transition),
+                                command: command(
+                                    chimera_core_manager::OperationId::generate(),
+                                    transition,
+                                ),
                                 response: Response {
                                     id: operation_id,
                                     reply: Some(reply),
@@ -285,10 +296,9 @@ pub fn schedule_startup_recovery<M: ractor::Message, C: Send + 'static>(
 }
 
 /// A stale health observation cannot enqueue recovery after another owner
-/// took the host lease. Reuse the existing operation counter and mailbox.
+/// took the host lease. Use the shared OperationId generator and the existing mailbox.
 pub async fn request_service_endpoint_down_if<M: ractor::Message, C: Send + 'static>(
     actor_ref: ActorRef<M>,
-    next_id: Arc<AtomicU64>,
     service: Arc<dyn ServiceLifecyclePort>,
     still_current: impl Fn() -> bool + Send + 'static,
     command: impl FnOnce(Box<dyn ServiceTransitionLease>) -> C + Send,
@@ -312,7 +322,7 @@ pub async fn request_service_endpoint_down_if<M: ractor::Message, C: Send + 'sta
         // must drop its lease without submitting recovery after stop/restart.
         return;
     }
-    let id = next_id.fetch_add(1, Ordering::Relaxed);
+    let id = chimera_core_manager::OperationId::generate();
     let request = Request {
         command: command(transition),
         response: Response { id, reply: None },
@@ -386,7 +396,7 @@ pub fn spawn_startup_retry_lease<P: Send + 'static, M: ractor::Message>(
                     deferred_retry: None,
                 };
                 if actor.cast(request_message(request)).is_err() {
-                    tracing::warn!(operation_id, "failed to enqueue startup retry");
+                    tracing::warn!(%operation_id, "failed to enqueue startup retry");
                 }
             }
             Err(error) => {
@@ -414,6 +424,7 @@ mod tests {
     #[derive(Default)]
     struct Fixture {
         calls: usize,
+        operation_id: Option<OperationId>,
         probes: AtomicUsize,
         panic_reason: Option<String>,
         probe_panics: bool,
@@ -422,8 +433,13 @@ mod tests {
 
     #[async_trait::async_trait]
     impl WorkerWorkflow<Command> for Fixture {
-        async fn execute_lifecycle_command(&mut self, command: Command) -> anyhow::Result<bool> {
+        async fn execute_lifecycle_command(
+            &mut self,
+            operation_id: OperationId,
+            command: Command,
+        ) -> anyhow::Result<bool> {
             self.calls += 1;
+            self.operation_id = Some(operation_id);
             tokio::task::yield_now().await;
             match command {
                 Command::Success | Command::PendingSource => Ok(true),
@@ -469,7 +485,7 @@ mod tests {
 
     fn plan() -> WorkerPlan {
         WorkerPlan {
-            id: 42,
+            id: super::super::mailbox::test_operation_id(42),
             shutdown: false,
             deferred_retry: None,
             reconciled: true,
@@ -488,11 +504,12 @@ mod tests {
         let mut p = plan();
         p.progress = Some(Arc::new(PanicProgress));
         let completed = execute_worker(Fixture::default(), Command::Success, p).await;
-        assert_eq!(completed.id, 42);
+        assert_eq!(completed.id, super::super::mailbox::test_operation_id(42));
         assert!(completed.result.is_ok());
         assert!(completed.reconciled && completed.request_runtime_rebuild);
         assert!(!completed.workflow_panicked && !completed.lower_outcome_uncertain);
         assert_eq!(completed.workflow.calls, 1);
+        assert_eq!(completed.workflow.operation_id, Some(completed.id));
         assert_eq!(completed.workflow.probes.load(Ordering::Relaxed), 0);
         assert!(completed.service_probe.is_none());
         assert_eq!(completed.service_restart_policy.attempts, 2);

@@ -46,24 +46,24 @@ pub enum Command<P> {
     RecoverCore,
     /// Re-evaluate the runtime owner after Service readiness changes.
     FollowService {
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         transition: Box<dyn ServiceTransitionLease>,
     },
     StartupReconcile {
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         transition: Box<dyn ServiceTransitionLease>,
     },
     RecoverStartup {
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         transition: Box<dyn ServiceTransitionLease>,
     },
     RetryStartup {
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         identity: String,
         transition: Box<dyn ServiceTransitionLease>,
     },
     CacheStartupUnsettled {
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         reason: String,
     },
     Reconcile,

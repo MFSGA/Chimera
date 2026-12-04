@@ -26,7 +26,7 @@ impl WorkflowProgress {
     async fn startup_reconcile_once(
         &mut self,
         lifecycle: &impl StartupTransactionHost,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         allow_receipt_reuse: bool,
     ) -> StartupReport {
         super::startup_executor::StartupExecutor::new(lifecycle, &self.startup)
@@ -67,7 +67,7 @@ impl WorkflowProgress {
 
     pub async fn startup_reconcile(
         &mut self,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         lifecycle: &impl StartupTransactionHost,
     ) -> StartupReport {
         if let Some(report) = &self.startup_report {
@@ -90,7 +90,7 @@ impl WorkflowProgress {
 
     pub async fn recover_startup(
         &mut self,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         lifecycle: &impl StartupTransactionHost,
     ) -> StartupReport {
         self.startup.mark_owner_unproven();
@@ -112,7 +112,7 @@ impl WorkflowProgress {
 
     pub async fn retry_startup(
         &mut self,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         identity: String,
         lifecycle: &impl StartupTransactionHost,
     ) -> StartupReport {
@@ -167,7 +167,7 @@ impl WorkflowProgress {
 
     pub async fn follow_service(
         &mut self,
-        operation_id: u64,
+        operation_id: chimera_core_manager::OperationId,
         lifecycle: &impl StartupTransactionHost,
     ) -> anyhow::Result<()> {
         if !self.service_host_change_due(lifecycle).await {
@@ -239,7 +239,7 @@ impl WorkflowProgress {
             }
         };
         let report = StartupReport {
-            operation_id: 0,
+            operation_id: super::startup::UNOBSERVED_STARTUP_OPERATION,
             observation: None,
             outcome,
         };

@@ -29,22 +29,22 @@ pub trait ConvergenceHost: StartupHost {
     ) -> anyhow::Result<RuntimeInputs>;
     async fn try_reconcile_prepared_local(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         target: &str,
-        app: &ChimeraAppConfig,
-        clash: &ClashConfig,
+        inputs: &RuntimeInputs,
         run_type: RunType,
     ) -> Option<anyhow::Result<()>>;
     async fn try_reconcile_prepared_service(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         target: &str,
-        app: &ChimeraAppConfig,
-        clash: &ClashConfig,
+        inputs: &RuntimeInputs,
     ) -> Option<anyhow::Result<()>>;
     async fn try_reconcile_deferred_prepared(
         &self,
+        operation_id: chimera_core_manager::OperationId,
         target: &str,
-        app: &ChimeraAppConfig,
-        clash: &ClashConfig,
+        inputs: &RuntimeInputs,
         run_type: RunType,
     ) -> Option<anyhow::Result<()>>;
     async fn legacy_retry_deferred_profiles(
@@ -101,6 +101,7 @@ pub async fn committed_run_type(
 
 pub async fn reconcile_with_trigger(
     host: &(impl ConvergenceHost + ?Sized),
+    operation_id: chimera_core_manager::OperationId,
     trigger: Trigger,
 ) -> anyhow::Result<()> {
     // Ref maintain(Retry) lives with S4 apply outcome maintenance.
@@ -135,9 +136,14 @@ pub async fn reconcile_with_trigger(
             RunType::Service => ExecutionHost::Service,
             RunType::Normal | RunType::Elevated => ExecutionHost::Local,
         };
-        let planned =
-            super::committed_round::planned_committed_round(host, &target, execution_host, trigger)
-                .await?;
+        let planned = super::committed_round::planned_committed_round(
+            host,
+            operation_id,
+            &target,
+            execution_host,
+            trigger,
+        )
+        .await?;
         let ref_apply = matches!(&planned, CommittedRound::Apply);
         let handled_by_plan = matches!(&planned, CommittedRound::Settled(_));
         let applied = match planned {
@@ -160,20 +166,16 @@ pub async fn reconcile_with_trigger(
                         let prepared = match run_type {
                             RunType::Normal => {
                                 host.try_reconcile_prepared_local(
+                                    operation_id,
                                     &target,
-                                    &inputs.app,
-                                    &inputs.clash,
+                                    &inputs,
                                     run_type,
                                 )
                                 .await
                             }
                             RunType::Service => {
-                                host.try_reconcile_prepared_service(
-                                    &target,
-                                    &inputs.app,
-                                    &inputs.clash,
-                                )
-                                .await
+                                host.try_reconcile_prepared_service(operation_id, &target, &inputs)
+                                    .await
                             }
                             RunType::Elevated => None,
                         };
@@ -208,7 +210,10 @@ pub async fn reconcile_with_trigger(
         let applied = if execution_host == ExecutionHost::Service && !handled_by_plan {
             match applied {
                 Ok(()) => Ok(()),
-                Err(refusal) => host.fallback_after_service_refusal(&target, refusal).await,
+                Err(refusal) => {
+                    host.fallback_after_service_refusal(operation_id, &target, refusal)
+                        .await
+                }
             }
         } else {
             applied
@@ -231,9 +236,14 @@ pub async fn reconcile_with_trigger(
             RunType::Service => ExecutionHost::Service,
             RunType::Normal | RunType::Elevated => ExecutionHost::Local,
         };
-        let planned =
-            super::committed_round::planned_committed_round(host, &target, execution_host, trigger)
-                .await?;
+        let planned = super::committed_round::planned_committed_round(
+            host,
+            operation_id,
+            &target,
+            execution_host,
+            trigger,
+        )
+        .await?;
         let handled_by_plan = matches!(&planned, CommittedRound::Settled(_));
         let result = match planned {
             CommittedRound::Settled(result) => {
@@ -258,7 +268,10 @@ pub async fn reconcile_with_trigger(
         if execution_host == ExecutionHost::Service && !handled_by_plan {
             match result {
                 Ok(()) => Ok(()),
-                Err(refusal) => host.fallback_after_service_refusal(&target, refusal).await,
+                Err(refusal) => {
+                    host.fallback_after_service_refusal(operation_id, &target, refusal)
+                        .await
+                }
             }
         } else {
             result
@@ -267,6 +280,7 @@ pub async fn reconcile_with_trigger(
 }
 pub async fn retry_deferred_profiles(
     host: &(impl ConvergenceHost + ?Sized),
+    operation_id: chimera_core_manager::OperationId,
     expected_digest: &str,
 ) -> anyhow::Result<()> {
     let inputs = host
@@ -292,6 +306,7 @@ pub async fn retry_deferred_profiles(
         let execution_host = host_for(status.run_type);
         match super::committed_round::planned_committed_round(
             host,
+            operation_id,
             expected_digest,
             execution_host,
             Trigger::Retry,
@@ -307,9 +322,9 @@ pub async fn retry_deferred_profiles(
                     .lock()
                     .stage(expected_digest.to_owned(), execution_host);
                 host.try_reconcile_deferred_prepared(
+                    operation_id,
                     expected_digest,
-                    &inputs.app,
-                    &inputs.clash,
+                    &inputs,
                     status.run_type,
                 )
                 .await
@@ -333,6 +348,7 @@ pub async fn retry_deferred_profiles(
 
 pub async fn fallback_after_service_refusal(
     host: &(impl ConvergenceHost + ?Sized),
+    operation_id: chimera_core_manager::OperationId,
     target: &str,
     refusal: anyhow::Error,
 ) -> anyhow::Result<()> {
@@ -404,6 +420,7 @@ pub async fn fallback_after_service_refusal(
     // alone may record the observed Local terminal.
     let local = host
         .startup_reconcile_application_after_service_release(
+            operation_id,
             host.startup_application_config(),
             Some(target),
         )

@@ -10,6 +10,7 @@ use chimera_contracts::{
 use chimera_state_engine::StateSnapshot;
 
 use super::{
+    inputs::RuntimeInputs,
     ports::{RuntimeBuildPort, RuntimeCheckOutcome, RuntimeCheckRequest, RuntimeValidatorPort},
     preparation::RuntimePreparation,
 };
@@ -297,19 +298,13 @@ impl CandidateCheck {
     /// Checked proposal or build with a second revision/port session here.
     pub async fn prepare_committed_candidate(
         &self,
-        app: ChimeraAppConfig,
-        clash: ClashConfig,
+        inputs: RuntimeInputs,
         expected_target: &str,
         previous: Option<&super::committed::Selection>,
     ) -> anyhow::Result<(
         super::apply::PreparedCandidate,
         chimera_core_manager::CoreSpec,
     )> {
-        let inputs = self
-            .preparation
-            .capture_committed_inputs(app, clash)
-            .await
-            .1;
         super::apply::prepare_committed_candidate(
             &self.preparation,
             inputs,
@@ -324,8 +319,7 @@ impl CandidateCheck {
     /// rather than discarding it and constructing another runtime revision.
     pub async fn prepare_deferred_committed_candidate(
         &self,
-        app: ChimeraAppConfig,
-        clash: ClashConfig,
+        inputs: RuntimeInputs,
         expected_target: &str,
         previous: Option<&super::committed::Selection>,
     ) -> anyhow::Result<(
@@ -336,11 +330,6 @@ impl CandidateCheck {
             attempt::CommittedTargetAdvanced, check_record::RuntimeCheckFailure,
             committed::Selection,
         };
-        let inputs = self
-            .preparation
-            .capture_committed_inputs(app, clash)
-            .await
-            .1;
         if inputs.target_key().as_deref() != Some(expected_target) {
             return Err(CommittedTargetAdvanced.into());
         }
@@ -370,8 +359,9 @@ impl CandidateCheck {
         clash: ClashConfig,
         expected_target: &str,
     ) -> anyhow::Result<(PreparedRuntime, chimera_core_manager::CoreSpec)> {
+        let (_, inputs) = self.preparation.capture_committed_inputs(app, clash).await;
         let (candidate, spec) = self
-            .prepare_committed_candidate(app, clash, expected_target, None)
+            .prepare_committed_candidate(inputs, expected_target, None)
             .await?;
         Ok((candidate.runtime, spec))
     }
@@ -966,17 +956,16 @@ mod tests {
     async fn deferred_retry_retains_one_strict_checked_candidate_and_never_enqueues() {
         let app = ChimeraAppConfig::default();
         let clash = ClashConfig::default();
-        let target = RuntimeInputs {
+        let inputs = RuntimeInputs {
             app: app.clone(),
             clash: clash.clone(),
             profiles: Arc::new(Profiles::default()),
             content: FrozenProfileContent::default(),
-        }
-        .checked_target_key()
-        .unwrap();
+        };
+        let target = inputs.checked_target_key().unwrap();
         let (gate, builder, validator, inbox) = gate(RuntimeCheckOutcome::Passed, false).await;
         let (candidate, _) = gate
-            .prepare_deferred_committed_candidate(app.clone(), clash.clone(), &target, None)
+            .prepare_deferred_committed_candidate(inputs.clone(), &target, None)
             .await
             .unwrap();
         assert_eq!(candidate.runtime.target.as_deref(), Some(target.as_str()));
@@ -992,7 +981,7 @@ mod tests {
         assert!(inbox.checked.lock().unwrap().is_empty());
         assert!(inbox.committed.lock().unwrap().is_empty());
         let stale = gate
-            .prepare_deferred_committed_candidate(app, clash, "stale", None)
+            .prepare_deferred_committed_candidate(inputs, "stale", None)
             .await;
         assert!(
             stale
@@ -1009,14 +998,13 @@ mod tests {
     async fn deferred_retry_rejection_retains_typed_check_failure() {
         let app = ChimeraAppConfig::default();
         let clash = ClashConfig::default();
-        let target = RuntimeInputs {
+        let inputs = RuntimeInputs {
             app: app.clone(),
             clash: clash.clone(),
             profiles: Arc::new(Profiles::default()),
             content: FrozenProfileContent::default(),
-        }
-        .checked_target_key()
-        .unwrap();
+        };
+        let target = inputs.checked_target_key().unwrap();
         let (gate, builder, validator, inbox) = gate(
             RuntimeCheckOutcome::Rejected {
                 kind: Some(CoreErrorKind::ConfigCheckFailed),
@@ -1026,7 +1014,7 @@ mod tests {
         )
         .await;
         let error = gate
-            .prepare_deferred_committed_candidate(app, clash, &target, None)
+            .prepare_deferred_committed_candidate(inputs, &target, None)
             .await
             .err()
             .unwrap();
@@ -1076,7 +1064,7 @@ mod tests {
         };
         let target = inputs.checked_target_key().unwrap();
         let (candidate, spec) = gate
-            .prepare_committed_candidate(app, clash, &target, Some(&previous))
+            .prepare_committed_candidate(inputs.clone(), &target, Some(&previous))
             .await
             .unwrap();
         assert_eq!(candidate.runtime.target.as_deref(), Some(target.as_str()));

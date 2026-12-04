@@ -1046,7 +1046,10 @@ mod tests {
 
         async fn capture_interruption_source(
             &self,
-        ) -> anyhow::Result<Option<chimera_core::actor_v2::api::ApiClient>> {
+        ) -> Result<
+            Option<chimera_core::actor_v2::api::ApiClient>,
+            chimera_core::actor_v2::api::ApiError,
+        > {
             self.events.lock().unwrap().push("capture-interruption");
             Ok(None)
         }

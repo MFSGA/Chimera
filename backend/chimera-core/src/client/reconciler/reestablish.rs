@@ -401,8 +401,8 @@ use chimera_ipc::api::status::CoreState;
 /// What StartupReconcile observed and how it concluded.
 #[derive(Debug, Clone)]
 pub struct StartupReport {
-    /// The CoreLifecycle actor's operation sequence number.
-    pub operation_id: u64,
+    /// The typed identity of the startup transaction.
+    pub operation_id: chimera_core_manager::OperationId,
     /// `None` when the workflow could not obtain a trustworthy observation.
     pub observation: Option<StartupObservation>,
     pub outcome: StartupOutcome,

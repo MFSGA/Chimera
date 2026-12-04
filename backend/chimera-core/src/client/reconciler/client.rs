@@ -173,7 +173,6 @@ pub enum Message<W, P> {
 
 pub struct ActorClient<W, P> {
     pub actor_ref: ActorRef<Message<W, P>>,
-    pub next_id: Arc<AtomicU64>,
     pub status: Arc<parking_lot::Mutex<CoreLifecycleStatus>>,
     pub reconciler: tokio::sync::watch::Receiver<ReconcilerStatus>,
     pub service_status: tokio::sync::watch::Receiver<ServiceHostStatus>,
@@ -238,7 +237,6 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
         let startup_recovery_pending = Arc::new(AtomicBool::new(false));
         let status = Arc::new(parking_lot::Mutex::new(CoreLifecycleStatus::default()));
         let (reconciler_tx, reconciler) = tokio::sync::watch::channel(ReconcilerStatus::default());
-        let next_id = Arc::new(AtomicU64::new(1));
         let (actor_ref, _handle) = Actor::spawn(
             None,
             super::actor::RuntimeReconcilerActor::<W, P>::new(),
@@ -246,7 +244,6 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
                 reconciler: reconciler_tx,
                 workflow,
                 host,
-                next_id: next_id.clone(),
                 status: status.clone(),
                 service_status,
                 service: service.clone(),
@@ -280,7 +277,6 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
         let service_followup_actor = actor_ref.clone();
         let client = Self {
             actor_ref,
-            next_id,
             status,
             reconciler,
             service_status: service_status_rx.clone(),
@@ -359,11 +355,15 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         command: Command<P>,
         timeout: Duration,
     ) -> anyhow::Result<()> {
-        let Self {
-            actor_ref, next_id, ..
-        } = self;
+        let Self { actor_ref, .. } = self;
 
-        let id = next_id.fetch_add(1, Ordering::Relaxed);
+        let id = match &command {
+            Command::StartupReconcile { operation_id, .. }
+            | Command::RecoverStartup { operation_id, .. }
+            | Command::RetryStartup { operation_id, .. }
+            | Command::FollowService { operation_id, .. } => *operation_id,
+            _ => chimera_core_manager::OperationId::generate(),
+        };
         match actor_ref
             .call(
                 |reply| {
@@ -416,27 +416,25 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         timeout: Option<Duration>,
     ) -> anyhow::Result<CompletedLifecycleOperation> {
         let Self {
-            actor_ref,
-            next_id,
-            service,
-            ..
+            actor_ref, service, ..
         } = self;
 
         if let Some(report) = self.cached_startup_report().await? {
             return Ok(completed_from_startup_report(report));
         }
-        let id = next_id.fetch_add(1, Ordering::Relaxed);
+        let id = chimera_core_manager::OperationId::generate();
+        let operation_id = id;
         let transition = match service.begin_transition().await {
             Ok(transition) => transition,
             Err(error) => {
                 let reason = format!("could not acquire the Service transition lease: {error:#}");
-                let cache_id = next_id.fetch_add(1, Ordering::Relaxed);
+                let cache_id = chimera_core_manager::OperationId::generate();
                 let _ = actor_ref
                     .call(
                         |reply| {
                             Message::Request(Request {
                                 command: Command::CacheStartupUnsettled {
-                                    operation_id: id,
+                                    operation_id,
                                     reason,
                                 },
                                 response: Response {
@@ -464,7 +462,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
                 |reply| {
                     Message::Request(Request {
                         command: Command::StartupReconcile {
-                            operation_id: id,
+                            operation_id,
                             transition,
                         },
                         response: Response {
@@ -495,13 +493,13 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
                     .err()
                     .map(ToString::to_string)
                     .unwrap_or_else(|| "startup lifecycle completed without a report".into());
-                let cache_id = next_id.fetch_add(1, Ordering::Relaxed);
+                let cache_id = chimera_core_manager::OperationId::generate();
                 let _ = actor_ref
                     .call(
                         |reply| {
                             Message::Request(Request {
                                 command: Command::CacheStartupUnsettled {
-                                    operation_id: id,
+                                    operation_id,
                                     reason,
                                 },
                                 response: Response {
@@ -652,14 +650,12 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
     }
 
     pub async fn recover_startup(&self) -> anyhow::Result<()> {
-        let Self {
-            next_id, service, ..
-        } = self;
+        let Self { service, .. } = self;
 
         // Keep host-lock-before-mailbox ordering, matching every
         // Service transition and the initial StartupReconcile path.
         let transition = service.begin_transition().await?;
-        let operation_id = next_id.fetch_add(1, Ordering::Relaxed);
+        let operation_id = chimera_core_manager::OperationId::generate();
         self.execute(Command::RecoverStartup {
             operation_id,
             transition,
@@ -762,7 +758,6 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         let client = self.clone();
         super::worker::schedule_startup_recovery(
             self.actor_ref.clone(),
-            self.next_id.clone(),
             self.service.clone(),
             self.startup_recovery_pending.clone(),
             move || client.startup_recovery_needed(),
@@ -781,7 +776,6 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
     ) {
         super::worker::request_service_endpoint_down_if(
             self.actor_ref.clone(),
-            self.next_id.clone(),
             self.service.clone(),
             still_current,
             Command::ServiceEndpointDown,
@@ -864,7 +858,6 @@ impl<W: Send + 'static, P: Send + 'static> Clone for ActorClient<W, P> {
     fn clone(&self) -> Self {
         Self {
             actor_ref: self.actor_ref.clone(),
-            next_id: self.next_id.clone(),
             status: self.status.clone(),
             reconciler: self.reconciler.clone(),
             service_status: self.service_status.clone(),
