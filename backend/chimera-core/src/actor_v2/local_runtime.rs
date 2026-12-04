@@ -355,7 +355,8 @@ impl LocalRuntimeHost {
         endpoint: &dyn ControlEndpoint,
         expected_owner: (ExecutionHost, u64),
     ) -> anyhow::Result<crate::client::core_lifecycle::ports::PreparedCoreSettlement> {
-        self.reconcile_prepared_submission(prepared, core_spec, endpoint, expected_owner)
+        let expected = endpoint.status().await?;
+        self.reconcile_prepared_submission(prepared, core_spec, endpoint, expected_owner, &expected)
             .await?
             .into_applied()
     }
@@ -366,6 +367,7 @@ impl LocalRuntimeHost {
         core_spec: chimera_core_manager::CoreSpec,
         endpoint: &dyn ControlEndpoint,
         expected_owner: (ExecutionHost, u64),
+        expected: &crate::actor_v2::endpoint::CoreStatusSnapshot,
     ) -> anyhow::Result<crate::client::core_lifecycle::ports::PreparedSubmission> {
         anyhow::ensure!(
             !self.closed.load(Ordering::Acquire),
@@ -410,10 +412,27 @@ impl LocalRuntimeHost {
             Ok(status) => status,
             Err(error) => {
                 cleanup_candidate(candidate, "could not read checked runtime baseline").await;
-                return Err(error.into());
+                return Ok(
+                    crate::client::core_lifecycle::ports::PreparedSubmission::NotSubmitted(error),
+                );
             }
         };
-        let expected_applied = match expected_applied_revision(&status) {
+        // Ref CoreFacade::reconcile: the freshly sampled runtime must still
+        // match the admission baseline. Do not silently replace the CAS token
+        // with a newer revision after another operation changed the runtime.
+        if !super::facade::same_runtime_snapshot(Some(expected), Some(&status)) {
+            cleanup_candidate(candidate, "checked runtime baseline changed").await;
+            return Ok(
+                crate::client::core_lifecycle::ports::PreparedSubmission::NotSubmitted(
+                    chimera_core_manager::CoreError::new(
+                        CoreErrorKind::RevisionConflict,
+                        "runtime changed after the apply baseline was captured",
+                        false,
+                    ),
+                ),
+            );
+        }
+        let expected_applied = match expected_applied_revision(expected) {
             Ok(revision) => revision,
             Err(error) => {
                 cleanup_candidate(candidate, "checked runtime baseline is not authoritative").await;
@@ -421,25 +440,13 @@ impl LocalRuntimeHost {
             }
         };
         let operation_id = OperationId::generate();
-        let submission = CoreSubmission {
-            expected_owner: Some(expected_owner),
-            envelope: CoreCommandEnvelope {
-                operation_id,
-                command: CoreCommand::Reconcile(Box::new(ReconcileRequest {
-                    core: core_spec.clone(),
-                    config: ConfigInput::Inline {
-                        bytes: bytes.to_vec(),
-                        expected_digest: Some(prepared.intent.digest.clone()),
-                    },
-                    options: InstanceOptions {
-                        local_ipc: Some(prepared.intent.local_ipc),
-                        ..InstanceOptions::default()
-                    },
-                    expected_applied,
-                })),
-            },
-            core_type: Some(prepared.intent.core_type.clone()),
-        };
+        let submission = super::facade::reconcile_submission(
+            &prepared.intent,
+            core_spec.clone(),
+            Some(expected_owner),
+            expected_applied,
+            operation_id,
+        );
         let outcome = match self
             .submit_and_wait_terminal(endpoint, submission, operation_id, &status)
             .await
@@ -1630,19 +1637,7 @@ fn expected_applied_revision(
         }
     }
 
-    status
-        .revision
-        .as_ref()
-        .map(|revision| {
-            let epoch = chimera_core_manager::Epoch::new(revision.epoch)
-                .ok_or_else(|| anyhow::anyhow!("the applied revision reported epoch 0"))?;
-            Ok(RevisionId {
-                epoch,
-                generation: revision.generation,
-                effective_hash: revision.effective_hash.clone(),
-            })
-        })
-        .transpose()
+    Ok(super::facade::expected_applied_revision(Some(status))?)
 }
 
 fn confirmed_applied_revision(
@@ -2522,6 +2517,7 @@ mod tests {
                 spec.clone(),
                 &endpoint,
                 (ExecutionHost::Local, 3),
+                &endpoint.status().await.unwrap(),
             )
             .await
             .expect("rollback is an observed Core terminal, not an uncertain error");
@@ -2553,6 +2549,67 @@ mod tests {
         host.shutdown().await.unwrap();
     }
 
+    #[test]
+    fn stopped_core_ignores_stale_revision_but_running_core_retains_cas() {
+        let endpoint = recording_endpoint(false);
+        let mut status = endpoint.status.lock().unwrap().clone();
+        let running = expected_applied_revision(&status).unwrap().unwrap();
+        assert_eq!(running.generation, 2);
+        assert_eq!(running.effective_hash, "before-restore");
+        status.state = Some(CoreStateDetail::Stopped { reason: None });
+        assert_eq!(expected_applied_revision(&status).unwrap(), None);
+        status.revision.as_mut().unwrap().epoch = 0;
+        assert_eq!(expected_applied_revision(&status).unwrap(), None);
+        status.state = Some(CoreStateDetail::Running { epoch: 1, pid: 42 });
+        let error = expected_applied_revision(&status).unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<chimera_core_manager::CoreError>()
+                .unwrap()
+                .kind,
+            Some(CoreErrorKind::Internal)
+        );
+        status.state = None;
+        assert!(expected_applied_revision(&status).is_err());
+    }
+
+    #[tokio::test]
+    async fn prepared_submission_refuses_a_changed_admission_baseline() {
+        use crate::client::core_lifecycle::ports::PreparedSubmission;
+        let (_root, host, _paths) = runtime_host_fixture().await;
+        let (prepared, spec) = prepared_runtime_fixture(Arc::from("mode: rule\n"));
+        let endpoint = recording_endpoint(false);
+        let expected = endpoint.status().await.unwrap();
+        endpoint
+            .status
+            .lock()
+            .unwrap()
+            .revision
+            .as_mut()
+            .unwrap()
+            .generation += 1;
+        let result = host
+            .reconcile_prepared_submission(
+                &prepared,
+                spec,
+                &endpoint,
+                (ExecutionHost::Local, 3),
+                &expected,
+            )
+            .await
+            .unwrap();
+        let PreparedSubmission::NotSubmitted(error) = result else {
+            panic!("an advanced admission baseline cannot authorize another Core submission");
+        };
+        assert_eq!(error.kind, Some(CoreErrorKind::RevisionConflict));
+        assert!(!error.retryable);
+        assert!(error.operation_id.is_none());
+        assert!(endpoint.submitted.lock().unwrap().is_empty());
+        assert!(!host.outcome_uncertain());
+        assert!(host.confirmed_runtime_receipt().is_none());
+        host.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn prepared_core_failed_terminal_preserves_registry_error_identity() {
         use crate::client::core_lifecycle::ports::PreparedSubmission;
@@ -2565,7 +2622,13 @@ mod tests {
             retryable: true,
         });
         let result = host
-            .reconcile_prepared_submission(&prepared, spec, &endpoint, (ExecutionHost::Local, 3))
+            .reconcile_prepared_submission(
+                &prepared,
+                spec,
+                &endpoint,
+                (ExecutionHost::Local, 3),
+                &endpoint.status().await.unwrap(),
+            )
             .await
             .unwrap();
         let PreparedSubmission::Unchanged(cause) = result else {
@@ -2593,7 +2656,13 @@ mod tests {
             retryable: true,
         });
         let result = host
-            .reconcile_prepared_submission(&prepared, spec, &endpoint, (ExecutionHost::Local, 3))
+            .reconcile_prepared_submission(
+                &prepared,
+                spec,
+                &endpoint,
+                (ExecutionHost::Local, 3),
+                &endpoint.status().await.unwrap(),
+            )
             .await
             .unwrap();
         let PreparedSubmission::Unknown(cause) = result else {
@@ -2622,7 +2691,13 @@ mod tests {
         let mut endpoint = recording_endpoint(false);
         endpoint.lose_result = true;
         let terminal = host
-            .reconcile_prepared_submission(&prepared, spec, &endpoint, (ExecutionHost::Local, 3))
+            .reconcile_prepared_submission(
+                &prepared,
+                spec,
+                &endpoint,
+                (ExecutionHost::Local, 3),
+                &endpoint.status().await.unwrap(),
+            )
             .await
             .expect("the unobserved terminal is represented explicitly");
         let PreparedSubmission::Unknown(cause) = terminal else {

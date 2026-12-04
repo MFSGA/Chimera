@@ -442,65 +442,18 @@ impl CoreFacade {
                 false,
             )));
         }
-        // Ref main: a stopped core can still report its last revision, but
-        // that is not an applied runtime. Do not send that stale revision as
-        // the optimistic-concurrency token of the next reconcile.
-        let expected_applied = expected.snapshot.as_ref().and_then(|snapshot| {
-            if matches!(
-                snapshot.state,
-                Some(chimera_ipc::api::status::CoreStateDetail::Stopped { .. })
-            ) {
-                None
-            } else {
-                snapshot.revision.clone()
-            }
-        });
-        // `expected_applied` is the optimistic-concurrency guard: apply only if
-        // the manager is still on this revision. The wire carries the epoch as a
-        // plain `u64`, and `Epoch` rejects zero. Dropping the guard on a zero
-        // would turn a guarded apply into an unguarded one, so a value we cannot
-        // express is an error rather than `None`.
-        let expected_applied = expected_applied
-            .map(|revision| {
-                let epoch = Epoch::new(revision.epoch).ok_or_else(|| {
-                    CoreError::new(
-                        CoreErrorKind::Internal,
-                        "the applied revision reported epoch 0, which is not a valid epoch"
-                            .to_owned(),
-                        false,
-                    )
-                })?;
-                Ok::<_, CoreError>(RevisionId {
-                    epoch,
-                    generation: revision.generation,
-                    effective_hash: revision.effective_hash,
-                })
-            })
-            .transpose();
-        let expected_applied = match expected_applied {
+        let expected_applied = match expected_applied_revision(expected.snapshot.as_ref()) {
             Ok(revision) => revision,
             Err(error) => return Ok(ReconcileResult::NotSubmitted(error)),
         };
         let operation_id = OperationId::generate();
-        let submission = CoreSubmission {
-            expected_owner: Some((expected.host, expected.generation)),
-            envelope: CoreCommandEnvelope {
-                operation_id,
-                command: CoreCommand::Reconcile(Box::new(ReconcileRequest {
-                    core: core_spec,
-                    config: ConfigInput::Inline {
-                        bytes: intent.config_text.as_bytes().to_vec(),
-                        expected_digest: Some(intent.digest.clone()),
-                    },
-                    options: InstanceOptions {
-                        local_ipc: Some(intent.local_ipc),
-                        ..InstanceOptions::default()
-                    },
-                    expected_applied,
-                })),
-            },
-            core_type: Some(intent.core_type.clone()),
-        };
+        let submission = reconcile_submission(
+            intent,
+            core_spec,
+            Some((expected.host, expected.generation)),
+            expected_applied,
+            operation_id,
+        );
         let applied_owner = expected.clone();
         let output = match self.submit_and_wait(submission).await {
             Ok(output) => output,
@@ -857,6 +810,72 @@ impl CoreFacade {
             ));
         }
         terminal_output(info, ticket.id).map_err(CommandFailure::Terminal)
+    }
+}
+
+/// The ref reconcile CAS guard: a stopped Core's last revision is not applied.
+pub(super) fn expected_applied_revision(
+    snapshot: Option<&super::endpoint::CoreStatusSnapshot>,
+) -> Result<Option<RevisionId>, CoreError> {
+    let expected_applied = snapshot.and_then(|snapshot| {
+        if matches!(
+            snapshot.state,
+            Some(chimera_ipc::api::status::CoreStateDetail::Stopped { .. })
+        ) {
+            None
+        } else {
+            snapshot.revision.clone()
+        }
+    });
+    // `expected_applied` is the optimistic-concurrency guard: apply only if
+    // the manager is still on this revision. The wire carries the epoch as a
+    // plain `u64`, and `Epoch` rejects zero. Dropping the guard on a zero
+    // would turn a guarded apply into an unguarded one, so a value we cannot
+    // express is an error rather than `None`.
+    expected_applied
+        .map(|revision| {
+            let epoch = Epoch::new(revision.epoch).ok_or_else(|| {
+                CoreError::new(
+                    CoreErrorKind::Internal,
+                    "the applied revision reported epoch 0, which is not a valid epoch".to_owned(),
+                    false,
+                )
+            })?;
+            Ok::<_, CoreError>(RevisionId {
+                epoch,
+                generation: revision.generation,
+                effective_hash: revision.effective_hash,
+            })
+        })
+        .transpose()
+}
+
+/// The ref inline reconcile request, shared by the existing runtime owner.
+pub(super) fn reconcile_submission(
+    intent: &RuntimeIntent,
+    core_spec: CoreSpec,
+    expected_owner: Option<(ExecutionHost, ControllerGeneration)>,
+    expected_applied: Option<RevisionId>,
+    operation_id: OperationId,
+) -> CoreSubmission {
+    CoreSubmission {
+        expected_owner: expected_owner,
+        envelope: CoreCommandEnvelope {
+            operation_id,
+            command: CoreCommand::Reconcile(Box::new(ReconcileRequest {
+                core: core_spec,
+                config: ConfigInput::Inline {
+                    bytes: intent.config_text.as_bytes().to_vec(),
+                    expected_digest: Some(intent.digest.clone()),
+                },
+                options: InstanceOptions {
+                    local_ipc: Some(intent.local_ipc),
+                    ..InstanceOptions::default()
+                },
+                expected_applied,
+            })),
+        },
+        core_type: Some(intent.core_type.clone()),
     }
 }
 
