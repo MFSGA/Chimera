@@ -20,6 +20,7 @@ pub mod core_lifecycle;
 
 pub mod ports;
 pub mod runtime;
+mod runtime_error;
 pub mod runtime_recovery;
 
 pub mod logs;
