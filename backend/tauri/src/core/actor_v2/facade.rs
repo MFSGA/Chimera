@@ -312,7 +312,11 @@ impl CoreFacade {
             .core_router
             .as_ref()
             .context("prepared runtime requires the authoritative Core router")?;
-        let observed = router.refresh_status().await?;
+        use crate::client::core_lifecycle::ports::PreparedSubmission;
+        let observed = match router.refresh_status().await {
+            Ok(observed) => observed,
+            Err(error) => return Ok(PreparedSubmission::NotSubmitted(error)),
+        };
         let selected = local_runtime.run_type();
         let endpoint = self.endpoint_for_run_type(selected)?;
         anyhow::ensure!(
@@ -330,10 +334,25 @@ impl CoreFacade {
         let (outcome_tx, outcome_rx) = tokio::sync::oneshot::channel();
         let report_endpoint = endpoint.clone();
         let owner = (observed.host, observed.generation);
+        let Some(expected) = observed.snapshot else {
+            return Ok(PreparedSubmission::NotSubmitted(
+                chimera_core_manager::CoreError::new(
+                    chimera_core_manager::CoreErrorKind::BackendUnavailable,
+                    "prepared runtime requires an authoritative Core status snapshot",
+                    false,
+                ),
+            ));
+        };
         let result = self
             .run_local_mutation("checked runtime reconcile", async move {
                 let verdict = local_runtime
-                    .reconcile_prepared_submission(&prepared, core_spec, endpoint.as_ref(), owner)
+                    .reconcile_prepared_submission(
+                        &prepared,
+                        core_spec,
+                        endpoint.as_ref(),
+                        owner,
+                        &expected,
+                    )
                     .await?;
                 let _ = outcome_tx.send(verdict);
                 Ok(())
