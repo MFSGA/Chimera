@@ -1,14 +1,14 @@
 {
   "extends": "./tsconfig.prepare.json",
   "files": [
-    "manifest.ts",
-    "generate-latest-version.ts",
-    "manifest-node_test.ts"
+    "src/manifest/manifest.ts",
+    "src/manifest/generate-latest-version.ts",
+    "src/manifest/manifest_test.ts"
   ],
   "include": [
-    "manifest.ts",
-    "generate-latest-version.ts",
-    "manifest-node_test.ts",
+    "src/manifest/manifest.ts",
+    "src/manifest/generate-latest-version.ts",
+    "src/manifest/manifest_test.ts",
     "github-api.ts",
     "src/shared/*.ts",
     "src/prepare/types.ts",

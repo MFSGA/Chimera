@@ -1,9 +1,12 @@
 {
   "extends": "./tsconfig.prepare.json",
-  "files": ["prepare-nightly.ts", "prepare-nightly_test.ts"],
+  "files": [
+    "src/release/prepare-nightly.ts",
+    "src/release/prepare-nightly_test.ts"
+  ],
   "include": [
-    "prepare-nightly.ts",
-    "prepare-nightly_test.ts",
+    "src/release/prepare-nightly.ts",
+    "src/release/prepare-nightly_test.ts",
     "src/shared/*.ts"
   ],
   "exclude": []

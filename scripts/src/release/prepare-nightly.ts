@@ -1,7 +1,7 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
-import { runCommand } from './src/shared/command.ts';
-import { consola } from './src/shared/logger.ts';
+import { runCommand } from '../shared/command.ts';
+import { consola } from '../shared/logger.ts';
 
 type JsonObject = Record<string, any>;
 

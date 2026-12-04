@@ -1,5 +1,8 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
+import type { ArchMapping } from '../prepare/types.ts';
+import { colorize, consola } from '../shared/logger.ts';
+import { WORKSPACE_ROOT } from '../shared/repo-paths.ts';
 import {
   resolveChimeraClient,
   resolveChimeraClientAlpha,
@@ -10,9 +13,6 @@ import {
   resolveMihomoAlpha,
   type LatestVersionResolver,
 } from './manifest.ts';
-import type { ArchMapping } from './src/prepare/types.ts';
-import { colorize, consola } from './src/shared/logger.ts';
-import { WORKSPACE_ROOT } from './src/shared/repo-paths.ts';
 
 // === Constants ===
 

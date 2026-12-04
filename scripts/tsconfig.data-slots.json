@@ -1,9 +1,12 @@
 {
   "extends": "./tsconfig.prepare.json",
-  "files": ["extract-data-slots.ts", "extract-data-slots_test.ts"],
+  "files": [
+    "src/generate/extract-data-slots.ts",
+    "src/generate/extract-data-slots_test.ts"
+  ],
   "include": [
-    "extract-data-slots.ts",
-    "extract-data-slots_test.ts",
+    "src/generate/extract-data-slots.ts",
+    "src/generate/extract-data-slots_test.ts",
     "src/shared/*.ts"
   ],
   "exclude": []

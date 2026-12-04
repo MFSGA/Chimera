@@ -13,12 +13,12 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { WORKSPACE_ROOT } from '../shared/repo-paths.ts';
 import {
   collectDataSlots,
   generateDataSlots,
   renderDataSlots,
 } from './extract-data-slots.ts';
-import { WORKSPACE_ROOT } from './src/shared/repo-paths.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -62,7 +62,10 @@ test('data-slot extraction keeps the Chimera TSX scope and sorts unique names', 
 
 test('importing the Node generator does not write generated files', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'chimera-data-slots-import-'));
-  const scriptPath = path.join(root, 'scripts/extract-data-slots.ts');
+  const scriptPath = path.join(
+    root,
+    'scripts/src/generate/extract-data-slots.ts',
+  );
   const repoPathsPath = path.join(root, 'scripts/src/shared/repo-paths.ts');
   const generatedPath = path.join(
     root,
@@ -73,9 +76,10 @@ test('importing the Node generator does not write generated files', async () => 
   try {
     await writeFile(path.join(root, 'package.json'), '{"type":"module"}');
     await mkdir(path.dirname(repoPathsPath), { recursive: true });
+    await mkdir(path.dirname(scriptPath), { recursive: true });
     await mkdir(path.dirname(generatedPath), { recursive: true });
     await copyFile(
-      path.join(WORKSPACE_ROOT, 'scripts/extract-data-slots.ts'),
+      path.join(WORKSPACE_ROOT, 'scripts/src/generate/extract-data-slots.ts'),
       scriptPath,
     );
     await copyFile(
@@ -87,8 +91,6 @@ test('importing the Node generator does not write generated files', async () => 
     await execFileAsync(
       process.execPath,
       [
-        '--import',
-        'tsx',
         '--eval',
         `await import(${JSON.stringify(pathToFileURL(scriptPath).href)})`,
       ],

@@ -2,7 +2,7 @@
 // Run: pnpm run generate:data-slots
 import { glob, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { WORKSPACE_ROOT } from './src/shared/repo-paths.ts';
+import { WORKSPACE_ROOT } from '../shared/repo-paths.ts';
 
 const GENERATED_PATH = 'frontend/chimera/src/generated/data-slots.gen.ts';
 

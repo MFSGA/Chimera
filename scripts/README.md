@@ -18,7 +18,7 @@ Run `pnpm run test:changed-parts` (`node:test`) and `pnpm run typecheck:ci` for 
 
 **Reference:** `ref/scripts/src/generate/extract-data-slots.ts` at `ref@a01c6e3e8`. **Risk:** L1 for the script migration; regenerating production output is a separate behavior-changing action.
 
-- The public `pnpm run generate:data-slots` task now invokes Node.js 24. The existing `scripts/extract-data-slots.ts` entrypoint is kept in place pending the separate directory-layout cleanup, so no other caller needs a path migration.
+- The public `pnpm run generate:data-slots` task now invokes Node.js 24. The implementation now lives at `scripts/src/generate/extract-data-slots.ts`; the root task name stays unchanged.
 - Use upstream `node:fs/promises`, `node:path` and `shared/repo-paths.ts`. The only implementation substitution is Node 24's built-in `glob` instead of upstream `globby`, avoiding a new dependency and changes to the pre-existing dirty lockfile.
 - Preserve the Chimera-specific `frontend/chimera/src/**/*.tsx` scan scope, exact double-quoted `data-slot` match, sort/deduplication, output path and generated source banner. Do **not** silently widen to the upstream `frontend/*/src/**/*.tsx` glob or `frontend/nyanpasu/` output path.
 - `pnpm run test:data-slots` uses disposable fixture directories to verify the filtering, deduplication, ordering and byte-exact generator output. `pnpm run typecheck:data-slots` checks the Node entry and tests; both are included in the cross-platform `test_prepare` scripts matrix.
@@ -30,7 +30,7 @@ Run `pnpm run test:changed-parts` (`node:test`) and `pnpm run typecheck:ci` for 
 
 **Reference:** `ref/scripts/src/manifest/manifest.ts` and `ref/scripts/src/manifest/generate-latest-version.ts` at `ref@a01c6e3e8`. **Risk:** L2 for version/asset selection and L3 for associated CI maintenance workflow.
 
-- The root `pnpm run generate:manifest:latest-version` task now invokes Node 24. The existing Chimera paths (`scripts/manifest.ts`, `scripts/generate-latest-version.ts`) remain compatible with callers; `manifest.ts` uses the already migrated shared logger and `process.env`, and the generator uses upstream Node filesystem APIs and `WORKSPACE_ROOT`.
+- The root `pnpm run generate:manifest:latest-version` task now invokes Node 24. The implementation now lives in `scripts/src/manifest/`; `manifest.ts` uses the already migrated shared logger and `process.env`, and the generator uses upstream Node filesystem APIs and `WORKSPACE_ROOT`.
 - Preserve all **seven** existing resolver names, the complete Chimera/Clash/Mihomo architecture mapping, `manifest_version: 1`, and the JSON output contract. `ref`'s Meow resolver and reduced platform matrix are not suitable for Chimera's releases.
 - Preserve the previous no-op behavior: if current versions and asset mappings are unchanged after removing `updated_at`, do not write the file. On resolver rejection, the existing manifest stays untouched. The injectable resolver and temporary `workspaceRoot` parameters in the generator exist solely for offline verification of the same production path.
 - `pnpm run test:manifest:node` checks seven names, architecture mappings, successful writes, byte-stable unchanged content, timestamp updates only when needed, failure recovery, and branded Client/Alpha release metadata using mocked HTTP. `pnpm run typecheck:manifest` validates the Node 24 graph; both are wired into the cross-platform `test_prepare` CI job when scripts change.
@@ -50,7 +50,7 @@ Run `pnpm run test:changed-parts` (`node:test`) and `pnpm run typecheck:ci` for 
 - The cross-platform CI script matrix now executes those Node checks when scripts change. `.github/workflows/deps-create-updater.yaml` runs updater checks before publishing and drops only obsolete Deno setup; `test:nightly-build` retains the separate legacy Deno macOS updater-rename fixture until that module migrates.
 - **Not performed:** no real GitHub Release mutation, signing, CDN upload, updater publication, or host installer test. These are fixture-level tests, not proof that the production release workflow has completed. L3 workflow changes require review before merging.
 
-**Rollback:** restore `prepare-nightly.ts`, `updater-nightly.ts`, their tests and scoped tsconfigs, root commands, and related CI job steps. Preserve `pnpm-lock.yaml`, `ref/`, `manifest/version.json`, `frontend/chimera/src/generated/data-slots.gen.ts`, and unrelated working files.
+**Rollback:** restore `src/release/prepare-nightly.ts`, `src/updater/updater-nightly.ts`, their tests and scoped tsconfigs, root commands, and related CI job steps. Preserve `pnpm-lock.yaml`, `ref/`, `manifest/version.json`, `frontend/chimera/src/generated/data-slots.gen.ts`, and unrelated working files.
 
 ---
 
