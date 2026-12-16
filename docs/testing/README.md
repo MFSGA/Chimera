@@ -239,3 +239,17 @@ e2e 构建跳过单实例与自启动相关行为，见 [lib.rs](../../backend/t
 - [ ] 证据可定位、已脱敏，执行范围和未运行项准确（T13–T14）。
 
 不适用的条目应写原因。确有依赖限制的例外，必须使用模板记录规则 ID、版本和最小复现、替代验证、未覆盖行为、责任任务及解除条件；在 spec 中链接该记录。例外不得修改测试的事实结论，不得以“旧测试也是这样写的”作为依据。审查者按这些信息评估；文档本身不增加逐步向用户确认的流程。
+
+## 附：WebUI 浏览器冒烟测试（真实浏览器 + 合成 RPC）
+
+`pnpm test:webui:browser` 是 **浏览器客户端边界测试**，不是桌面 E2E、真实 HTTPS 认证服务器测试、网络数据平面测试或视觉回归测试。
+
+1. `pnpm web:build` 构建浏览器应用，默认读取 `backend/tauri/tmp/dist`。亦可通过 `CHIMERA_WEBUI_DIST=/absolute/dist` 指向独立构建产物。
+2. 需要本机已安装 Edge 或 Chrome；不在默认安装位置时设置 `CHIMERA_BROWSER_BIN=/absolute/path/to/browser`。
+3. 启动真实浏览器的独立临时用户配置。合成 HTTP/RPC 服务只监听 `127.0.0.1`，不访问当前 Chimera 后端或生产凭据。
+4. 测试客户端 `rpc_describe`、授权首页、拒绝直接访问、设置 RPC 写入参数、退出登录、401、会话撤销、日志安全摘要与 Profiles 安全列表。客户端 mutation 通过 CDP 的 DOM `.click()` 激活，**不证明原生鼠标/PointerEvent 或真实后端配置落盘**。
+5. 断言基于浏览器实际渲染文本、请求追踪、路由及运行时异常，而不是仅检查静态文件是否可读取；不重试有状态写入。
+
+`CHIMERA_WEBUI_DIST=/path/to/isolated-build pnpm test:webui:browser` 可避免覆盖桌面准备的打包产物。若未安装支持 CDP 的浏览器，测试明确失败，不作为成功的跳过。真正的 HTTPS Cookie、权限后端裁决、资源嵌入需要另跑 Rust HTTP 集成测试；Windows/Linux 安装包需要各自目标平台的安装验证。
+
+App/Service 日志浏览器场景扩展：测试同一套实际构建产物中只读文件日志摘要、授权正文、App → Service 切换时关闭旧会话、退出登录之前发送 `close_log_session`、远程撤销后停止查询，并检查无敏感 RPC 越权调用。服务端日志查询 API 是带 owner 的租约（当前 45 秒）；**撤销后无法保证仍有权发出关闭 RPC**，因此浏览器会立即清理本地会话状态并尽力发出关闭请求，服务器依靠租约超时回收。不要将此测试写成“服务端撤销瞬间所有文件会话立即回收”的验收结果。

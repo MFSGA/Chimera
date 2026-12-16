@@ -148,10 +148,9 @@ jobs:
           echo "Download finished, attempting to extract"
           expand.exe $outfile -F:* ./backend/tauri
           echo "Extraction finished"
-      # todo: optimize the prepare script
-      - name: Prepare (Windows NSIS and Portable) with fixed WebView
+      - name: Prepare fixed WebView layout
         if: ${{ inputs.fixed-webview == true }}
-        run: ${{ inputs.nightly == true && 'pnpm prepare:nightly --nsis --fixed-webview' || 'pnpm prepare:release --nsis --fixed-webview' }}
+        run: pnpm prepare:fixed-webview
 
       - name: Build UI
         run: |
@@ -163,7 +162,12 @@ jobs:
       - name: Nightly Prepare
         if: ${{ inputs.nightly == true }}
         run: |
-          pnpm prepare:nightly --nsis
+          if ('${{ inputs.fixed-webview }}' -eq 'true') {
+            pnpm prepare:nightly --nsis --fixed-webview
+          } else {
+            pnpm prepare:nightly --nsis
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Tauri build
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -181,8 +185,12 @@ jobs:
             if ($target) { pnpm build:nightly --target $target }
             else { pnpm build:nightly }
           } else {
-            if ($target) { pnpm tauri build -f default-meta --target $target }
-            else { pnpm tauri build -f default-meta }
+            $buildArgs = @('tauri', 'build', '-f', 'default-meta')
+            if ($target) { $buildArgs += @('--target', $target) }
+            if ('${{ inputs.fixed-webview }}' -eq 'true') {
+              $buildArgs += @('-c', './backend/tauri/tauri.fixed-webview.conf.json')
+            }
+            pnpm @buildArgs
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -196,6 +204,12 @@ jobs:
             ./backend/target/**/bundle/**/*.zip.sig
             ./backend/target/**/bundle/**/*.sig
 
+      - name: Create portable archive
+        if: ${{ inputs.portable == true }}
+        env:
+          RUST_ARCH: ${{ inputs.arch }}
+        run: ${{ inputs.fixed-webview == true && 'pnpm build:portable --fixed-webview' || 'pnpm build:portable' }}
+
       - name: Upload portable
         if: ${{ inputs.portable == true }}
         uses: actions/upload-artifact@v7
@@ -203,3 +217,4 @@ jobs:
           name: Clash.Nyanpasu-windows-${{ inputs.arch }}${{ inputs.fixed-webview == true && '-fixed-webview' || '' }}-portable
           path: |
             ./*_portable.zip
+          if-no-files-found: error
