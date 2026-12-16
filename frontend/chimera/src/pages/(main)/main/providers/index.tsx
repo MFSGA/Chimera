@@ -9,22 +9,20 @@ import {
 import { cn } from '@chimera/ui';
 import { Button } from '@chimera/ui/button';
 import { EmptyState } from '@chimera/ui/empty-state';
-import { LinearProgress } from '@chimera/ui/progress';
-import TextMarquee from '@chimera/ui/text-marquee';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import RefreshRounded from '~icons/material-symbols/refresh-rounded';
 import type { ComponentProps, PropsWithChildren } from 'react';
 import { useBlockTask } from '@/components/providers/block-task-provider';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
-import { getLocale } from '@/paraglide/runtime';
 import { formatError } from '@/utils';
-import { formatRelativeTime } from '@/utils/date';
-import { formatBytes } from '@/utils/format-bytes';
 import { message } from '@/utils/notification';
 import { runProviderAction } from './_modules/provider-action';
+import {
+  ProxyProviderSummary,
+  RuleProviderSummary,
+} from './_modules/provider-summary';
 import { useProxiesProviderUpdate } from './_modules/use-proxies-provider-update';
-import { useProxiesSubscription } from './_modules/use-proxies-subscription';
 import { useRulesProviderUpdate } from './_modules/use-rules-provider-update';
 
 export const Route = createFileRoute('/(main)/main/providers/')({
@@ -87,9 +85,6 @@ const GroupContent = ({ children }: PropsWithChildren) => {
 };
 
 const Proxies = ({ data }: { data: ClashProxiesProviderQueryItem }) => {
-  const { progress, total, used, hasSubscriptionInfo } =
-    useProxiesSubscription(data);
-
   const blockTask = useProxiesProviderUpdate(data);
 
   const handleClick = useLockFn(async () => {
@@ -108,35 +103,7 @@ const Proxies = ({ data }: { data: ClashProxiesProviderQueryItem }) => {
           key: data.name,
         }}
       >
-        <div className="flex items-center justify-between gap-2">
-          <TextMarquee className="text-sm font-medium">{data.name}</TextMarquee>
-
-          <div className="text-xs text-nowrap text-zinc-700 dark:text-zinc-300">
-            {formatRelativeTime(data.updatedAt, Date.now(), getLocale())}
-          </div>
-        </div>
-
-        <div className="text-xs text-zinc-500">
-          {data.vehicleType}/{data.type}
-        </div>
-
-        <div className="flex flex-1 flex-col gap-2 text-xs text-zinc-500">
-          {hasSubscriptionInfo && (
-            <>
-              <LinearProgress value={progress} />
-
-              <TextMarquee>
-                <div className="flex items-center justify-between gap-2 text-xs font-bold">
-                  <div>{progress.toFixed(2)}%</div>
-
-                  <div>
-                    {formatBytes(used)} / {formatBytes(total)}
-                  </div>
-                </div>
-              </TextMarquee>
-            </>
-          )}
-        </div>
+        <ProxyProviderSummary data={data} />
 
         <div className="flex items-center justify-between">
           <div className="bg-surface-variant text-secondary rounded-full px-2 py-1 text-[10px]">
@@ -187,17 +154,7 @@ const Rules = ({ data }: { data: ClashRulesProviderQueryItem }) => {
           key: data.name,
         }}
       >
-        <div className="flex items-center justify-between gap-2">
-          <TextMarquee className="text-sm font-medium">{data.name}</TextMarquee>
-
-          <div className="text-xs text-nowrap text-zinc-700 dark:text-zinc-300">
-            {formatRelativeTime(data.updatedAt, Date.now(), getLocale())}
-          </div>
-        </div>
-
-        <div className="text-xs text-zinc-500">
-          {data.vehicleType}/{data.type}
-        </div>
+        <RuleProviderSummary data={data} />
 
         <div className="flex items-center justify-between">
           <div className="bg-surface-variant text-secondary rounded-full px-2 py-1 text-[10px]">

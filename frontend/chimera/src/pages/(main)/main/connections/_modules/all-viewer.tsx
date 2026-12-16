@@ -155,6 +155,7 @@ const AllViewer = memo(function AllViewer({
   onViewRuleUsage,
   focusRowId,
   openDetailsOnClick,
+  canClose = true,
 }: {
   search: string;
   proxy?: string | null;
@@ -164,6 +165,7 @@ const AllViewer = memo(function AllViewer({
   // The row to scroll to and highlight once it appears.
   focusRowId?: string;
   openDetailsOnClick?: boolean;
+  canClose?: boolean;
 }) {
   const { connections, rows: activeRows } = useActiveConnectionRows({
     search,
@@ -209,6 +211,7 @@ const AllViewer = memo(function AllViewer({
   const closeDetail = useCallback(() => setDetailTarget(null), []);
 
   const closeDetailConnection = useMemo(() => {
+    if (!canClose) return undefined;
     if (detailTarget?.kind !== 'active') {
       return undefined;
     }
@@ -216,7 +219,7 @@ const AllViewer = memo(function AllViewer({
     const { id } = detailTarget;
 
     return () => deleteConnectionsRef.current(id);
-  }, [detailTarget]);
+  }, [detailTarget, canClose]);
 
   const renderRow = useCallback(
     (row: AnyConnectionRow, props: RowProps) =>
@@ -230,7 +233,11 @@ const AllViewer = memo(function AllViewer({
               id: row.active.id,
             })
           }
-          onCloseConnection={() => deleteConnectionsRef.current(row.active.id)}
+          onCloseConnection={
+            canClose
+              ? () => deleteConnectionsRef.current(row.active.id)
+              : undefined
+          }
           openDetailsOnClick={openDetailsOnClick}
         />
       ) : (
@@ -242,7 +249,7 @@ const AllViewer = memo(function AllViewer({
           openDetailsOnClick={openDetailsOnClick}
         />
       ),
-    [openDetailsOnClick],
+    [openDetailsOnClick, canClose],
   );
 
   const columns = useMemo(

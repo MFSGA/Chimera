@@ -20,6 +20,10 @@ import {
   useRef,
   useState,
 } from 'react';
+import {
+  THEME_CSS_VARS_KEY,
+  THEME_PALETTE_KEY,
+} from '@/utils/persisted-state-keys';
 import { insertStyle } from '@/utils/styled';
 import {
   generateThemeCssVars,
@@ -37,9 +41,6 @@ export const DEFAULT_COLOR = '#1867C0';
 const DEFAULT_FONT_FAMILY = `"Roboto", "Helvetica", "Arial", sans-serif, "Color Emoji Flags"," Color Emoji"`;
 
 const CUSTOM_THEME_KEY = 'custom-theme' as const;
-
-const THEME_PALETTE_KEY = 'theme-palette-v1' as const;
-const THEME_CSS_VARS_KEY = 'theme-css-vars-v1' as const;
 
 const changeHtmlThemeMode = (mode: Omit<ThemeMode, 'system'>) => {
   const root = document.documentElement;

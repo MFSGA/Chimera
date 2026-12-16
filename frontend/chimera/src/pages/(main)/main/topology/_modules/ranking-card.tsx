@@ -64,11 +64,13 @@ export type RankingCardProps = {
   icon: ComponentType<SVGProps<SVGSVGElement>>;
   title: string;
   ranking: Ranking;
+  allowViewAll?: boolean;
 };
 export default function RankingCard({
   icon: Icon,
   title,
   ranking,
+  allowViewAll = true,
 }: RankingCardProps) {
   const [viewAll, setViewAll] = useState(false);
   const { dimension } = ranking;
@@ -99,12 +101,14 @@ export default function RankingCard({
           <CountBadge count={ranking.distinct} />
         </div>
 
-        <Button
-          className="h-7 shrink-0 px-2 text-xs whitespace-nowrap"
-          onClick={() => setViewAll(true)}
-        >
-          {m.traffic_rank_view_all()}
-        </Button>
+        {allowViewAll && (
+          <Button
+            className="h-7 shrink-0 px-2 text-xs whitespace-nowrap"
+            onClick={() => setViewAll(true)}
+          >
+            {m.traffic_rank_view_all()}
+          </Button>
+        )}
       </div>
 
       <div className="flex min-w-0 flex-col gap-0.5">
@@ -158,12 +162,14 @@ export default function RankingCard({
           </p>
         )}
       </div>
-      <RankingModal
-        open={viewAll}
-        onOpenChange={setViewAll}
-        title={title}
-        dimension={dimension}
-      />
+      {allowViewAll && viewAll && (
+        <RankingModal
+          open={viewAll}
+          onOpenChange={setViewAll}
+          title={title}
+          dimension={dimension}
+        />
+      )}
     </Card>
   );
 }

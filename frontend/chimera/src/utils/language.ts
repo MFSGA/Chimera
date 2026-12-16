@@ -4,12 +4,11 @@ import {
   locales,
   type Locale,
 } from '@/paraglide/runtime';
+import { CACHED_LANGUAGE_STORAGE_KEY } from './persisted-state-keys';
 
 export type Language = (typeof locales)[number];
 
-export const LANGUAGE_STORAGE_KEY = 'paraglide-language-cache';
-
-const CACHED_LANGUAGE_STORAGE_KEY = btoa(LANGUAGE_STORAGE_KEY);
+export { LANGUAGE_STORAGE_KEY } from './persisted-state-keys';
 
 const LEGACY_LANGUAGE_ALIASES: Record<string, Language> = {
   'en-us': 'en',
@@ -28,11 +27,20 @@ export const normalizeLanguage = (value: unknown): Language | null => {
 };
 
 export const setCachedLanguage = (language: Language) => {
-  localStorage.setItem(CACHED_LANGUAGE_STORAGE_KEY, language);
+  try {
+    localStorage.setItem(CACHED_LANGUAGE_STORAGE_KEY, language);
+  } catch {
+    /* Browser storage may be unavailable. */
+  }
 };
 
-export const getCachedLanguage = (): Language | null =>
-  normalizeLanguage(localStorage.getItem(CACHED_LANGUAGE_STORAGE_KEY));
+export const getCachedLanguage = (): Language | null => {
+  try {
+    return normalizeLanguage(localStorage.getItem(CACHED_LANGUAGE_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+};
 
 defineCustomClientStrategy('custom-extension', {
   getLocale: () => {

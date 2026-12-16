@@ -1,0 +1,270 @@
+import {
+  useRemoteAccess,
+  useRemoteAccessCertificate,
+  type TlsCertificateDetails,
+} from '@chimera/interface';
+import { Button } from '@chimera/ui/button';
+import { Card, CardContent, CardFooter, CardHeader } from '@chimera/ui/card';
+import {
+  Modal,
+  ModalClose,
+  ModalContent,
+  ModalTitle,
+  ModalTrigger,
+} from '@chimera/ui/modal';
+import { ask } from '@tauri-apps/plugin-dialog';
+import { useState, type ReactNode } from 'react';
+import * as m from '@/paraglide/messages';
+import { formatError } from '@/utils';
+import { formatDate } from '@/utils/date';
+import {
+  ItemLabel,
+  ItemLabelDescription,
+  ItemLabelText,
+} from '../../../../_modules/settings-card';
+
+/** One labelled field of a certificate. */
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col" data-slot="remote-access-certificate-field">
+      <dt className="text-on-surface-variant text-xs">{label}</dt>
+
+      <dd className="text-sm break-all select-text">{children}</dd>
+    </div>
+  );
+}
+
+/** The issuer, marked when the certificate signs itself. */
+function issuerOf(certificate: TlsCertificateDetails) {
+  return certificate.issuer === certificate.subject
+    ? `${certificate.issuer} (${m.settings_remote_access_certificate_self_signed()})`
+    : certificate.issuer;
+}
+
+const listOf = (values: string[]) =>
+  values.length > 0 ? values.join(', ') : '—';
+
+/** Every field a certificate viewer shows of one certificate. */
+function CertificateFields({
+  certificate,
+}: {
+  certificate: TlsCertificateDetails;
+}) {
+  return (
+    <dl className="flex flex-col gap-3">
+      <Field label={m.settings_remote_access_certificate_subject()}>
+        {certificate.subject}
+      </Field>
+
+      <Field label={m.settings_remote_access_certificate_issuer()}>
+        {issuerOf(certificate)}
+      </Field>
+
+      <Field label={m.settings_remote_access_certificate_serial()}>
+        <code>{certificate.serial}</code>
+      </Field>
+
+      <Field label={m.settings_remote_access_certificate_not_before()}>
+        {formatDate(certificate.not_before_ms)}
+      </Field>
+
+      <Field label={m.settings_remote_access_certificate_not_after()}>
+        {formatDate(certificate.not_after_ms)}
+      </Field>
+
+      {certificate.dns_names.length + certificate.ip_addresses.length > 0 && (
+        <>
+          <Field label={m.settings_remote_access_certificate_dns_names()}>
+            {listOf(certificate.dns_names)}
+          </Field>
+
+          <Field label={m.settings_remote_access_certificate_ip_addresses()}>
+            {listOf(certificate.ip_addresses)}
+          </Field>
+        </>
+      )}
+
+      <Field label={m.settings_remote_access_certificate_signature_algorithm()}>
+        {certificate.signature_algorithm}
+      </Field>
+
+      <Field
+        label={m.settings_remote_access_certificate_public_key_algorithm()}
+      >
+        {certificate.public_key_algorithm}
+      </Field>
+
+      <Field label={m.settings_remote_access_certificate_sha256()}>
+        <code>{certificate.sha256}</code>
+      </Field>
+
+      <Field label={m.settings_remote_access_certificate_sha1()}>
+        <code>{certificate.sha1}</code>
+      </Field>
+    </dl>
+  );
+}
+
+/** The root and the current certificate in full, and the platform's own viewer for the root. */
+function CertificateDetailsModal({
+  authority,
+  leaf,
+}: {
+  authority: TlsCertificateDetails;
+  leaf: TlsCertificateDetails | null;
+}) {
+  return (
+    <ModalContent>
+      <Card
+        className="max-h-[85vh] w-[32rem] max-w-full overflow-y-auto"
+        data-slot="remote-access-certificate-dialog"
+      >
+        <CardHeader>
+          <ModalTitle>
+            {m.settings_remote_access_certificate_details()}
+          </ModalTitle>
+        </CardHeader>
+
+        <CardContent className="flex flex-col gap-4">
+          <section className="flex flex-col gap-2">
+            <h3 className="text-sm font-medium">
+              {m.settings_remote_access_certificate_authority_section()}
+            </h3>
+
+            <CertificateFields certificate={authority} />
+          </section>
+
+          <section className="flex flex-col gap-2">
+            <h3 className="text-sm font-medium">
+              {m.settings_remote_access_certificate_leaf_section()}
+            </h3>
+
+            {leaf ? (
+              <CertificateFields certificate={leaf} />
+            ) : (
+              <p className="text-on-surface-variant text-sm">
+                {m.settings_remote_access_certificate_leaf_none()}
+              </p>
+            )}
+          </section>
+        </CardContent>
+
+        <CardFooter className="gap-1">
+          <ModalClose>{m.common_close()}</ModalClose>
+        </CardFooter>
+      </Card>
+    </ModalContent>
+  );
+}
+
+/**
+ * The local root clients trust, which outlives every renewal: its fingerprint, name and validity,
+ * its export and replacement. Below it, the short-lived certificate it issued to the listener,
+ * which is renewed when the addresses change or before it expires. Both are read from the saved
+ * settings, so they show while nothing listens.
+ */
+export default function CertificateSettings() {
+  const { resetCertificate } = useRemoteAccess();
+  const { query } = useRemoteAccessCertificate();
+  const [error, setError] = useState<string | null>(null);
+
+  const authority = query.data?.authority ?? null;
+  const leaf = query.data?.leaf ?? null;
+
+  const handleReset = async () => {
+    setError(null);
+
+    const confirmed = await ask(
+      m.settings_remote_access_certificate_reset_confirm(),
+      { kind: 'warning' },
+    );
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      await resetCertificate.mutateAsync();
+    } catch (failure) {
+      setError(formatError(failure));
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2" data-slot="remote-access-certificate">
+      <ItemLabel>
+        <ItemLabelText>
+          {m.settings_remote_access_certificate_title()}
+        </ItemLabelText>
+
+        <ItemLabelDescription>
+          {m.settings_remote_access_certificate_description()}
+        </ItemLabelDescription>
+      </ItemLabel>
+
+      {authority ? (
+        <dl className="flex flex-col gap-2">
+          <Field label={m.settings_remote_access_certificate_sha256()}>
+            <code data-slot="remote-access-fingerprint">
+              {authority.sha256}
+            </code>
+          </Field>
+
+          <Field label={m.settings_remote_access_certificate_subject()}>
+            {authority.subject}
+          </Field>
+
+          <Field label={m.settings_remote_access_certificate_validity()}>
+            {m.settings_remote_access_certificate_validity_range({
+              from: formatDate(authority.not_before_ms),
+              to: formatDate(authority.not_after_ms),
+            })}
+          </Field>
+
+          <Field label={m.settings_remote_access_certificate_leaf_section()}>
+            {leaf
+              ? m.settings_remote_access_certificate_leaf_summary({
+                  date: formatDate(leaf.not_after_ms),
+                })
+              : m.settings_remote_access_certificate_leaf_none()}
+          </Field>
+        </dl>
+      ) : (
+        query.isSuccess && (
+          <ItemLabelDescription data-slot="remote-access-certificate-none">
+            {m.settings_remote_access_certificate_none()}
+          </ItemLabelDescription>
+        )
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        {authority && (
+          <>
+            <Modal>
+              <ModalTrigger asChild>
+                <Button variant="stroked">
+                  {m.settings_remote_access_certificate_details()}
+                </Button>
+              </ModalTrigger>
+
+              <CertificateDetailsModal authority={authority} leaf={leaf} />
+            </Modal>
+          </>
+        )}
+
+        <Button
+          variant="stroked"
+          disabled={resetCertificate.isPending}
+          onClick={handleReset}
+        >
+          {m.settings_remote_access_certificate_reset()}
+        </Button>
+      </div>
+
+      {(error || query.isError) && (
+        <p role="alert" className="text-error text-sm">
+          {error ?? m.settings_remote_access_certificate_error()}
+        </p>
+      )}
+    </div>
+  );
+}
