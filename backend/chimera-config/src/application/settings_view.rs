@@ -71,6 +71,7 @@ pub struct ApplicationSettings {
     /// Whether the network rules are on. The rules and the default actions name the user's
     /// networks by Wi-Fi name and gateway MAC address, so they are only in the full config.
     pub network_automation_enabled: bool,
+    pub remote_access: super::RemoteAccessConfig,
     pub enable_tray_text: bool,
     pub enable_tray_traffic: bool,
     pub use_legacy_ui: bool,
@@ -118,6 +119,7 @@ impl From<&ChimeraAppConfig> for ApplicationSettings {
             stun_servers,
             ip_lookup_providers,
             pac_url,
+            remote_access,
             network_automation,
             enable_tray_text,
             enable_tray_traffic,
@@ -165,6 +167,7 @@ impl From<&ChimeraAppConfig> for ApplicationSettings {
             ip_lookup_providers: ip_lookup_providers.clone(),
             pac_configured: pac_url.is_some(),
             network_automation_enabled: network_automation.enabled,
+            remote_access: remote_access.clone(),
             enable_tray_text: *enable_tray_text,
             enable_tray_traffic: *enable_tray_traffic,
             use_legacy_ui: *use_legacy_ui,

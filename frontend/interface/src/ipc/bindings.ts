@@ -306,6 +306,74 @@ export const commands = {
     typedError<ChimeraAppConfig_Serialize, string>(
       __TAURI_INVOKE('get_app_config'),
     ),
+  getRemoteAccessSettings: () =>
+    typedError<RemoteAccessConfig, string>(
+      __TAURI_INVOKE('get_remote_access_settings'),
+    ),
+  /**  Shared command transport entrypoint; the window identity is resolved by Tauri, never by input. */
+  callRpc: (method: string, params: RpcValue) =>
+    typedError<RpcValue, RpcError>(
+      __TAURI_INVOKE('call_rpc', { method, params }),
+    ),
+  getHttpServerStatus: () =>
+    typedError<HttpServerStatus, string>(
+      __TAURI_INVOKE('get_http_server_status'),
+    ),
+  getLocalSocketStatus: () =>
+    typedError<LocalSocketStatus, string>(
+      __TAURI_INVOKE('get_local_socket_status'),
+    ),
+  getRemoteAccessCertificate: () =>
+    typedError<
+      {
+        /**  The root to compare, pin or import; it outlives every renewal. */
+        authority: TlsCertificateDetails;
+        /**
+         *  The certificate the listener presents now, or `None` before it first served HTTPS since
+         *  the application started.
+         */
+        leaf: TlsCertificateDetails | null;
+      } | null,
+      string
+    >(__TAURI_INVOKE('get_remote_access_certificate')),
+  listLocalNetworks: () =>
+    typedError<LocalNetwork[], string>(__TAURI_INVOKE('list_local_networks')),
+  createHttpLaunchUrl: () =>
+    typedError<string | null, string>(__TAURI_INVOKE('create_http_launch_url')),
+  /**
+   *  Open a fresh, short-lived launch URL using the native shell. Do not return the
+   *  bearer launch code to the GUI or include it in an opener failure.
+   */
+  openHttpWebui: () =>
+    typedError<null, string>(__TAURI_INVOKE('open_http_webui')),
+  listRemoteAccessTokens: () =>
+    typedError<AccessTokenSummary[], string>(
+      __TAURI_INVOKE('list_remote_access_tokens'),
+    ),
+  createRemoteAccessToken: (request: CreateRemoteAccessTokenRequest) =>
+    typedError<CreatedRemoteAccessToken, string>(
+      __TAURI_INVOKE('create_remote_access_token', { request }),
+    ),
+  revokeRemoteAccessToken: (id: string) =>
+    typedError<null, string>(
+      __TAURI_INVOKE('revoke_remote_access_token', { id }),
+    ),
+  listRemoteBrowserSessions: () =>
+    typedError<BrowserSessionSummary[], string>(
+      __TAURI_INVOKE('list_remote_browser_sessions'),
+    ),
+  revokeRemoteBrowserSession: (id: string) =>
+    typedError<null, string>(
+      __TAURI_INVOKE('revoke_remote_browser_session', { id }),
+    ),
+  setRemoteAccess: (config: RemoteAccessConfig) =>
+    typedError<RemoteAccessMutationResult, string>(
+      __TAURI_INVOKE('set_remote_access', { config }),
+    ),
+  resetRemoteAccessTls: () =>
+    typedError<RemoteAccessMutationResult, string>(
+      __TAURI_INVOKE('reset_remote_access_tls'),
+    ),
   patchAppConfig: (patch: ChimeraAppConfigPatch_Deserialize) =>
     typedError<MutationOutcome<null>, string>(
       __TAURI_INVOKE('patch_app_config', { patch }),
@@ -646,6 +714,9 @@ export const commands = {
     ),
   isPortable: () => typedError<boolean, string>(__TAURI_INVOKE('is_portable')),
   isAppimage: () => typedError<boolean, string>(__TAURI_INVOKE('is_appimage')),
+  /**  Native installation only: never expose filesystem placement through remote RPC. */
+  installCli: () =>
+    typedError<CliInstallation, string>(__TAURI_INVOKE('install_cli')),
   isTrayIconSet: (mode: TrayIcon) =>
     typedError<boolean, string>(__TAURI_INVOKE('is_tray_icon_set', { mode })),
   isWidgetIconSet: (mode: TrayIcon) =>
@@ -834,6 +905,38 @@ export const events = {
 };
 
 /* Types */
+/**  An access level. The derived order is the implication: `Write >= Read`. */
+export type Access = 'read' | 'write';
+
+/**  Lifecycle state reported for a named access token (non-secret). */
+export type AccessTokenStatus =
+  /**  Token may authenticate and issue sessions until optional expiry. */
+  | 'active'
+  /**  Token has passed its `expires_at_ms` timestamp. */
+  | 'expired';
+
+/**
+ *  Non-secret metadata for a persisted access token.
+ *
+ *  Never contains the raw bearer token or its SHA-256 hash.
+ */
+export type AccessTokenSummary = {
+  /**  Public non-secret token identifier. */
+  id: string;
+  /**  User-assigned display label. */
+  name: string;
+  /**  What this token was granted. */
+  grant: Grant;
+  /**  Wall-clock creation timestamp in Unix epoch milliseconds. */
+  created_at_ms: number;
+  /**  Optional wall-clock expiration timestamp in Unix epoch milliseconds. */
+  expires_at_ms: number | null;
+  /**  Wall-clock timestamp of last successful verification, if any. */
+  last_used_at_ms: number | null;
+  /**  Current status at inspection time. */
+  status: AccessTokenStatus;
+};
+
 export type AgentActionKind =
   | 'set_routing_mode'
   | 'set_tun_enabled'
@@ -1178,6 +1281,248 @@ export type AppUpdateSnapshot = {
 
 export type AppUpdateStateChanged = AppUpdateSnapshot;
 
+/**
+ *  A patch of the ordinary preferences.
+ *
+ *  An omitted field stays unchanged, and so does a field sent as `null`: for an ordinary
+ *  preference `null` is a no-op, not a clear. Only `release_channel` treats an explicit `null`
+ *  as "clear the value" (a double option), and `window_close` is a nested patch that names only
+ *  the window kinds it changes.
+ *
+ *  It is decoded only through the full patch ([`TryFrom`]), so unrelated unknown keys are ignored
+ *  as before and a privileged field is refused instead of silently dropped.
+ */
+export type ApplicationPreferencesPatch =
+  | ApplicationPreferencesPatch_Serialize
+  | ApplicationPreferencesPatch_Deserialize;
+
+/**
+ *  A patch of the ordinary preferences.
+ *
+ *  An omitted field stays unchanged, and so does a field sent as `null`: for an ordinary
+ *  preference `null` is a no-op, not a clear. Only `release_channel` treats an explicit `null`
+ *  as "clear the value" (a double option), and `window_close` is a nested patch that names only
+ *  the window kinds it changes.
+ *
+ *  It is decoded only through the full patch ([`TryFrom`]), so unrelated unknown keys are ignored
+ *  as before and a privileged field is refused instead of silently dropped.
+ */
+export type ApplicationPreferencesPatch_Deserialize = {
+  app_singleton_port?: number | null;
+  app_log_level?: LoggingLevel_Deserialize | null;
+  core_logs?: CoreLogSettings | null;
+  language?: I18nLanguage_Deserialize | null;
+  theme_mode?: ThemeMode | null;
+  traffic_graph?: boolean | null;
+  enable_memory_usage?: boolean | null;
+  lighten_animation_effects?: boolean | null;
+  enable_silent_start?: boolean | null;
+  theme_color?: string | null;
+  default_latency_test?: string | null;
+  enable_builtin_enhanced?: boolean | null;
+  proxy_layout_column?: number | null;
+  max_log_files?: number | null;
+  enable_auto_check_update?: boolean | null;
+  enable_auto_download_update?: boolean | null;
+  release_channel?: ReleaseChannel | null;
+  update_sources?: UpdateSource[] | null;
+  tray_selector_mode?: ProxiesSelectorMode | null;
+  always_on_top?: boolean | null;
+  tray_menu_mode?: TrayMenuMode | null;
+  window_close?: WindowCloseSettingsPatch_Deserialize;
+  network_statistic_widget?: NetworkStatisticWidgetConfig | null;
+  network_statistic_widget_logo?: NetworkStatisticWidgetLogo | null;
+  traffic_retention?: TrafficRetention | null;
+  enable_local_ip_probe?: boolean | null;
+  stun_servers?: StunServer[] | null;
+  ip_lookup_providers?: IpLookupProvider[] | null;
+  enable_tray_text?: boolean | null;
+  enable_tray_traffic?: boolean | null;
+  use_legacy_ui?: boolean | null;
+  window_type?: WindowType | null;
+  tray_menu_close_behavior?: TrayMenuCloseBehavior | null;
+};
+
+/**
+ *  A patch of the ordinary preferences.
+ *
+ *  An omitted field stays unchanged, and so does a field sent as `null`: for an ordinary
+ *  preference `null` is a no-op, not a clear. Only `release_channel` treats an explicit `null`
+ *  as "clear the value" (a double option), and `window_close` is a nested patch that names only
+ *  the window kinds it changes.
+ *
+ *  It is decoded only through the full patch ([`TryFrom`]), so unrelated unknown keys are ignored
+ *  as before and a privileged field is refused instead of silently dropped.
+ */
+export type ApplicationPreferencesPatch_Serialize = {
+  app_singleton_port?: number | null;
+  app_log_level?: LoggingLevel_Serialize | null;
+  core_logs?: CoreLogSettings | null;
+  language?: I18nLanguage_Serialize | null;
+  theme_mode?: ThemeMode | null;
+  traffic_graph?: boolean | null;
+  enable_memory_usage?: boolean | null;
+  lighten_animation_effects?: boolean | null;
+  enable_silent_start?: boolean | null;
+  theme_color?: string | null;
+  default_latency_test?: string | null;
+  enable_builtin_enhanced?: boolean | null;
+  proxy_layout_column?: number | null;
+  max_log_files?: number | null;
+  enable_auto_check_update?: boolean | null;
+  enable_auto_download_update?: boolean | null;
+  release_channel?: ReleaseChannel | null;
+  update_sources?: UpdateSource[] | null;
+  tray_selector_mode?: ProxiesSelectorMode | null;
+  always_on_top?: boolean | null;
+  tray_menu_mode?: TrayMenuMode | null;
+  window_close: WindowCloseSettingsPatch_Serialize;
+  network_statistic_widget?: NetworkStatisticWidgetConfig | null;
+  network_statistic_widget_logo?: NetworkStatisticWidgetLogo | null;
+  traffic_retention?: TrafficRetention | null;
+  enable_local_ip_probe?: boolean | null;
+  stun_servers?: StunServer[] | null;
+  ip_lookup_providers?: IpLookupProvider[] | null;
+  enable_tray_text?: boolean | null;
+  enable_tray_traffic?: boolean | null;
+  use_legacy_ui?: boolean | null;
+  window_type?: WindowType | null;
+  tray_menu_close_behavior?: TrayMenuCloseBehavior | null;
+};
+
+/**
+ *  The secret-free view of [`ChimeraAppConfig`].
+ *
+ *  The conversion destructures the config without `..`, so a field added to the config does not
+ *  compile until it is classified here.
+ */
+export type ApplicationSettings =
+  ApplicationSettings_Serialize | ApplicationSettings_Deserialize;
+
+/**
+ *  The secret-free view of [`ChimeraAppConfig`].
+ *
+ *  The conversion destructures the config without `..`, so a field added to the config does not
+ *  compile until it is classified here.
+ */
+export type ApplicationSettings_Deserialize = {
+  app_singleton_port: number;
+  app_log_level: LoggingLevel_Deserialize;
+  core_logs: CoreLogSettings;
+  language: I18nLanguage_Deserialize;
+  theme_mode: ThemeMode;
+  traffic_graph: boolean;
+  enable_memory_usage: boolean;
+  lighten_animation_effects: boolean;
+  enable_service_mode: boolean;
+  enable_auto_launch: boolean;
+  enable_silent_start: boolean;
+  enable_system_proxy: boolean;
+  enable_proxy_guard: boolean;
+  system_proxy_bypass: string;
+  proxy_guard_interval: number;
+  theme_color: string;
+  core: ClashCore_Deserialize;
+  hotkeys: string[];
+  /**
+   *  Whether a default latency test URL is set. The URL itself is only in the full config; a
+   *  probe that omits its URL uses it on the backend.
+   */
+  latency_test_configured: boolean;
+  enable_builtin_enhanced: boolean;
+  proxy_layout_column: number;
+  max_log_files: number;
+  enable_auto_check_update: boolean;
+  enable_auto_download_update: boolean;
+  release_channel: ReleaseChannel | null;
+  update_sources: UpdateSource[];
+  tray_selector_mode: ProxiesSelectorMode;
+  always_on_top: boolean;
+  tray_menu_mode: TrayMenuMode;
+  window_close: WindowCloseSettings;
+  network_statistic_widget: NetworkStatisticWidgetConfig;
+  network_statistic_widget_logo: NetworkStatisticWidgetLogo;
+  traffic_retention: TrafficRetention;
+  enable_local_ip_probe: boolean;
+  stun_servers: StunServer[];
+  ip_lookup_providers: IpLookupProvider[];
+  /**  Whether a PAC URL is set. The URL itself is only in the full config. */
+  pac_configured: boolean;
+  /**
+   *  Whether the network rules are on. The rules and the default actions name the user's
+   *  networks by Wi-Fi name and gateway MAC address, so they are only in the full config.
+   */
+  network_automation_enabled: boolean;
+  remote_access: RemoteAccessConfig;
+  enable_tray_text: boolean;
+  enable_tray_traffic: boolean;
+  use_legacy_ui: boolean;
+  window_type: WindowType;
+  tray_menu_close_behavior: TrayMenuCloseBehavior;
+};
+
+/**
+ *  The secret-free view of [`ChimeraAppConfig`].
+ *
+ *  The conversion destructures the config without `..`, so a field added to the config does not
+ *  compile until it is classified here.
+ */
+export type ApplicationSettings_Serialize = {
+  app_singleton_port: number;
+  app_log_level: LoggingLevel_Serialize;
+  core_logs: CoreLogSettings;
+  language: I18nLanguage_Serialize;
+  theme_mode: ThemeMode;
+  traffic_graph: boolean;
+  enable_memory_usage: boolean;
+  lighten_animation_effects: boolean;
+  enable_service_mode: boolean;
+  enable_auto_launch: boolean;
+  enable_silent_start: boolean;
+  enable_system_proxy: boolean;
+  enable_proxy_guard: boolean;
+  system_proxy_bypass: string;
+  proxy_guard_interval: number;
+  theme_color: string;
+  core: ClashCore_Serialize;
+  hotkeys: string[];
+  /**
+   *  Whether a default latency test URL is set. The URL itself is only in the full config; a
+   *  probe that omits its URL uses it on the backend.
+   */
+  latency_test_configured: boolean;
+  enable_builtin_enhanced: boolean;
+  proxy_layout_column: number;
+  max_log_files: number;
+  enable_auto_check_update: boolean;
+  enable_auto_download_update: boolean;
+  release_channel: ReleaseChannel | null;
+  update_sources: UpdateSource[];
+  tray_selector_mode: ProxiesSelectorMode;
+  always_on_top: boolean;
+  tray_menu_mode: TrayMenuMode;
+  window_close: WindowCloseSettings;
+  network_statistic_widget: NetworkStatisticWidgetConfig;
+  network_statistic_widget_logo: NetworkStatisticWidgetLogo;
+  traffic_retention: TrafficRetention;
+  enable_local_ip_probe: boolean;
+  stun_servers: StunServer[];
+  ip_lookup_providers: IpLookupProvider[];
+  /**  Whether a PAC URL is set. The URL itself is only in the full config. */
+  pac_configured: boolean;
+  /**
+   *  Whether the network rules are on. The rules and the default actions name the user's
+   *  networks by Wi-Fi name and gateway MAC address, so they are only in the full config.
+   */
+  network_automation_enabled: boolean;
+  remote_access: RemoteAccessConfig;
+  enable_tray_text: boolean;
+  enable_tray_traffic: boolean;
+  use_legacy_ui: boolean;
+  window_type: WindowType;
+  tray_menu_close_behavior: TrayMenuCloseBehavior;
+};
+
 export type BreakConnectionStrategy = {
   /**  切换代理时中断连接 */
   on_proxy_change: ProxyChangeBreakMode;
@@ -1204,6 +1549,22 @@ export type BreakConnectionStrategyPatch_Serialize = {
 };
 
 export type BreakWhenProxyChange = 'none' | 'chain' | 'all';
+
+/**  Non-secret metadata for an active browser/access session. */
+export type BrowserSessionSummary = {
+  /**  Public non-secret session identifier (never the cookie). */
+  id: string;
+  /**  Backing token ID when the session was established via `login_with_token`. */
+  backing_token_id: string | null;
+  /**  What this session holds: `admin` from a launch code, or its backing token's grant. */
+  grant: Grant;
+  /**  Wall-clock creation timestamp in Unix epoch milliseconds. */
+  created_at_ms: number;
+  /**  Wall-clock last-activity timestamp in Unix epoch milliseconds. */
+  last_active_at_ms: number;
+  /**  Optional wall-clock hard expiration tied to a backing token, if any. */
+  token_expires_at_ms: number | null;
+};
 
 /**  Built-in post-processing steps applied to the selected config. */
 export type BuiltinStepKind =
@@ -1283,6 +1644,7 @@ export type ChimeraAppConfigPatch_Deserialize = {
   network_statistic_widget?: NetworkStatisticWidgetConfig | null;
   network_statistic_widget_logo?: NetworkStatisticWidgetLogo | null;
   traffic_retention?: TrafficRetention | null;
+  remote_access?: RemoteAccessConfig | null;
   network_automation?: NetworkAutomation | null;
   pac_url?: string | null;
   enable_tray_text?: boolean | null;
@@ -1329,6 +1691,7 @@ export type ChimeraAppConfigPatch_Serialize = {
   network_statistic_widget?: NetworkStatisticWidgetConfig | null;
   network_statistic_widget_logo?: NetworkStatisticWidgetLogo | null;
   traffic_retention?: TrafficRetention | null;
+  remote_access?: RemoteAccessConfig | null;
   network_automation?: NetworkAutomation | null;
   pac_url?: string | null;
   enable_tray_text?: boolean | null;
@@ -1394,6 +1757,8 @@ export type ChimeraAppConfig_Deserialize = {
   network_statistic_widget_logo?: NetworkStatisticWidgetLogo;
   /**  How long recorded connection traffic is kept. */
   traffic_retention?: TrafficRetention;
+  /**  Remote access is written by a dedicated, authorized command. */
+  remote_access?: RemoteAccessConfig;
   /**
    *  Ref network-specific capture policy, saved atomically as one document.
    *  Remains disabled until the network observer and permission-scoped RPC
@@ -1466,6 +1831,8 @@ export type ChimeraAppConfig_Serialize = {
   network_statistic_widget_logo: NetworkStatisticWidgetLogo;
   /**  How long recorded connection traffic is kept. */
   traffic_retention: TrafficRetention;
+  /**  Remote access is written by a dedicated, authorized command. */
+  remote_access: RemoteAccessConfig;
   /**
    *  Ref network-specific capture policy, saved atomically as one document.
    *  Remains disabled until the network observer and permission-scoped RPC
@@ -1499,6 +1866,20 @@ export type ClashApiConfig = {
   'tproxy-port': number | null;
   'external-controller': string | null;
   secret: string | null;
+};
+
+export type ClashApiSettings = {
+  port: number | null;
+  mode: string | null;
+  ipv6: boolean | null;
+  'socket-port': number | null;
+  'allow-lan': boolean | null;
+  'log-level': string | null;
+  'mixed-port': number | null;
+  'redir-port': number | null;
+  'socks-port': number | null;
+  'tproxy-port': number | null;
+  'external-controller': string | null;
 };
 
 /**  Clash Related Config */
@@ -1828,10 +2209,142 @@ export type ClashInfo = {
   secret: string | null;
 };
 
+/**
+ *  The overrides a `read` caller may see: everything except the controller secret.
+ *
+ *  The conversion destructures the overrides without `..`, so a new field must be classified.
+ */
+export type ClashOverridesSettings = {
+  'log-level': LogLevel;
+  'allow-lan': boolean;
+  mode: Mode;
+  'unified-delay': ManageableField<boolean>;
+  'tcp-concurrent': ManageableField<boolean>;
+  ipv6: boolean;
+};
+
+/**
+ *  A patch of the ordinary overrides: how verbose the core is and how it behaves toward IPv6 and
+ *  connection handling. It cannot change the proxy mode, what the core listens on, or the secret.
+ */
+export type ClashOverridesSettingsPatch =
+  | ClashOverridesSettingsPatch_Serialize
+  | ClashOverridesSettingsPatch_Deserialize;
+
+/**
+ *  A patch of the ordinary overrides: how verbose the core is and how it behaves toward IPv6 and
+ *  connection handling. It cannot change the proxy mode, what the core listens on, or the secret.
+ */
+export type ClashOverridesSettingsPatch_Deserialize = {
+  'log-level'?: LogLevel | null;
+  ipv6?: boolean | null;
+  'unified-delay'?: ManageableField<boolean> | null;
+  'tcp-concurrent'?: ManageableField<boolean> | null;
+};
+
+/**
+ *  A patch of the ordinary overrides: how verbose the core is and how it behaves toward IPv6 and
+ *  connection handling. It cannot change the proxy mode, what the core listens on, or the secret.
+ */
+export type ClashOverridesSettingsPatch_Serialize = {
+  'log-level'?: LogLevel | null;
+  ipv6?: boolean | null;
+  'unified-delay'?: ManageableField<boolean> | null;
+  'tcp-concurrent'?: ManageableField<boolean> | null;
+};
+
 export type ClashRule = {
   type: string;
   payload: string;
   proxy: string;
+};
+
+/**
+ *  The secret-free view of [`ClashConfig`].
+ *
+ *  The conversion destructures the config without `..`, so a new field must be classified.
+ */
+export type ClashSettings = ClashSettings_Serialize | ClashSettings_Deserialize;
+
+/**
+ *  A patch of the ordinary Clash settings: how the application treats the core's profiles and
+ *  connections. It cannot change anything the core listens on or exposes.
+ */
+export type ClashSettingsPatch =
+  ClashSettingsPatch_Serialize | ClashSettingsPatch_Deserialize;
+
+/**
+ *  A patch of the ordinary Clash settings: how the application treats the core's profiles and
+ *  connections. It cannot change anything the core listens on or exposes.
+ */
+export type ClashSettingsPatch_Deserialize = {
+  expand_include_all?: boolean | null;
+  break_connection?: BreakConnectionStrategyPatch_Deserialize;
+};
+
+/**
+ *  A patch of the ordinary Clash settings: how the application treats the core's profiles and
+ *  connections. It cannot change anything the core listens on or exposes.
+ */
+export type ClashSettingsPatch_Serialize = {
+  expand_include_all?: boolean | null;
+  break_connection: BreakConnectionStrategyPatch_Serialize;
+};
+
+/**
+ *  The secret-free view of [`ClashConfig`].
+ *
+ *  The conversion destructures the config without `..`, so a new field must be classified.
+ */
+export type ClashSettings_Deserialize = {
+  overrides: ClashOverridesSettings;
+  enable_tun_mode: boolean;
+  tun: TunOverrides;
+  enable_clash_fields: boolean;
+  expand_include_all: boolean;
+  external_controller: ExternalControllerStrategy;
+  clash_control_channel: ClashControlChannel;
+  clash_ipc_disable_http_controller: boolean;
+  mixed_port: PortStrategy;
+  socks_port: PortStrategy | null;
+  http_port: PortStrategy | null;
+  redir_port: PortStrategy | null;
+  tproxy_port: PortStrategy | null;
+  transparent_proxy: TransparentProxyConfig;
+  break_connection: BreakConnectionStrategy;
+  tun_stack: TunStack;
+  tun_mips: MipsConfig;
+  dns_control: ControlSource_Deserialize;
+  hosts_control: ControlSource_Deserialize;
+  hosts: { [key in string]: OneOrMany };
+};
+
+/**
+ *  The secret-free view of [`ClashConfig`].
+ *
+ *  The conversion destructures the config without `..`, so a new field must be classified.
+ */
+export type ClashSettings_Serialize = {
+  overrides: ClashOverridesSettings;
+  enable_tun_mode: boolean;
+  tun: TunOverrides;
+  enable_clash_fields: boolean;
+  expand_include_all: boolean;
+  external_controller: ExternalControllerStrategy;
+  clash_control_channel: ClashControlChannel;
+  clash_ipc_disable_http_controller: boolean;
+  mixed_port: PortStrategy;
+  socks_port: PortStrategy | null;
+  http_port: PortStrategy | null;
+  redir_port: PortStrategy | null;
+  tproxy_port: PortStrategy | null;
+  transparent_proxy: TransparentProxyConfig;
+  break_connection: BreakConnectionStrategy;
+  tun_stack: TunStack;
+  tun_mips: MipsConfig;
+  dns_control: ControlSource_Serialize;
+  hosts_control: ControlSource_Serialize;
+  hosts: { [key in string]: OneOrMany };
 };
 
 export type ClashStrategy = {
@@ -1888,6 +2401,20 @@ export type ClashWsUpdate =
   | { kind: 'recording_changed'; data: ClashWsRecording }
   | { kind: 'history_cleared'; data: ClashWsKind };
 
+/**  What `chimera-cli --json install` reports. The field names are the CLI's `Installed`. */
+export type CliInstallation = {
+  /**  The link on `PATH`. */
+  link: string;
+  /**  The executable the link points at. */
+  target: string;
+  /**  The link already pointed there, so nothing changed. */
+  already_linked: boolean;
+  /**  Whether the link's directory is on the app's `PATH`. */
+  on_path: boolean;
+  /**  A command that links the executable for every user, which needs elevation. */
+  system_command: string;
+};
+
 export type ClosedConnection = {
   id: string;
   started_at: number;
@@ -1908,6 +2435,21 @@ export type ClosedPage = {
   connections: ClosedConnection[];
   next: ClosedCursor | null;
 };
+
+/**
+ *  What a command does, independent of how a transport dispatches it.
+ *
+ *  Queries observe application or network state; refreshing a read model or measuring latency
+ *  does not change application configuration. Mutations perform application operations, including
+ *  allocating caller-owned resources. The permission independently controls who may request either
+ *  effect.
+ *  The declaration is the source of truth; the generated frontend's split is checked against it.
+ */
+export type CommandEffect =
+  /**  Returns data and changes nothing. */
+  | 'query'
+  /**  Everything else. */
+  | 'mutation';
 
 /**
  *  A source commit and its critical runtime outcome. Side effects settle
@@ -2222,6 +2764,9 @@ export type ControlSource_Deserialize = 'profile' | 'chimera' | 'nyanpasu';
 
 export type ControlSource_Serialize = 'profile' | 'chimera';
 
+/**  How the core's controller is reached. A socket path or URL is a location, not a status. */
+export type ControllerKind = 'NamedPipe' | 'UnixSocket' | 'Http';
+
 export type ConvergenceHealth =
   | 'healthy'
   | 'pending'
@@ -2498,6 +3043,80 @@ export type CoreStateDetail =
     });
 
 /**
+ *  [`CoreStateDetail`] without the stop reason's text or the process id. The encoding stays
+ *  externally tagged so a consumer that tests for the `Running` key keeps working.
+ */
+export type CoreStateSummary =
+  | ({
+      Stopped: {
+        has_reason: boolean;
+      };
+    } & {
+      Restarting?: never;
+      Running?: never;
+      Starting?: never;
+      Stopping?: never;
+      Switching?: never;
+    })
+  | ({
+      Starting: {
+        epoch: number;
+      };
+    } & {
+      Restarting?: never;
+      Running?: never;
+      Stopped?: never;
+      Stopping?: never;
+      Switching?: never;
+    })
+  | ({
+      Running: {
+        epoch: number;
+      };
+    } & {
+      Restarting?: never;
+      Starting?: never;
+      Stopped?: never;
+      Stopping?: never;
+      Switching?: never;
+    })
+  | ({
+      Restarting: {
+        epoch: number;
+        attempt: number;
+      };
+    } & {
+      Running?: never;
+      Starting?: never;
+      Stopped?: never;
+      Stopping?: never;
+      Switching?: never;
+    })
+  | ({
+      Switching: {
+        from: number | null;
+        to: number;
+      };
+    } & {
+      Restarting?: never;
+      Running?: never;
+      Starting?: never;
+      Stopped?: never;
+      Stopping?: never;
+    })
+  | ({
+      Stopping: {
+        epoch: number;
+      };
+    } & {
+      Restarting?: never;
+      Running?: never;
+      Starting?: never;
+      Stopped?: never;
+      Switching?: never;
+    });
+
+/**
  *  Ref-style rich routing status event. Its payload is the authoritative
  *  CoreActor projection rather than the legacy Running/Stopped tuple.
  */
@@ -2514,7 +3133,38 @@ export type CoreStatusInfo = {
   healthy: boolean | null;
 };
 
+/**  The secret-free view of [`CoreStatusInfo`]. */
+export type CoreStatusSummary = {
+  controller: ControllerKind | null;
+  host: ExecutionHost;
+  connectivity: EndpointConnectivitySummary;
+  generation: number;
+  state: CoreStateSummary | null;
+  state_changed_at: number;
+  revision: RevisionSummary | null;
+  /**  `None` is unknown, never healthy. */
+  healthy: boolean | null;
+};
+
 export type CoreType = { clash: ClashCoreType } | 'singbox';
+
+/**  Request payload for minting a named remote-access bearer token. */
+export type CreateRemoteAccessTokenRequest = {
+  name: string;
+  /**  A role (`viewer`, `operator` or `admin`) or a custom permission map without `remote`. */
+  grant: Grant;
+  expires_at_ms?: number | null;
+};
+
+/**
+ *  Newly minted access token returned once at creation time.
+ *
+ *  Subsequent `list_remote_access_tokens` calls return only non-secret metadata.
+ */
+export type CreatedRemoteAccessToken = {
+  summary: AccessTokenSummary;
+  token: string;
+};
 
 export type Degradation = {
   phase: DegradationPhase;
@@ -2544,6 +3194,17 @@ export type DelayHistory = {
 
 export type DelayRes = {
   delay: number;
+};
+
+/**  One known command on the active transport and whether this caller may invoke it. */
+export type DescribedCommand = {
+  name: string;
+  effect: CommandEffect;
+  /**  The one permission a caller must hold. */
+  permission: Permission;
+  /**  Responses may carry credentials, subscription URLs, configuration text or diagnostics. */
+  sensitive: boolean;
+  allowed: boolean;
 };
 
 /**  A way to slice usage: ranking, filtering and topology layers all name dimensions. */
@@ -2793,6 +3454,13 @@ export type EndpointConnectivity =
    */
   | { kind: 'degraded'; desired: ExecutionHost; reason: string };
 
+export type EndpointConnectivitySummary =
+  | { kind: 'connected' }
+  | { kind: 'shut_down' }
+  | { kind: 'handing_off'; from: ExecutionHost; to: ExecutionHost }
+  /**  Unreachable; the transport error stays with protected callers. */
+  | { kind: 'degraded'; desired: ExecutionHost };
+
 export type EnhancedMode = 'normal' | 'fake-ip' | 'redir-host';
 
 /**
@@ -2919,6 +3587,118 @@ export type GetSysProxyResponse = {
   bypass: string;
   server: string;
 };
+
+/**
+ *  A persisted grant: `{ "role": "viewer" }` or `{ "permissions": { "proxy": "write" } }`.
+ *
+ *  A role follows later changes to its definition, so commands added by an upgrade become
+ *  available with it; a custom map stays exactly what was granted.
+ */
+export type Grant =
+  | ({ role: Role } & { permissions?: never })
+  | ({ permissions: Partial<{ [key in Resource]: Access }> } & {
+      role?: never;
+    });
+
+/**  HTTP listener settings. */
+export type HttpAccessConfig = {
+  /**  Master switch. Off by default. */
+  enabled?: boolean;
+  /**  Kept while the switch is off, so turning it on restores the earlier choice. */
+  auth?: HttpAuthentication;
+  /**  Kept while the switch is off, so turning it on restores the earlier choice. */
+  listen?: HttpListen;
+  /**
+   *  The networks [`HttpListen::Lan`] accepts connections from, besides loopback. Kept while
+   *  another listen scope is selected.
+   */
+  lan_allow?: string[];
+  /**
+   *  `None` until the first start binds a free port and records it. Later starts
+   *  reuse the recorded port, so URLs stay valid across restarts.
+   */
+  port?: number | null;
+  /**  Serve the bundled web UI. When false only the API is served. */
+  serve_webui?: boolean;
+  /**
+   *  What an anonymous caller holds under [`HttpAuthentication::Optional`] beyond capability
+   *  discovery, at most the `operator` role. Empty by default; kept while authentication is
+   *  required.
+   */
+  anonymous_permissions?: Partial<{ [key in Resource]: Access }>;
+  /**
+   *  Listening beyond loopback requires [`HttpTls::SelfSigned`]; [`HttpListen::Local`] may opt
+   *  into it.
+   */
+  tls?: HttpTls;
+};
+
+/**  Whether an HTTP caller must present a credential. */
+export type HttpAuthentication =
+  /**
+   *  Every request must carry a valid credential, also one from a loopback peer: a reverse
+   *  proxy makes every request look local.
+   */
+  | 'required'
+  /**
+   *  A request without a credential is an anonymous caller holding capability discovery plus
+   *  [`HttpAccessConfig::anonymous_permissions`]. Only [`HttpListen::Local`] allows it, and even
+   *  then every local process of every OS user can reach it, because loopback TCP is not
+   *  user-scoped.
+   */
+  | 'optional';
+
+/**  Which peers the HTTP listener can be reached from. */
+export type HttpListen =
+  /**  `127.0.0.1` only. */
+  | 'local'
+  /**
+   *  Every IPv4 interface, accepting connections from loopback and from
+   *  [`HttpAccessConfig::lan_allow`] only.
+   */
+  | 'lan'
+  /**  Every IPv4 interface, accepting connections from anywhere. */
+  | 'any';
+
+/**  Why the listener is not running although the settings ask for it. */
+export type HttpServerFault =
+  /**  The persisted port is taken. The server never moves to another port by itself. */
+  | 'port_in_use'
+  /**  The listener could not be bound for another reason. */
+  | 'bind_failed'
+  /**
+   *  HTTPS is configured but the certificate could not be made or read, so nothing listens
+   *  rather than serving credentials in the clear.
+   */
+  | 'tls_unavailable';
+
+/**
+ *  The listener's state. It never carries a credential: the credential-bearing launch URL
+ *  is a separate desktop-only query.
+ */
+export type HttpServerStatus = {
+  enabled: boolean;
+  /**
+   *  An origin this computer reaches the listener at, `http://127.0.0.1:41234/` or
+   *  `https://127.0.0.1:41234/`; a listener on every interface is reached through loopback.
+   */
+  url: string | null;
+  /**  The bound port, which the facade records when the settings leave it open. */
+  port: number | null;
+  /**
+   *  The certificate the listener presents, when it serves HTTPS. Its fingerprint is what a
+   *  client pins; it is public to every TLS client, so it is not a secret.
+   */
+  tls: TlsCertificateSummary | null;
+  fault: HttpServerFault | null;
+};
+
+/**  Whether the listener speaks plain HTTP or HTTPS with the generated self-signed certificate. */
+export type HttpTls =
+  /**  Plain HTTP. Only [`HttpListen::Local`] may use it. */
+  | 'http'
+  /**  HTTPS with the application's self-signed certificate, which clients pin by fingerprint. */
+  | 'self_signed';
 
 export type I18nLanguage = I18nLanguage_Serialize | I18nLanguage_Deserialize;
 
@@ -3272,6 +4052,35 @@ export type LocalBinding_Serialize =
       target: ExternalProfilePath;
       mode: ExternalMode;
     };
+
+/**  An IPv4 network this computer is attached to, offered as a LAN network to allow. */
+export type LocalNetwork = {
+  /**  The interface's name as the OS shows it, such as `Ethernet` or `Tailscale`. */
+  interface: string;
+  /**  This computer's address on the network. */
+  address: string;
+  /**  The network in CIDR notation, `192.168.1.0/24`. */
+  network: string;
+};
+
+/**  Local socket listener settings. */
+export type LocalSocketAccessConfig = {
+  /**  Master switch. Off by default. */
+  enabled?: boolean;
+};
+
+/**  Why the listener is not running although the settings ask for it. */
+export type LocalSocketFault =
+  /**  The listener could not be bound. */
+  'bind_failed';
+
+/**  The local-socket listener's state. */
+export type LocalSocketStatus = {
+  enabled: boolean;
+  /**  The bound endpoint path or pipe name when running. */
+  endpoint: string | null;
+  fault: LocalSocketFault | null;
+};
 
 export type LogCursor = {
   generation: string;
@@ -3778,6 +4587,12 @@ export type PendingDeepLinkEntry = {
   url: string;
 };
 
+/**  One requirement, written `proxy:write`; on the wire `{ "resource": "proxy", "access": "write" }`. */
+export type Permission = {
+  resource: Resource;
+  access: Access;
+};
+
 export type PortStrategy = {
   /**  外部控制器端口策略类型 */
   kind: PortStrategyKind;
@@ -3813,6 +4628,43 @@ export type PostProcessingOutput = {
   /**  Pipeline diagnostics not belonging to a transform. */
   advice?: [LogSpan, string][];
 };
+
+/**
+ *  Public identity of the resolved caller attached at transport admission.
+ *
+ *  Contains only non-secret identity labels and identifiers suitable for audit
+ *  attribution and self-inspection. Never carries raw secrets, bearer tokens,
+ *  session cookies, or unhashed credentials.
+ */
+export type Principal =
+  /**  Native Tauri desktop shell webview window. */
+  | {
+      kind: 'desktop';
+      /**  Non-secret desktop window label. */
+      window: string;
+    }
+  /**  Authenticated caller via the same-user local IPC socket or named pipe. */
+  | {
+      kind: 'local_socket';
+      /**  Opaque host user security identity (Unix UID decimal string or Windows SID). */
+      user: string;
+    }
+  /**  Authenticated browser or bootstrap HTTP session. */
+  | {
+      kind: 'session';
+      /**  Public non-secret session correlation identifier (never a cookie or access token). */
+      id: string;
+    }
+  /**  Bearer token identified by its public ID and user-assigned label. */
+  | {
+      kind: 'token';
+      /**  Public non-secret token identifier. */
+      id: string;
+      /**  User-assigned token label. */
+      name: string;
+    }
+  /**  Unauthenticated remote caller allowed under an explicit anonymous policy. */
+  | { kind: 'anonymous' };
 
 /**  Top-level semantic split. */
 export type ProfileDefinition =
@@ -3903,6 +4755,149 @@ export type ProfileLayout = {
   folders: ProfileFolder[];
   ungrouped: ProfileId[];
 };
+
+export type ProfileListingBinding =
+  ProfileListingBinding_Serialize | ProfileListingBinding_Deserialize;
+
+export type ProfileListingBinding_Deserialize =
+  | ({ type: 'managed'; updated_at?: number | null } & { mode?: never })
+  /**  The target path is the user's file system layout: only its mode is listed. */
+  | { type: 'external'; updated_at?: number | null; mode: ExternalMode };
+
+export type ProfileListingBinding_Serialize =
+  | ({ type: 'managed'; updated_at?: number | null } & { mode?: never })
+  /**  The target path is the user's file system layout: only its mode is listed. */
+  | { type: 'external'; updated_at?: number | null; mode: ExternalMode };
+
+export type ProfileListingConfig =
+  ProfileListingConfig_Serialize | ProfileListingConfig_Deserialize;
+
+export type ProfileListingConfig_Deserialize =
+  | ({
+      type: 'file';
+      source: ProfileListingSource_Deserialize;
+      transforms: ProfileId[];
+    } & { base?: never; extend_proxies_from?: never })
+  /**  Ids only: it holds no source. */
+  | ({
+      type: 'composition';
+      base?: ProfileId | null;
+      extend_proxies_from?: ProfileId[];
+      transforms?: ProfileId[];
+    } & { source?: never });
+
+export type ProfileListingConfig_Serialize =
+  | ({
+      type: 'file';
+      source: ProfileListingSource_Serialize;
+      transforms: ProfileId[];
+    } & { base?: never; extend_proxies_from?: never })
+  /**  Ids only: it holds no source. */
+  | ({
+      type: 'composition';
+      base?: ProfileId | null;
+      extend_proxies_from?: ProfileId[];
+      transforms?: ProfileId[];
+    } & { source?: never });
+
+export type ProfileListingDefinition =
+  ProfileListingDefinition_Serialize | ProfileListingDefinition_Deserialize;
+
+export type ProfileListingDefinition_Deserialize =
+  | ({ type: 'config'; config: ProfileListingConfig_Deserialize } & {
+      transform?: never;
+    })
+  | ({ type: 'transform'; transform: ProfileListingTransform_Deserialize } & {
+      config?: never;
+    });
+
+export type ProfileListingDefinition_Serialize =
+  | ({ type: 'config'; config: ProfileListingConfig_Serialize } & {
+      transform?: never;
+    })
+  | ({ type: 'transform'; transform: ProfileListingTransform_Serialize } & {
+      config?: never;
+    });
+
+/**  One profile without its source secrets. */
+export type ProfileListingItem =
+  ProfileListingItem_Serialize | ProfileListingItem_Deserialize;
+
+/**  One profile without its source secrets. */
+export type ProfileListingItem_Deserialize = {
+  uid: ProfileId;
+} & ProfileListingMetadata &
+  ProfileListingDefinition_Deserialize;
+
+/**  One profile without its source secrets. */
+export type ProfileListingItem_Serialize = {
+  uid: ProfileId;
+} & ProfileListingMetadata &
+  ProfileListingDefinition_Serialize;
+
+/**  The name stays; the description is free text a user may paste a link into, so it is a flag. */
+export type ProfileListingMetadata = {
+  name: string;
+  custom_name: boolean;
+  has_desc: boolean;
+};
+
+/**  Where a profile's content comes from, without the URL, the file paths or the request headers. */
+export type ProfileListingSource =
+  ProfileListingSource_Serialize | ProfileListingSource_Deserialize;
+
+/**  Where a profile's content comes from, without the URL, the file paths or the request headers. */
+export type ProfileListingSource_Deserialize =
+  | ({ type: 'local'; binding: ProfileListingBinding_Deserialize } & {
+      option?: never;
+      subscription?: never;
+      updated_at?: never;
+    })
+  | ({
+      type: 'remote';
+      updated_at?: number | null;
+      option: RemoteListingOptions;
+      /**  Byte counts and an expiry: numbers cannot carry a credential. */
+      subscription: ProfileSubscriptionInfo;
+    } & { binding?: never });
+
+/**  Where a profile's content comes from, without the URL, the file paths or the request headers. */
+export type ProfileListingSource_Serialize =
+  | ({ type: 'local'; binding: ProfileListingBinding_Serialize } & {
+      option?: never;
+      subscription?: never;
+      updated_at?: never;
+    })
+  | ({
+      type: 'remote';
+      updated_at?: number | null;
+      option: RemoteListingOptions;
+      /**  Byte counts and an expiry: numbers cannot carry a credential. */
+      subscription?: ProfileSubscriptionInfo;
+    } & { binding?: never });
+
+export type ProfileListingTransform =
+  ProfileListingTransform_Serialize | ProfileListingTransform_Deserialize;
+
+export type ProfileListingTransform_Deserialize =
+  | ({ type: 'overlay'; source: ProfileListingSource_Deserialize } & {
+      runtime?: never;
+    })
+  | {
+      type: 'script';
+      source: ProfileListingSource_Deserialize;
+      runtime: ScriptRuntime;
+    };
+
+export type ProfileListingTransform_Serialize =
+  | ({ type: 'overlay'; source: ProfileListingSource_Serialize } & {
+      runtime?: never;
+    })
+  | {
+      type: 'script';
+      source: ProfileListingSource_Serialize;
+      runtime: ScriptRuntime;
+    };
 
 /**  Public, user-editable profile metadata. */
 export type ProfileMetadata =
@@ -4065,6 +5060,36 @@ export type ProfileUrlProbe = {
    *  downloaded twice.
    */
   content: string;
+};
+
+/**  The secret-free view of [`Profiles`]. */
+export type ProfilesListing =
+  ProfilesListing_Serialize | ProfilesListing_Deserialize;
+
+/**  The secret-free view of [`Profiles`]. */
+export type ProfilesListing_Deserialize = {
+  current: ProfileId | null;
+  global_transforms: ProfileId[];
+  folders: ProfileFolder[];
+  /**
+   *  The sidebar arrangement of each profile's proxy groups. The names are the groups
+   *  `get_proxies` already returns, and the folder names are the user's own labels.
+   */
+  proxy_group_layouts: { [key in ProfileId]: ProxyGroupLayout };
+  items: ProfileListingItem_Deserialize[];
+};
+
+/**  The secret-free view of [`Profiles`]. */
+export type ProfilesListing_Serialize = {
+  current: ProfileId | null;
+  global_transforms: ProfileId[];
+  folders: ProfileFolder[];
+  /**
+   *  The sidebar arrangement of each profile's proxy groups. The names are the groups
+   *  `get_proxies` already returns, and the folder names are the user's own labels.
+   */
+  proxy_group_layouts: { [key in ProfileId]: ProxyGroupLayout };
+  items: ProfileListingItem_Serialize[];
 };
 
 export type ProviderName = string;
@@ -4386,6 +5411,60 @@ export type ReleaseChannelInfo = {
   installed: ReleaseChannel;
 };
 
+/**  The local root clients trust, and the short-lived certificate it issued to the listener. */
+export type RemoteAccessCertificates = {
+  /**  The root to compare, pin or import; it outlives every renewal. */
+  authority: TlsCertificateDetails;
+  /**
+   *  The certificate the listener presents now, or `None` before it first served HTTPS since
+   *  the application started.
+   */
+  leaf: TlsCertificateDetails | null;
+};
+
+/**  The persisted `remote_access` section. */
+export type RemoteAccessConfig = {
+  http?: HttpAccessConfig;
+  local_socket?: LocalSocketAccessConfig;
+};
+
+export type RemoteAccessDegradation = {
+  phase: DegradationPhase;
+  reason: RemoteAccessDegradationReason;
+  message: string;
+  retryable: boolean;
+};
+
+export type RemoteAccessDegradationReason =
+  { code: 'http_server_unavailable' } | { code: 'local_socket_unavailable' };
+
+/**
+ *  Native projection of the remote-access owner's exact committed outcome. The legacy
+ *  desktop mutation DTO uses a different Degradation schema; keep both wire shapes intact.
+ */
+export type RemoteAccessMutationResult =
+  | {
+      status: 'committed';
+      value: null;
+      commits: CommitReceipt[];
+      notifications_pending: boolean;
+    }
+  | {
+      status: 'committed_degraded';
+      value: null;
+      commits: CommitReceipt[];
+      notifications_pending: boolean;
+      degradations: RemoteAccessDegradation[];
+    };
+
+/**  The sync policy; the user agent is a request header value, so it is a flag. */
+export type RemoteListingOptions = {
+  has_user_agent: boolean;
+  with_proxy: boolean;
+  self_proxy: boolean;
+  update_interval_minutes: RemoteSyncInterval;
+};
+
 export type RemoteProfileImportMode = 'default' | 'direct';
 
 export type RemoteProfileOptionsPatch =
@@ -4424,11 +5503,97 @@ export type ReportRequest = {
   topology: TopologyRequest | null;
 };
 
+/**
+ *  A domain resource: the part of the application a permission covers. One variant per
+ *  top-level `namespace!`; the names are persisted, so renaming one is a migration.
+ */
+export type Resource =
+  /**  Application and core logs. */
+  | 'logs'
+  /**  Capability discovery: `rpc_describe`, which every resolved caller may call. */
+  | 'meta'
+  /**  Stored profile definitions, subscriptions, chains and the proxy group layout. */
+  | 'profile'
+  /**
+   *  The running routing state: proxy groups and nodes, selection, latency tests, the proxy
+   *  mode, providers, rules, the core's resolver and closing connections.
+   */
+  | 'proxy'
+  /**
+   *  Remote-access administration: the HTTP and local socket settings, access tokens and browser
+   *  sessions.
+   */
+  | 'remote'
+  /**
+   *  Ordinary application and Clash preferences, configuration sync and the frontend key-value
+   *  storage.
+   */
+  | 'settings'
+  /**  The core lifecycle, system proxy, TUN, service mode and OS integration. */
+  | 'system'
+  /**  Traffic, connection lists and their history. */
+  | 'traffic';
+
 export type RevisionIdInfo = {
   epoch: number;
   generation: number;
   effective_hash: string;
 };
+
+/**  The identity of the config revision the core adopted, without its content hash. */
+export type RevisionSummary = {
+  epoch: number;
+  generation: number;
+};
+
+/**
+ *  A named set of permissions. The permission layer never sees a role: a role only appears
+ *  where a grant is assigned or expanded.
+ */
+export type Role =
+  /**  An HTTP request without a credential to the loopback listener under `auth: optional`. */
+  | 'anonymous'
+  | 'viewer'
+  | 'operator'
+  | 'admin'
+  /**  The desktop window and the same-user local socket; never assignable. */
+  | 'owner';
+
+/**  Canonical caller-specific discovery document returned by `rpc_describe`. */
+export type RpcDescribeResponse = {
+  protocol: number;
+  server: ServerInfo;
+  transport: RpcTarget;
+  principal: Principal;
+  /**  The role the caller's permissions expand from; absent for a custom permission map. */
+  role: Role | null;
+  permissions: Partial<{ [key in Resource]: Access }>;
+  commands: DescribedCommand[];
+};
+
+export type RpcError = {
+  kind: string;
+  message: string;
+  code: string | null;
+  retryable: boolean | null;
+  operation_id: string | null;
+  domain_error: RpcValue | null;
+};
+
+/**  A command's explicitly enabled transport. */
+export type RpcTarget =
+  /**  The complete desktop command surface. */
+  | 'desktop'
+  /**  Browser access, explicitly opted into by the declaration. */
+  | 'http'
+  /**  Local socket access, independently opted into by the declaration. */
+  | 'local';
+
+/**
+ *  Specta 0.0.12 cannot recursively export `serde_json::Value` directly.
+ *  Keep the JSON wire transparent while exporting it as TypeScript `any`.
+ */
+export type RpcValue = any;
 
 export type RuleKey = {
   kind: string;
@@ -4572,6 +5737,19 @@ export type ScriptRuntime = 'javascript' | 'lua';
 
 export type ScriptType = 'javascript' | 'lua';
 
+/**  Non-secret host metadata disclosed to resolved callers via `rpc_describe`. */
+export type ServerInfo = {
+  kind: ServerKind;
+  version: string;
+};
+
+/**  Which runtime hosts the RPC endpoint. */
+export type ServerKind =
+  /**  Native Tauri desktop application. */
+  | 'desktop'
+  /**  Headless service daemon (`chimera-server`). */
+  | 'headless';
+
 export type ServiceCompat =
   /**  daemon 未安装 / 未运行 / 未上报 server 信息，没有可判定的版本。 */
   | { kind: 'unknown' }
@@ -4587,6 +5765,19 @@ export type ServiceCompat =
     }
   /**  server 上报的版本不是合法 semver。fail-closed。 */
   | { kind: 'unparsable'; server_version: string };
+
+/**  [`ServiceCompat`] with the daemon's version only where it parsed as a version. */
+export type ServiceCompatSummary =
+  | { kind: 'unknown' }
+  | { kind: 'compatible'; server_version: string }
+  | {
+      kind: 'incompatible';
+      server_version: string;
+      required_major: number;
+      required_min: string;
+    }
+  /**  The daemon reported text that is not a version, and the text is not repeated. */
+  | { kind: 'unparsable' };
 
 export type ServicePhase =
   | 'probing'
@@ -4646,6 +5837,18 @@ export type ServiceStatusInfo_Serialize = {
   phase: ServicePhase;
   compat: ServiceCompat;
   runtime_owned: boolean;
+  restart_attempts: number;
+};
+
+/**  The secret-free view of [`ServiceHostStatus`]. */
+export type ServiceStatusSummary = {
+  name: string;
+  version: string;
+  status: ServiceStatus;
+  /**  The daemon answered the probe. Its data directories and log locations stay protected. */
+  server_reported: boolean;
+  phase: ServicePhase;
+  compat: ServiceCompatSummary;
   restart_attempts: number;
 };
 
@@ -4892,6 +6095,46 @@ export type SyncRunSummary = {
 };
 
 export type ThemeMode = 'light' | 'dark' | 'system';
+
+/**  The certificate's fields, as a certificate viewer names them. */
+export type TlsCertificateDetails = {
+  /**  The distinguished name of the subject, `CN=Clash Nyanpasu`. */
+  subject: string;
+  /**  The distinguished name of the issuer; the same as the subject for a self-signed one. */
+  issuer: string;
+  /**  The serial number, upper-case hexadecimal pairs separated by `:`. */
+  serial: string;
+  /**  Start of validity, in Unix epoch milliseconds. */
+  not_before_ms: number;
+  /**  End of validity, in Unix epoch milliseconds. */
+  not_after_ms: number;
+  /**  The DNS names of the subject alternative name extension. */
+  dns_names: string[];
+  /**  The IP addresses of the subject alternative name extension. */
+  ip_addresses: string[];
+  /**  The signature algorithm's short name, `ecdsa-with-SHA256`, or its dotted OID. */
+  signature_algorithm: string;
+  /**  The public key algorithm's short name, `id-ecPublicKey`, or its dotted OID. */
+  public_key_algorithm: string;
+  /**  SHA-256 of the DER encoding, the value clients pin. */
+  sha256: string;
+  /**  SHA-1 of the DER encoding, the thumbprint some viewers show instead. */
+  sha1: string;
+};
+
+/**  What the settings page and the CLI may show of the certificate: nothing secret. */
+export type TlsCertificateSummary = {
+  /**
+   *  The fingerprint of the certificate authority, the value to compare in a browser warning or
+   *  to pin in a CLI context. Renewing the listener's certificate keeps it.
+   */
+  fingerprint: string;
+  /**
+   *  When the listener's current certificate expires, in Unix epoch milliseconds. It is renewed
+   *  before then.
+   */
+  not_after_ms: number;
+};
 
 export type Topology = {
   /**  By layer, heaviest first, the merged node last. */

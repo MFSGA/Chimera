@@ -63,7 +63,7 @@ thiserror = { workspace = true }
 chimera-macro = { path = "../chimera-macro" }
 chimera-core = { path = "../chimera-core" }
 chimera-rpc-protocol = { path = "../chimera-rpc-protocol" }
-chimera-rpc = { path = "../chimera-rpc" }
+chimera-rpc = { path = "../chimera-rpc", features = ["local-server", "http"] }
 chimera-profile-io = { path = "../chimera-profile-io" }
 chimera-persistence = { path = "../chimera-persistence" }
 chimera-migration = { path = "../chimera-migration" }
@@ -271,6 +271,8 @@ objc2-app-kit = { version = "0.3.1", features = [
 objc2-foundation = { version = "0.3.1", features = ["NSGeometry"] }
 
 [dev-dependencies]
+chimera-single-instance = { path = '../chimera-single-instance' }
+chimera-rpc-protocol = { path = '../chimera-rpc-protocol', features = ['local-client'] }
 chimera-scripts = { path = "../chimera-scripts", features = ["test-support"] }
 chimera-core = { path = "../chimera-core", features = ["test-support"] }
 tauri = { version = "2.11.2", features = ["test"] }

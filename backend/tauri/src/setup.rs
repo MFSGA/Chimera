@@ -23,6 +23,9 @@ mod tests;
 mod actor_tests;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod local_rpc;
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::client::hotkey::{
     HotkeyArgs, HotkeyClient,
     adapters::{
@@ -345,6 +348,10 @@ pub fn setup(
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let window: Arc<dyn WindowControl> = Arc::new(TauriWindowControl::new(app.handle().clone()));
 
+    let rpc_events = chimera_rpc::events::EventBus::new();
+    app.manage(rpc_events.clone());
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let service_updates = service_actor.subscribe();
     let update_proxy_port = Arc::new(LegacySelfProxyPort);
     let app_update_backend: Arc<dyn chimera_core::client::app_update::AppUpdateBackend> =
         Arc::new(crate::adapters::app_update::TauriAppUpdateBackend::new(
@@ -353,9 +360,11 @@ pub fn setup(
             bundle_metadata,
             system_proxy_source.clone(),
         ));
-    let app_update_events: Arc<dyn chimera_core::client::app_update::AppUpdateEventSink> = Arc::new(
-        crate::adapters::app_update::TauriAppUpdateEventSink::new(app.handle().clone()),
-    );
+    let app_update_events: Arc<dyn chimera_core::client::app_update::AppUpdateEventSink> =
+        Arc::new(crate::adapters::app_update::TauriAppUpdateEventSink::new(
+            app.handle().clone(),
+            rpc_events.clone(),
+        ));
     crate::startup_failure::report_boundary_with_backup_and_capture(
         crate::core::storage::setup(app, &paths),
         crate::startup_failure::StartupStage::Storage,
@@ -435,7 +444,10 @@ pub fn setup(
             // the client waits on their shared TaskTracker.
             shutdown: startup_owners.client_shutdown_token(),
             tasks: tasks.clone(),
-            ui_sink: Arc::new(TauriUiEventSink::new(app.handle().clone())),
+            ui_sink: Arc::new(TauriUiEventSink::new(
+                app.handle().clone(),
+                rpc_events.clone(),
+            )),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             effects,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -467,6 +479,20 @@ pub fn setup(
         widget_controller
             .install(Arc::new(widget_manager))
             .context("failed to install widget runtime")?;
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let socket = tauri::async_runtime::block_on(local_rpc::start(
+            &client,
+            &resolved_paths,
+            rpc_events.clone(),
+            Some(local_rpc::http_server_frontend(app.handle())),
+        ))?;
+        app.manage(socket);
+        spawn_tracked_on_tauri_runtime(
+            &tasks,
+            local_rpc::observe_service(service_updates, rpc_events, shutdown.child_token()),
+        );
     }
     app.manage(resolved_paths);
     app.manage(client);

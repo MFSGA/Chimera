@@ -73,7 +73,11 @@ impl ChimeraClient {
                 sources,
                 effects,
                 shutdown,
-                || client.configuration_status(),
+                || {
+                    let status = client.configuration_status();
+                    client.inner.ui_sink.configuration_status_changed(&status);
+                    status
+                },
                 |summary| {
                     client
                         .inner

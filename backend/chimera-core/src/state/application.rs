@@ -93,6 +93,10 @@ pub struct ApplicationActor;
 /// are wired, accepting an enabled policy would falsely promise automation.
 pub fn validate_network_automation_policy(candidate: &ChimeraAppConfig) -> anyhow::Result<()> {
     candidate
+        .remote_access
+        .validate()
+        .context("invalid remote access settings")?;
+    candidate
         .core_logs
         .validate()
         .map_err(anyhow::Error::msg)

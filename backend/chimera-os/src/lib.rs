@@ -12,3 +12,7 @@ pub mod service;
 pub mod system_dns;
 pub mod system_proxy;
 pub mod system_proxy_source;
+
+pub mod remote_auth;
+
+pub mod local_networks;

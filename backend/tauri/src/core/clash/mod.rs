@@ -80,11 +80,15 @@ pub fn setup<R: Runtime, M: Manager<R>>(manager: &M) -> anyhow::Result<()> {
     }
     manager.manage(connection_details::ConnectionDetailSubscriptions::new());
     let app_handle = manager.app_handle().clone();
+    let rpc_events = manager
+        .try_state::<chimera_rpc::events::EventBus>()
+        .map(|bus| bus.inner().clone());
     {
         let logs = streams.core_logs();
         let mut status = logs.subscribe();
         let log_handle = app_handle.clone();
         let log_shutdown = shutdown.clone();
+        let log_events = rpc_events.clone();
         spawn_tracked_on_tauri_runtime(&tasks, async move {
             loop {
                 let changed = tokio::select! {
@@ -96,6 +100,23 @@ pub fn setup<R: Runtime, M: Manager<R>>(manager: &M) -> anyhow::Result<()> {
                 }
                 let value =
                     chimera_core::logs::query::safe_status(status.borrow_and_update().clone());
+                if let Some(bus) = &log_events {
+                    let summary = chimera_contracts::logs::CoreLogStatusSummary::from(&value);
+                    if let Err(error) = bus.publish_serialized(
+                        chimera_rpc_protocol::EventName::CoreLogsSummaryChanged,
+                        &chimera_rpc_protocol::types::CoreLogsSummaryChanged { status: summary },
+                    ) {
+                        tracing::warn!(%error, "RPC log summary publication failed");
+                    }
+                    if let Err(error) = bus.publish_serialized(
+                        chimera_rpc_protocol::EventName::CoreLogsChanged,
+                        &chimera_rpc_protocol::types::CoreLogsChanged {
+                            status: value.clone(),
+                        },
+                    ) {
+                        tracing::warn!(%error, "local RPC log status publication failed");
+                    }
+                }
                 if let Err(error) = CoreLogsChangedEvent(value).emit(&log_handle) {
                     tracing::debug!(%error, "failed to emit Core log status");
                 }
@@ -131,6 +152,13 @@ pub fn setup<R: Runtime, M: Manager<R>>(manager: &M) -> anyhow::Result<()> {
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 };
+                if let Some(bus) = &rpc_events {
+                    if let Err(error) =
+                        bus.publish_serialized(chimera_rpc_protocol::EventName::ClashWs, &event)
+                    {
+                        tracing::warn!(%error, "local RPC traffic publication failed");
+                    }
+                }
                 if let Err(error) = ws::ClashWsEvent(event).emit(&ws_app_handle) {
                     tracing::debug!(%error, "failed to emit Clash WebSocket event");
                 }

@@ -217,6 +217,10 @@ pub struct ChimeraAppConfig {
     #[serde(default)]
     #[patch(attribute(specta(optional)))]
     pub traffic_retention: TrafficRetention,
+    /// Remote access is written by a dedicated, authorized command.
+    #[serde(default)]
+    #[patch(attribute(specta(optional)))]
+    pub remote_access: RemoteAccessConfig,
     /// Ref network-specific capture policy, saved atomically as one document.
     /// Remains disabled until the network observer and permission-scoped RPC
     /// have a production owner in Chimera.
@@ -248,6 +252,7 @@ impl ChimeraAppConfig {
     pub fn unprivileged_settings_view(&self) -> Self {
         let mut result = self.clone();
         result.network_automation = NetworkAutomation::default();
+        result.remote_access = RemoteAccessConfig::default();
         result
     }
 }
@@ -292,6 +297,7 @@ impl Default for ChimeraAppConfig {
             network_statistic_widget: NetworkStatisticWidgetConfig::default(),
             network_statistic_widget_logo: NetworkStatisticWidgetLogo::default(),
             traffic_retention: TrafficRetention::default(),
+            remote_access: RemoteAccessConfig::default(),
             network_automation: NetworkAutomation::default(),
             pac_url: None,
             enable_tray_text: false,
@@ -306,6 +312,32 @@ impl Default for ChimeraAppConfig {
 mod tests {
     use super::*;
     use struct_patch::Status;
+
+    #[test]
+    fn remote_access_defaults_off_and_cannot_be_written_by_generic_settings() {
+        let mut old = serde_json::to_value(ChimeraAppConfig::default()).unwrap();
+        old.as_object_mut().unwrap().remove("remote_access");
+        let config: ChimeraAppConfig = serde_json::from_value(old).unwrap();
+        assert_eq!(config.remote_access, RemoteAccessConfig::default());
+        let mut enabled = config;
+        enabled.remote_access.local_socket.enabled = true;
+        let decoded: ChimeraAppConfig =
+            serde_json::from_value(serde_json::to_value(&enabled).unwrap()).unwrap();
+        assert_eq!(decoded.remote_access, enabled.remote_access);
+        assert_eq!(
+            decoded.unprivileged_settings_view().remote_access,
+            RemoteAccessConfig::default()
+        );
+        for request in [
+            serde_json::json!({"remote_access": {}}),
+            serde_json::json!({"remote_access": {"local_socket": {"enabled": true}}}),
+        ] {
+            assert!(
+                serde_json::from_value::<ApplicationPreferencesPatch>(request.clone()).is_err()
+            );
+            assert!(serde_json::from_value::<SystemSettingsPatch>(request).is_err());
+        }
+    }
 
     #[test]
     fn network_automation_defaults_from_old_configs_and_replaces_as_a_whole() {

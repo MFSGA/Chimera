@@ -229,16 +229,22 @@ where
     ))
 }
 
-pub(crate) struct TauriAppUpdateEventSink(tauri::AppHandle);
+pub(crate) struct TauriAppUpdateEventSink(tauri::AppHandle, chimera_rpc::events::EventBus);
 
 impl TauriAppUpdateEventSink {
-    pub fn new(app: tauri::AppHandle) -> Self {
-        Self(app)
+    pub fn new(app: tauri::AppHandle, events: chimera_rpc::events::EventBus) -> Self {
+        Self(app, events)
     }
 }
 
 impl AppUpdateEventSink for TauriAppUpdateEventSink {
     fn publish(&self, snapshot: AppUpdateSnapshot) {
+        if let Err(error) = self.1.publish_serialized(
+            chimera_rpc_protocol::EventName::AppUpdateStateChanged,
+            &snapshot,
+        ) {
+            tracing::warn!(%error, "local RPC app update publication failed");
+        }
         crate::log_err!(AppUpdateStateChanged(snapshot).emit(&self.0));
     }
 }

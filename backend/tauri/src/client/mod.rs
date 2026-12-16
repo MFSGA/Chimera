@@ -243,6 +243,20 @@ impl ChimeraClient {
             .map_err(|error| anyhow::anyhow!(error.to_string()))
     }
 
+    /// Advertise HTTP only when the composition root has installed its real owner.
+    pub(crate) fn initialize_remote_rpc(&self) -> anyhow::Result<()> {
+        use chimera_rpc_protocol::ShellCapability;
+        let rpc = self.build_rpc(&[
+            ShellCapability::Presentation,
+            ShellCapability::Clipboard,
+            ShellCapability::Lifecycle,
+            ShellCapability::HttpServer,
+        ])?;
+        self.inner.rpc.set(Ok(rpc)).map_err(|_| {
+            anyhow::anyhow!("RPC registry was initialized before remote-access owners")
+        })
+    }
+
     fn build_rpc(
         &self,
         provided: &[chimera_rpc_protocol::ShellCapability],
@@ -531,6 +545,16 @@ impl ChimeraClient {
         system_dns: Arc<dyn SystemDnsCache>,
         ui_sink: Arc<dyn UiEventSink>,
     ) -> Self {
+        Self::with_parts_and_log_store(core, system_dns, ui_sink, None).await
+    }
+
+    #[cfg(test)]
+    async fn with_parts_and_log_store(
+        core: Arc<dyn CoreLifecyclePort>,
+        system_dns: Arc<dyn SystemDnsCache>,
+        ui_sink: Arc<dyn UiEventSink>,
+        log_store: Option<Box<dyn chimera_core::logs::CoreLogStore>>,
+    ) -> Self {
         let typed = TypedConfigClients {
             application: ApplicationClient::legacy()
                 .expect("test application client should initialize"),
@@ -592,7 +616,9 @@ impl ChimeraClient {
             .await
             .unwrap(),
             chimera_core::logs::CoreLogsClient::spawn(
-                Box::new(chimera_core::logs::UnavailableCoreLogStore("test".into())),
+                log_store.unwrap_or_else(|| {
+                    Box::new(chimera_core::logs::UnavailableCoreLogStore("test".into()))
+                }),
                 Default::default(),
                 streams_shutdown.clone(),
                 &streams_tasks,
@@ -1003,7 +1029,7 @@ impl ChimeraClient {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -1120,11 +1146,18 @@ mod tests {
         }
     }
 
-    pub(super) async fn recording_client(
+    pub(crate) async fn recording_client(
         fail_rebuild: bool,
     ) -> (ChimeraClient, Arc<Mutex<Vec<&'static str>>>) {
+        recording_client_with_logs(fail_rebuild, None).await
+    }
+
+    async fn recording_client_with_logs(
+        fail_rebuild: bool,
+        store: Option<Box<dyn chimera_core::logs::CoreLogStore>>,
+    ) -> (ChimeraClient, Arc<Mutex<Vec<&'static str>>>) {
         let events = Arc::new(Mutex::new(Vec::new()));
-        let client = ChimeraClient::with_parts(
+        let client = ChimeraClient::with_parts_and_log_store(
             Arc::new(RecordingCore {
                 events: events.clone(),
                 fail_rebuild,
@@ -1133,9 +1166,461 @@ mod tests {
             Arc::new(RecordingUi {
                 events: events.clone(),
             }),
+            store,
         )
         .await;
         (client, events)
+    }
+
+    #[tokio::test]
+    async fn http_rpc_desktop_registry_authenticates_filters_and_revokes() {
+        use crate::state::profiles::ports::{
+            MaterializationReconcileReport, MockProfileFsPort, MockProfileMaterializationPort,
+            MockSubscriptionFetcher,
+        };
+        use chimera_config::application::HttpAccessConfig;
+        use chimera_contracts::auth::{CreateAccessTokenRequest, Grant, Role, TokenName};
+        use chimera_core::client::remote_access::{
+            MAX_SECRET_RECORD_BYTES, RemoteAccessAuthClient, RemoteAccessAuthPorts,
+        };
+        use chimera_os::remote_auth::{
+            FsSecretStore, OsAuthClock, OsEntropySource, RcgenCertificateGenerator,
+        };
+        use chimera_rpc::{
+            events::EventBus,
+            http::{HttpServerClient, auth::ChimeraClientHttpAuthenticator, routes::RpcHttpRoutes},
+        };
+        use chimera_rpc_protocol::{EventName, RpcDescribeResponse, RpcTarget};
+        use reqwest::StatusCode;
+        use serde_json::json;
+        use std::time::Duration;
+        let directory = tempfile::tempdir().unwrap();
+        let store =
+            chimera_core::logs::RedbCoreLogStore::open(directory.path().join("core-logs").into())
+                .unwrap();
+        let (mut client, _) = recording_client_with_logs(false, Some(Box::new(store))).await;
+        let logs = client.streams().core_logs();
+        logs.set_instance(Some("test-log-instance".into()))
+            .await
+            .unwrap();
+        logs.append(chimera_core::logs::query::CoreLogRecord {
+            source: serde_json::from_value(json!({
+                "capture": "private-test-source",
+                "instance_id": "test-log-instance",
+                "core_kind": "Mihomo",
+            }))
+            .unwrap(),
+            received_at: 1234,
+            time: Some("private-test-time".into()),
+            log_type: "info".into(),
+            payload: "private-test-log-payload".into(),
+        })
+        .await
+        .unwrap();
+        logs.flush().await.unwrap();
+        let mut materialization = MockProfileMaterializationPort::new();
+        materialization
+            .expect_reconcile()
+            .returning(|_| Ok(MaterializationReconcileReport::default()));
+        let profiles = super::profiles::test_client_new(
+            crate::state::mutation::MutationCoordinator::isolated(),
+            camino::Utf8PathBuf::from_path_buf(directory.path().join("profiles.yaml")).unwrap(),
+            Arc::new(MockProfileFsPort::new()),
+            Arc::new(MockSubscriptionFetcher::new()),
+            Arc::new(materialization),
+        )
+        .await
+        .unwrap();
+        client.configure_test_inner(|inner| inner.shared.test_set_typed_profiles(profiles));
+        let auth = RemoteAccessAuthClient::spawn(
+            RemoteAccessAuthPorts::new(
+                OsAuthClock::new(),
+                OsEntropySource,
+                FsSecretStore::new(
+                    directory.path().join("remote-access/auth-secrets.json"),
+                    MAX_SECRET_RECORD_BYTES,
+                ),
+                RcgenCertificateGenerator,
+            ),
+            client.shutdown_child_token(),
+            client.tasks(),
+        )
+        .await
+        .unwrap();
+        client.install_remote_auth(auth.clone()).unwrap();
+        let issued = auth
+            .create_access_token(CreateAccessTokenRequest {
+                name: TokenName::parse("test-viewer").unwrap(),
+                grant: Grant::Role(Role::Viewer),
+                expires_at_ms: None,
+            })
+            .await
+            .unwrap();
+        let events = EventBus::new();
+        let routes = Arc::new(RpcHttpRoutes::default());
+        routes
+            .install(client.rpc().unwrap(), events.clone())
+            .unwrap();
+        let server = HttpServerClient::spawn(
+            None,
+            routes,
+            Arc::new(ChimeraClientHttpAuthenticator::new(&client)),
+        )
+        .await
+        .unwrap();
+        assert!(!server.status().await.unwrap().enabled);
+        let url = server
+            .configure(&HttpAccessConfig {
+                enabled: true,
+                serve_webui: false,
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .url
+            .unwrap();
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let rpc = format!("{}/bridge/rpc", url.trim_end_matches('/'));
+        let token = issued.token.expose_secret();
+        let envelope = json!({"method":"rpc_describe","params":{}});
+        assert_eq!(
+            http.post(&rpc)
+                .json(&envelope)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let described: RpcDescribeResponse = http
+            .post(&rpc)
+            .bearer_auth(token)
+            .json(&envelope)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(described.transport, RpcTarget::Http);
+        assert_eq!(described.role, Some(Role::Viewer));
+        assert!(
+            described
+                .commands
+                .iter()
+                .any(|c| c.name == "get_core_status_summary" && c.allowed)
+        );
+        assert!(
+            !described
+                .commands
+                .iter()
+                .any(|c| c.name == "set_remote_access" && c.allowed)
+        );
+        // These are the actual wire values used by the shared observation hooks.
+        for (method, params) in [
+            ("get_clash_ws_snapshot", json!({})),
+            ("get_configuration_status_summary", json!({})),
+            ("get_core_log_status_summary", json!({})),
+        ] {
+            assert!(
+                described
+                    .commands
+                    .iter()
+                    .any(|c| c.name == method && c.allowed),
+                "{method} missing from viewer discovery"
+            );
+            let response = http
+                .post(&rpc)
+                .bearer_auth(token)
+                .json(&json!({"method": method, "params": params}))
+                .send()
+                .await
+                .unwrap();
+            let status = response.status();
+            let value: serde_json::Value = response.json().await.unwrap();
+            assert_eq!(status, StatusCode::OK, "{method}: {value}");
+            match method {
+                "get_clash_ws_snapshot" => assert!(value["sequence"].is_number()),
+                "get_configuration_status_summary" => assert!(value["event_seq"].is_number()),
+                "get_core_log_status_summary" => {
+                    assert!(value["has_error"].is_boolean());
+                    assert!(value.get("error").is_none());
+                }
+                _ => unreachable!(),
+            }
+        }
+        // A viewer can browse the safe listing, but cannot read source credentials
+        // or invoke write commands, even with a guessed profile id.
+        assert!(
+            described
+                .commands
+                .iter()
+                .any(|c| c.name == "get_profiles_listing" && c.allowed)
+        );
+        let listing = http
+            .post(&rpc)
+            .bearer_auth(token)
+            .json(&json!({"method":"get_profiles_listing","params":{}}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await
+            .unwrap();
+        assert!(listing["items"].is_array());
+        assert!(listing["folders"].is_array());
+        for (method, params) in [
+            ("get_profiles", json!({})),
+            ("read_profile_file", json!({"uid":"guessed"})),
+            ("activate_profile", json!({"uid":"guessed"})),
+            (
+                "save_profile_file",
+                json!({"uid":"guessed","file_data":"rules: []"}),
+            ),
+        ] {
+            assert!(
+                !described
+                    .commands
+                    .iter()
+                    .any(|c| c.name == method && c.allowed)
+            );
+            let denied = http
+                .post(&rpc)
+                .bearer_auth(token)
+                .json(&json!({"method":method,"params":params}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(denied.status(), StatusCode::FORBIDDEN, "{method}");
+        }
+        let summary_query = json!({"direction":"latest","cursor":null,"level":null,"limit":50});
+        let public_logs = http
+            .post(&rpc)
+            .bearer_auth(token)
+            .json(&json!({"method":"query_core_logs_summary","params":{"query":summary_query}}))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await
+            .unwrap();
+        assert_eq!(
+            public_logs["rows"].as_array().unwrap().len(),
+            1,
+            "{public_logs}"
+        );
+        let wire = public_logs.to_string();
+        for secret in [
+            "private-test-source",
+            "private-test-time",
+            "private-test-log-payload",
+        ] {
+            assert!(!wire.contains(secret), "summary disclosed {secret}");
+        }
+        assert!(public_logs["status"]["has_error"].is_boolean());
+        assert!(public_logs["status"].get("error").is_none());
+        for (method, params) in [
+            ("get_core_log_status", json!({})),
+            (
+                "query_core_logs",
+                json!({"query":{"direction":"latest","cursor":null,"level":null,"keyword":"","limit":50}}),
+            ),
+            (
+                "get_core_log",
+                json!({"cursor":{"generation":"guessed","sequence":1}}),
+            ),
+            ("clear_core_logs", json!({})),
+            ("patch_runtime_overrides", json!({"patch":{"ipv6":true}})),
+            ("clash_api_flush_dns_cache", json!({})),
+        ] {
+            assert!(
+                !described
+                    .commands
+                    .iter()
+                    .any(|c| c.name == method && c.allowed)
+            );
+            let denied = http
+                .post(&rpc)
+                .bearer_auth(token)
+                .json(&json!({"method":method,"params":params}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(denied.status(), StatusCode::FORBIDDEN, "{method}");
+        }
+        let forbidden = http
+            .post(&rpc)
+            .bearer_auth(token)
+            .json(&json!({"method":"get_core_status","params":{}}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+        let denied = http
+            .get(format!("{}/bridge/events", url.trim_end_matches('/')))
+            .query(&[("name", EventName::CoreStatusChanged.as_str())])
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        let mut stream = http
+            .get(format!("{}/bridge/events", url.trim_end_matches('/')))
+            .query(&[("name", EventName::StateChanged.as_str())])
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&stream.chunk().await.unwrap().unwrap()).contains("ready"));
+        events.publish(EventName::StateChanged.as_str(), json!({"kind":"proxies"}));
+        let payload = stream.chunk().await.unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&payload).contains("proxies"));
+        auth.revoke_access_token(issued.summary.id).await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(3), stream.chunk())
+                .await
+                .unwrap()
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            http.post(&rpc)
+                .bearer_auth(token)
+                .json(&envelope)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        server.shutdown().await.unwrap();
+        client.request_shutdown();
+        tokio::time::timeout(Duration::from_secs(5), client.tasks().wait())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn local_rpc_desktop_registry_negotiates_and_shuts_down() {
+        use chimera_config::application::RemoteAccessConfig;
+        use chimera_rpc::{
+            events::EventBus,
+            local::control::{LocalSocketClient, RpcLocalRoutes},
+        };
+        use chimera_rpc_protocol::{RpcTarget, frame::Reply};
+        use chimera_single_instance::endpoint::Endpoint;
+        use std::time::Duration;
+        let (client, _) = recording_client(false).await;
+        let directory = tempfile::tempdir().unwrap();
+        let routes = Arc::new(RpcLocalRoutes::default());
+        routes.install(client.rpc().unwrap()).unwrap();
+        let socket =
+            LocalSocketClient::spawn(directory.path().to_owned(), None, routes, EventBus::new())
+                .await
+                .unwrap();
+        assert!(!socket.status().await.unwrap().enabled);
+        let remote = chimera_core::client::remote_access::RemoteAccessClient::spawn(
+            chimera_core::client::remote_access::RemoteAccessArgs {
+                application: client.application().clone(),
+                http: None,
+                local_socket: Some(Arc::new(socket.clone())),
+                shutdown: client.shutdown_child_token(),
+            },
+            client.tasks(),
+        )
+        .await
+        .unwrap();
+        client.install_remote_access(remote.clone()).unwrap();
+        let mut settings = RemoteAccessConfig::default();
+        settings.local_socket.enabled = true;
+        assert!(
+            remote
+                .set(settings)
+                .await
+                .unwrap()
+                .degradations()
+                .is_empty()
+        );
+        let status = socket.status().await.unwrap();
+        assert!(status.enabled, "{status:?}");
+        let endpoint = Endpoint::discover(
+            chimera_rpc::local::ENDPOINT_NAMESPACE,
+            directory.path(),
+            None,
+        )
+        .unwrap();
+        let stream = endpoint.connect().await.unwrap();
+        let conn =
+            chimera_rpc_protocol::client::LocalClient::from_stream(stream, Duration::from_secs(5))
+                .await
+                .unwrap();
+        let Reply::Result(value) = conn
+            .call("rpc_describe", serde_json::json!({}))
+            .await
+            .unwrap()
+        else {
+            panic!("describe failed")
+        };
+        let described: chimera_rpc_protocol::RpcDescribeResponse =
+            serde_json::from_value(value).unwrap();
+        assert_eq!(described.transport, RpcTarget::Local);
+        assert!(matches!(
+            described.principal,
+            chimera_contracts::auth::Principal::LocalSocket { .. }
+        ));
+        assert!(
+            described
+                .commands
+                .iter()
+                .any(|command| command.name == "get_core_status_summary")
+        );
+        assert!(
+            described
+                .commands
+                .iter()
+                .any(|c| c.name == "get_local_socket_status" && c.allowed)
+        );
+        assert!(
+            !described
+                .commands
+                .iter()
+                .any(|c| c.name == "set_remote_access" && c.allowed)
+        );
+        let Reply::Result(status) = conn
+            .call("get_local_socket_status", serde_json::json!({}))
+            .await
+            .unwrap()
+        else {
+            panic!("status RPC failed")
+        };
+        assert_eq!(status["enabled"], true);
+        let Reply::Result(settings) = conn
+            .call("get_app_settings", serde_json::json!({}))
+            .await
+            .unwrap()
+        else {
+            panic!("settings RPC failed")
+        };
+        assert_eq!(settings["remote_access"]["local_socket"]["enabled"], true);
+        conn.close().await;
+        remote.set(RemoteAccessConfig::default()).await.unwrap();
+        client.request_shutdown();
+        tokio::time::timeout(Duration::from_secs(5), client.tasks().wait())
+            .await
+            .unwrap();
+        assert!(endpoint.connect().await.is_err());
     }
 
     #[tokio::test]

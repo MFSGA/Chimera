@@ -21,6 +21,13 @@ network-environment = [
 verge-dev = []
 
 [dependencies]
+ipnet = '2.12'
+getrandom = '0.4'
+if-addrs = '0.15'
+rcgen = { version = '0.14', default-features = false, features = ['aws_lc_rs', 'x509-parser'] }
+rustls-pki-types = '1'
+time = '0.3'
+zeroize = '1.8'
 anyhow = '1'
 chimera-contracts = { path = '../chimera-contracts', default-features = false }
 runas = { git = 'https://github.com/libnyanpasu/rust-runas.git' }
@@ -70,6 +77,8 @@ windows-sys = { version = '0.61', features = [
 ] }
 
 [dev-dependencies]
+rustls = '0.23'
+tokio-rustls = '0.26'
 futures = '0.3'
 mockall = '0.15'
 serde_json = '1'

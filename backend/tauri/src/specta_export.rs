@@ -72,6 +72,21 @@ macro_rules! build_builder {
                 crate::ipc::create_editor_window,
                 crate::ipc::get_verge_config,
                 crate::ipc::get_app_config,
+                crate::ipc::get_remote_access_settings,
+                crate::ipc::call_rpc,
+                crate::ipc::get_http_server_status,
+                crate::ipc::get_local_socket_status,
+                crate::ipc::get_remote_access_certificate,
+                crate::ipc::list_local_networks,
+                crate::ipc::create_http_launch_url,
+                crate::ipc::open_http_webui,
+                crate::ipc::list_remote_access_tokens,
+                crate::ipc::create_remote_access_token,
+                crate::ipc::revoke_remote_access_token,
+                crate::ipc::list_remote_browser_sessions,
+                crate::ipc::revoke_remote_browser_session,
+                crate::ipc::set_remote_access,
+                crate::ipc::reset_remote_access_tls,
                 crate::ipc::patch_app_config,
                 crate::ipc::get_clash_config,
                 crate::ipc::get_dns_features,
@@ -150,6 +165,7 @@ macro_rules! build_builder {
                 crate::ipc::set_release_channel,
                 crate::ipc::is_portable,
                 crate::ipc::is_appimage,
+                crate::ipc::install_cli,
                 crate::ipc::is_tray_icon_set,
                 crate::ipc::is_widget_icon_set,
                 crate::ipc::set_tray_icon_from_bytes,
@@ -204,6 +220,17 @@ macro_rules! build_builder {
                 crate::core::clash::ws::ClashWsEvent,
                 crate::core::clash::CoreLogsChangedEvent,
             ])
+            // Export the actual shared RPC wire contracts, without adding native commands.
+            .typ::<chimera_rpc_protocol::RpcDescribeResponse>()
+            .typ::<chimera_config::application::ApplicationSettings>()
+            .typ::<chimera_config::profile::ProfilesListing>()
+            .typ::<chimera_config::application::ApplicationPreferencesPatch>()
+            .typ::<chimera_config::clash::config::ClashSettings>()
+            .typ::<chimera_config::clash::config::ClashSettingsPatch>()
+            .typ::<chimera_config::clash::config::overrides::ClashOverridesSettingsPatch>()
+            .typ::<chimera_core::clash::api::ClashApiSettings>()
+            .typ::<chimera_runtime_values::observation::CoreStatusSummary>()
+            .typ::<chimera_runtime_values::observation::ServiceStatusSummary>()
             .dangerously_cast_bigints_to_number()
     };
 }

@@ -504,3 +504,5 @@ pub fn run() -> std::process::ExitCode {
 
     std::process::ExitCode::SUCCESS
 }
+
+mod cli_install;

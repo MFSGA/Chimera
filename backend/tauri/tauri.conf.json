@@ -31,12 +31,15 @@
     "createUpdaterArtifacts": true,
     "windows": {
       "nsis": {
-        "installerHooks": "./windows/installer-hooks.nsh"
+        "installerHooks": "./windows/installer-hooks.nsh",
+        "installMode": "currentUser"
       }
     },
-    "resources": [
-      "resources"
-    ],
+    "resources": {
+      "resources": "resources",
+      "../../skills/chimera-cli": "skills/chimera-cli",
+      "completions": "completions"
+    },
     "externalBin": [
       "sidecar/clash",
       "sidecar/mihomo",
@@ -45,8 +48,26 @@
       "sidecar/chimera-client",
       "sidecar/chimera-client-alpha",
       "sidecar/clash-rs-alpha",
-      "sidecar/chimera-service"
-    ]
+      "sidecar/chimera-service",
+      "sidecar/chimera-cli"
+    ],
+    "linux": {
+      "deb": {
+        "depends": [],
+        "files": {
+          "/usr/share/bash-completion/completions/chimera-cli": "completions/chimera-cli.bash",
+          "/usr/share/zsh/vendor-completions/_chimera-cli": "completions/_chimera-cli",
+          "/usr/share/fish/vendor_completions.d/chimera-cli.fish": "completions/chimera-cli.fish"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/share/bash-completion/completions/chimera-cli": "completions/chimera-cli.bash",
+          "/usr/share/zsh/site-functions/_chimera-cli": "completions/_chimera-cli",
+          "/usr/share/fish/vendor_completions.d/chimera-cli.fish": "completions/chimera-cli.fish"
+        }
+      }
+    }
   },
   "plugins": {
     "deep-link": {
