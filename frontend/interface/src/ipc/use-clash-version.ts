@@ -1,8 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
-import { queries } from './query-bindings.js';
-import { unwrapQueryOptions } from './query-options.js';
+import { useRpc } from '../provider/rpc-provider';
+import { CLASH_VERSION_QUERY_KEY } from './consts';
 
 export const useClashVersion = () => {
-  const version = queries.clashApiGetVersion();
-  return useQuery(unwrapQueryOptions(version, version.queryFn!));
+  const rpc = useRpc();
+  return useQuery({
+    queryKey: [CLASH_VERSION_QUERY_KEY],
+    queryFn: rpc.clashApiGetVersion,
+  });
 };

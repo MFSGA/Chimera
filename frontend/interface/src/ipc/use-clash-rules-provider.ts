@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRpc } from '../provider/rpc-provider';
 import { unwrapResult } from '../utils';
 import type { RuleProviderItem } from './bindings';
 import { mutations, queries } from './query-bindings.js';
-import { invokeMutation, invokeQuery } from './query-options.js';
+import { invokeMutation } from './query-options.js';
 
 export type ClashRulesProviderQueryItem = RuleProviderItem;
 export type ClashRulesProviderQuery = Record<
@@ -13,12 +14,13 @@ export type ClashRulesProviderQuery = Record<
 export const useClashRulesProvider = (
   options: { refetchInterval?: number | false; enabled?: boolean } = {},
 ) => {
+  const rpc = useRpc();
   const providerQuery = queries.clashApiGetProvidersRules();
   return useQuery({
     ...options,
     queryKey: providerQuery.queryKey,
     queryFn: async (): Promise<ClashRulesProviderQuery> =>
-      unwrapResult(await invokeQuery(providerQuery)).providers,
+      (await rpc.clashApiGetProvidersRules()).providers,
   });
 };
 

@@ -13,9 +13,11 @@ import {
   type ClashConnectionsConnectorState,
 } from '../ipc/bindings';
 import {
-  createConnectionDetailsChannel,
-  isTauri,
-} from '../ipc/connection-details-channel';
+  createConnectionDetailsTransport,
+  detectRuntime,
+} from '../ipc/rpc-transport';
+import { unwrapResult } from '../utils';
+import { useRpc } from './rpc-provider';
 
 type Registrar = () => () => void;
 const RegistrarContext = createContext<Registrar | null>(null);
@@ -68,8 +70,13 @@ export function ClashConnectionDetailsFreezeBoundary({
 
 export function ClashConnectionDetailsProvider({
   connectorState,
+  enabled = true,
   children,
-}: PropsWithChildren<{ connectorState: ClashConnectionsConnectorState }>) {
+}: PropsWithChildren<{
+  connectorState: ClashConnectionsConnectorState;
+  enabled?: boolean;
+}>) {
+  const rpc = useRpc();
   const [subscribers, setSubscribers] = useState(0);
   const [frame, setFrame] = useState<ClashConnectionDetails | null>(null);
   const [status, setStatus] =
@@ -84,89 +91,72 @@ export function ClashConnectionDetailsProvider({
   const retry = useCallback(() => setRetries((value) => value + 1), []);
 
   useEffect(() => {
-    if (connectorState !== 'connected') {
+    if (!enabled || connectorState !== 'connected') {
       setFrame(null);
       setStatus('idle');
       setError(null);
     }
-  }, [connectorState]);
+  }, [connectorState, enabled]);
 
   const hasSubscribers = subscribers > 0;
   useEffect(() => {
-    if (!hasSubscribers || connectorState !== 'connected') {
+    if (!enabled || !hasSubscribers || connectorState !== 'connected') {
       return;
     }
 
     setFrame(null);
     setStatus('connecting');
     setError(null);
-    if (!isTauri()) {
-      setError(
-        new Error('Connection details require the native Tauri transport'),
-      );
-      setStatus('error');
-      return;
-    }
-
-    let disposed = false;
-    let subscriptionId: number | undefined;
-    const channel = createConnectionDetailsChannel<ClashConnectionDetails>(
-      (value) => {
-        if (disposed) return;
+    const runtime = detectRuntime();
+    const transport = createConnectionDetailsTransport<ClashConnectionDetails>(
+      runtime,
+      {
+        subscribe: async (channel) =>
+          unwrapResult(await commands.subscribeClashConnectionDetails(channel)),
+        unsubscribe: async (id) => {
+          if (typeof id !== 'number') {
+            throw new Error('Invalid native subscription ID');
+          }
+          return unwrapResult(
+            await commands.unsubscribeClashConnectionDetails(id),
+          );
+        },
+      },
+      { probeAuth: rpc.rpcDescribe },
+    );
+    const release = transport.listen({
+      onOpen: () => {
+        setStatus('connecting');
+        setError(null);
+      },
+      onMessage: (value) => {
         setFrame(value);
         setStatus('connected');
         setError(null);
       },
-    );
-    const unsubscribe = (id: number) => {
-      commands
-        .unsubscribeClashConnectionDetails(id)
-        .then((result) => {
-          if (result.status === 'error') {
-            console.error(
-              'Failed to release connection details subscription',
-              result.error,
-            );
-          }
-        })
-        .catch((reason: unknown) =>
-          console.error('Failed to release detail subscription', reason),
-        );
-    };
-
-    commands
-      .subscribeClashConnectionDetails(channel)
-      .then((result) => {
-        if (disposed) {
-          if (result.status === 'ok') unsubscribe(result.data);
-          return;
-        }
-        if (result.status === 'error') {
-          setError(result.error);
-          setStatus('error');
-          return;
-        }
-        subscriptionId = result.data;
-      })
-      .catch((reason: unknown) => {
-        if (!disposed) {
-          setError(reason);
-          setStatus('error');
-        }
-      });
-
+      onError: (reason) => {
+        setFrame(null);
+        setError(reason);
+        setStatus('error');
+      },
+    });
     return () => {
-      disposed = true;
+      release();
       setFrame(null);
       setStatus('idle');
       setError(null);
-      if (subscriptionId !== undefined) unsubscribe(subscriptionId);
     };
-  }, [connectorState, hasSubscribers, retries]);
+  }, [connectorState, hasSubscribers, retries, rpc, enabled]);
 
   const value = useMemo(
-    () => ({ frame, status, connectorState, error, retry }),
-    [frame, status, connectorState, error, retry],
+    () => ({
+      frame: enabled ? frame : null,
+      status: enabled ? status : ('idle' as const),
+      connectorState,
+      error: enabled ? error : null,
+      retry,
+    }),
+    [frame, status, connectorState, error, retry, enabled],
   );
 
   return (

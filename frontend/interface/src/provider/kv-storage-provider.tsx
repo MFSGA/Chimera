@@ -28,6 +28,20 @@ import {
 
 const LOCAL_CACHE_PREFIX = 'nyanpasu-kv-:';
 
+/** Remove only storage mirrors owned by this application, not unrelated origin data. */
+export function clearKvStorageLocalCache() {
+  try {
+    const keys = Array.from({ length: localStorage.length }, (_, index) =>
+      localStorage.key(index),
+    );
+    for (const key of keys) {
+      if (key?.startsWith(LOCAL_CACHE_PREFIX)) localStorage.removeItem(key);
+    }
+  } catch {
+    // Storage may be blocked by the browser.
+  }
+}
+
 export type KvStorageApi = {
   getStorageItem: typeof commands.getStorageItem;
   setStorageItem: typeof commands.setStorageItem;
@@ -46,6 +60,64 @@ const tauriKvStorageApi: KvStorageApi = {
     events.storageValueChangedEvent.listen(handler),
   listenStorageResync: (handler) => events.storageResyncEvent.listen(handler),
 };
+
+/** Ref's local persistence mode, using the existing per-key store and revision merge.
+ * Never delegates to native IPC. Session ownership is checked before reads or writes.
+ */
+export function createLocalKvStorageApi(
+  isActive: () => boolean = () => true,
+): KvStorageApi {
+  let revision = 0;
+  const snapshots = new Map<string, string | null>();
+  const read = (key: string) => {
+    if (!isActive()) throw new Error('Storage session is closed');
+    const value = localStorage.getItem(LOCAL_CACHE_PREFIX + btoa(key));
+    if (!snapshots.has(key) || snapshots.get(key) !== value) {
+      snapshots.set(key, value);
+      revision += 1;
+    }
+    return { value, revision };
+  };
+  return {
+    async getStorageItem(key) {
+      try {
+        return { status: 'ok', data: read(key) };
+      } catch (error) {
+        return { status: 'error', error: String(error) };
+      }
+    },
+    async setStorageItem(key, value, expectedRevision) {
+      try {
+        const current = read(key);
+        if (expectedRevision != null && expectedRevision !== current.revision) {
+          return { status: 'error', error: 'RevisionConflict' };
+        }
+        JSON.parse(value);
+        localStorage.setItem(LOCAL_CACHE_PREFIX + btoa(key), value);
+        snapshots.set(key, value);
+        revision += 1;
+        return { status: 'ok', data: revision };
+      } catch (error) {
+        return { status: 'error', error: String(error) };
+      }
+    },
+    async listenStorageValueChanged() {
+      return () => {};
+    },
+    async listenStorageResync(handler) {
+      const listener = (event: StorageEvent) => {
+        if (
+          isActive() &&
+          (event.key === null || event.key.startsWith(LOCAL_CACHE_PREFIX))
+        ) {
+          handler({ payload: {} });
+        }
+      };
+      window.addEventListener('storage', listener);
+      return () => window.removeEventListener('storage', listener);
+    },
+  };
+}
 
 /** The last value this browser profile showed for `key`, as JSON text. */
 export function readKvStorageLocalCache(key: string): string | null {
@@ -78,6 +150,8 @@ export function createKvStorageStore(
   queryClient: QueryClient,
   api: KvStorageApi = tauriKvStorageApi,
   listenerRetryInitialDelayMs = 250,
+  isActive: () => boolean = () => true,
+  mirror = true,
 ) {
   let markReady = () => {};
   // The first reads wait for the listeners, so nothing committed after a read
@@ -102,11 +176,12 @@ export function createKvStorageStore(
     key: string,
     change: (entry: KvStorageEntry) => KvStorageEntry,
   ) => {
+    if (!isActive()) return;
     const entry = queryClient.setQueryData<KvStorageEntry>(
       kvStorageQueryKey(key),
       (entry) => change(entry ?? EMPTY_KV_STORAGE_ENTRY),
     );
-    if (entry) mirrorKvStorageLocalCache(key, entry);
+    if (entry && mirror) mirrorKvStorageLocalCache(key, entry);
   };
 
   const isActiveWriteEcho = (
@@ -149,9 +224,10 @@ export function createKvStorageStore(
   // then settles the key instead.
   const settleRead = async (key: string, isCurrent: () => boolean) => {
     await ready;
+    if (!isActive()) return;
     try {
       const result = await api.getStorageItem(key);
-      if (!isCurrent()) return;
+      if (!isCurrent() || !isActive()) return;
       if (result.status === 'error') throw result.error;
       observedRevision = Math.max(observedRevision, result.data.revision);
       const entry = peek(key) ?? EMPTY_KV_STORAGE_ENTRY;
@@ -170,7 +246,7 @@ export function createKvStorageStore(
         read: { status: 'done', error: null },
       }));
     } catch (error) {
-      if (!isCurrent()) return;
+      if (!isCurrent() || !isActive()) return;
       console.error('[useKvStorage] read failed:', error);
       update(key, (entry) => ({ ...entry, read: { status: 'done', error } }));
     }
@@ -236,6 +312,7 @@ export function createKvStorageStore(
       value: string,
       expectedRevision?: () => number | null,
     ): Promise<boolean> => {
+      if (!isActive()) return Promise.resolve(false);
       const epoch = writeEpochs.get(key) ?? 0;
       draftSequence += 1;
       const id = draftSequence;
@@ -246,6 +323,7 @@ export function createKvStorageStore(
 
       const operation = (writeTails.get(key) ?? Promise.resolve(true)).then(
         async () => {
+          if (!isActive()) return false;
           if (epoch !== (writeEpochs.get(key) ?? 0)) {
             update(key, (entry) =>
               entry.draft?.id === id ? { ...entry, draft: null } : entry,
@@ -266,6 +344,7 @@ export function createKvStorageStore(
           activeWrites.set(key, activeWrite);
           try {
             const result = await api.setStorageItem(key, value, revision);
+            if (!isActive()) return false;
             if (result.status === 'error') throw result.error;
             if (activeWrites.get(key) === activeWrite) activeWrites.delete(key);
             observedRevision = Math.max(observedRevision, result.data);
@@ -400,7 +479,16 @@ export function createKvStorageStore(
 
 const KvStorageContext = createContext<KvStorageStore | null>(null);
 
-export const KvStorageProvider = ({ children }: PropsWithChildren) => {
+export type KvStoragePersistence = 'backend' | 'local';
+const alwaysActive = () => true;
+export const KvStorageProvider = ({
+  children,
+  persistence = 'backend',
+  isActive = alwaysActive,
+}: PropsWithChildren<{
+  persistence?: KvStoragePersistence;
+  isActive?: () => boolean;
+}>) => {
   const queryClient = useQueryClient();
 
   const store = useMemo(() => {
@@ -410,8 +498,16 @@ export const KvStorageProvider = ({ children }: PropsWithChildren) => {
       queryFn: skipToken,
       gcTime: Infinity,
     });
-    return createKvStorageStore(queryClient);
-  }, [queryClient]);
+    return persistence === 'local'
+      ? createKvStorageStore(
+          queryClient,
+          createLocalKvStorageApi(isActive),
+          250,
+          isActive,
+          false,
+        )
+      : createKvStorageStore(queryClient);
+  }, [queryClient, persistence, isActive]);
 
   useEffect(() => store.connect(), [store]);
 

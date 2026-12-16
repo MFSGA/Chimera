@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
+import { useRpc } from '../provider/rpc-provider';
 import type { Proxies_Serialize } from './bindings.js';
 import {
   collectDelayKeys,
   type DelayKeyedProxies,
 } from './native-proxy-delay.js';
 import { queries } from './query-bindings.js';
-import { unwrapQueryOptions } from './query-options.js';
 
 /** The native wire graph keeps a single node record even if groups share it. */
 export const selectVisibleNativeProxies = (
@@ -29,9 +29,11 @@ export const selectVisibleNativeProxies = (
  * Hidden groups stay in the underlying cache but are omitted from this view.
  */
 export const useNativeProxies = () => {
+  const rpc = useRpc();
   const native = queries.getNativeProxies();
   return useQuery({
-    ...unwrapQueryOptions(native, native.queryFn!),
+    queryKey: native.queryKey,
+    queryFn: rpc.getProxies,
     select: selectVisibleNativeProxies,
   });
 };

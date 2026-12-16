@@ -11,10 +11,15 @@ export interface RpcIconTransport {
 }
 
 /** Query encoding follows the shared backend icon parser on both transports. */
-export function createIconTransport(desktop: boolean): RpcIconTransport {
+export function createIconTransport(
+  desktop: boolean,
+  httpBridge = false,
+): RpcIconTransport {
   return {
     url(request) {
-      if (!desktop) return request.kind === 'cached' ? request.url : '';
+      if (!desktop && !httpBridge) {
+        return request.kind === 'cached' ? request.url : '';
+      }
       const query = new URLSearchParams();
       if (request.kind === 'cached') {
         query.set('url', request.url);
@@ -26,7 +31,9 @@ export function createIconTransport(desktop: boolean): RpcIconTransport {
       }
 
       // convertFileSrc encodes its input as a path; append the query afterwards.
-      const base = convertFileSrc(request.kind, 'chimera-icons');
+      const base = desktop
+        ? convertFileSrc(request.kind, 'chimera-icons')
+        : `/bridge/icons/${request.kind}`;
 
       return `${base}?${query.toString()}`;
     },
