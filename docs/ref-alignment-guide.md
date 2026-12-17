@@ -8,26 +8,30 @@
 
 ## 1. 参考基线
 
-本次规则更新核对的本地参考版本：
+本次经维护者要求主动同步的本地参考版本：
 
 ```text
-repository: https://github.com/libnyanpasu/clash-nyanpasu
-branch:     main
-commit:     c4b35e04870a9caa53f21d10af6fcfde4a6f4c01
-verified:   2026-11-18; checked origin/main with git ls-remote over SSH, fetched the commit, and verified the detached checkout and nested submodules
-previous gitlink: dd42ab212bcab4c61601a8c6922b26231609ba49
-nested runtime: 3854f2c06331be0b36bb69adc59708802f661e57
+repository:    https://github.com/libnyanpasu/clash-nyanpasu
+branch:        main
+commit:        6729ff81fb37c477b99bfae18ad75ea1380c2ec6
+synced:        2026-12-17; fetched origin/main, detached checkout, recursive submodule update
+previous pin:  9be19c474448fb3a28b17d03b6f42b20d03a17de
+commits:       342 commits ahead of the previous pin
+nested runtime: d61f1da7b257b549322cc8299c244ac3f323a41f
+nested utils:   43fbd911467f1563dc47d9ee1261ab972022d716
 enable-loopback: f1b9f8693a328ca0a6094951035b81fe302b0848
 ```
 
-The target is 32 commits ahead of the previous gitlink. The reference root and
-checked-out nested submodules are clean. These commits include the RPC resource
-permission model, configuration sync setup, UI changes, and dependency updates.
-The startup reconciler and Service endpoint recovery sources used by this
-iteration are unchanged in this 32-commit range; the latest commit is still the
-baseline for review. The pin records the reference implementation only; it does
-not automatically apply upstream dependencies or product code to Chimera. Each
-shared feature still needs its own path and symbol review.
+This is a **reference-only baseline update**. The new gitlink and its nested
+submodules were checked out at the upstream revisions and the reference worktree
+was clean. The prior gitlink is preserved in Git history and in a local recovery
+ref. No upstream application source, dependency, state schema, or UI has been
+merged into Chimera by this update. The 342-commit gap includes changes to
+first-run acceptance and remote/WebUI paths, profiles, diagnostics, UI and build
+dependencies; each shared feature still needs its own mapping, security review,
+compatibility tests and separate integration commit. Do **not** interpret this
+reference pin as certification that Chimera implements the latest upstream
+features.
 
 每个迁移切片开始前执行：
 
