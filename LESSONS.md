@@ -1484,3 +1484,22 @@ backend/Cargo.toml -p chimera --lib core::clash::proxies::tests:: -- --nocapture
 
 - 在修复首轮 Tauri 单测后，全 workspace 测试继续运行 `chimera-config`，发现 `redact_text_rules_are_idempotent_and_preserve_unicode` 失败：`external-controller: user:pass@host:9090` 被通用 user 规则先改为 `external-controller: user:<redacted>`，丢失 host:port。
 - Ref `redact.rs` 的 controller 专用规则本来不会与较窄的敏感键集合冲突；Chimera 扩展了 user/username 等敏感键。保留扩展脱敏能力，将 controller userinfo 规则放在通用键规则前。新增 JSON TLS controller 与普通 user 字段同时出现的幂等回归；macOS `cargo test --locked --manifest-path backend/Cargo.toml -p chimera-config --all-features redact::` 6/6 通过。
+
+### LESSON-20261223-001：区分 Linux 开发窗口白屏、依赖加载失败和内核订阅异常
+
+- 12 月 23 日 02:20:37（北京时间），Chimera 的 WebKit 页面子进程收到 SIGILL。内核日志指向 WebKitGTK 2.54.1 的 `libwebkit2gtk-4.1.so.0.24.4` 偏移 `0x434eba6`，对应 Skia 的 `GrResourceCache::removeResource` 中的 `ud2`。主窗口和检查器仍存活。转储不完整，具体触发操作未知。10 秒就绪超时早于崩溃，不能单凭超时推断原因。
+- `backend/tauri/src/main.rs` 仅在 Linux、Tauri dev、debug assertions 同时成立且未启用 E2E 时，默认设置 `WEBKIT_SKIA_ENABLE_CPU_RENDERING=1`。已有环境值优先。CPU 绘制可能增加负载，设为 `0` 后重启可对照原渲染路径。正式版不设置此默认值。
+- 此前 Web Inspector 显示五个 MUI 模块返回 504，文件哈希与磁盘缓存不同。未捕获响应状态文本，缓存失配仍属推测。`frontend/chimera/vite.config.ts` 在开发服务中要求缓存重新验证并预构建 MUI 入口。后续缓存已出现新版文件，仍发生上述原生崩溃。Linux 开发模式默认不加载外部 React Scan，按需设置 `CHIMERA_REACT_SCAN=1`。
+- Alpha 的 IPC 订阅曾出现 `/memory` 返回 200、`/traffic` 返回 500。旧清单为 `dadb991`，本地 sidecar 为 `f304da1`。`manifest/version.json` 已更新到 `0.29.1-alpha+sha.f861986`，该版本包含 IPC WebSocket 路由修复 `154d888c`。Linux x86_64 资产已核对官方 SHA-256。滚动发布标签会移动，排查时同时核对清单、资产和实际 sidecar。
+
+```mermaid
+flowchart TD
+  A[Linux Tauri 开发入口] --> B[设置 Skia 绘制默认值]
+  B --> C[启动 WebKit 页面进程]
+  D[Vite 开发服务] --> E[MUI 预构建与缓存重新验证]
+  E --> C
+  F[Alpha 清单] --> G[准备内核 sidecar]
+  G --> H[IPC 流量与内存订阅]
+```
+
+- 待回归：在 Linux 开发环境冷启动并切换旧版设置页，确认窗口上报就绪，观察超过此前崩溃时间，检查 WebKit 子进程、系统日志和模块请求。另行检查两条 WebSocket 订阅能否持续收到数据。未做本轮本地运行回归，Windows 冒烟测试不能覆盖 Linux GPU 路径。
