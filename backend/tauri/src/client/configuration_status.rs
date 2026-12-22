@@ -2,7 +2,6 @@
 use super::ChimeraClient;
 use chimera_core::client::{
     configuration::{ConfigurationStatus, SourceVersions},
-    configuration_observation::ConfigurationStatusSummary,
     configuration_status::configuration_status,
 };
 
@@ -57,68 +56,52 @@ impl ChimeraClient {
     }
 
     pub(crate) fn start_configuration_status_observer(&self) -> bool {
-        let Some(mut reconciler) = self.inner.core_lifecycle.subscribe_reconciler() else {
+        let Some(reconciler) = self.inner.core_lifecycle.subscribe_reconciler() else {
             return true;
         };
         let Some(profiles) = self.inner.typed_profiles.as_ref() else {
             return true;
         };
-        let mut sources = profiles.subscribe_sources();
+        let sources = profiles.subscribe_sources();
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let mut effects = Some(self.inner.effects.subscribe());
+        let effects = Some(self.inner.effects.subscribe());
         #[cfg(any(target_os = "android", target_os = "ios"))]
-        let mut effects: Option<tokio::sync::watch::Receiver<EffectsSnapshot>> = None;
+        let effects: Option<tokio::sync::watch::Receiver<EffectsSnapshot>> = None;
         let shutdown = self.shutdown_child_token();
         let client = self.clone();
-        let mut last_round = reconciler
-            .borrow_and_update()
+        // The source write may precede the applied runtime. Keep the desktop
+        // refresh tied to completed rounds, including coalesced watch updates.
+        let rounds = reconciler.clone();
+        let mut last_round = rounds
+            .borrow()
             .recent
             .back()
             .map(|round| round.operation_id);
         self.spawn_tracked(async move {
-            // Consume initial values before listening; the first emitted
-            // frame is a complete snapshot, not a partially populated delta.
-            sources.borrow_and_update();
-            if let Some(effects) = effects.as_mut() {
-                effects.borrow_and_update();
-            }
-            client.inner.ui_sink.configuration_status_summary_changed(
-                ConfigurationStatusSummary::from(&client.configuration_status()),
-            );
-            loop {
-                let changed = tokio::select! {
-                    biased;
-                    () = shutdown.cancelled() => break,
-                    result = reconciler.changed() => result,
-                    result = sources.changed() => result,
-                    result = async {
-                        match effects.as_mut() {
-                            Some(effects) => effects.changed().await,
-                            None => std::future::pending().await,
-                        }
-                    } => result,
-                };
-                if changed.is_err() || shutdown.is_cancelled() {
-                    break;
-                }
-                // A profile commit can notify the UI before the runtime applies it.
-                // Refresh once per completed round, including coalesced watch updates.
-                let completed = reconciler
-                    .borrow()
-                    .recent
-                    .back()
-                    .map(|round| round.operation_id);
-                if completed != last_round {
-                    last_round = completed;
-                    client.inner.proxies.invalidate();
-                    client.inner.ui_sink.refresh_clash();
-                }
-                let status = client.configuration_status();
-                // Ordinary windows get only the closed, diagnostic-free summary.
-                client.inner.ui_sink.configuration_status_summary_changed(
-                    ConfigurationStatusSummary::from(&status),
-                );
-            }
+            chimera_core::client::configuration_status::observe_configuration_status(
+                reconciler,
+                sources,
+                effects,
+                shutdown,
+                || client.configuration_status(),
+                |summary| {
+                    let completed = rounds
+                        .borrow()
+                        .recent
+                        .back()
+                        .map(|round| round.operation_id);
+                    if completed != last_round {
+                        last_round = completed;
+                        client.inner.proxies.invalidate();
+                        client.inner.ui_sink.refresh_clash();
+                    }
+                    client
+                        .inner
+                        .ui_sink
+                        .configuration_status_summary_changed(summary)
+                },
+            )
+            .await;
         })
     }
 }
