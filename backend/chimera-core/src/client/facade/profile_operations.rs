@@ -4,7 +4,7 @@ use crate::{
     client::event_sink::StateChanged,
     state::profiles::{CommitReport, ProfilesError, ReorderOp},
 };
-use anyhow::{Context as _, anyhow};
+use anyhow::anyhow;
 use chimera_config::profile::{
     FolderId, NewProfileRequest, ProfileDefinition, ProfileId, ProfileLayout, ProfileMetadata,
     ProfileMetadataPatch, ProfileSource, RemoteProfileOptions, RemoteProfileOptionsPatch,
@@ -374,11 +374,10 @@ impl ChimeraClient {
             .definition
             .source()
             .ok_or(ProfilesError::ProfileHasNoFile)?;
-        let raw = crate::state::profiles::ports::ProfileFsPort::read(
+        crate::state::profiles::ports::ProfileFsPort::read(
             self.inner.profile_fs.as_ref(),
             &source.materialized().file,
-        )?;
-        profile_file_text_for_editor(raw, item.definition.is_config())
+        )
     }
 
     pub async fn get_profile_materialized_path(
@@ -417,46 +416,5 @@ pub fn auto_activation_failure_degradation(
         },
         message: error.to_string(),
         retryable: true,
-    }
-}
-
-/// REF parity: config Profiles are YAML mappings, but transforms and scripts
-/// must be returned byte-for-byte as text (even when they are not valid YAML).
-fn profile_file_text_for_editor(raw: String, is_config: bool) -> anyhow::Result<String> {
-    if is_config {
-        chimera_profile_io::yaml::normalize_yaml_document(&raw)
-            .map_err(anyhow::Error::new)
-            .context("failed to normalize profile YAML")
-    } else {
-        Ok(raw)
-    }
-}
-
-#[cfg(test)]
-mod file_tests {
-    use super::*;
-    #[test]
-    fn transform_profile_file_read_preserves_non_yaml_source_exactly() {
-        let javascript = "function main(config) { return config; }\n// [invalid YAML";
-        let lua = "return { [\"proxies\"] = {} }\n-- not a YAML mapping";
-        for source in [javascript, lua] {
-            assert_eq!(
-                profile_file_text_for_editor(source.into(), false).unwrap(),
-                source,
-                "script and merge transform content must never be normalized as YAML"
-            );
-        }
-    }
-
-    #[test]
-    fn config_profile_file_read_normalizes_yaml_and_rejects_invalid_mapping() {
-        let normalized = profile_file_text_for_editor("mode: rule\n".into(), true).unwrap();
-        assert_eq!(normalized, "mode: rule\n");
-        let error = profile_file_text_for_editor("not: [valid YAML".into(), true).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("failed to normalize profile YAML")
-        );
     }
 }

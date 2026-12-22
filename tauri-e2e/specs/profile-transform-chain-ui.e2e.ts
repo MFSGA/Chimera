@@ -621,12 +621,18 @@ describe('main transform chain editor', () => {
     globalTransformsMayHaveChanged = true;
     requireCommitted(await setGlobalTransforms([]), 'global transform reset');
 
+    const localFile =
+      '# preserve comments\nproxies: []\n\nproxy-groups: []\nrules: []\n';
     const local = await createProfile(
       localConfigProfileRequest(localName),
-      'proxies: []\nproxy-groups: []\nrules: []\n',
+      localFile,
     );
     localUid = local.value;
     requireCommitted(local, 'local Profile creation');
+    assert.equal(
+      await invoke<string>('read_profile_file', { uid: localUid }),
+      localFile,
+    );
 
     const mergeA = await createProfile(
       overlayProfileRequest(mergeAName),
@@ -647,6 +653,10 @@ describe('main transform chain editor', () => {
     );
     javascriptUid = javascript.value;
     requireCommitted(javascript, 'JavaScript Profile creation');
+    assert.equal(
+      await invoke<string>('read_profile_file', { uid: javascriptUid }),
+      javascriptFileData,
+    );
     const failingJavascript = await createProfile(
       scriptProfileRequest(failingJavascriptName, 'javascript'),
       [
