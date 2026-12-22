@@ -16,14 +16,22 @@ import svgr from 'vite-plugin-svgr';
 const IS_NIGHTLY = process.env.NIGHTLY?.toLowerCase() === 'true';
 
 // https://vitejs.dev/config/
-export default defineConfig(({ command, mode }) => {
+export default defineConfig(({ command, mode, isPreview }) => {
   const isDev = command === 'serve';
+  // Don't block Linux WebKit startup on an external debugging script.
+  const enableReactScan =
+    isDev &&
+    !isPreview &&
+    mode === 'development' &&
+    (process.platform !== 'linux' || process.env.CHIMERA_REACT_SCAN === '1');
 
   const config = {
     // root: "/",
     clearScreen: false,
     server: {
       port: 3000,
+      // Revalidate optimized modules when the desktop WebView outlives Vite.
+      headers: isDev && !isPreview ? { 'Cache-Control': 'no-cache' } : {},
     },
     css: {
       preprocessorOptions: {
@@ -48,10 +56,9 @@ export default defineConfig(({ command, mode }) => {
         inject: {
           data: {
             title: 'Clash Chimera',
-            injectScript:
-              mode === 'development'
-                ? '<script src="https://unpkg.com/react-scan/dist/auto.global.js"></script>'
-                : '',
+            injectScript: enableReactScan
+              ? '<script src="https://unpkg.com/react-scan/dist/auto.global.js"></script>'
+              : '',
           },
         },
       }),
@@ -111,7 +118,18 @@ export default defineConfig(({ command, mode }) => {
     },
     optimizeDeps: {
       entries: ['./src/main.tsx'],
-      include: ['@tauri-apps/api', 'clsx', 'react', 'react-dom'],
+      // Prebundle shared MUI chunks before lazy legacy routes are requested.
+      include: [
+        '@tauri-apps/api',
+        'clsx',
+        'react',
+        'react-dom',
+        '@mui/material',
+        '@mui/material/styles',
+        '@mui/material/Switch',
+        '@mui/material/IconButton',
+        '@mui/material/ListItemText',
+      ],
     },
     // esbuild: {
     //   drop: isDev ? undefined : ['debugger'],
