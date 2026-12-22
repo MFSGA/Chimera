@@ -5,6 +5,15 @@
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
 fn main() -> std::process::ExitCode {
+    // WebKitGTK 2.54.1 can trap in Skia's GrResourceCache on Linux.
+    // Keep the workaround local to desktop dev builds and respect an explicit override.
+    #[cfg(all(target_os = "linux", dev, debug_assertions, not(feature = "e2e")))]
+    if std::env::var_os("WEBKIT_SKIA_ENABLE_CPU_RENDERING").is_none() {
+        // SAFETY: This is the first operation in main, before spawning any threads
+        // or initializing GTK, WebKit, or the async runtime.
+        unsafe { std::env::set_var("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1") };
+    }
+
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Some(result) = chimera_lib::panic_reporter::maybe_run_from_command_line() {
         return result;
