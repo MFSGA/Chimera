@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import { createServer, type Server } from 'node:net';
+import type { Server } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createControllerPortReservation } from './controller-port-reservation.js';
 import { seedE2eDisabledAutoUpdate } from './e2e-update-preference.js';
 import { mergeWdioLogMaskingPatterns } from './privacy-safe-error.js';
 import {
@@ -207,7 +208,7 @@ async function reserveControllerPort(): Promise<void> {
   }
 
   await new Promise<void>((resolve, reject) => {
-    const server = createServer();
+    const server = createControllerPortReservation();
     server.once('error', (error: NodeJS.ErrnoException) => {
       if (error.code === 'EADDRINUSE') {
         console.warn(
