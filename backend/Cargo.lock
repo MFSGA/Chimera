@@ -1126,6 +1126,7 @@ dependencies = [
  "chimera-persistence",
  "chimera-profile-io",
  "chimera-profile-transform",
+ "chimera-rpc-protocol",
  "chimera-scripts",
  "chimera-state-engine",
  "chimera-traffic",
