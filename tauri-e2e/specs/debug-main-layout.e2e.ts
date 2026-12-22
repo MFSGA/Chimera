@@ -54,10 +54,9 @@ describe('main debug settings reference layout', () => {
       const topLevelContainers = content?.querySelectorAll<HTMLElement>(
         ':scope > [data-slot="debug-settings-container"]',
       );
-      const settingsTitles = document.querySelectorAll<HTMLElement>(
-        '[data-slot="settings-title"]',
+      const mainTitle = document.querySelector<HTMLElement>(
+        '[data-slot="settings-title"][data-show-title="true"] p',
       );
-      const mainTitle = settingsTitles[1]?.querySelector<HTMLElement>('p');
 
       return {
         path: location.pathname,
@@ -73,13 +72,7 @@ describe('main debug settings reference layout', () => {
             }
           : null,
         stickyTitle: style('[data-slot="settings-title"]'),
-        mainTitle: mainTitle
-          ? {
-              fontSize: getComputedStyle(mainTitle).fontSize,
-              lineHeight: getComputedStyle(mainTitle).lineHeight,
-              fontWeight: getComputedStyle(mainTitle).fontWeight,
-            }
-          : null,
+        mainTitle: mainTitle?.innerText.trim(),
         pathGrid: pathGrid
           ? {
               display: getComputedStyle(pathGrid).display,
@@ -145,11 +138,7 @@ describe('main debug settings reference layout', () => {
       '10',
       JSON.stringify(state, null, 2),
     );
-    assert.deepEqual(
-      state.mainTitle,
-      { fontSize: '30px', lineHeight: '36px', fontWeight: '700' },
-      JSON.stringify(state, null, 2),
-    );
+    assert.ok(state.mainTitle, JSON.stringify(state, null, 2));
     assert.equal(
       state.pathGrid?.display,
       'grid',

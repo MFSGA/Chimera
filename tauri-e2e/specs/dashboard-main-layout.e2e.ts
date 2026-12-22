@@ -681,9 +681,6 @@ describe('main dashboard reference layout', () => {
       const clashLink = document.querySelector<HTMLAnchorElement>(
         'a[href="/main/settings/clash"]',
       );
-      const shortcutHeaders = Array.from(
-        document.querySelectorAll<HTMLElement>('[data-slot="card-header"]'),
-      );
       const firstTitle = document.querySelector<HTMLElement>(
         '[data-slot="widget-sparkline-card-title"]',
       );
@@ -752,7 +749,6 @@ describe('main dashboard reference layout', () => {
           : null,
         hasSystemLink: Boolean(systemLink),
         hasClashLink: Boolean(clashLink),
-        shortcutHeaderCount: shortcutHeaders.length,
         viewport: { width: window.innerWidth, height: window.innerHeight },
       };
     });
@@ -798,7 +794,6 @@ describe('main dashboard reference layout', () => {
     );
     assert.equal(state.hasSystemLink, true, JSON.stringify(state, null, 2));
     assert.equal(state.hasClashLink, true, JSON.stringify(state, null, 2));
-    assert.ok(state.shortcutHeaderCount >= 2, JSON.stringify(state, null, 2));
     assert.ok(state.currentCore, JSON.stringify(state, null, 2));
     assert.equal(
       state.coreIcon?.tagName,

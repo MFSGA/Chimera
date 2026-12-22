@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openMainRoute } from './main-window.js';
 
-const targetPath = '/main/logs';
+const targetPath = '/main/connections';
 
 describe('main tooltip reference surface', () => {
   before(async () => {
@@ -32,8 +32,8 @@ describe('main tooltip reference surface', () => {
   });
 
   it('keeps ref padding on the animated inner surface', async () => {
-    const firstSidebarLink = await $('[data-slot="slider-sidebar"] a');
-    await firstSidebarLink.waitForDisplayed({ timeout: 15_000 });
+    const tooltipTrigger = await $('[data-slot="connections-column-settings"]');
+    await tooltipTrigger.waitForDisplayed({ timeout: 15_000 });
     const target = await browser.execute((element) => {
       const rect = element.getBoundingClientRect();
       const x = Math.round(rect.left + rect.width / 2);
@@ -71,7 +71,7 @@ describe('main tooltip reference surface', () => {
         },
         viewport: { width: innerWidth, height: innerHeight },
       };
-    }, firstSidebarLink);
+    }, tooltipTrigger);
     assert.equal(target.hitTarget, true, JSON.stringify(target));
 
     // Move from a known safe viewport point using W3C mouse actions. The
@@ -106,7 +106,7 @@ describe('main tooltip reference surface', () => {
               // events; W3C actions here are not trusted OS-level input.
               element.dataset.e2ePointerTrusted === 'false' &&
               Boolean(document.querySelector<HTMLElement>('[role="tooltip"]')),
-            firstSidebarLink,
+            tooltipTrigger,
           ),
         {
           timeout: 15_000,
@@ -130,7 +130,7 @@ describe('main tooltip reference surface', () => {
           tooltipCount: document.querySelectorAll('[role="tooltip"]').length,
           viewport: { width: innerWidth, height: innerHeight },
         };
-      }, firstSidebarLink);
+      }, tooltipTrigger);
       throw new Error(
         'Embedded WebDriver Tooltip hover failed: ' + JSON.stringify(observed),
         { cause },
