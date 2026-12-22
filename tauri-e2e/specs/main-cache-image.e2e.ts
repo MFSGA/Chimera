@@ -200,7 +200,7 @@ describe('main cached proxy icons', () => {
     const readState = () =>
       browser.execute((expectedGroup) => {
         const sidebar = document.querySelector<HTMLElement>(
-          '[data-slot="slider-sidebar"]',
+          '[data-slot="navigation-sidebar"]',
         );
         const link = Array.from(
           sidebar?.querySelectorAll<HTMLAnchorElement>('a') ?? [],

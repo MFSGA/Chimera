@@ -85,7 +85,7 @@ async function waitForProxyGroupIcon(): Promise<ProxyIconState> {
   const readState = () =>
     browser.execute((expectedGroup) => {
       const sidebar = document.querySelector<HTMLElement>(
-        '[data-slot="slider-sidebar"]',
+        '[data-slot="navigation-sidebar"]',
       );
       const label = Array.from(
         sidebar?.querySelectorAll<HTMLElement>('*') ?? [],
