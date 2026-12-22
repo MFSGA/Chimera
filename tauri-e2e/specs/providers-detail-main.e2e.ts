@@ -119,7 +119,7 @@ describe('main provider details with isolated native file providers', () => {
         await invoke('restart_sidecar');
       }
     } else {
-      appliedValue(
+      await appliedValue(
         await invoke('activate_profile', { uid: profileUid }),
         'test provider Profile activation',
       );

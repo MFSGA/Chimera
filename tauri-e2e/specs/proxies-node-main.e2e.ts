@@ -334,7 +334,7 @@ describe('main proxy node reference layout', () => {
         await invoke('restart_sidecar');
       }
     } else {
-      appliedValue(
+      await appliedValue(
         await invoke('activate_profile', { uid: profileUid }),
         'proxy-node Profile activation',
       );

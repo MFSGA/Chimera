@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import type {
+  ConfigurationStatus,
   MutationOutcome,
+  RuntimeInspection,
   NewProfileRequest_Deserialize,
   ProfileDefinition_Deserialize,
   ProfileDocument_Deserialize,
@@ -199,14 +201,39 @@ export function committedValue<T>(
   return outcome.value;
 }
 
-export function appliedValue<T>(
+export async function appliedValue<T>(
   outcome: MutationOutcome<T>,
   operation: string,
-): T {
+): Promise<T> {
   const value = committedValue(outcome, operation);
-  assert.ok(
-    outcome.commits.some((commit) => commit.runtime === 'applied'),
-    `${operation} committed without an applied Profile runtime receipt.`,
+  const receipt = outcome.commits.find((commit) => commit.domain === 'profiles');
+  assert.ok(receipt, `${operation} did not commit a Profile change.`);
+  if (receipt.runtime === 'applied') return value;
+  assert.equal(receipt.runtime, 'unchanged', operation);
+
+  // The source actor acknowledges the write before the reconciler settles.
+  // A healthy but inactive runtime alone does not prove a selected build ran.
+  const selected = (await readProfiles()).current ?? null;
+  await browser.waitUntil(
+    async () => {
+      const status = await invoke<ConfigurationStatus>('get_configuration_status');
+      if (status.runtime.health !== 'healthy' || status.active !== null) {
+        return false;
+      }
+      if (((await readProfiles()).current ?? null) !== selected) return false;
+      if (selected === null) return true;
+      const build = await invoke<RuntimeInspection | null>('inspect_runtime');
+      if (!build?.applied || build.effective_pending) return false;
+      return build.nodes.some(
+        ({ tag }) =>
+          (tag.kind === 'file_config_root' || tag.kind === 'composition_root') &&
+          tag.data.profile_id === selected,
+      );
+    },
+    {
+      timeout: 30_000,
+      timeoutMsg: `${operation} committed version ${receipt.source_version} but runtime did not converge.`,
+    },
   );
   return value;
 }

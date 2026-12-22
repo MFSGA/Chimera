@@ -115,7 +115,7 @@ describe('main profiles reference layout', () => {
           ) {
             return;
           }
-          appliedValue(
+          await appliedValue(
             await invoke<MutationOutcome<null>>('activate_profile', {
               uid: previousCurrent,
             }),
