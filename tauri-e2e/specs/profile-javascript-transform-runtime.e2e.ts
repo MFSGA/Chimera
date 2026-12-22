@@ -176,7 +176,7 @@ describe('Chimera JavaScript transform runtime lifecycle', () => {
         committedValue(script, 'JavaScript Profile creation');
 
         selectionMayHaveChanged = true;
-        appliedValue(
+        await appliedValue(
           await invoke<MutationOutcome<null>>('activate_profile', {
             uid: localUid,
           }),
@@ -185,7 +185,7 @@ describe('Chimera JavaScript transform runtime lifecycle', () => {
         await waitForCoreRunning();
         await waitForDnsEnabled(false);
 
-        appliedValue(
+        await appliedValue(
           await setScopedTransforms(localUid, [javascriptUid]),
           'scoped JavaScript transform update',
         );
@@ -205,7 +205,7 @@ describe('Chimera JavaScript transform runtime lifecycle', () => {
           ['info', 'e2e javascript transform executed'],
         ]);
 
-        appliedValue(
+        await appliedValue(
           await setScopedTransforms(localUid, []),
           'scoped JavaScript transform removal',
         );

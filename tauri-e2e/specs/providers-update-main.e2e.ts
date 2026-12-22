@@ -258,7 +258,7 @@ describe('main Providers update buttons download real isolated HTTP resources', 
         await invoke('restart_sidecar');
       }
     } else {
-      appliedValue(
+      await appliedValue(
         await invoke('activate_profile', { uid: profileUid }),
         'activate isolated HTTP Provider Profile',
       );
