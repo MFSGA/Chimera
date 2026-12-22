@@ -1684,6 +1684,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chimera-rpc-wire"
+version = "0.1.0"
+dependencies = [
+ "chimera-contracts",
+ "serde",
+ "serde_json",
+ "snafu",
+ "specta",
+ "tokio",
+]
+
+[[package]]
 name = "chimera-runtime-values"
 version = "0.1.0"
 dependencies = [
