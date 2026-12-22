@@ -19,6 +19,7 @@ members = [
   "chimera-tsdb",
   "chimera-jobs",
   "chimera-macro",
+  "chimera-runtime-values",
   'chimera-paths',
   'chimera-single-instance',
   "tauri",
