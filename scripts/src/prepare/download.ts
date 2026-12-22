@@ -17,16 +17,38 @@ export async function downloadFile(
 ): Promise<DownloadResult> {
   debugLog(`downloading "${url.split('/').at(-1)}"`);
 
-  const response = await fetch(url, {
+  const request: RequestInit = {
     method: 'GET',
     headers: {
       'Content-Type': 'application/octet-stream',
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0',
     },
-  });
+  };
+  let response = await fetch(url, request);
+
+  // GitHub Release redirects are signed and may be cached past their expiry.
+  // Retry the original public release URL, never modify the signed CDN URL.
+  if (response.status === 618) {
+    const origin = new URL(url);
+    if (
+      origin.origin === 'https://github.com' &&
+      !origin.username &&
+      !origin.password &&
+      /^\/[^/]+\/[^/]+\/releases\/download\//.test(origin.pathname)
+    ) {
+      await response.body?.cancel();
+      origin.searchParams.set('_chimera_refresh', crypto.randomUUID());
+      debugLog('refreshing expired GitHub Release redirect');
+      response = await fetch(origin.toString(), {
+        ...request,
+        cache: 'no-store',
+      });
+    }
+  }
 
   if (!response.ok) {
+    await response.body?.cancel();
     throw new Error(
       `download failed: ${response.statusText} (${response.status})`,
     );

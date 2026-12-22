@@ -60,3 +60,52 @@ test(
       assert.equal(await stat(filePath).catch(() => undefined), undefined);
     }),
 );
+
+function expiredReleaseResponse() {
+  const response = new Response('expired', {
+    status: 403,
+    statusText: 'jwt:expired',
+  });
+  Object.defineProperty(response, 'status', { value: 618 });
+  return response;
+}
+
+test('expired GitHub asset redirects are refreshed at the original release URL', async () =>
+  withTempFetch(async (root) => {
+    const original =
+      'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat';
+    const output = path.join(root, 'geosite.dat');
+    const calls: Array<{ url: string; cache?: RequestCache }> = [];
+    globalThis.fetch = (async (input, init) => {
+      calls.push({ url: String(input), cache: init?.cache });
+      return calls.length === 1
+        ? expiredReleaseResponse()
+        : new Response('fresh asset');
+    }) as typeof fetch;
+    await downloadFile(original, output);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].url, original);
+    const retry = new URL(calls[1].url);
+    assert.equal(retry.origin + retry.pathname, original);
+    assert.ok(retry.searchParams.get('_chimera_refresh'));
+    assert.equal(calls[1].cache, 'no-store');
+    assert.equal(await readFile(output, 'utf8'), 'fresh asset');
+  }));
+
+test('expired non-release URLs are not rewritten and repeated expiry fails closed', async () =>
+  withTempFetch(async (root) => {
+    for (const [url, expectedCalls] of [
+      ['https://release-assets.githubusercontent.com/signed?jwt=example', 1],
+      ['https://github.com/example/repo/releases/download/v1/asset', 2],
+    ] as const) {
+      let calls = 0;
+      globalThis.fetch = (async () => {
+        calls++;
+        return expiredReleaseResponse();
+      }) as typeof fetch;
+      const output = path.join(root, 'missing.bin');
+      await assert.rejects(downloadFile(url, output), /618/);
+      assert.equal(calls, expectedCalls);
+      assert.equal(await stat(output).catch(() => undefined), undefined);
+    }
+  }));
