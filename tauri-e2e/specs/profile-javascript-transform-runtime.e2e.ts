@@ -181,6 +181,7 @@ describe('Chimera JavaScript transform runtime lifecycle', () => {
             uid: localUid,
           }),
           'source Profile activation',
+          localUid,
         );
         await waitForCoreRunning();
         await waitForDnsEnabled(false);

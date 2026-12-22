@@ -121,6 +121,7 @@ describe('legacy Monaco YAML worker and diff lifecycle', () => {
               uid: original.current,
             }),
             'restore original profile',
+            original.current ?? null,
           );
         }
       });
@@ -150,6 +151,7 @@ describe('legacy Monaco YAML worker and diff lifecycle', () => {
         await appliedValue(
           await invoke<MutationOutcome<null>>('activate_profile', { uid }),
           'activate editor fixture',
+          uid,
         );
       }
 

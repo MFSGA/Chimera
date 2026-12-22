@@ -261,6 +261,7 @@ describe('main Providers update buttons download real isolated HTTP resources', 
       await appliedValue(
         await invoke('activate_profile', { uid: profileUid }),
         'activate isolated HTTP Provider Profile',
+        profileUid,
       );
     }
     let lastState: unknown;

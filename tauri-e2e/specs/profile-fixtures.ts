@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import type {
   ConfigurationStatus,
   MutationOutcome,
-  RuntimeInspection,
   NewProfileRequest_Deserialize,
   ProfileDefinition_Deserialize,
   ProfileDocument_Deserialize,
   ProfileItem_Deserialize,
+  RuntimeInspection,
   ScriptRuntime,
 } from '../../frontend/interface/src/ipc/bindings.js';
 
@@ -204,19 +204,28 @@ export function committedValue<T>(
 export async function appliedValue<T>(
   outcome: MutationOutcome<T>,
   operation: string,
+  expected?: string | null,
 ): Promise<T> {
   const value = committedValue(outcome, operation);
-  const receipt = outcome.commits.find((commit) => commit.domain === 'profiles');
+  const receipt = outcome.commits.find(
+    (commit) => commit.domain === 'profiles',
+  );
   assert.ok(receipt, `${operation} did not commit a Profile change.`);
-  if (receipt.runtime === 'applied') return value;
-  assert.equal(receipt.runtime, 'unchanged', operation);
+  assert.ok(['applied', 'unchanged'].includes(receipt.runtime), operation);
 
   // The source actor acknowledges the write before the reconciler settles.
   // A healthy but inactive runtime alone does not prove a selected build ran.
-  const selected = (await readProfiles()).current ?? null;
+  const selected =
+    expected === undefined ? (await readProfiles()).current : expected;
+  assert.ok(
+    expected === null || selected,
+    `${operation} has no selected profile.`,
+  );
   await browser.waitUntil(
     async () => {
-      const status = await invoke<ConfigurationStatus>('get_configuration_status');
+      const status = await invoke<ConfigurationStatus>(
+        'get_configuration_status',
+      );
       if (status.runtime.health !== 'healthy' || status.active !== null) {
         return false;
       }
@@ -226,7 +235,8 @@ export async function appliedValue<T>(
       if (!build?.applied || build.effective_pending) return false;
       return build.nodes.some(
         ({ tag }) =>
-          (tag.kind === 'file_config_root' || tag.kind === 'composition_root') &&
+          (tag.kind === 'file_config_root' ||
+            tag.kind === 'composition_root') &&
           tag.data.profile_id === selected,
       );
     },

@@ -73,6 +73,7 @@ describe('main cached proxy icons', () => {
     await appliedValue(
       await invoke('activate_profile', { uid: profileUid }),
       'icon Profile activation',
+      profileUid,
     );
 
     await browser.execute(() => {

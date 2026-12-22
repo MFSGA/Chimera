@@ -129,6 +129,7 @@ describe('main profile detail reference editors', () => {
               uid: previousCurrent,
             }),
             'Profile selection restoration',
+            previousCurrent,
           );
           await browser.waitUntil(
             async () =>

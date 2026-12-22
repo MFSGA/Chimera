@@ -180,6 +180,7 @@ describe('Chimera transform profile runtime lifecycle', () => {
           uid: localUid,
         }),
         'source Profile activation',
+        localUid,
       );
       await waitForCoreRunning();
       await waitForDnsEnabled(false);
@@ -212,7 +213,10 @@ describe('Chimera transform profile runtime lifecycle', () => {
       profiles = await readProfiles();
       assert.deepEqual(profiles.global_transforms, [mergeUid]);
 
-      await appliedValue(await setGlobalTransforms([]), 'global overlay removal');
+      await appliedValue(
+        await setGlobalTransforms([]),
+        'global overlay removal',
+      );
       await waitForCoreRunning();
       await waitForDnsEnabled(false);
     });

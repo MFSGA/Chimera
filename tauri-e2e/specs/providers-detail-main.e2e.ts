@@ -122,6 +122,7 @@ describe('main provider details with isolated native file providers', () => {
       await appliedValue(
         await invoke('activate_profile', { uid: profileUid }),
         'test provider Profile activation',
+        profileUid,
       );
     }
 
