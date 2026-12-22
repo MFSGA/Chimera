@@ -9,14 +9,16 @@ use std::{
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use mlua::{
-    HookTriggers, Lua, LuaOptions, LuaSerdeExt, StdLib, Table, Value as LuaValue, Variadic,
-    VmState, chunk::ChunkMode,
+    HookTriggers, Lua, LuaOptions, StdLib, Table, Value as LuaValue, Variadic, VmState,
+    chunk::ChunkMode,
 };
 
 use crate::{
     console::{LogSpan, Logs, push_script_log},
     runner::{ScriptRunOutput, ScriptRunRequest, ScriptRunner},
 };
+
+pub(super) mod ordered_map;
 
 const LUA_MEMORY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
 const LUA_HOOK_INTERVAL: u32 = 10_000;
@@ -49,7 +51,7 @@ fn execute(request: ScriptRunRequest) -> Result<ScriptRunOutput> {
     install_limits(&lua, &request.uid)?;
 
     let config = lua_result(
-        lua.to_value(&request.config),
+        ordered_map::to_lua(&lua, &serde_yaml::Value::Mapping(request.config)),
         format!("failed to encode config for lua transform {}", request.uid),
     )?;
     lua_result(
@@ -67,9 +69,12 @@ fn execute(request: ScriptRunRequest) -> Result<ScriptRunOutput> {
     )?;
 
     let config = lua_result(
-        lua.from_value(value),
+        ordered_map::from_lua(&lua, value),
         format!("lua transform {} must return a config mapping", request.uid),
     )?;
+    let serde_yaml::Value::Mapping(config) = config else {
+        anyhow::bail!("lua transform {} must return a config mapping", request.uid);
+    };
     let logs = logs
         .lock()
         .map_err(|_| anyhow::anyhow!("lua transform {} log sink is poisoned", request.uid))?
@@ -78,7 +83,7 @@ fn execute(request: ScriptRunRequest) -> Result<ScriptRunOutput> {
     Ok(ScriptRunOutput { config, logs })
 }
 
-fn create_sandbox(uid: &str) -> Result<Lua> {
+pub(super) fn create_sandbox(uid: &str) -> Result<Lua> {
     let libraries = StdLib::TABLE | StdLib::STRING | StdLib::UTF8 | StdLib::MATH;
     let lua = lua_result(
         Lua::new_with(libraries, LuaOptions::default()),
@@ -88,10 +93,14 @@ fn create_sandbox(uid: &str) -> Result<Lua> {
         lua.set_memory_limit(LUA_MEMORY_LIMIT_BYTES),
         format!("failed to set lua memory limit for transform {uid}"),
     )?;
+    lua_result(
+        ordered_map::register(&lua),
+        format!("failed to install OrderedMap for lua transform {uid}"),
+    )?;
     Ok(lua)
 }
 
-fn create_environment(lua: &Lua, uid: &str) -> Result<Table> {
+pub(super) fn create_environment(lua: &Lua, uid: &str) -> Result<Table> {
     let globals = lua.globals();
     let environment = lua_result(
         lua.create_table(),
@@ -111,7 +120,7 @@ fn create_environment(lua: &Lua, uid: &str) -> Result<Table> {
         )?;
     }
 
-    for name in ["math", "string", "table", "utf8"] {
+    for name in ["math", "string", "table", "utf8", "OrderedMap"] {
         let value: LuaValue = lua_result(
             globals.get(name),
             format!("failed to resolve lua library `{name}` for transform {uid}"),
@@ -129,7 +138,7 @@ fn create_environment(lua: &Lua, uid: &str) -> Result<Table> {
     Ok(environment)
 }
 
-fn install_limits(lua: &Lua, uid: &str) -> Result<()> {
+pub(super) fn install_limits(lua: &Lua, uid: &str) -> Result<()> {
     let started = Instant::now();
     let instructions = Arc::new(AtomicU64::new(0));
     let transform_uid = uid.to_string();
@@ -419,5 +428,51 @@ return config
             error.to_ascii_lowercase().contains("memory"),
             "unexpected error: {error}"
         );
+    }
+    #[tokio::test]
+    async fn lua_runner_preserves_dns_policy_order_in_the_sandbox() {
+        let output = LuaRunner::new()
+            .run(request(
+                r#"OrderedMap.insert(config.dns["nameserver-policy"], 1, "p0", "z")
+config.omega = 3
+return config"#,
+                mapping("zeta: 1\nalpha: 2\ndns:\n  nameserver-policy:\n    p1: a\n    p2: b\n"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_yaml::to_string(&output.config).unwrap(),
+            "zeta: 1\nalpha: 2\ndns:\n  nameserver-policy:\n    p0: z\n    p1: a\n    p2: b\nomega: 3\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn lua_runner_rejects_recursive_and_deep_output() {
+        for (source, expected) in [
+            ("config.self = config; return config", "recursive table"),
+            (
+                "local t = {}; for i=1,150 do t={ nested=t } end; return t",
+                "nesting limit",
+            ),
+            ("return {1, 2}", "must return a config mapping"),
+        ] {
+            let error = LuaRunner::new()
+                .run(request(source, Mapping::new()))
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains(expected), "{error:#}");
+        }
+    }
+
+    #[tokio::test]
+    async fn lua_runner_bounds_output_expansion_from_shared_tables() {
+        let error = LuaRunner::new()
+            .run(request(
+                "local t={s=string.rep('x', 1024)}; for i=1,20 do t={a=t,b=t} end; return t",
+                Mapping::new(),
+            ))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("output size limit"), "{error:#}");
     }
 }
