@@ -1684,6 +1684,56 @@ dependencies = [
 ]
 
 [[package]]
+name = "chimera-rpc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chimera-contracts",
+ "chimera-core",
+ "chimera-rpc-protocol",
+ "chimera-runtime-values",
+ "serde",
+ "serde_json",
+ "snafu",
+ "specta",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "chimera-rpc-macro"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.6",
+]
+
+[[package]]
+name = "chimera-rpc-protocol"
+version = "0.1.0"
+dependencies = [
+ "chimera-config",
+ "chimera-contracts",
+ "chimera-logging",
+ "chimera-profile-transform",
+ "chimera-rpc-wire",
+ "chimera-runtime-values",
+ "chimera-service-core-metadata",
+ "chrono",
+ "clash-api",
+ "indexmap 2.14.2",
+ "serde",
+ "serde_json",
+ "snafu",
+ "specta",
+ "specta-typescript",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "chimera-rpc-wire"
 version = "0.1.0"
 dependencies = [
