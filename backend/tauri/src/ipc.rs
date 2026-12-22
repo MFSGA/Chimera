@@ -1,8 +1,4 @@
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    path::PathBuf,
-    result::Result as StdResult,
-};
+use std::{collections::HashMap, path::PathBuf, result::Result as StdResult};
 
 use anyhow::{Context, anyhow};
 use indexmap::IndexMap;
@@ -169,8 +165,13 @@ pub fn get_configuration_status_summary(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn retry_configuration_runtime(client: State<'_, ChimeraClient>) -> Result<()> {
-    Ok(client.retry_configuration_runtime().await?)
+pub async fn retry_configuration_runtime(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<()> {
+    Ok(client
+        .retry_configuration_runtime_rpc(window.label())
+        .await?)
 }
 
 #[tauri::command]
@@ -259,43 +260,69 @@ pub fn get_runtime_transform_diagnostics(
 #[specta::specta]
 pub async fn inspect_runtime(
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<Option<RuntimeInspection>> {
-    Ok(client.inspect_runtime().await)
+    Ok(client
+        .call_shared_rpc(window.label(), "inspect_runtime", serde_json::json!({}))
+        .await?)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn inspect_applied_runtime(
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<Option<RuntimeInspection>> {
-    Ok(client.inspect_applied_runtime().await)
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "inspect_applied_runtime",
+            serde_json::json!({}),
+        )
+        .await?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_runtime_exists(client: State<'_, ChimeraClient>) -> Result<Vec<String>> {
-    Ok(client.runtime_exists().await)
+pub async fn get_runtime_exists(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<Vec<String>> {
+    Ok(client
+        .call_shared_rpc(window.label(), "get_runtime_exists", serde_json::json!({}))
+        .await?)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn get_postprocessing_output(
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<PostProcessingOutput> {
     Ok(client
-        .promoted_runtime_snapshot()
-        .map(|snapshot| snapshot.postprocessing_output.clone())
-        .unwrap_or_default())
+        .call_shared_rpc(
+            window.label(),
+            "get_postprocessing_output",
+            serde_json::json!({}),
+        )
+        .await?)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn inspect_runtime_node(
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
     snapshot_id: String,
     node_id: u32,
 ) -> Result<RuntimeInspectionContent> {
-    Ok(client.inspect_runtime_node(&snapshot_id, node_id).await?)
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "inspect_runtime_node",
+            serde_json::json!({"snapshotId": snapshot_id, "nodeId": node_id}),
+        )
+        .await?)
 }
 
 #[tauri::command]
@@ -815,8 +842,10 @@ pub async fn discard_app_update_package(
 
 #[tauri::command]
 #[specta::specta]
-pub fn is_appimage() -> Result<bool> {
-    Ok(*crate::consts::IS_APPIMAGE)
+pub async fn is_appimage(client: State<'_, ChimeraClient>, window: tauri::Window) -> Result<bool> {
+    Ok(client
+        .call_shared_rpc(window.label(), "is_appimage", serde_json::json!({}))
+        .await?)
 }
 
 #[tauri::command]
@@ -835,43 +864,10 @@ pub async fn cleanup_processes(app_handle: AppHandle) -> Result {
     Ok(())
 }
 
-const WEB_STORAGE_KEY_PREFIX: &str = "web:";
-
-/// Keys written by frontend releases before web storage was namespaced.
-/// Keep this list narrow so storage commands never treat internal keys as UI data.
-const LEGACY_WEB_STORAGE_KEYS: &[&str] = &["connections_table_columns", "dashboard-widget-configs"];
-
-fn web_key(key: &str) -> String {
-    format!("{WEB_STORAGE_KEY_PREFIX}{key}")
-}
-
-fn is_legacy_web_storage_key(key: &str) -> bool {
-    LEGACY_WEB_STORAGE_KEYS.contains(&key)
-}
-
-fn get_web_storage_item(
-    storage: &Storage,
-    key: &str,
-) -> Result<crate::core::storage::StorageItem<String>> {
-    let namespaced_key = web_key(key);
-    if is_legacy_web_storage_key(key) {
-        Ok(storage.get_item_with_fallback(&namespaced_key, key)?)
-    } else {
-        Ok(storage.get_item(namespaced_key)?)
-    }
-}
-
-fn remove_web_storage_item(
-    storage: &Storage,
-    key: &str,
-) -> Result<crate::core::storage::StorageRevision> {
-    let namespaced_key = web_key(key);
-    if is_legacy_web_storage_key(key) {
-        Ok(storage.remove_item_with_fallback(namespaced_key, key)?)
-    } else {
-        Ok(storage.remove_item(namespaced_key)?)
-    }
-}
+use chimera_core::storage::frontend::{
+    clear_frontend_storage, frontend_storage_entries, get_web_storage_item,
+    remove_web_storage_item, set_web_storage_item,
+};
 
 pub mod service {
     use super::{ChimeraClient, Result, State};
@@ -957,18 +953,17 @@ pub mod service {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_service_install_prompt() -> Result<String> {
-    let args = crate::core::service::control::get_service_install_args()
-        .await?
-        .into_iter()
-        .map(|arg| arg.to_string_lossy().to_string())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut prompt = format!("./chimera-service {args}");
-    if cfg!(not(windows)) {
-        prompt = format!("sudo {prompt}");
-    }
-    Ok(prompt)
+pub async fn get_service_install_prompt(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<String> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "get_service_install_prompt",
+            serde_json::json!({}),
+        )
+        .await?)
 }
 
 #[tauri::command]
@@ -1044,8 +1039,15 @@ pub async fn get_native_proxies(
 #[specta::specta]
 pub async fn get_proxy_group_icons(
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<IndexMap<clash_api::ProxyName, String>> {
-    Ok(client.clash_proxy_group_icons().await?)
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "get_proxy_group_icons",
+            serde_json::json!({}),
+        )
+        .await?)
 }
 
 #[tauri::command]
@@ -1094,13 +1096,13 @@ pub fn get_server_port() -> Result<u16> {
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_core_dir() -> Result<String> {
-    let core_dir = tauri::utils::platform::current_exe()?;
-    let core_dir = core_dir
-        .parent()
-        .ok_or_else(|| anyhow!("failed to get core dir"))?;
-    let core_dir = dunce::canonicalize(core_dir)?;
-    Ok(core_dir.to_string_lossy().to_string())
+pub async fn get_core_dir(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<String> {
+    Ok(client
+        .call_shared_rpc(window.label(), "get_core_dir", serde_json::json!({}))
+        .await?)
 }
 
 #[tauri::command]
@@ -1327,9 +1329,14 @@ pub async fn delete_profile(
 pub async fn read_profile_file(
     client: State<'_, ChimeraClient>,
     uid: ProfileUid,
+    window: tauri::Window,
 ) -> Result<String> {
     Ok(client
-        .read_profile_file(chimera_config::profile::ProfileId(uid))
+        .call_shared_rpc(
+            window.label(),
+            "read_profile_file",
+            serde_json::json!({"uid": uid}),
+        )
         .await?)
 }
 
@@ -1366,7 +1373,7 @@ pub fn get_storage_item(
     crate::e2e_test::fail_storage_operation("get_storage_item", &key)?;
 
     let storage = app_handle.state::<Storage>();
-    get_web_storage_item(&storage, &key)
+    Ok(get_web_storage_item(&storage, &key)?)
 }
 
 #[tauri::command]
@@ -1381,11 +1388,12 @@ pub fn set_storage_item(
     crate::e2e_test::fail_storage_operation("set_storage_item", &key)?;
 
     let storage = app_handle.state::<Storage>();
-    let key = web_key(&key);
-    match expected_revision {
-        Some(expected) => Ok(storage.set_item_if_revision(key, &value, expected)?),
-        None => Ok(storage.set_item(key, &value)?),
-    }
+    Ok(set_web_storage_item(
+        &storage,
+        &key,
+        &value,
+        expected_revision,
+    )?)
 }
 
 #[tauri::command]
@@ -1395,7 +1403,7 @@ pub fn remove_storage_item(
     key: String,
 ) -> Result<crate::core::storage::StorageRevision> {
     let storage = app_handle.state::<Storage>();
-    remove_web_storage_item(&storage, &key)
+    Ok(remove_web_storage_item(&storage, &key)?)
 }
 
 #[tauri::command]
@@ -1447,30 +1455,26 @@ pub async fn create_legacy_window(windows: State<'_, crate::window::WindowManage
 #[specta::specta]
 pub async fn get_runtime_config(
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<Option<Any<serde_json::Value>>> {
-    let state = client.promoted_runtime_snapshot();
-    match state.as_ref() {
-        Some(state) => {
-            let json_value = state.config_json()?;
-            let wrapped: Any<serde_json::Value> =
-                serde_json::from_value(json_value).map_err(anyhow::Error::from)?;
-            Ok(Some(wrapped))
-        }
-        None => Ok(None),
-    }
+    let value: Option<serde_json::Value> = client
+        .call_shared_rpc(window.label(), "get_runtime_config", serde_json::json!({}))
+        .await?;
+    Ok(value
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(anyhow::Error::from)?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_runtime_yaml(client: State<'_, ChimeraClient>) -> Result<String> {
-    let state = client.promoted_runtime_snapshot().ok_or_else(|| {
-        anyhow!(
-            "runtime configuration is unavailable: no promoted runtime snapshot; \
-             start the selected core and apply a profile first"
-        )
-    })?;
-
-    Ok(state.runtime_yaml().to_owned())
+pub async fn get_runtime_yaml(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<String> {
+    Ok(client
+        .call_shared_rpc(window.label(), "get_runtime_yaml", serde_json::json!({}))
+        .await?)
 }
 
 #[tauri::command]
@@ -1525,56 +1529,7 @@ pub mod uwp {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-pub struct StorageEntry {
-    pub key: String,
-    /// Raw JSON-encoded value string.
-    pub value: String,
-}
-
-fn frontend_storage_entries(items: &[(String, String)]) -> Vec<StorageEntry> {
-    let mut entries = BTreeMap::new();
-    for (raw_key, value) in items {
-        if let Some(key) = raw_key.strip_prefix(WEB_STORAGE_KEY_PREFIX) {
-            entries.insert(key.to_owned(), value.clone());
-        }
-    }
-    for key in LEGACY_WEB_STORAGE_KEYS {
-        if !entries.contains_key(*key) {
-            if let Some((_, value)) = items.iter().find(|(raw_key, _)| raw_key.as_str() == *key) {
-                entries.insert((*key).to_owned(), value.clone());
-            }
-        }
-    }
-    entries
-        .into_iter()
-        .map(|(key, value)| StorageEntry { key, value })
-        .collect()
-}
-
-fn frontend_storage_keys(items: &[(String, String)]) -> Vec<String> {
-    let mut keys: BTreeSet<String> = items
-        .iter()
-        .filter_map(|(raw_key, _)| {
-            raw_key
-                .strip_prefix(WEB_STORAGE_KEY_PREFIX)
-                .map(str::to_owned)
-        })
-        .collect();
-    for key in LEGACY_WEB_STORAGE_KEYS {
-        if items.iter().any(|(raw_key, _)| raw_key.as_str() == *key) {
-            keys.insert((*key).to_owned());
-        }
-    }
-    keys.into_iter().collect()
-}
-
-fn clear_frontend_storage(storage: &Storage) -> Result {
-    for key in frontend_storage_keys(&storage.get_all()?) {
-        remove_web_storage_item(storage, &key)?;
-    }
-    Ok(())
-}
+pub use chimera_core::storage::frontend::StorageEntry;
 
 /// Debug: returns namespaced frontend KV entries and the known pre-namespace UI keys.
 /// Internal storage entries used by other subsystems are excluded.
@@ -1592,7 +1547,7 @@ pub fn get_all_storage_items(app_handle: AppHandle) -> Result<Vec<StorageEntry>>
 #[specta::specta]
 pub fn clear_storage(app_handle: AppHandle) -> Result {
     let storage = app_handle.state::<Storage>();
-    clear_frontend_storage(&storage)
+    Ok(clear_frontend_storage(&storage)?)
 }
 
 #[tauri::command]
@@ -1802,16 +1757,30 @@ pub fn unsubscribe_clash_connection_details(
 #[specta::specta]
 pub async fn clash_api_get_configs(
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<clash::api::ClashApiConfig> {
-    Ok(client.clash_configs().await?)
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_get_configs",
+            serde_json::json!({}),
+        )
+        .await?)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn clash_api_get_version(
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<clash::api::ClashVersion> {
-    Ok(client.clash_version().await?)
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_get_version",
+            serde_json::json!({}),
+        )
+        .await?)
 }
 
 #[tauri::command]
@@ -1820,34 +1789,71 @@ pub async fn clash_api_query_dns(
     name: String,
     record_type: String,
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<clash_api::DnsResponse> {
-    Ok(client.clash_api_query_dns(name, record_type).await?)
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_query_dns",
+            serde_json::json!({"name": name, "recordType": record_type}),
+        )
+        .await?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn clash_api_flush_dns_cache(client: State<'_, ChimeraClient>) -> Result {
-    Ok(client.clash_api_flush_dns_cache().await?)
+pub async fn clash_api_flush_dns_cache(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_flush_dns_cache",
+            serde_json::json!({}),
+        )
+        .await?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn clash_api_flush_fake_ip_cache(client: State<'_, ChimeraClient>) -> Result {
-    Ok(client.clash_api_flush_fake_ip_cache().await?)
+pub async fn clash_api_flush_fake_ip_cache(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_flush_fake_ip_cache",
+            serde_json::json!({}),
+        )
+        .await?)
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn clash_api_get_rules(client: State<'_, ChimeraClient>) -> Result<clash::api::RulesRes> {
-    Ok(client.clash_rules().await?)
+pub async fn clash_api_get_rules(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<clash::api::RulesRes> {
+    Ok(client
+        .call_shared_rpc(window.label(), "clash_api_get_rules", serde_json::json!({}))
+        .await?)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn clash_api_get_providers_rules(
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<clash::api::ProvidersRulesRes> {
-    Ok(client.clash_rule_providers().await?)
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_get_providers_rules",
+            serde_json::json!({}),
+        )
+        .await?)
 }
 
 #[tauri::command]
@@ -1855,8 +1861,15 @@ pub async fn clash_api_get_providers_rules(
 pub async fn clash_api_update_providers_rules(
     client: State<'_, ChimeraClient>,
     name: String,
+    window: tauri::Window,
 ) -> Result<()> {
-    Ok(client.update_clash_rule_provider(name).await?)
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_update_providers_rules",
+            serde_json::json!({"name": name}),
+        )
+        .await?)
 }
 
 #[tauri::command]
@@ -1869,8 +1882,18 @@ pub async fn clash_api_get_providers_proxies(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn update_proxy_provider(client: State<'_, ChimeraClient>, name: String) -> Result<()> {
-    Ok(client.update_proxy_provider(name).await?)
+pub async fn update_proxy_provider(
+    client: State<'_, ChimeraClient>,
+    name: String,
+    window: tauri::Window,
+) -> Result<()> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "update_proxy_provider",
+            serde_json::json!({"name": name}),
+        )
+        .await?)
 }
 
 #[tauri::command]
@@ -1944,8 +1967,15 @@ pub async fn test_native_proxy_group_delay(
 pub async fn clash_api_delete_connections(
     id: Option<String>,
     client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<()> {
-    Ok(client.close_clash_connections(id).await?)
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_delete_connections",
+            serde_json::json!({"id": id}),
+        )
+        .await?)
 }
 
 #[tauri::command]
