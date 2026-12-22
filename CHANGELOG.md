@@ -1,3 +1,39 @@
+## [0.30.0] - 2026-12-22 18:45:54
+
+### ✅ Testing
+
+- **build:** Prepare to use node to scripts by @MFSGA
+
+### ✨ Features
+
+- **configuration:** Share source receipts and convergence diagnostics by @MFSGA
+
+- **desktop:** Align setup, devtools and single-instance lifecycle by @MFSGA
+
+### 🐛 Bug Fixes
+
+- **desktop:** Use Skia CPU rendering in Linux Tauri development by @MFSGA
+
+- **frontend:** Revalidate Vite modules and make React Scan opt-in on Linux by @MFSGA
+
+- **manifest:** Update Chimera Client Alpha for IPC WebSocket support by @MFSGA
+
+### 📚 Documentation
+
+- Record Linux WebKit crashes and Alpha IPC diagnostics by @MFSGA
+
+### 🔨 Refactor
+
+- **core:** Consolidate proxy graph and controller execution by @MFSGA
+
+- **runtime:** Share committed convergence and round settlement by @MFSGA
+
+- **runtime:** Unify prepared builds and candidate admission by @MFSGA
+
+---
+
+**Full Changelog**: https://github.com/MFSGA/Chimera/compare/v0.29.1...v0.30.0
+
 ## [0.29.1] - 2026-11-24 16:31:12
 
 ### ✅ Testing
