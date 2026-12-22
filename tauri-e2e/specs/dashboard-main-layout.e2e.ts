@@ -1246,13 +1246,7 @@ describe('main dashboard reference layout', () => {
     }
 
     const isEditMode = async () =>
-      browser.execute(() =>
-        Boolean(
-          document.querySelector(
-            '[data-slot="widget-config-trigger"][data-widget-id="traffic-down"]',
-          ),
-        ),
-      );
+      $('[data-slot="dashboard-edit-header"]').isDisplayed();
 
     const editMenuItemSelector =
       '[data-slot="dashboard-context-menu-edit-widgets"]';
@@ -1736,20 +1730,13 @@ describe('main dashboard reference layout', () => {
             ),
           (state) => state === 'load-error',
         );
-        await clearWidgetStorageFailure();
         const saveButton = await $('[data-slot="dashboard-edit-save"]');
-        await waitForObservedValue(
-          'Dashboard edit exit after widget config read error',
-          () => saveButton.isEnabled(),
-          Boolean,
+        assert.equal(
+          await saveButton.isEnabled(),
+          false,
+          'Editing must stay open until the failed read is resolved.',
         );
-        await saveButton.click();
-        await waitForObservedValue(
-          'Dashboard edit mode exit after widget config read error',
-          isEditMode,
-          (editing) => !editing,
-        );
-        await enterEditMode();
+        await clearWidgetStorageFailure();
         const retryButton = await $(
           '[data-slot="dashboard-edit-header"] [data-slot="widget-config-save-status"] button',
         );
@@ -1766,6 +1753,11 @@ describe('main dashboard reference layout', () => {
                   ?.getAttribute('data-save-state') ?? null,
             ),
           (state) => state === null,
+        );
+        await waitForObservedValue(
+          'Dashboard save becomes available after retry',
+          () => saveButton.isEnabled(),
+          Boolean,
         );
       });
 
