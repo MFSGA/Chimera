@@ -6,7 +6,15 @@
 
 可以分阶段完成迁移，但“行为相似、内部继续独立实现”不是最终验收标准。目录和命名对齐也是目标的一部分。本文不表示现有代码已完成对齐，也不把测试要求当作已通过的结果。
 
-## 1. 参考基线
+## v0.31.0 候选审查（2026-12-23）
+
+本次以 `origin/master@087458a8` 为起点，参考 `libnyanpasu/clash-nyanpasu@9078c3ce3d38ddf3ebd436ffbc2c97f1c63fbdd2`。候选工作树的 ref 已核对且干净。独立的 `backend/chimera-runtime` 仍固定在 `e362ff7d`。
+
+- 第一批截至 `53a5b76d`，审查启动、Service 回退、退出及共享网络适配。保留候选工具链 nightly-2026-11-23，先验证迁移基线。上游已用 nightly-2026-12-22。Chimera 使用 Tauri 单实例插件，无法单独套用上游 `4af4e6fc2` 的交接协议，退出期间的二次启动仍需独立验证。
+- 第二批引入 Core、RPC 注册与授权契约、图标、配置事务及脚本处理。未引入远程服务监听或 WebUI。按上游 `9466144e1` 将 `nyanpasu-core/src/client/mod.rs::read_profile_file` 映射至 `chimera-core/src/client/facade/profile_operations.rs`。保留现有文件端口和错误类型。桌面 IPC 经共享 RPC 返回原文，读取时不解析 YAML，保存和运行时校验保持原状。上游独立的外部配置开关未在此变更中引入。
+- 风险为 L2，关注权限、启动失败后的恢复、配置保存与脚本顺序。云端 CI 与 Tauri E2E hermetic 按批次核对，profiles 中的 profile-transform-chain-ui 覆盖配置注释、空行及脚本文本。本文不代表检查已通过。若回归，先停止晋级，再按依赖逆序回退对应批次。无需回写用户配置或修改已发布标签。
+
+## 1. 参考基线（历史记录）
 
 本次规则更新核对的本地参考版本：
 
