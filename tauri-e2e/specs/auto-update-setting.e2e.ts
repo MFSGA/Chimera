@@ -163,9 +163,10 @@ describe('Chimera auto-update preference', () => {
       await openLegacySettings();
       const originalSources = await readPersistedSources();
       assert.ok(originalSources.length > 0);
+      // Re-enabling appends the source. Toggle the last one to restore priority.
       const source =
         originalSources.length > 1
-          ? originalSources[0]
+          ? originalSources.at(-1)
           : (['chimera', 'github', 'ghfast', 'sourceforge'] as const).find(
               (candidate) => !originalSources.includes(candidate),
             );
