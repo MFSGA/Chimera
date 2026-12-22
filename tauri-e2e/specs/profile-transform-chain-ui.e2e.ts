@@ -63,8 +63,9 @@ const GLOBAL_TRANSFORM_EDITOR_SELECTOR =
 function requireApplied<T>(
   outcome: MutationOutcome<T>,
   operation: string,
+  expected?: string | null,
 ): Promise<T> {
-  return appliedValue(outcome, operation);
+  return appliedValue(outcome, operation, expected);
 }
 
 function requireCommitted<T>(
@@ -674,6 +675,7 @@ describe('main transform chain editor', () => {
         uid: localUid,
       }),
       'local Profile activation',
+      localUid,
     );
     await waitForCoreRunning();
 

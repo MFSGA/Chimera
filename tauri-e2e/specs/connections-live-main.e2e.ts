@@ -186,6 +186,7 @@ describe('Main Connections live native virtual table and row actions', () => {
       await appliedValue(
         await invoke('activate_profile', { uid: profileUid }),
         'activate loopback Connections Profile',
+        profileUid,
       );
     }
 

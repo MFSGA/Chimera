@@ -164,6 +164,7 @@ describe('main rules proxy icon reference behavior', () => {
     await appliedValue(
       await invoke('activate_profile', { uid: profileUid }),
       'rules-icon Profile activation',
+      profileUid,
     );
     await waitForRuntimeProxyGroup();
     await browser.setWindowSize(1240, 638);

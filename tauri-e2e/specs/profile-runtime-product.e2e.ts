@@ -163,6 +163,7 @@ describe('Chimera profile runtime product lifecycle', () => {
             uid: initialProfiles.current,
           }),
           'Original Profile selection restoration',
+          initialProfiles.current ?? null,
         );
         await browser.waitUntil(
           async () =>

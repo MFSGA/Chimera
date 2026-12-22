@@ -337,6 +337,7 @@ describe('main proxy node reference layout', () => {
       await appliedValue(
         await invoke('activate_profile', { uid: profileUid }),
         'proxy-node Profile activation',
+        profileUid,
       );
     }
 

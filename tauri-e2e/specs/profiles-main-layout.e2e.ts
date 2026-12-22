@@ -120,6 +120,7 @@ describe('main profiles reference layout', () => {
               uid: previousCurrent,
             }),
             'Profile selection restoration',
+            previousCurrent,
           );
           await browser.waitUntil(
             async () =>
