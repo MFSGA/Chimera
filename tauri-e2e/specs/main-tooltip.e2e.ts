@@ -204,6 +204,14 @@ describe('main tooltip reference surface', () => {
     // must finish its exit animation and unmount the portalled content.
     await browser
       .action('pointer', { parameters: { pointerType: 'mouse' } })
+      // Radix installs its document pointermove listener after pointerleave.
+      .move({
+        origin: 'viewport',
+        x: target.x,
+        y: Math.max(1, Math.floor(target.targetRect.y) - 2),
+        duration: 100,
+      })
+      .pause(100)
       .move({ origin: 'viewport', x: safeX, y: safeY, duration: 200 })
       .perform();
     await browser.waitUntil(
