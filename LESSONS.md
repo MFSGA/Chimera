@@ -1503,3 +1503,8 @@ flowchart TD
 ```
 
 - 待回归：在 Linux 开发环境冷启动并切换旧版设置页，确认窗口上报就绪，观察超过此前崩溃时间，检查 WebKit 子进程、系统日志和模块请求。另行检查两条 WebSocket 订阅能否持续收到数据。未做本轮本地运行回归，Windows 冒烟测试不能覆盖 Linux GPU 路径。
+
+### 2026-12-23 — Manifest source and desktop E2E
+
+- Daily run 51226116848 failed on the dev V1 Clash RS latest tag lookup. Update the tag, release and asset sources together. Attempt 2 passed both manifest jobs.
+- Windows run 51211588680 reported 19 failures. For asynchronous profile writes, distinguish source acceptance from the applied runtime root. For rejected transforms, check the diagnostic and preserve the active build. Validate with the hermetic suite before merging.
