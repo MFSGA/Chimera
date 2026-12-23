@@ -233,10 +233,42 @@ describe('legacy Monaco YAML worker and diff lifecycle', () => {
         await trigger.click();
         const diff = await $(diffSelector);
         await diff.waitForDisplayed({ timeout: 30_000 });
-        await browser.waitUntil(
-          async () => (await diff.$$(editorSelector).length) === 2,
-          { timeout: 15_000, timeoutMsg: 'Diff models did not mount' },
-        );
+        // The diff gutter also has the monaco-editor class. Count only
+        // model-backed views and verify each document is on the correct side.
+        let observed = 'unavailable';
+        try {
+          await browser.waitUntil(
+            async () => {
+              const state = await browser.execute(
+                (root) => ({
+                  models: root.querySelectorAll('.monaco-editor[data-uri]')
+                    .length,
+                  original: root.querySelectorAll(
+                    '.editor.original .monaco-editor[data-uri$=".clash.yaml"]',
+                  ).length,
+                  modified: root.querySelectorAll(
+                    '.editor.modified .monaco-editor[data-uri$=".runtime.yaml"]',
+                  ).length,
+                  gutters: root.querySelectorAll('.gutter.monaco-editor')
+                    .length,
+                }),
+                diff,
+              );
+              observed = JSON.stringify(state);
+              return (
+                state.models === 2 &&
+                state.original === 1 &&
+                state.modified === 1
+              );
+            },
+            { timeout: 15_000, timeoutMsg: 'Diff models did not mount' },
+          );
+        } catch (cause) {
+          throw new Error(
+            `Diff open ${i + 1} failed before cleanup. View counts: ${observed}`,
+            { cause },
+          );
+        }
         await closeEditor(diffSelector);
         // Every reopen uses the same model URIs. Leaked models would prevent
         // recreation with those URIs or trigger a Monaco lifecycle error.

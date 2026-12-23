@@ -1516,3 +1516,7 @@ Run 51229757945 completed 62 spec files with 11 failures. An open editor showed 
 ### 2026-12-23 — Embedded input coverage
 
 Windows run 51238999777 passed 59 of 62 spec files. Monaco never acquired focus on its rendered lines, the BBR option was not clickable and the tooltip remained visible after pointer exit. Exercise the actual editing host, verify menu expansion independently and cover non-bubbling pointerleave on exited ancestors. The embedded driver synthesizes events. Hosted hermetic validation remains necessary.
+
+### 2026-12-23 — Monaco diff view selectors
+
+Hermetic run 51256314721 passed 61 of 62 files. The diff test counted all descendants with the monaco-editor class, which Monaco 0.57.0 also assigns to the gutter. The post-cleanup capture cannot establish the original count. Require two model-backed views and check the original and runtime YAML panes separately on all 20 opens. On timeout report only counts before cleanup.
