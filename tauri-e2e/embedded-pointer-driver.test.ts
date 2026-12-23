@@ -57,6 +57,14 @@ class FakeEvent {
 
 class FakeElement {
   isConnected = true;
+  parentElement: FakeElement | null = null;
+
+  contains(target: FakeElement): boolean {
+    return (
+      this === target ||
+      (target.parentElement !== null && this.contains(target.parentElement))
+    );
+  }
   events: FakeEvent[] = [];
 
   dispatchEvent(event: FakeEvent) {
@@ -119,7 +127,14 @@ test('embedded pointer transitions emit an exit and new pointerover, with relate
   harness.move();
   assert.deepEqual(
     harness.first.events.map((event) => event.type),
-    ['pointerover', 'mouseover', 'pointermove', 'pointerout', 'mouseout'],
+    [
+      'pointerover',
+      'mouseover',
+      'pointermove',
+      'pointerout',
+      'mouseout',
+      'pointerleave',
+    ],
   );
   assert.deepEqual(
     harness.second.events.map((event) => event.type),
@@ -127,6 +142,24 @@ test('embedded pointer transitions emit an exit and new pointerover, with relate
   );
   assert.equal(harness.first.events[3]?.relatedTarget, harness.second);
   assert.equal(harness.second.events[0]?.relatedTarget, harness.first);
+});
+
+test('pointerleave reaches the exited trigger but not its shared parent', () => {
+  const harness = createHarness();
+  const trigger = new FakeElement();
+  const shared = new FakeElement();
+  harness.first.parentElement = trigger;
+  trigger.parentElement = shared;
+  harness.second.parentElement = shared;
+  harness.move();
+  harness.select(harness.second);
+  harness.move();
+  assert.deepEqual(
+    trigger.events.map((event) => event.type),
+    ['pointerleave'],
+  );
+  assert.equal(trigger.events[0]?.relatedTarget, harness.second);
+  assert.equal(shared.events.length, 0);
 });
 
 test('repeated moves on the same target do not emit duplicate pointerover', () => {

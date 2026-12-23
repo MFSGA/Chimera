@@ -1616,6 +1616,19 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                                 clientY: {y},
                                 relatedTarget: el
                             }}));
+                            // Native pointerleave does not bubble. Notify only the
+                            // exited ancestors, excluding the shared hover subtree.
+                            for (var node = previous; node && !node.contains(el); node = node.parentElement) {{
+                                node.dispatchEvent(new PointerEvent('pointerleave', {{
+                                    bubbles: false,
+                                    clientX: {x},
+                                    clientY: {y},
+                                    pointerId: 1,
+                                    pointerType: 'mouse',
+                                    isPrimary: true,
+                                    relatedTarget: el
+                                }}));
+                            }}
                         }}
                         el.dispatchEvent(new PointerEvent('pointerover', {{
                             bubbles: true,
