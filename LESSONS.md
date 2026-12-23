@@ -1512,3 +1512,7 @@ flowchart TD
 ### 2026-12-23 — Windows hermetic follow-up
 
 Run 51229757945 completed 62 spec files with 11 failures. An open editor showed stale diagnostics after backend recovery. Refresh dependent queries after reconciliation and check the rejected revision at the save boundary. The connection table contained unrelated loopback traffic, so select the fixture destination port. Keep icon redaction checks separate from artwork retrieval. Validate these changes in the complete hosted hermetic suite.
+
+### 2026-12-23 — Embedded input coverage
+
+Windows run 51238999777 passed 59 of 62 spec files. Monaco never acquired focus on its rendered lines, the BBR option was not clickable and the tooltip remained visible after pointer exit. Exercise the actual editing host, verify menu expansion independently and cover non-bubbling pointerleave on exited ancestors. The embedded driver synthesizes events. Hosted hermetic validation remains necessary.
