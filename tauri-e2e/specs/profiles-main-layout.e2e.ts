@@ -236,8 +236,8 @@ describe('main profiles reference layout', () => {
     );
     const page = await $('[data-slot="inspect-page"]');
     await page.waitForDisplayed({ timeout: 15_000 });
-    const refresh = await $('[data-slot="inspect-refresh"]');
-    await refresh.waitForDisplayed({ timeout: 15_000 });
+    // Loading a snapshot can remount the toolbar after navigation.
+    await displayedElement('[data-slot="inspect-refresh"]');
 
     // Native Tauri invoke returns the Result's success payload directly:
     // a snapshot or null, not a { status, data } discriminated union.

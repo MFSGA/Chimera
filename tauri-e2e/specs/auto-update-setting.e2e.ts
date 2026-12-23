@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import type { UpdateSource } from '../../frontend/interface/src/ipc/bindings.js';
+import { clickElement } from './interaction.js';
 import { openMainRoute } from './main-window.js';
 import { invoke, withCleanup } from './profile-fixtures.js';
 
@@ -70,10 +71,16 @@ async function setChecked(expected: boolean) {
   });
 }
 
+// Main renders a Radix switch, legacy renders a native checkbox.
+function sourceControl(source: UpdateSource) {
+  return $(
+    `[data-slot="about-package-source-item"][data-source="${source}"] [role="switch"], [data-slot="app-update-source-${source}"]`,
+  );
+}
+
 async function waitForSourceControl(source: UpdateSource) {
   await browser.waitUntil(
-    async () =>
-      (await $(`[data-slot="app-update-source-${source}"]`)).isDisplayed(),
+    async () => (await sourceControl(source)).isDisplayed(),
     {
       timeout: 15_000,
       timeoutMsg: `Update source control ${source} did not appear.`,
@@ -83,15 +90,20 @@ async function waitForSourceControl(source: UpdateSource) {
 
 async function isSourceSelected(source: UpdateSource) {
   await waitForSourceControl(source);
-  const input = await $(`[data-slot="app-update-source-${source}"]`);
+  const input = await sourceControl(source);
+  if ((await input.getAttribute('role')) === 'switch') {
+    const checked = await input.getAttribute('aria-checked');
+    assert.ok(checked === 'true' || checked === 'false');
+    return checked === 'true';
+  }
   return input.isSelected();
 }
 
 async function setSourceSelected(source: UpdateSource, expected: boolean) {
-  const input = await $(`[data-slot="app-update-source-${source}"]`);
+  const input = await sourceControl(source);
   await input.waitForDisplayed({ timeout: 15_000 });
   await input.waitForEnabled({ timeout: 15_000 });
-  if ((await input.isSelected()) !== expected) await input.click();
+  if ((await isSourceSelected(source)) !== expected) await clickElement(input);
   await browser.waitUntil(
     async () => (await isSourceSelected(source)) === expected,
     {

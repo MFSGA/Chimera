@@ -799,7 +799,11 @@ describe('application language selection', () => {
     await clickWithMouse(trigger);
 
     await browser.waitUntil(
-      async () => (await trigger.getAttribute('aria-expanded')) === 'true',
+      async () =>
+        (await $(
+          '[data-slot="language-selector-trigger"][aria-expanded="true"]',
+        ).isDisplayed()) &&
+        (await $('[data-slot="language-selector-menu"]').isDisplayed()),
       {
         timeout: 10_000,
         timeoutMsg: 'A mouse click did not open the language menu.',

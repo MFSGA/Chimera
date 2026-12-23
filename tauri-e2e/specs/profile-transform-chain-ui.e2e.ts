@@ -823,7 +823,8 @@ describe('main transform chain editor', () => {
   // authorities. A stale `chain` field or old create IPC fails setup/assertion.
   it('edits and reorders a scoped transform chain from profile details', async () => {
     assert.ok(localUid && mergeAUid && mergeBUid && javascriptUid);
-    await browser.setWindowSize(1240, 360);
+    // The 900px detail workspace excludes the Profiles sidebar.
+    await browser.setWindowSize(1600, 360);
     await openRoute(`/main/profiles/profile/detail/${localUid}`);
 
     const detailSelector = `[data-slot="profile-detail"][data-profile-uid="${localUid}"]`;
@@ -844,7 +845,7 @@ describe('main transform chain editor', () => {
     await panel
       .$('[data-slot="profile-transform-library"]')
       .waitForDisplayed({ timeout: 15_000 });
-    await browser.setWindowSize(1240, 720);
+    await browser.setWindowSize(1600, 720);
 
     const first = await editor.$(
       `[data-slot="transform-chain-inactive-item"][data-profile-uid="${mergeAUid}"]`,
@@ -1462,6 +1463,7 @@ describe('main transform chain editor', () => {
       'scoped chain baseline before scoped failure diagnostics',
     );
     await waitForScopedChain(localUid, [mergeAUid]);
+    await browser.setWindowSize(1600, 720);
     await openRoute(`/main/profiles/profile/detail/${localUid}`);
 
     const before = await invoke<RuntimeTransformDiagnostics | null>(
