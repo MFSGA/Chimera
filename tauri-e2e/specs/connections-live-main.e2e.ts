@@ -325,7 +325,11 @@ describe('Main Connections live native virtual table and row actions', () => {
   });
 
   it('opens real connection details from the context menu and closes the native connection', async () => {
-    const row = await $(liveRowSelector);
+    // Other loopback clients (including HTTPS) can occupy the first row.
+    const endpoint = '127.0.0.1:' + streamTargetPort;
+    const row = await $(
+      `//*[@data-slot="connections-virtual-tbody"]//tr[contains(., "${endpoint}")]`,
+    );
     await row.waitForDisplayed({ timeout: 10_000 });
     // WebDriver's doubleClick did not emit a DOM dblclick in this WebKitGTK
     // runner. Use the ref's other real user gesture: right-click and select
@@ -366,17 +370,19 @@ describe('Main Connections live native virtual table and row actions', () => {
       'No native close action in live connection details: ' +
         JSON.stringify(titles),
     );
+    const closedBefore = upstreamClosed;
     await button.click();
     await modal.waitForDisplayed({ reverse: true, timeout: 10_000 });
     await browser.waitUntil(
       async () =>
-        upstreamClosed > 0 &&
+        upstreamClosed > closedBefore &&
         (await browser.execute(
-          (selector) =>
+          (selector, target) =>
             !Array.from(
               document.querySelectorAll<HTMLTableRowElement>(selector),
-            ).some((item) => item.innerText.includes('127.0.0.1')),
+            ).some((item) => item.innerText.includes(target)),
           liveRowSelector,
+          endpoint,
         )),
       {
         timeout: 20_000,

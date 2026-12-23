@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readAppMessageCatalog } from './app-message-catalog.js';
 import { displayedElement } from './interaction.js';
 import { openMainRoute } from './main-window.js';
 
@@ -143,7 +144,7 @@ describe('main tooltip reference surface', () => {
     const state = await browser.execute(() => {
       const tooltip = document.querySelector<HTMLElement>('[role="tooltip"]');
       const surface = tooltip?.firstElementChild as HTMLElement | null;
-      const content = surface?.firstElementChild as HTMLElement | null;
+      const content = surface?.textContent?.trim();
 
       const style = (element: HTMLElement | null) =>
         element ? getComputedStyle(element) : null;
@@ -152,7 +153,7 @@ describe('main tooltip reference surface', () => {
 
       return {
         tooltipChildren: tooltip?.children.length ?? 0,
-        surfaceChildren: surface?.children.length ?? 0,
+
         tooltipPadding: tooltipStyle
           ? [
               tooltipStyle.paddingTop,
@@ -170,7 +171,7 @@ describe('main tooltip reference surface', () => {
             ]
           : [],
         surfaceOverflow: surfaceStyle?.overflow ?? '',
-        contentText: content?.textContent?.trim() ?? '',
+        contentText: content ?? '',
         tooltipBorderRadius: tooltipStyle?.borderRadius ?? '',
         surfaceBorderRadius: surfaceStyle?.borderRadius ?? '',
         viewport: { width: innerWidth, height: innerHeight },
@@ -181,8 +182,10 @@ describe('main tooltip reference surface', () => {
     assert.deepEqual(state.surfacePadding, ['6px', '12px', '6px', '12px']);
     assert.equal(state.surfaceOverflow, 'hidden');
     assert.equal(state.tooltipChildren, 1, JSON.stringify(state, null, 2));
-    assert.equal(state.surfaceChildren, 1, JSON.stringify(state, null, 2));
-    assert.ok(state.contentText.length > 0, JSON.stringify(state, null, 2));
+    assert.equal(
+      state.contentText,
+      (await readAppMessageCatalog()).connections_column_settings,
+    );
     assert.notEqual(
       state.surfaceBorderRadius,
       '0px',

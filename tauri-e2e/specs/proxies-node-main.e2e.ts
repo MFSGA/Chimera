@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Key } from 'webdriverio';
 import { readAppMessageCatalog, xpathLiteral } from './app-message-catalog.js';
-import { displayedElement } from './interaction.js';
+import { clickElement, displayedElement } from './interaction.js';
 import { openMainRoute } from './main-window.js';
 import {
   appliedValue,
@@ -802,7 +803,12 @@ describe('main proxy node reference layout', () => {
     const clear = await $('[data-slot="search-field-clear"]');
     await clear.waitForDisplayed({ timeout: 15_000 });
     await clear.click();
-    await browser.keys('Escape');
+    await browser.waitUntil(async () => (await field.getValue()) === '', {
+      timeout: 5000,
+    });
+    await field.click();
+    await browser.keys(Key.Escape);
+    await field.waitForDisplayed({ reverse: true, timeout: 5000 });
     await browser.waitUntil(
       async () =>
         browser.execute(() => !new URLSearchParams(location.search).has('q')),
@@ -833,11 +839,24 @@ describe('main proxy node reference layout', () => {
   it('opens a full-width search overlay on narrow screens and closes it visibly', async () => {
     await browser.setWindowSize(420, 740);
     try {
+      await browser.waitUntil(
+        async () =>
+          browser.execute(() => {
+            const item = document.querySelector<HTMLElement>(
+              '[data-slot="proxies-virtual-item"]',
+            );
+            return innerWidth < 640 && item?.style.width === '50%';
+          }),
+        {
+          timeout: 5000,
+          timeoutMsg: 'Proxy grid did not switch to two mobile columns',
+        },
+      );
       const open = await displayedElement(
         '[data-slot="proxies-node-search-button"]',
       );
       await open.waitForDisplayed({ timeout: 15_000 });
-      await open.click();
+      await clickElement(open);
 
       const overlay = await displayedElement(
         '[data-slot="proxies-node-search-overlay"]',

@@ -231,7 +231,7 @@ describe('Mihomo MIPS controller settings', () => {
         { timeout: 15000, timeoutMsg: 'TUN stack menu did not open' },
       );
       const mipsOption = await $(
-        '//*[@role="menuitemcheckbox" and normalize-space()="MIPS"]',
+        '//*[@role="menuitemcheckbox" and normalize-space()="Mips (Mihomo IP Stack)"]',
       );
       await mipsOption.waitForClickable({ timeout: 15_000 });
       await mipsOption.click();
