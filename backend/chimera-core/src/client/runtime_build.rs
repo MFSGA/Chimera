@@ -55,6 +55,91 @@ fn build_artifact(
     Ok(artifact)
 }
 
+/// Report the rejected candidate without replacing the last applied runtime.
+pub fn publish_transform_failure(
+    lifecycle: &runtime::RuntimeLifecycle,
+    error: &RuntimeBuildError,
+    profiles: &chimera_config::profile::Profiles,
+    attempt_revision: runtime::RuntimeRevision,
+) {
+    use chimera_config::{
+        profile::{ProfileDefinition, ScriptRuntime, TransformDefinition},
+        runtime::{
+            executor::{StepLogLevel, TransformFailure},
+            snapshot::OperatorTag,
+        },
+    };
+    let RuntimeBuildError::TransformsFailed { failures, logs } = error else {
+        return;
+    };
+    let Some(transform_uid) = failures.iter().find_map(|failure| match failure {
+        TransformFailure::Profile { id } => Some(id),
+        TransformFailure::Builtin { .. } => None,
+    }) else {
+        return;
+    };
+    let Some(log) = logs
+        .iter()
+        .filter(|log| transform_uid_of(&log.tag) == Some(transform_uid.as_str()))
+        .max_by_key(|log| {
+            log.entries
+                .iter()
+                .any(|entry| matches!(entry.level, StepLogLevel::Error))
+        })
+    else {
+        return;
+    };
+    let scope_uid = match &log.tag {
+        OperatorTag::ScopedTransform {
+            host_profile_id, ..
+        } => Some(host_profile_id.0.clone()),
+        OperatorTag::GlobalTransform { .. } => None,
+        _ => return,
+    };
+    let script_type = profiles
+        .items
+        .values()
+        .find(|item| item.uid.0 == *transform_uid)
+        .and_then(|item| match &item.definition {
+            ProfileDefinition::Transform {
+                transform: TransformDefinition::Script(script),
+            } => Some(match script.runtime {
+                ScriptRuntime::JavaScript => runtime::ScriptType::JavaScript,
+                ScriptRuntime::Lua => runtime::ScriptType::Lua,
+            }),
+            _ => None,
+        });
+    let message = log
+        .entries
+        .iter()
+        .rev()
+        .find(|entry| matches!(entry.level, StepLogLevel::Error | StepLogLevel::Warn))
+        .map(|entry| entry.message.clone())
+        .unwrap_or_else(|| format!("transform {transform_uid} failed"));
+    lifecycle.publish_transform_failure(runtime::RuntimeTransformFailure {
+        attempt_revision,
+        transform_uid: transform_uid.clone(),
+        scope_uid,
+        script_type,
+        message,
+    });
+}
+
+fn transform_uid_of(tag: &chimera_config::runtime::snapshot::OperatorTag) -> Option<&str> {
+    use chimera_config::runtime::snapshot::OperatorTag;
+    match tag {
+        OperatorTag::ScopedTransform {
+            transform_profile_id,
+            ..
+        }
+        | OperatorTag::GlobalTransform {
+            transform_profile_id,
+            ..
+        } => Some(transform_profile_id.0.as_str()),
+        _ => None,
+    }
+}
+
 impl RuntimeBuildService {
     /// Injects content capture, publication paths, core resolution and a blocking runner factory.
     pub fn new(

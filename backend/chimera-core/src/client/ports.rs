@@ -79,6 +79,10 @@ impl SessionPortResolver {
         Self { lifecycle }
     }
 
+    pub(super) fn lifecycle(&self) -> &super::runtime::RuntimeLifecycle {
+        &self.lifecycle
+    }
+
     pub fn resolve_candidate(
         &self,
         clash: &ClashConfig,

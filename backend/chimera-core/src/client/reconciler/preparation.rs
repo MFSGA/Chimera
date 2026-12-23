@@ -123,6 +123,7 @@ impl RuntimePreparation {
             .resolve_candidate(&inputs.clash)
             .context("resolve candidate listener ports")?;
         let target = inputs.target_key();
+        let profiles = inputs.profiles.clone();
         let snapshot = self
             .builder
             .build(
@@ -132,6 +133,16 @@ impl RuntimePreparation {
                 strict_transforms,
             )
             .await
+            .inspect_err(|error| {
+                if strict_transforms {
+                    crate::client::runtime_build::publish_transform_failure(
+                        self.ports.lifecycle(),
+                        error,
+                        &profiles,
+                        revision,
+                    );
+                }
+            })
             .context("build runtime candidate")?;
         prepared_runtime_from_snapshot(snapshot, ports, target, local_ipc)
     }
@@ -203,6 +214,7 @@ mod tests {
     #[derive(Default)]
     struct RecordingBuildPort {
         strict: Mutex<Vec<bool>>,
+        reject: Mutex<Option<crate::client::runtime_build::RuntimeBuildError>>,
     }
 
     #[async_trait::async_trait]
@@ -228,6 +240,9 @@ mod tests {
             crate::client::runtime_build::RuntimeBuildError,
         > {
             self.strict.lock().unwrap().push(strict_transforms);
+            if let Some(error) = self.reject.lock().unwrap().take() {
+                return Err(error);
+            }
             Ok(Arc::new(RuntimeSnapshot::new(
                 revision,
                 inputs.app.core,
@@ -310,5 +325,47 @@ mod tests {
         assert_eq!(prepared.intent.local_ipc.policy, LocalIpcPolicy::Disable);
         assert_eq!(builder.strict.lock().unwrap().as_slice(), &[true]);
         assert!(prepared.target.is_some());
+    }
+
+    #[tokio::test]
+    async fn rejected_transform_is_visible_without_publishing_the_candidate() {
+        use crate::client::runtime_build::{RuntimeBuildError, RuntimeBuildLog};
+        use chimera_config::{
+            profile::{ProfileId, TransformKind},
+            runtime::{
+                executor::{StepLogEntry, StepLogLevel, TransformFailure},
+                snapshot::OperatorTag,
+            },
+        };
+
+        let (preparation, builder) = preparation().await;
+        let inputs = preparation
+            .capture_inputs(
+                ChimeraAppConfig::default(),
+                ClashConfig::default(),
+                Arc::new(Profiles::default()),
+            )
+            .await;
+        *builder.reject.lock().unwrap() = Some(RuntimeBuildError::TransformsFailed {
+            failures: vec![TransformFailure::Profile {
+                id: "overlay".into(),
+            }],
+            logs: vec![RuntimeBuildLog {
+                tag: OperatorTag::GlobalTransform {
+                    selected_profile_id: None,
+                    transform_profile_id: ProfileId("overlay".into()),
+                    transform_kind: TransformKind::Overlay,
+                    step_index: 0,
+                },
+                entries: vec![StepLogEntry::new(StepLogLevel::Error, "invalid overlay")],
+            }],
+        });
+        assert!(preparation.prepare_candidate_inputs(inputs).await.is_err());
+        let state = preparation.ports.lifecycle().snapshot();
+        let failure = state.last_transform_failure.unwrap();
+        assert_eq!(failure.transform_uid, "overlay");
+        assert_eq!(failure.message, "invalid overlay");
+        assert!(failure.scope_uid.is_none());
+        assert!(state.promoted.is_none() && state.applied.is_none());
     }
 }
