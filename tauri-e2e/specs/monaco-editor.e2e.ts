@@ -178,7 +178,11 @@ describe('legacy Monaco YAML worker and diff lifecycle', () => {
           timeoutMsg: 'Fixture YAML did not render',
         },
       );
-      await line.click();
+      // The line renderer is not the keyboard input. WebView2 exposes
+      // either an EditContext host or Monaco's textarea fallback.
+      const input = await editor.$('.native-edit-context, textarea.inputarea');
+      await input.waitForExist({ timeout: 5000 });
+      await input.click();
       await browser.waitUntil(
         async () =>
           browser.execute(() =>
@@ -195,16 +199,7 @@ describe('legacy Monaco YAML worker and diff lifecycle', () => {
         .perform();
       // A syntactically valid document with a schema-invalid rules field.
       // A real YAML worker must return a validation marker, not merely render.
-      // Use physical US keyboard actions for ':' on Windows WebView2.
-      await browser.keys('rules');
-      await browser
-        .action('key')
-        .down(Key.Shift)
-        .down(';')
-        .up(';')
-        .up(Key.Shift)
-        .perform();
-      await browser.keys(' 42');
+      await input.addValue('rules: 42');
       await browser.waitUntil(
         async () =>
           browser.execute(

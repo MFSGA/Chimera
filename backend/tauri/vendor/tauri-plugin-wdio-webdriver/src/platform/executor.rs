@@ -758,9 +758,29 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                 }}
                 el.focus();
 
-                if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {{
+                // Chromium editors can own an EditContext instead of an input.
+                // Deliver the selected-range replacement through its textupdate API.
+                if (el.editContext && typeof TextUpdateEvent === 'function') {{
+                    var ctx = el.editContext;
+                    var start = ctx.selectionStart;
+                    var end = ctx.selectionEnd;
+                    var text = `{escaped}`;
+                    var caret = start + text.length;
+                    ctx.updateText(start, end, text);
+                    ctx.updateSelection(caret, caret);
+                    ctx.dispatchEvent(new TextUpdateEvent('textupdate', {{
+                        updateRangeStart: start, updateRangeEnd: end, text: text,
+                        selectionStart: caret, selectionEnd: caret
+                    }}));
+                }} else if (el.tagName === 'TEXTAREA' && !el.readOnly && !el.disabled) {{
+                    el.setRangeText(`{escaped}`, el.selectionStart, el.selectionEnd, 'end');
+                    el.dispatchEvent(new InputEvent('input', {{
+                        bubbles: true, inputType: 'insertText', data: `{escaped}`
+                    }}));
+                    el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                }} else if (el.tagName === 'INPUT') {{
                     var nativeInputValueSetter = Object.getOwnPropertyDescriptor(
-                        el.tagName === 'INPUT' ? window.HTMLInputElement.prototype : window.HTMLTextAreaElement.prototype,
+                        window.HTMLInputElement.prototype,
                         'value'
                     ).set;
 
@@ -1415,7 +1435,7 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
         modifiers: &ModifierState,
     ) -> Result<(), WebDriverErrorResponse> {
         let ch = key.chars().next().unwrap_or(' ');
-        let key_code = ch as u32;
+        let key_code = ch.to_ascii_uppercase() as u32;
         let event_type = if is_down { "keydown" } else { "keyup" };
 
         let escaped_key = key.replace('\\', "\\\\").replace('\'', "\\'");
@@ -1448,7 +1468,8 @@ pub trait PlatformExecutor<R: Runtime>: Send + Sync {
                         bubbles: true,
                         cancelable: true
                     }});
-                    activeEl.dispatchEvent(keydownEvent);
+                    // Respect the editor's own Select All command.
+                    if (!activeEl.dispatchEvent(keydownEvent)) return true;
 
                     // Select all text in input/textarea
                     if (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA') {{
