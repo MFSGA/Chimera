@@ -1710,18 +1710,16 @@ describe('main transform chain editor', () => {
   // valid chain update clears the failure.
   it('rejects an invalid merge candidate and pins diagnostics to its row', async () => {
     assert.ok(failingMergeUid && mergeAUid);
-    requireCommitted(
-      await setGlobalTransforms([]),
-      'global chain baseline before merge failure diagnostics',
-    );
+    // Do not enqueue another reconciliation when the previous test
+    // already restored the empty chain.
+    if ((await readProfiles()).global_transforms?.length) {
+      await requireApplied(
+        await setGlobalTransforms([]),
+        'global chain baseline before merge failure diagnostics',
+      );
+    }
     await waitForGlobalChain([]);
     await openRoute('/main/profiles/merge');
-
-    const before = await invoke<RuntimeTransformDiagnostics | null>(
-      'get_runtime_transform_diagnostics',
-    );
-    assert.ok(before);
-    assert.equal(before.failure, null);
 
     const trigger = await $('[data-slot="global-transform-chain-nav"]');
     await trigger.waitForClickable({ timeout: 15_000 });
@@ -1733,6 +1731,12 @@ describe('main transform chain editor', () => {
     await waitForActiveOrder('global', [failingMergeUid]);
     editor = await waitForGlobalEditor();
     assert.deepEqual(await activeOrder('global'), [failingMergeUid]);
+    // Capture the applied revision at the save boundary, after draft edits.
+    const before = await invoke<RuntimeTransformDiagnostics | null>(
+      'get_runtime_transform_diagnostics',
+    );
+    assert.ok(before);
+    assert.equal(before.failure, null);
     await editor.$('[data-slot="transform-chain-save"]').click();
     const failedDiagnostics = await waitForTransformFailure(
       null,

@@ -179,6 +179,13 @@ describe('legacy Monaco YAML worker and diff lifecycle', () => {
         },
       );
       await line.click();
+      await browser.waitUntil(
+        async () =>
+          browser.execute(() =>
+            Boolean(document.activeElement?.closest('.monaco-editor')),
+          ),
+        { timeout: 5000, timeoutMsg: 'Monaco did not acquire keyboard focus' },
+      );
       await browser
         .action('key')
         .down(Key.Ctrl)
@@ -188,9 +195,24 @@ describe('legacy Monaco YAML worker and diff lifecycle', () => {
         .perform();
       // A syntactically valid document with a schema-invalid rules field.
       // A real YAML worker must return a validation marker, not merely render.
-      await browser.keys('rules: 42');
+      // Use physical US keyboard actions for ':' on Windows WebView2.
+      await browser.keys('rules');
+      await browser
+        .action('key')
+        .down(Key.Shift)
+        .down(';')
+        .up(';')
+        .up(Key.Shift)
+        .perform();
+      await browser.keys(' 42');
       await browser.waitUntil(
-        async () => (await line.getText()).replace(/\s/g, '') === 'rules:42',
+        async () =>
+          browser.execute(
+            () =>
+              document
+                .querySelector('.monaco-editor .view-lines')
+                ?.textContent?.replace(/\s/g, '') === 'rules:42',
+          ),
         {
           timeout: 5000,
           timeoutMsg:
