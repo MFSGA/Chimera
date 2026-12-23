@@ -1503,3 +1503,20 @@ flowchart TD
 ```
 
 - 待回归：在 Linux 开发环境冷启动并切换旧版设置页，确认窗口上报就绪，观察超过此前崩溃时间，检查 WebKit 子进程、系统日志和模块请求。另行检查两条 WebSocket 订阅能否持续收到数据。未做本轮本地运行回归，Windows 冒烟测试不能覆盖 Linux GPU 路径。
+
+### 2026-12-23 — Manifest source and desktop E2E
+
+- Daily run 51226116848 failed on the dev V1 Clash RS latest tag lookup. Update the tag, release and asset sources together. Attempt 2 passed both manifest jobs.
+- Windows run 51211588680 reported 19 failures. For asynchronous profile writes, distinguish source acceptance from the applied runtime root. For rejected transforms, check the diagnostic and preserve the active build. Validate with the hermetic suite before merging.
+
+### 2026-12-23 — Windows hermetic follow-up
+
+Run 51229757945 completed 62 spec files with 11 failures. An open editor showed stale diagnostics after backend recovery. Refresh dependent queries after reconciliation and check the rejected revision at the save boundary. The connection table contained unrelated loopback traffic, so select the fixture destination port. Keep icon redaction checks separate from artwork retrieval. Validate these changes in the complete hosted hermetic suite.
+
+### 2026-12-23 — Embedded input coverage
+
+Windows run 51238999777 passed 59 of 62 spec files. Monaco never acquired focus on its rendered lines, the BBR option was not clickable and the tooltip remained visible after pointer exit. Exercise the actual editing host, verify menu expansion independently and cover non-bubbling pointerleave on exited ancestors. The embedded driver synthesizes events. Hosted hermetic validation remains necessary.
+
+### 2026-12-23 — Monaco diff view selectors
+
+Hermetic run 51256314721 passed 61 of 62 files. The diff test counted all descendants with the monaco-editor class, which Monaco 0.57.0 also assigns to the gutter. The post-cleanup capture cannot establish the original count. Require two model-backed views and check the original and runtime YAML panes separately on all 20 opens. On timeout report only counts before cleanup.
