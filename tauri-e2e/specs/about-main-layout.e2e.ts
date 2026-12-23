@@ -20,7 +20,7 @@ describe('main about settings reference layout', () => {
     const state = await browser.execute(() => {
       const titleSlots = Array.from(
         document.querySelectorAll<HTMLElement>('[data-slot="settings-title"]'),
-      );
+      ).filter((element) => element.getBoundingClientRect().height > 0);
       const stickyTitle = titleSlots[0];
       const mainTitle = titleSlots[1];
       const visibleTitle = mainTitle?.querySelector<HTMLElement>('p');
@@ -28,7 +28,11 @@ describe('main about settings reference layout', () => {
         document.querySelectorAll<HTMLElement>('[data-slot="settings-card"]'),
       ).find((candidate) => {
         const parent = candidate.parentElement;
-        return parent && getComputedStyle(parent).display === 'grid';
+        return (
+          candidate.getClientRects().length > 0 &&
+          parent &&
+          getComputedStyle(parent).display === 'grid'
+        );
       });
       const grid = versionCard?.parentElement;
       const pageContent = grid?.parentElement;

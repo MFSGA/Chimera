@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { displayedElement } from './interaction.js';
 import { openMainRoute } from './main-window.js';
 
 const targetPath = '/main/logs';
@@ -16,12 +17,14 @@ describe('main logs reference layout', () => {
   });
 
   it('shows the navigation rail, logs viewport and floating search actions', async () => {
-    const input = await $('[data-slot="logs-search-input-field"]');
+    const input = await displayedElement(
+      '[data-slot="logs-search-input-field"]',
+    );
     await input.waitForDisplayed({ timeout: 15_000 });
 
-    const rail = await $('[data-slot="navigation-sidebar"]');
-    const toolbar = await $('[data-slot="logs-toolbar"]');
-    const scrollArea = await $('[data-slot="logs-scroll-area"]');
+    const rail = await displayedElement('[data-slot="navigation-sidebar"]');
+    const toolbar = await displayedElement('[data-slot="logs-toolbar"]');
+    const scrollArea = await displayedElement('[data-slot="logs-scroll-area"]');
     const clearLogs = await $('[data-slot="logs-clear-button"]');
 
     assert.equal(await rail.isDisplayed(), true);
@@ -31,7 +34,9 @@ describe('main logs reference layout', () => {
 
     const state = await browser.execute(() => {
       const rect = (selector: string) => {
-        const element = document.querySelector<HTMLElement>(selector);
+        const element = Array.from(
+          document.querySelectorAll<HTMLElement>(selector),
+        ).find((node) => node.getClientRects().length > 0);
         if (!element) return null;
         const bounds = element.getBoundingClientRect();
         return {
@@ -145,7 +150,9 @@ describe('main logs reference layout', () => {
   });
 
   it('allows a user to type and clear a log search without reloading', async () => {
-    const input = await $('[data-slot="logs-search-input-field"]');
+    const input = await displayedElement(
+      '[data-slot="logs-search-input-field"]',
+    );
     await input.waitForDisplayed({ timeout: 15_000 });
     await input.setValue('test-logs-search');
     await browser.waitUntil(

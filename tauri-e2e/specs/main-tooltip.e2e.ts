@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { displayedElement } from './interaction.js';
 import { openMainRoute } from './main-window.js';
 
 const targetPath = '/main/connections';
@@ -32,7 +33,9 @@ describe('main tooltip reference surface', () => {
   });
 
   it('keeps ref padding on the animated inner surface', async () => {
-    const tooltipTrigger = await $('[data-slot="connections-column-settings"]');
+    const tooltipTrigger = await displayedElement(
+      '[data-slot="connections-column-settings"]',
+    );
     await tooltipTrigger.waitForDisplayed({ timeout: 15_000 });
     const target = await browser.execute((element) => {
       const rect = element.getBoundingClientRect();

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readAppMessageCatalog, xpathLiteral } from './app-message-catalog.js';
+import { displayedElement } from './interaction.js';
 import { openMainRoute } from './main-window.js';
 import {
   appliedValue,
@@ -832,11 +833,15 @@ describe('main proxy node reference layout', () => {
   it('opens a full-width search overlay on narrow screens and closes it visibly', async () => {
     await browser.setWindowSize(420, 740);
     try {
-      const open = await $('[data-slot="proxies-node-search-button"]');
+      const open = await displayedElement(
+        '[data-slot="proxies-node-search-button"]',
+      );
       await open.waitForDisplayed({ timeout: 15_000 });
       await open.click();
 
-      const overlay = await $('[data-slot="proxies-node-search-overlay"]');
+      const overlay = await displayedElement(
+        '[data-slot="proxies-node-search-overlay"]',
+      );
       await overlay.waitForDisplayed({ timeout: 15_000 });
       const field = await $('[data-slot="proxies-node-search-field"]');
       await field.waitForDisplayed({ timeout: 15_000 });
