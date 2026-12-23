@@ -70,10 +70,14 @@ impl ChimeraClient {
         let mut effects: Option<tokio::sync::watch::Receiver<EffectsSnapshot>> = None;
         let shutdown = self.shutdown_child_token();
         let client = self.clone();
+        let mut last_round = reconciler
+            .borrow_and_update()
+            .recent
+            .back()
+            .map(|round| round.operation_id);
         self.spawn_tracked(async move {
             // Consume initial values before listening; the first emitted
             // frame is a complete snapshot, not a partially populated delta.
-            reconciler.borrow_and_update();
             sources.borrow_and_update();
             if let Some(effects) = effects.as_mut() {
                 effects.borrow_and_update();
@@ -96,6 +100,18 @@ impl ChimeraClient {
                 };
                 if changed.is_err() || shutdown.is_cancelled() {
                     break;
+                }
+                // A profile commit can notify the UI before the runtime applies it.
+                // Refresh once per completed round, including coalesced watch updates.
+                let completed = reconciler
+                    .borrow()
+                    .recent
+                    .back()
+                    .map(|round| round.operation_id);
+                if completed != last_round {
+                    last_round = completed;
+                    client.inner.proxies.invalidate();
+                    client.inner.ui_sink.refresh_clash();
                 }
                 let status = client.configuration_status();
                 // Ordinary windows get only the closed, diagnostic-free summary.
