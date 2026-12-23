@@ -14,21 +14,31 @@ describe('main about settings reference layout', () => {
   });
 
   it('matches the ref title, grid, and version-card CSS contract', async () => {
-    const card = await $('[data-slot="settings-card"]');
+    const card = await $(
+      '[data-route-present="true"][data-route-id$="/settings/about"] [data-slot="settings-card"]',
+    );
     await card.waitForDisplayed({ timeout: 15_000 });
 
     const state = await browser.execute(() => {
-      const titleSlots = Array.from(
-        document.querySelectorAll<HTMLElement>('[data-slot="settings-title"]'),
+      const route = document.querySelector<HTMLElement>(
+        '[data-route-present="true"][data-route-id$="/settings/about"]',
       );
+      if (!route) throw new Error('About route is not active');
+      const titleSlots = Array.from(
+        route.querySelectorAll<HTMLElement>('[data-slot="settings-title"]'),
+      ).filter((element) => element.getBoundingClientRect().height > 0);
       const stickyTitle = titleSlots[0];
       const mainTitle = titleSlots[1];
       const visibleTitle = mainTitle?.querySelector<HTMLElement>('p');
       const versionCard = Array.from(
-        document.querySelectorAll<HTMLElement>('[data-slot="settings-card"]'),
+        route.querySelectorAll<HTMLElement>('[data-slot="settings-card"]'),
       ).find((candidate) => {
         const parent = candidate.parentElement;
-        return parent && getComputedStyle(parent).display === 'grid';
+        return (
+          candidate.getClientRects().length > 0 &&
+          parent &&
+          getComputedStyle(parent).display === 'grid'
+        );
       });
       const grid = versionCard?.parentElement;
       const pageContent = grid?.parentElement;

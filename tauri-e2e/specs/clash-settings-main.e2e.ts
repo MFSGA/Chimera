@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Key } from 'webdriverio';
 import type { MutationOutcome } from '../../frontend/interface/src/ipc/bindings.js';
+import { displayedElement, focusElement } from './interaction.js';
 import { openMainRoute } from './main-window.js';
 import { committedValue } from './profile-fixtures.js';
 
@@ -217,11 +219,19 @@ describe('Mihomo MIPS controller settings', () => {
       await patch('patch_clash_config', { tun_stack: 'gvisor' });
       await openMainRoute(targetPath);
 
-      const stackTrigger = await $('[data-slot="tun-stack-selector-trigger"]');
+      const stackTrigger = await displayedElement(
+        '[data-slot="tun-stack-selector-trigger"]',
+      );
       await stackTrigger.waitForClickable({ timeout: 15_000 });
-      await stackTrigger.click();
+      await focusElement(stackTrigger);
+      await browser.keys(Key.Enter);
+      await browser.waitUntil(
+        async () =>
+          (await stackTrigger.getAttribute('aria-expanded')) === 'true',
+        { timeout: 15000, timeoutMsg: 'TUN stack menu did not open' },
+      );
       const mipsOption = await $(
-        '//div[@role="menuitemcheckbox" and normalize-space()="MIPS"]',
+        '//*[@role="menuitemcheckbox" and normalize-space()="Mips (Mihomo IP Stack)"]',
       );
       await mipsOption.waitForClickable({ timeout: 15_000 });
       await mipsOption.click();
@@ -233,13 +243,23 @@ describe('Mihomo MIPS controller settings', () => {
           timeoutMsg: 'Selecting MIPS did not persist the stack',
         },
       );
-      const controllerTrigger = await $(
-        '[data-slot="mips-congestion-controller-selector-trigger"]',
-      );
-      await controllerTrigger.waitForClickable({ timeout: 15_000 });
-      await controllerTrigger.click();
+      const controllerSelector =
+        '[data-slot="mips-congestion-controller-selector-trigger"]';
+      const openControllerMenu = async () => {
+        const trigger = await displayedElement(controllerSelector, 20000);
+        await focusElement(trigger);
+        await browser.keys(Key.Enter);
+        await browser.waitUntil(
+          async () => (await trigger.getAttribute('aria-expanded')) === 'true',
+          {
+            timeout: 15000,
+            timeoutMsg: 'MIPS congestion controller menu did not open',
+          },
+        );
+      };
+      await openControllerMenu();
       const bbrOption = await $(
-        '//div[@role="menuitemcheckbox" and normalize-space()="BBR"]',
+        '//*[@role="menuitemcheckbox" and normalize-space()="BBR"]',
       );
       await bbrOption.waitForClickable({ timeout: 15_000 });
       await bbrOption.click();
@@ -256,9 +276,9 @@ describe('Mihomo MIPS controller settings', () => {
       );
       await restoredLabel.waitForDisplayed({ timeout: 20_000 });
       assert.match(await restoredLabel.getText(), /BBR/);
-      await restoredLabel.click();
+      await openControllerMenu();
       const defaultOption = await $(
-        '//div[@role="menuitemcheckbox" and (contains(., "默认") or contains(., "預設") or contains(., "default"))]',
+        '//*[@role="menuitemcheckbox" and (contains(., "默认") or contains(., "預設") or contains(., "default"))]',
       );
       await defaultOption.waitForClickable({ timeout: 15_000 });
       await defaultOption.click();
