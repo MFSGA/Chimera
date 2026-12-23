@@ -178,12 +178,42 @@ describe('legacy Monaco YAML worker and diff lifecycle', () => {
           timeoutMsg: 'Fixture YAML did not render',
         },
       );
-      await line.click();
-      await browser.keys([Key.Ctrl, 'a']);
-      await browser.keys(Key.NULL);
+      // The line renderer is not the keyboard input. WebView2 exposes
+      // either an EditContext host or Monaco's textarea fallback.
+      const input = await editor.$('.native-edit-context, textarea.inputarea');
+      await input.waitForExist({ timeout: 5000 });
+      await input.click();
+      await browser.waitUntil(
+        async () =>
+          browser.execute(() =>
+            Boolean(document.activeElement?.closest('.monaco-editor')),
+          ),
+        { timeout: 5000, timeoutMsg: 'Monaco did not acquire keyboard focus' },
+      );
+      await browser
+        .action('key')
+        .down(Key.Ctrl)
+        .down('a')
+        .up('a')
+        .up(Key.Ctrl)
+        .perform();
       // A syntactically valid document with a schema-invalid rules field.
       // A real YAML worker must return a validation marker, not merely render.
-      await browser.keys('rules: 42');
+      await input.addValue('rules: 42');
+      await browser.waitUntil(
+        async () =>
+          browser.execute(
+            () =>
+              document
+                .querySelector('.monaco-editor .view-lines')
+                ?.textContent?.replace(/\s/g, '') === 'rules:42',
+          ),
+        {
+          timeout: 5000,
+          timeoutMsg:
+            'Editor did not replace fixture with the schema-invalid YAML',
+        },
+      );
       await browser.waitUntil(
         async () =>
           (await editor.$$('.squiggly-error, .squiggly-warning').length) > 0,
@@ -203,10 +233,42 @@ describe('legacy Monaco YAML worker and diff lifecycle', () => {
         await trigger.click();
         const diff = await $(diffSelector);
         await diff.waitForDisplayed({ timeout: 30_000 });
-        await browser.waitUntil(
-          async () => (await diff.$$(editorSelector).length) === 2,
-          { timeout: 15_000, timeoutMsg: 'Diff models did not mount' },
-        );
+        // The diff gutter also has the monaco-editor class. Count only
+        // model-backed views and verify each document is on the correct side.
+        let observed = 'unavailable';
+        try {
+          await browser.waitUntil(
+            async () => {
+              const state = await browser.execute(
+                (root) => ({
+                  models: root.querySelectorAll('.monaco-editor[data-uri]')
+                    .length,
+                  original: root.querySelectorAll(
+                    '.editor.original .monaco-editor[data-uri$=".clash.yaml"]',
+                  ).length,
+                  modified: root.querySelectorAll(
+                    '.editor.modified .monaco-editor[data-uri$=".runtime.yaml"]',
+                  ).length,
+                  gutters: root.querySelectorAll('.gutter.monaco-editor')
+                    .length,
+                }),
+                diff,
+              );
+              observed = JSON.stringify(state);
+              return (
+                state.models === 2 &&
+                state.original === 1 &&
+                state.modified === 1
+              );
+            },
+            { timeout: 15_000, timeoutMsg: 'Diff models did not mount' },
+          );
+        } catch (cause) {
+          throw new Error(
+            `Diff open ${i + 1} failed before cleanup. View counts: ${observed}`,
+            { cause },
+          );
+        }
         await closeEditor(diffSelector);
         // Every reopen uses the same model URIs. Leaked models would prevent
         // recreation with those URIs or trigger a Monaco lifecycle error.

@@ -193,3 +193,46 @@ test('embedded pointer down/up reach PointerEvent handlers before mouse compatib
   );
   assert.equal(harness.first.events[0]?.pointerType, 'mouse');
 });
+
+test('embedded element input replaces the EditContext selection and reports its new caret', () => {
+  const methodStart = source.indexOf('async fn send_keys_to_element(');
+  const start = source.indexOf('r"(function()', methodStart);
+  const end = source.indexOf('})()"', start);
+  assert.ok(methodStart >= 0 && start > methodStart && end > start);
+  const script = source
+    .slice(start + 2, end + 4)
+    .replaceAll('{{', '{')
+    .replaceAll('}}', '}')
+    .replaceAll('{js_var}', 'editor')
+    .replaceAll('{escaped}', 'rules: 42');
+  const changes: unknown[] = [];
+  const editContext = {
+    selectionStart: 2,
+    selectionEnd: 6,
+    updateText: (...args: unknown[]) => changes.push(args),
+    updateSelection: (...args: unknown[]) => changes.push(args),
+    dispatchEvent: (event: unknown) => changes.push(event),
+  };
+  class TextUpdateEvent {
+    type: string;
+    constructor(type: string, init: object) {
+      this.type = type;
+      Object.assign(this, init);
+    }
+  }
+  runInNewContext(script, {
+    window: { editor: { isConnected: true, focus() {}, editContext } },
+    TextUpdateEvent,
+  });
+  assert.deepEqual(changes, [
+    [2, 6, 'rules: 42'],
+    [11, 11],
+    new TextUpdateEvent('textupdate', {
+      updateRangeStart: 2,
+      updateRangeEnd: 6,
+      text: 'rules: 42',
+      selectionStart: 11,
+      selectionEnd: 11,
+    }),
+  ]);
+});
