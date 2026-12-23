@@ -1508,3 +1508,7 @@ flowchart TD
 
 - Daily run 51226116848 failed on the dev V1 Clash RS latest tag lookup. Update the tag, release and asset sources together. Attempt 2 passed both manifest jobs.
 - Windows run 51211588680 reported 19 failures. For asynchronous profile writes, distinguish source acceptance from the applied runtime root. For rejected transforms, check the diagnostic and preserve the active build. Validate with the hermetic suite before merging.
+
+### 2026-12-23 — Windows hermetic follow-up
+
+Run 51229757945 completed 62 spec files with 11 failures. An open editor showed stale diagnostics after backend recovery. Refresh dependent queries after reconciliation and check the rejected revision at the save boundary. The connection table contained unrelated loopback traffic, so select the fixture destination port. Keep icon redaction checks separate from artwork retrieval. Validate these changes in the complete hosted hermetic suite.
