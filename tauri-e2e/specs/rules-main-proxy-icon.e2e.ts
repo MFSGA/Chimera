@@ -161,9 +161,10 @@ describe('main rules proxy icon reference behavior', () => {
     assert.ok(profileUid, 'The isolated proxy-icon profile was not created.');
 
     selectionMayHaveChanged = true;
-    appliedValue(
+    await appliedValue(
       await invoke('activate_profile', { uid: profileUid }),
       'rules-icon Profile activation',
+      profileUid,
     );
     await waitForRuntimeProxyGroup();
     await browser.setWindowSize(1240, 638);

@@ -15,7 +15,7 @@ const targetPath = '/main/profiles/profile';
 const profileName = `TDD Main Profile ${Date.now()}`;
 
 type ProfilesResponse = {
-  current: string | null;
+  current?: string | null;
   items: Array<{ name: string; uid: string; type: 'config' | 'transform' }>;
   folders?: Array<{ id: string; name: string; members: string[] }>;
 };
@@ -63,7 +63,8 @@ describe('main profiles reference layout', () => {
     await openMainRoute(targetPath);
     await browser.setWindowSize(1240, 638);
 
-    previousCurrent = (await invoke<ProfilesResponse>('get_profiles')).current;
+    previousCurrent =
+      (await invoke<ProfilesResponse>('get_profiles')).current ?? null;
     selectionCaptured = true;
 
     const importToggle = await $('[data-slot="profile-import-toggle"]');
@@ -115,16 +116,17 @@ describe('main profiles reference layout', () => {
           ) {
             return;
           }
-          appliedValue(
+          await appliedValue(
             await invoke<MutationOutcome<null>>('activate_profile', {
               uid: previousCurrent,
             }),
             'Profile selection restoration',
+            previousCurrent,
           );
           await browser.waitUntil(
             async () =>
-              (await invoke<ProfilesResponse>('get_profiles')).current ===
-              previousCurrent,
+              ((await invoke<ProfilesResponse>('get_profiles')).current ??
+                null) === previousCurrent,
             {
               timeout: 30_000,
               timeoutMsg: 'The original Profile selection was not restored.',

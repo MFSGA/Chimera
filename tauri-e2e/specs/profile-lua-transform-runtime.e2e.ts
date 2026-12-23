@@ -167,16 +167,17 @@ describe('Chimera Lua transform runtime lifecycle', () => {
       committedValue(script, 'Lua Profile creation');
 
       selectionMayHaveChanged = true;
-      appliedValue(
+      await appliedValue(
         await invoke<MutationOutcome<null>>('activate_profile', {
           uid: localUid,
         }),
         'source Profile activation',
+        localUid,
       );
       await waitForCoreRunning();
       await waitForDnsEnabled(false);
 
-      appliedValue(
+      await appliedValue(
         await setScopedTransforms(localUid, [luaUid]),
         'scoped Lua transform update',
       );
@@ -196,7 +197,7 @@ describe('Chimera Lua transform runtime lifecycle', () => {
         ['info', 'e2e lua transform executed'],
       ]);
 
-      appliedValue(
+      await appliedValue(
         await setScopedTransforms(localUid, []),
         'scoped Lua transform removal',
       );

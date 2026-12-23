@@ -175,16 +175,17 @@ describe('Chimera transform profile runtime lifecycle', () => {
       committedValue(overlay, 'overlay Profile creation');
 
       selectionMayHaveChanged = true;
-      appliedValue(
+      await appliedValue(
         await invoke<MutationOutcome<null>>('activate_profile', {
           uid: localUid,
         }),
         'source Profile activation',
+        localUid,
       );
       await waitForCoreRunning();
       await waitForDnsEnabled(false);
 
-      appliedValue(
+      await appliedValue(
         await setScopedTransforms(localUid, [mergeUid]),
         'scoped overlay update',
       );
@@ -195,7 +196,7 @@ describe('Chimera transform profile runtime lifecycle', () => {
       const source = profiles.items.find((item) => item.uid === localUid);
       assert.deepEqual(source && scopedTransformsOf(source), [mergeUid]);
 
-      appliedValue(
+      await appliedValue(
         await setScopedTransforms(localUid, []),
         'scoped overlay removal',
       );
@@ -203,7 +204,7 @@ describe('Chimera transform profile runtime lifecycle', () => {
       await waitForDnsEnabled(false);
 
       globalTransformsMayHaveChanged = true;
-      appliedValue(
+      await appliedValue(
         await setGlobalTransforms([mergeUid]),
         'global overlay update',
       );
@@ -212,7 +213,10 @@ describe('Chimera transform profile runtime lifecycle', () => {
       profiles = await readProfiles();
       assert.deepEqual(profiles.global_transforms, [mergeUid]);
 
-      appliedValue(await setGlobalTransforms([]), 'global overlay removal');
+      await appliedValue(
+        await setGlobalTransforms([]),
+        'global overlay removal',
+      );
       await waitForCoreRunning();
       await waitForDnsEnabled(false);
     });

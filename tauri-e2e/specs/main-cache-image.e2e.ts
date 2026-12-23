@@ -70,9 +70,10 @@ describe('main cached proxy icons', () => {
     assert.ok(profileUid, 'The isolated icon profile was not created.');
 
     selectionMayHaveChanged = true;
-    appliedValue(
+    await appliedValue(
       await invoke('activate_profile', { uid: profileUid }),
       'icon Profile activation',
+      profileUid,
     );
 
     await browser.execute(() => {

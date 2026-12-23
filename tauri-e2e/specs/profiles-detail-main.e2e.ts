@@ -124,11 +124,12 @@ describe('main profile detail reference editors', () => {
           ) {
             return;
           }
-          appliedValue(
+          await appliedValue(
             await invoke<MutationOutcome<null>>('activate_profile', {
               uid: previousCurrent,
             }),
             'Profile selection restoration',
+            previousCurrent,
           );
           await browser.waitUntil(
             async () =>

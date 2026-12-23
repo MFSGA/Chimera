@@ -60,8 +60,12 @@ type UiElementObservation = {
 const GLOBAL_TRANSFORM_EDITOR_SELECTOR =
   '[data-slot="transform-chain-editor"][data-chain-scope="global"]';
 
-function requireApplied<T>(outcome: MutationOutcome<T>, operation: string): T {
-  return appliedValue(outcome, operation);
+function requireApplied<T>(
+  outcome: MutationOutcome<T>,
+  operation: string,
+  expected?: string | null,
+): Promise<T> {
+  return appliedValue(outcome, operation, expected);
 }
 
 function requireCommitted<T>(
@@ -666,11 +670,12 @@ describe('main transform chain editor', () => {
     requireCommitted(failingMerge, 'failing overlay Profile creation');
 
     selectionMayHaveChanged = true;
-    requireApplied(
+    await requireApplied(
       await invoke<MutationOutcome<null>>('activate_profile', {
         uid: localUid,
       }),
       'local Profile activation',
+      localUid,
     );
     await waitForCoreRunning();
 
@@ -989,7 +994,7 @@ describe('main transform chain editor', () => {
       'global chain reset before profile editor diagnostics',
     );
     await waitForGlobalChain([]);
-    requireApplied(
+    await requireApplied(
       await setScopedTransforms(sourceUid, [transformUid]),
       'scoped JavaScript chain before profile editor diagnostics',
     );
@@ -1079,7 +1084,7 @@ describe('main transform chain editor', () => {
       '}',
       '',
     ].join('\n');
-    requireApplied(
+    await requireApplied(
       await invoke<MutationOutcome<null>>('save_profile_file', {
         uid: transformUid,
         fileData: repairedFile,
@@ -1118,7 +1123,7 @@ describe('main transform chain editor', () => {
   // an already open editor, then clears logs.
   it('edits the global transform chain and shows applied runtime diagnostics', async () => {
     assert.ok(localUid && mergeAUid && javascriptUid);
-    requireApplied(
+    await requireApplied(
       await setScopedTransforms(localUid, []),
       'scoped chain reset before global diagnostics',
     );
@@ -1269,7 +1274,7 @@ describe('main transform chain editor', () => {
       'merge-only global chain should not render an empty runtime log block',
     );
 
-    requireApplied(
+    await requireApplied(
       await setGlobalTransforms([mergeAUid, javascriptUid]),
       'external global script attachment',
     );
@@ -1299,7 +1304,7 @@ describe('main transform chain editor', () => {
     assert.ok(externallyApplied);
     assert.ok(externallyApplied.revision > cleared.revision);
 
-    requireApplied(
+    await requireApplied(
       await setGlobalTransforms([mergeAUid]),
       'external global script detachment',
     );
@@ -1330,7 +1335,7 @@ describe('main transform chain editor', () => {
   // valid chain update clears the failure.
   it('rejects a failed global transform candidate and pins diagnostics to its script', async () => {
     assert.ok(mergeAUid && failingJavascriptUid);
-    requireApplied(
+    await requireApplied(
       await setGlobalTransforms([mergeAUid]),
       'global transform baseline before failed-script diagnostics',
     );
@@ -1442,7 +1447,7 @@ describe('main transform chain editor', () => {
       await setGlobalTransforms([]),
       'global chain reset before scoped failure diagnostics',
     );
-    requireApplied(
+    await requireApplied(
       await setScopedTransforms(localUid, [mergeAUid]),
       'scoped chain baseline before scoped failure diagnostics',
     );
@@ -1553,7 +1558,7 @@ describe('main transform chain editor', () => {
       await setGlobalTransforms([]),
       'global chain reset before script file diagnostics',
     );
-    requireApplied(
+    await requireApplied(
       await setScopedTransforms(sourceUid, [transformUid]),
       'scoped JavaScript baseline before script file diagnostics',
     );
@@ -1640,7 +1645,7 @@ describe('main transform chain editor', () => {
       '}',
       '',
     ].join('\n');
-    requireApplied(
+    await requireApplied(
       await invoke<MutationOutcome<null>>('save_profile_file', {
         uid: transformUid,
         fileData: repairedFile,
@@ -1705,18 +1710,16 @@ describe('main transform chain editor', () => {
   // valid chain update clears the failure.
   it('rejects an invalid merge candidate and pins diagnostics to its row', async () => {
     assert.ok(failingMergeUid && mergeAUid);
-    requireCommitted(
-      await setGlobalTransforms([]),
-      'global chain baseline before merge failure diagnostics',
-    );
+    // Do not enqueue another reconciliation when the previous test
+    // already restored the empty chain.
+    if ((await readProfiles()).global_transforms?.length) {
+      await requireApplied(
+        await setGlobalTransforms([]),
+        'global chain baseline before merge failure diagnostics',
+      );
+    }
     await waitForGlobalChain([]);
     await openRoute('/main/profiles/merge');
-
-    const before = await invoke<RuntimeTransformDiagnostics | null>(
-      'get_runtime_transform_diagnostics',
-    );
-    assert.ok(before);
-    assert.equal(before.failure, null);
 
     const trigger = await $('[data-slot="global-transform-chain-nav"]');
     await trigger.waitForClickable({ timeout: 15_000 });
@@ -1728,6 +1731,12 @@ describe('main transform chain editor', () => {
     await waitForActiveOrder('global', [failingMergeUid]);
     editor = await waitForGlobalEditor();
     assert.deepEqual(await activeOrder('global'), [failingMergeUid]);
+    // Capture the applied revision at the save boundary, after draft edits.
+    const before = await invoke<RuntimeTransformDiagnostics | null>(
+      'get_runtime_transform_diagnostics',
+    );
+    assert.ok(before);
+    assert.equal(before.failure, null);
     await editor.$('[data-slot="transform-chain-save"]').click();
     const failedDiagnostics = await waitForTransformFailure(
       null,
