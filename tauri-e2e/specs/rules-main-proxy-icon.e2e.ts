@@ -61,9 +61,12 @@ async function waitForRuntimeProxyGroup(): Promise<void> {
         lastObservedGroups = JSON.stringify(
           proxies.groups.map(({ name, icon }) => ({ name, icon })),
         );
-        return proxies.groups.some(
-          (group) => group.name === groupName && group.icon === rawSvg,
+        const group = proxies.groups.find((item) => item.name === groupName);
+        if (!group || group.icon != null) return false;
+        const icons = await invoke<Record<string, string>>(
+          'get_proxy_group_icons',
         );
+        return icons[groupName] === rawSvg;
       },
       {
         timeout: 15_000,
@@ -85,7 +88,7 @@ async function waitForProxyGroupIcon(): Promise<ProxyIconState> {
   const readState = () =>
     browser.execute((expectedGroup) => {
       const sidebar = document.querySelector<HTMLElement>(
-        '[data-slot="slider-sidebar"]',
+        '[data-slot="navigation-sidebar"]',
       );
       const label = Array.from(
         sidebar?.querySelectorAll<HTMLElement>('*') ?? [],
