@@ -243,11 +243,21 @@ describe('Mihomo MIPS controller settings', () => {
           timeoutMsg: 'Selecting MIPS did not persist the stack',
         },
       );
-      const controllerTrigger = await $(
-        '[data-slot="mips-congestion-controller-selector-trigger"]',
-      );
-      await controllerTrigger.waitForClickable({ timeout: 15_000 });
-      await controllerTrigger.click();
+      const controllerSelector =
+        '[data-slot="mips-congestion-controller-selector-trigger"]';
+      const openControllerMenu = async () => {
+        const trigger = await displayedElement(controllerSelector, 20000);
+        await focusElement(trigger);
+        await browser.keys(Key.Enter);
+        await browser.waitUntil(
+          async () => (await trigger.getAttribute('aria-expanded')) === 'true',
+          {
+            timeout: 15000,
+            timeoutMsg: 'MIPS congestion controller menu did not open',
+          },
+        );
+      };
+      await openControllerMenu();
       const bbrOption = await $(
         '//*[@role="menuitemcheckbox" and normalize-space()="BBR"]',
       );
@@ -266,7 +276,7 @@ describe('Mihomo MIPS controller settings', () => {
       );
       await restoredLabel.waitForDisplayed({ timeout: 20_000 });
       assert.match(await restoredLabel.getText(), /BBR/);
-      await restoredLabel.click();
+      await openControllerMenu();
       const defaultOption = await $(
         '//*[@role="menuitemcheckbox" and (contains(., "默认") or contains(., "預設") or contains(., "default"))]',
       );
