@@ -114,7 +114,7 @@ describe('main cached proxy icons', () => {
   });
 
   // Contract: after IPC setup creates and activates this run's local Profile,
-  // the real proxy API exposes its remote icon URL and the main UI renders the
+  // the dedicated icon API exposes its remote icon URL and the main UI renders the
   // proxy group artwork via the local cache route. API data and image loading
   // are independent evidence; a stale create-profile wire fails fixture setup.
   it('routes remote group artwork through the local icon cache', async () => {
@@ -123,7 +123,14 @@ describe('main cached proxy icons', () => {
     }>('get_proxies');
     const apiGroup = proxies.groups.find((group) => group.name === groupName);
 
-    assert.equal(apiGroup?.icon, iconUrl, JSON.stringify(proxies, null, 2));
+    assert.ok(apiGroup, 'The activated icon group is missing');
+    assert.equal(
+      apiGroup.icon ?? null,
+      null,
+      'Legacy proxy payload must redact icon URLs',
+    );
+    const icons = await invoke<Record<string, string>>('get_proxy_group_icons');
+    assert.equal(icons[groupName], iconUrl);
 
     await browser.waitUntil(
       async () =>
