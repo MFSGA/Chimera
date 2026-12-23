@@ -264,7 +264,7 @@ impl ChimeraClient {
                 client: self.inner.shared.clone(),
                 audit: RpcAudit::new(Arc::new(TracingRpcAuditSink)),
             },
-            chimera_rpc_protocol::ServerInfo::desktop(env!("CARGO_PKG_VERSION")),
+            chimera_rpc_protocol::ServerInfo::desktop(env!("CHIMERA_VERSION")),
             provided,
         )?;
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
