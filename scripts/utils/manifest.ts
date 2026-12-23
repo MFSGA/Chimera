@@ -78,7 +78,7 @@ export const resolveMihomoAlpha = async (): LatestVersionResolver => {
 export const resolveClashRs = async (): LatestVersionResolver => {
   const latestRelease = await octokit.rest.repos.getLatestRelease(
     applyProxy({
-      owner: 'Watfaq',
+      owner: 'oxi-proxy',
       repo: 'clash-rs',
     }),
   );
@@ -140,7 +140,7 @@ export const resolveChimeraClient = async (): LatestVersionResolver => {
 
 export const resolveClashRsAlpha = async (): LatestVersionResolver => {
   const resp = await fetch(
-    'https://github.com/Watfaq/clash-rs/releases/download/latest/version.txt',
+    'https://github.com/oxi-proxy/clash-rs/releases/download/latest/version.txt',
     { dispatcher: getProxyAgent() },
   );
 
