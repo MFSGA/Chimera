@@ -234,7 +234,8 @@ export async function appliedValue<T>(
       const build = await invoke<RuntimeInspection | null>('inspect_runtime');
       if (!build?.applied || build.effective_pending) return false;
       return build.nodes.some(
-        ({ tag }) =>
+        ({ id, tag }) =>
+          id === build.root_id &&
           (tag.kind === 'file_config_root' ||
             tag.kind === 'composition_root') &&
           tag.data.profile_id === selected,

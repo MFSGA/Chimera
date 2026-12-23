@@ -179,11 +179,24 @@ describe('legacy Monaco YAML worker and diff lifecycle', () => {
         },
       );
       await line.click();
-      await browser.keys([Key.Ctrl, 'a']);
-      await browser.keys(Key.NULL);
+      await browser
+        .action('key')
+        .down(Key.Ctrl)
+        .down('a')
+        .up('a')
+        .up(Key.Ctrl)
+        .perform();
       // A syntactically valid document with a schema-invalid rules field.
       // A real YAML worker must return a validation marker, not merely render.
       await browser.keys('rules: 42');
+      await browser.waitUntil(
+        async () => (await line.getText()).replace(/\s/g, '') === 'rules:42',
+        {
+          timeout: 5000,
+          timeoutMsg:
+            'Editor did not replace fixture with the schema-invalid YAML',
+        },
+      );
       await browser.waitUntil(
         async () =>
           (await editor.$$('.squiggly-error, .squiggly-warning').length) > 0,
