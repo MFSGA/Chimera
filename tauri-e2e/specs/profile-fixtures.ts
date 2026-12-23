@@ -201,17 +201,30 @@ export function committedValue<T>(
   return outcome.value;
 }
 
-export async function appliedValue<T>(
+export function checkedProfileReceipt<T>(
   outcome: MutationOutcome<T>,
   operation: string,
-  expected?: string | null,
-): Promise<T> {
+) {
   const value = committedValue(outcome, operation);
   const receipt = outcome.commits.find(
     (commit) => commit.domain === 'profiles',
   );
   assert.ok(receipt, `${operation} did not commit a Profile change.`);
-  assert.ok(['applied', 'unchanged'].includes(receipt.runtime), operation);
+  assert.ok(
+    ['applied', 'unchanged'].includes(receipt.runtime),
+    `${operation} committed without a settled Profile runtime receipt. ` +
+      `Runtime statuses: ${outcome.commits.map((commit) => commit.runtime).join(', ')}; ` +
+      `notifications pending: ${outcome.notifications_pending}.`,
+  );
+  return { value, receipt };
+}
+
+export async function appliedValue<T>(
+  outcome: MutationOutcome<T>,
+  operation: string,
+  expected?: string | null,
+): Promise<T> {
+  const { value, receipt } = checkedProfileReceipt(outcome, operation);
 
   // The source actor acknowledges the write before the reconciler settles.
   // A healthy but inactive runtime alone does not prove a selected build ran.

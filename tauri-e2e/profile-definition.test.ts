@@ -5,7 +5,10 @@ import type {
   ProfileItem_Serialize,
 } from '../frontend/interface/src/ipc/bindings.js';
 import { remoteProfileDefinitionOf } from '../frontend/interface/src/ipc/profile-definition.ts';
-import { appliedValue } from './specs/profile-fixtures.ts';
+import {
+  appliedValue,
+  checkedProfileReceipt,
+} from './specs/profile-fixtures.ts';
 
 // Pure unit contract: map the committed typed Profile item into a remote
 // definition for editing, preserving source data and scoped transforms.
@@ -125,7 +128,9 @@ test('remote definition conversion preserves zero timestamps and leaves the item
   assert.deepEqual(profile, snapshot);
 });
 
-test('runtime receipt assertions retain strict applied evidence and disclose safe statuses', () => {
+// A pending receipt must reject before browser access and never expose IDs.
+// Successful receipt validation alone does not prove desktop convergence.
+test('pending Profile receipts reject with safe statuses and applied receipts preserve the value', async () => {
   const outcome = {
     status: 'committed',
     value: null,
@@ -139,7 +144,7 @@ test('runtime receipt assertions retain strict applied evidence and disclose saf
     ],
     notifications_pending: true,
   } satisfies MutationOutcome<null>;
-  assert.throws(
+  await assert.rejects(
     () => appliedValue(outcome, 'test activation'),
     (error) => {
       assert.ok(error instanceof Error);
@@ -152,7 +157,7 @@ test('runtime receipt assertions retain strict applied evidence and disclose saf
     },
   );
   assert.equal(
-    appliedValue(
+    checkedProfileReceipt(
       {
         ...outcome,
         commits: outcome.commits.map((commit) => ({
@@ -161,7 +166,7 @@ test('runtime receipt assertions retain strict applied evidence and disclose saf
         })),
       },
       'test activation',
-    ),
+    ).value,
     null,
   );
 });
