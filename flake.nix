@@ -22,6 +22,7 @@
             glib
             glib-networking
             cairo
+            fontconfig
             pango
             gdk-pixbuf
             librsvg
