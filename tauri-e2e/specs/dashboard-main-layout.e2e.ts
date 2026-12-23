@@ -743,6 +743,7 @@ describe('main dashboard reference layout', () => {
         coreIcon: coreIcon
           ? {
               tagName: coreIcon.tagName,
+              frame: rect(coreIcon.parentElement),
               src: coreIcon.getAttribute('src') ?? '',
               rect: rect(coreIcon),
             }
@@ -801,7 +802,7 @@ describe('main dashboard reference layout', () => {
       JSON.stringify(state, null, 2),
     );
     assert.ok(
-      (state.coreIcon?.rect?.width ?? 0) >= 40,
+      state.coreIcon?.rect?.width === 32 && state.coreIcon.frame?.width === 40,
       JSON.stringify(state, null, 2),
     );
     assert.ok(
@@ -1784,25 +1785,25 @@ describe('main dashboard reference layout', () => {
         (state) => state === 'load-error',
       );
       await enterEditMode();
-      await ensureTrafficConfigOpen();
-      const futureVersionUnitToggle = await $(
-        '[data-slot="widget-config-choice"][data-config-field="speed-unit"]',
-      );
-      await waitForObservedValue(
-        'Widget setting control after unsupported config version',
-        () => futureVersionUnitToggle.isDisplayed(),
-        Boolean,
-      );
-      assert.equal(
-        await futureVersionUnitToggle.isEnabled(),
-        false,
-        'settings must be disabled when persisted data uses an unknown version',
-      );
-      assert.equal(
-        await $('[data-slot="widget-config-reset"]').isEnabled(),
-        false,
-        'reset must be disabled when persisted data uses an unknown version',
-      );
+      // A read error replaces widget controls with status cards. No
+      // config/reset action may write over a newer storage format.
+      const assertUnsupportedConfigBlocked = async () => {
+        const save = await $('[data-slot="dashboard-edit-save"]');
+        await save.waitForDisplayed({ timeout: 5000 });
+        assert.equal(await save.isEnabled(), false);
+        assert.equal(
+          await $('[data-slot="widget-config-trigger"]').isExisting(),
+          false,
+        );
+        assert.equal(
+          await $('[data-slot="widget-config-reset"]').isExisting(),
+          false,
+        );
+        await $(
+          '[data-slot="dashboard-edit-header"] [data-slot="widget-config-save-status"] button',
+        ).waitForDisplayed({ timeout: 5000 });
+      };
+      await assertUnsupportedConfigBlocked();
       assert.equal(
         await readStoredValue(),
         futureVersionValue,
@@ -1823,24 +1824,7 @@ describe('main dashboard reference layout', () => {
           ),
         (state) => state === 'load-error',
       );
-      await (
-        await $(
-          '[data-slot="widget-config-trigger"][data-widget-id="traffic-down"]',
-        )
-      ).click();
-      const futureVersionInitialReadToggle = await $(
-        '[data-slot="widget-config-choice"][data-config-field="speed-unit"]',
-      );
-      await waitForObservedValue(
-        'Widget setting control after unsupported config read',
-        () => futureVersionInitialReadToggle.isDisplayed(),
-        Boolean,
-      );
-      assert.equal(
-        await futureVersionInitialReadToggle.isEnabled(),
-        false,
-        'settings must stay disabled when initial storage uses an unknown version',
-      );
+      await assertUnsupportedConfigBlocked();
       assert.equal(
         await readStoredValue(),
         futureVersionValue,
