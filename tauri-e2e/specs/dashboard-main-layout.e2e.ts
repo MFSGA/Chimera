@@ -681,11 +681,6 @@ describe('main dashboard reference layout', () => {
       const clashLink = document.querySelector<HTMLAnchorElement>(
         'a[href="/main/settings/clash"]',
       );
-      const shortcutHeaders = Array.from(
-        document.querySelectorAll<HTMLElement>(
-          '[data-widget-type="proxy-shortcuts"] [data-slot="widget-header"], [data-widget-type="core-shortcuts"] [data-slot="widget-header"]',
-        ),
-      );
       const firstTitle = document.querySelector<HTMLElement>(
         '[data-slot="widget-sparkline-card-title"]',
       );
