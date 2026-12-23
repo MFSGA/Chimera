@@ -325,13 +325,7 @@ const WidgetRender = () => {
           enterEditMode={() => setIsEditing(true)}
           onRemove={handleCloseClick}
         >
-          <WidgetConfigControl
-            id={item.id}
-            type={type}
-            isActive={
-              isEditing && (editable || configLoading || configReadError)
-            }
-          />
+          <WidgetConfigControl id={item.id} type={type} isActive={editable} />
         </WidgetGridHost>
       );
     },

@@ -14,7 +14,6 @@ import {
   PropsWithChildren,
   useCallback,
   useContext,
-  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -125,7 +124,7 @@ export function ExperimentalThemeProvider({ children }: PropsWithChildren) {
     useState<ResolvedThemeMode>(getSystemThemeMode());
 
   const [preview, setPreview] = useState<ThemePreview | null>(null);
-  const effectiveColor = useDeferredValue(preview?.color ?? themeColor.value);
+  const effectiveColor = preview?.color ?? themeColor.value;
   const effectiveMode = preview?.mode ?? themeMode.value;
   const [cachedTheme] = useState(() => {
     try {
@@ -160,7 +159,7 @@ export function ExperimentalThemeProvider({ children }: PropsWithChildren) {
     insertStyle(CUSTOM_THEME_KEY, theme.cssVars);
   }, [theme.cssVars]);
   useEffect(() => {
-    // Preview (including the deferred frame after close) never reaches storage.
+    // Only cache the persisted theme, never a preview.
     if (theme === cachedTheme || effectiveColor !== themeColor.value) return;
     try {
       localStorage.setItem(THEME_PALETTE_KEY, JSON.stringify(theme.palette));
