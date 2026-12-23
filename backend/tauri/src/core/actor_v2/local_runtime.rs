@@ -12,14 +12,7 @@ use std::sync::{
 use std::{collections::HashMap, fmt, future::Future};
 
 use anyhow::{Context, bail};
-use chimera_config::clash::config::ClashConfig;
-use chimera_config::{
-    profile::{ProfileDefinition, Profiles, ScriptRuntime, TransformDefinition},
-    runtime::{
-        executor::{StepLogLevel, TransformFailure},
-        snapshot::OperatorTag,
-    },
-};
+use chimera_config::{clash::config::ClashConfig, profile::Profiles};
 use chimera_core_manager::{
     ConfigInput, CoreCommand, CoreCommandEnvelope, CoreControl, CoreState, InstanceOptions,
     OperationId, OperationOutput, ReconcileRequest, spec::LocalIpcSettings,
@@ -67,72 +60,13 @@ fn publish_transform_failure(
         return;
     }
 
-    let Some(crate::enhance::RuntimeBuildError::TransformsFailed { failures, logs }) =
-        error.downcast_ref::<crate::enhance::RuntimeBuildError>()
-    else {
-        return;
-    };
-    let Some(transform_uid) = failures.iter().find_map(|failure| match failure {
-        TransformFailure::Profile { id } => Some(id),
-        TransformFailure::Builtin { .. } => None,
-    }) else {
-        return;
-    };
-    let Some(log) = logs
-        .iter()
-        .find(|log| transform_uid_of(&log.tag) == Some(transform_uid.as_str()))
-    else {
-        return;
-    };
-    let scope_uid = match &log.tag {
-        OperatorTag::ScopedTransform {
-            host_profile_id, ..
-        } => Some(host_profile_id.0.clone()),
-        OperatorTag::GlobalTransform { .. } => None,
-        _ => return,
-    };
-    let script_type = profiles
-        .items
-        .values()
-        .find(|item| item.uid.0 == *transform_uid)
-        .and_then(|item| match &item.definition {
-            ProfileDefinition::Transform {
-                transform: TransformDefinition::Script(script),
-            } => Some(match script.runtime {
-                ScriptRuntime::JavaScript => {
-                    crate::config::profile::item_type::ScriptType::JavaScript
-                }
-                ScriptRuntime::Lua => crate::config::profile::item_type::ScriptType::Lua,
-            }),
-            _ => None,
-        });
-    let message = log
-        .entries
-        .iter()
-        .rev()
-        .find(|entry| matches!(entry.level, StepLogLevel::Error | StepLogLevel::Warn))
-        .map(|entry| entry.message.clone())
-        .unwrap_or_else(|| format!("transform {transform_uid} failed"));
-    lifecycle.publish_transform_failure(RuntimeTransformFailure {
-        attempt_revision,
-        transform_uid: transform_uid.clone(),
-        scope_uid,
-        script_type,
-        message,
-    });
-}
-
-fn transform_uid_of(tag: &OperatorTag) -> Option<&str> {
-    match tag {
-        OperatorTag::ScopedTransform {
-            transform_profile_id,
-            ..
-        }
-        | OperatorTag::GlobalTransform {
-            transform_profile_id,
-            ..
-        } => Some(transform_profile_id.0.as_str()),
-        _ => None,
+    if let Some(error) = error.downcast_ref::<crate::enhance::RuntimeBuildError>() {
+        chimera_core::client::runtime_build::publish_transform_failure(
+            lifecycle,
+            error,
+            profiles,
+            attempt_revision,
+        );
     }
 }
 
