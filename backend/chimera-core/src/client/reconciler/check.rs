@@ -52,9 +52,9 @@ pub trait CheckedCandidatePort: Send + Sync + 'static {
         candidate: PreparedRuntime,
         core_spec: chimera_core_manager::CoreSpec,
         request: String,
-        /// Source-owned explicit mode transition, proven by the same Clash
-        /// patch plan that authorizes the durable CAS. The Core executor
-        /// must never re-infer this one-shot effect from current config.
+        // Source-owned explicit mode transition, proven by the same Clash
+        // patch plan that authorizes the durable CAS. The Core executor
+        // must never re-infer this one-shot effect from current config.
         interrupt_mode: bool,
     ) -> Result<(), Arc<RuntimeError>>;
     fn source_committed_for_request(&self, domain: ConfigDomain, version: Version, request: String);
