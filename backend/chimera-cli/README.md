@@ -46,3 +46,13 @@ does not expose remote administration, core restart or switching, individual pro
 tests or system proxy status through the socket. The client can target an
 existing HTTP server explicitly. This change starts no HTTP server and ships
 no WebUI. A socket startup failure is logged and leaves the desktop usable.
+
+## Prepare the CLI and completions
+
+Run `pnpm prepare:cli --profile dev` at the repository root for a development
+sidecar with `verge-dev`. Omit the profile for the optimized `release-cli`
+build. The target-specific binary goes into `backend/tauri/sidecar` and the
+Bash, Zsh, Fish and PowerShell scripts go into `backend/tauri/completions`.
+Run `pnpm generate:completions --profile dev` for just the scripts. Cross builds
+use a host executable for generation. These commands do not install the CLI
+or modify your shell configuration.

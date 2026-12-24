@@ -36,6 +36,7 @@
     "knip": "knip",
     "prepare": "husky",
     "generate:completions": "node scripts/src/release/generate-completions.ts",
+    "prepare:cli": "node scripts/src/prepare/cli.ts",
     "prepare:check": "node scripts/src/prepare/check.ts",
     "nixos:check": "bash scripts/nixos-preflight.sh",
     "check:service-runtime": "tsx scripts/check-service-runtime.ts",
