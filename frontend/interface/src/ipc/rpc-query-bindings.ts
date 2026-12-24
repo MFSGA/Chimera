@@ -147,6 +147,13 @@ export function createQueryBindings(rpc: RpcClient) {
         queryKey: ['rpc', 'getAppSettings', ...args],
         queryFn: () => commands.getAppSettings(...args),
       }),
+    getCoreAgentSkillsSummary: (
+      ...args: Parameters<typeof commands.getCoreAgentSkillsSummary>
+    ) =>
+      queryOptions({
+        queryKey: ['rpc', 'getCoreAgentSkillsSummary', ...args],
+        queryFn: () => commands.getCoreAgentSkillsSummary(...args),
+      }),
     getCoreStatusSummary: (
       ...args: Parameters<typeof commands.getCoreStatusSummary>
     ) =>

@@ -4,6 +4,7 @@ import type {
   ApplicationSettings_Serialize,
   BrowserSessionSummary,
   ClashApiSettings,
+  ClashCore_Deserialize,
   ClashOverridesSettingsPatch_Deserialize,
   ClashSettings_Serialize,
   ClashSettingsPatch_Deserialize,
@@ -16,6 +17,7 @@ import type {
   CommitReceipt,
   ConfigFeatures,
   ConfigurationStatusSummary,
+  CoreAgentSkillSummary,
   CoreLogCursor,
   CoreLogPage,
   CoreLogPageSummary,
@@ -137,6 +139,11 @@ export function createRpcClient(transport: RpcTransport) {
     },
     getAppSettings: () =>
       invoke<ApplicationSettings_Serialize>('get_app_settings'),
+    // Remote callers only need availability, never a path on the host.
+    getCoreAgentSkillsSummary: (coreType: ClashCore_Deserialize) =>
+      invoke<CoreAgentSkillSummary[]>('get_core_agent_skills_summary', {
+        coreType,
+      }),
     getCoreStatusSummary: () =>
       invoke<CoreStatusSummary>('get_core_status_summary'),
     getServiceStatusSummary: () =>

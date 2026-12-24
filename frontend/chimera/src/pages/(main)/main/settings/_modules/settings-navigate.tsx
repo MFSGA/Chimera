@@ -12,6 +12,7 @@ import DeployedCodeRounded from '~icons/material-symbols/deployed-code-rounded';
 import DesktopWindowsRounded from '~icons/material-symbols/desktop-windows-rounded';
 import DnsRounded from '~icons/material-symbols/dns-rounded';
 import FrameBugOutlineRounded from '~icons/material-symbols/frame-bug-outline-rounded';
+import HubRounded from '~icons/material-symbols/hub-rounded';
 import KeyboardRounded from '~icons/material-symbols/keyboard-rounded';
 import LanRounded from '~icons/material-symbols/lan-rounded';
 import PaletteRounded from '~icons/material-symbols/palette-rounded';
@@ -177,6 +178,13 @@ export default function SettingsNavigate() {
           icon={<PublicRounded />}
           label={m.settings_label_remote_access()}
           description={m.settings_label_remote_access_description()}
+        />
+        <SettingsNavigationItem
+          to="/main/settings/chimera/integrations"
+          color="blue"
+          icon={<HubRounded />}
+          label={m.settings_label_integrations()}
+          description={m.settings_label_integrations_description()}
         />
         <SettingsNavigationItem
           to="/main/settings/chimera/public-ip"

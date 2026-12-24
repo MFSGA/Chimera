@@ -59,6 +59,12 @@ export * from './use-runtime-profile';
 export * from './use-system-service';
 export * from './use-system-proxy';
 export * from './use-platform';
+export {
+  useCliIntegration,
+  useSetCliUserPath,
+  useInstallAgentSkill,
+} from './use-cli-integration';
+export * from './use-core-agent-skills';
 export * from './use-server-port';
 export * from './icon-transport';
 export * from './use-core-dir';

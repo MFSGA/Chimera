@@ -16,6 +16,7 @@
     "test:profile-card-quota": "tsx --test tests/dashboard-daily-utils.test.ts",
     "test:profile-content-summary": "tsx --test tests/profile-content-summary.test.ts",
     "test:route-crumbs": "tsx --test tests/route-crumbs.test.ts",
+    "test:integrations": "pnpm generate:i18n && tsx --test tests/integrations-page.test.ts tests/browser-route-policy.test.ts tests/browser-rpc-session.test.ts",
     "test:dns-yaml": "tsx --test tests/dns-yaml.test.ts",
     "test:profile-card-gradient": "tsx --test tests/mesh-gradient.test.ts",
     "test:profile-layout": "tsx --test tests/profile-layout.test.ts tests/resolve-profile-drop.test.ts",

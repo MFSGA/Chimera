@@ -415,3 +415,38 @@ test('forced revocation attempts closing owned log leases and clears local autho
     'close_log_session',
   ]);
 });
+
+test('WebUI queries the core skill summary by core without adding native placement commands', async (t) => {
+  const calls: unknown[] = [];
+  const rpc = createRpcClient(
+    transportWith(
+      async <T>(method: string, params?: Record<string, unknown>) => {
+        calls.push([method, params]);
+        return [{ name: 'fixture', installed: true }] as T;
+      },
+    ),
+  );
+  const { queries } = createQueryBindings(rpc);
+  const cache = new QueryClient();
+  t.after(() => cache.clear());
+  const summary = queries.getCoreAgentSkillsSummary('chimera-client');
+  assert.deepEqual(summary.queryKey, [
+    'rpc',
+    'getCoreAgentSkillsSummary',
+    'chimera-client',
+  ]);
+  assert.deepEqual(await cache.fetchQuery(summary), [
+    { name: 'fixture', installed: true },
+  ]);
+  assert.deepEqual(calls, [
+    ['get_core_agent_skills_summary', { coreType: 'chimera-client' }],
+  ]);
+  for (const command of [
+    'getCoreAgentSkills',
+    'getCliIntegration',
+    'installAgentSkill',
+    'setCliUserPath',
+  ]) {
+    assert.equal(command in rpc, false, command);
+  }
+});

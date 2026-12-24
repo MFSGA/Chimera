@@ -10,6 +10,8 @@ import { Button } from '@chimera/ui/button';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useCapabilities } from '@/components/auth/capabilities';
+import ManualSkillSection from '@/pages/(main)/main/settings/chimera/integrations/_modules/manual-skill-section';
+import RemoteConnectSection from '@/pages/(main)/main/settings/chimera/integrations/_modules/remote-connect-section';
 import * as m from '@/paraglide/messages';
 import {
   BrowserMessage,
@@ -432,6 +434,8 @@ export function SettingsPage() {
       )}
       {(canCall('clash_api_query_dns') ||
         canCall('clash_api_flush_dns_cache')) && <DnsTools />}
+      {canCall('get_http_server_status') && <RemoteConnectSection />}
+      <ManualSkillSection />
     </div>
   );
 }

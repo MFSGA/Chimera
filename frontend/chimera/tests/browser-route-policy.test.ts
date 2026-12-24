@@ -72,3 +72,15 @@ test('traffic report and closed connection grants are separately admitted', () =
     ['/main/connections'],
   );
 });
+
+test('the HTTP status grant opens WebUI settings but never the native integrations route', () => {
+  const read = permits('get_http_server_status');
+  assert.deepEqual(
+    visibleBrowserPages(read).map((page) => page.path),
+    ['/main/settings'],
+  );
+  assert.equal(
+    canOpenBrowserPage('/main/settings/chimera/integrations', read),
+    false,
+  );
+});

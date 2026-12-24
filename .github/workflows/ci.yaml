@@ -606,6 +606,7 @@ jobs:
           pnpm --filter @chimera/tauri-e2e test:unit
           pnpm --filter chimera-ui test:connections
           pnpm --filter chimera-ui test:localization
+          pnpm --filter chimera-ui test:integrations
           pnpm --filter chimera-ui test:custom-css
           pnpm --filter chimera-ui test:update-policy
           pnpm --filter chimera-ui test:log-settings

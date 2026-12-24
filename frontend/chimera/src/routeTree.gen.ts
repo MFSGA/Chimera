@@ -78,6 +78,7 @@ import { Route as trayMenuTrayMenuProxiesGroupNameRouteImport } from './pages/(t
 import { Route as mainMainProfilesTypeDetailUidRouteImport } from './pages/(main)/main/profiles/$type/detail/$uid'
 import { Route as mainMainProfilesFolderFolderIdIndexRouteImport } from './pages/(main)/main/profiles/folder/$folderId/index'
 import { Route as mainMainSettingsAboutCreditsIndexRouteImport } from './pages/(main)/main/settings/about/credits/index'
+import { Route as mainMainSettingsChimeraIntegrationsIndexRouteImport } from './pages/(main)/main/settings/chimera/integrations/index'
 import { Route as mainMainSettingsChimeraInterfaceIndexRouteImport } from './pages/(main)/main/settings/chimera/interface/index'
 import { Route as mainMainSettingsChimeraLogsIndexRouteImport } from './pages/(main)/main/settings/chimera/logs/index'
 import { Route as mainMainSettingsChimeraPublicIpIndexRouteImport } from './pages/(main)/main/settings/chimera/public-ip/index'
@@ -475,6 +476,12 @@ const mainMainSettingsAboutCreditsIndexRoute =
     path: '/credits/',
     getParentRoute: () => mainMainSettingsAboutRouteRoute,
   } as any)
+const mainMainSettingsChimeraIntegrationsIndexRoute =
+  mainMainSettingsChimeraIntegrationsIndexRouteImport.update({
+    id: '/integrations/',
+    path: '/integrations/',
+    getParentRoute: () => mainMainSettingsChimeraRouteRoute,
+  } as any)
 const mainMainSettingsChimeraInterfaceIndexRoute =
   mainMainSettingsChimeraInterfaceIndexRouteImport.update({
     id: '/',
@@ -652,6 +659,7 @@ export interface FileRoutesByFullPath {
   '/main/profiles/$type/detail/$uid': typeof mainMainProfilesTypeDetailUidRoute
   '/main/profiles/folder/$folderId/': typeof mainMainProfilesFolderFolderIdIndexRoute
   '/main/settings/about/credits/': typeof mainMainSettingsAboutCreditsIndexRoute
+  '/main/settings/chimera/integrations/': typeof mainMainSettingsChimeraIntegrationsIndexRoute
   '/main/settings/chimera/interface/': typeof mainMainSettingsChimeraInterfaceIndexRoute
   '/main/settings/chimera/logs/': typeof mainMainSettingsChimeraLogsIndexRoute
   '/main/settings/chimera/public-ip/': typeof mainMainSettingsChimeraPublicIpIndexRoute
@@ -725,6 +733,7 @@ export interface FileRoutesByTo {
   '/main/profiles/$type/detail/$uid': typeof mainMainProfilesTypeDetailUidRoute
   '/main/profiles/folder/$folderId': typeof mainMainProfilesFolderFolderIdIndexRoute
   '/main/settings/about/credits': typeof mainMainSettingsAboutCreditsIndexRoute
+  '/main/settings/chimera/integrations': typeof mainMainSettingsChimeraIntegrationsIndexRoute
   '/main/settings/chimera/interface': typeof mainMainSettingsChimeraInterfaceIndexRoute
   '/main/settings/chimera/logs': typeof mainMainSettingsChimeraLogsIndexRoute
   '/main/settings/chimera/public-ip': typeof mainMainSettingsChimeraPublicIpIndexRoute
@@ -815,6 +824,7 @@ export interface FileRoutesById {
   '/(main)/main/profiles/$type/detail/$uid': typeof mainMainProfilesTypeDetailUidRoute
   '/(main)/main/profiles/folder/$folderId/': typeof mainMainProfilesFolderFolderIdIndexRoute
   '/(main)/main/settings/about/credits/': typeof mainMainSettingsAboutCreditsIndexRoute
+  '/(main)/main/settings/chimera/integrations/': typeof mainMainSettingsChimeraIntegrationsIndexRoute
   '/(main)/main/settings/chimera/interface/': typeof mainMainSettingsChimeraInterfaceIndexRoute
   '/(main)/main/settings/chimera/logs/': typeof mainMainSettingsChimeraLogsIndexRoute
   '/(main)/main/settings/chimera/public-ip/': typeof mainMainSettingsChimeraPublicIpIndexRoute
@@ -904,6 +914,7 @@ export interface FileRouteTypes {
     | '/main/profiles/$type/detail/$uid'
     | '/main/profiles/folder/$folderId/'
     | '/main/settings/about/credits/'
+    | '/main/settings/chimera/integrations/'
     | '/main/settings/chimera/interface/'
     | '/main/settings/chimera/logs/'
     | '/main/settings/chimera/public-ip/'
@@ -977,6 +988,7 @@ export interface FileRouteTypes {
     | '/main/profiles/$type/detail/$uid'
     | '/main/profiles/folder/$folderId'
     | '/main/settings/about/credits'
+    | '/main/settings/chimera/integrations'
     | '/main/settings/chimera/interface'
     | '/main/settings/chimera/logs'
     | '/main/settings/chimera/public-ip'
@@ -1066,6 +1078,7 @@ export interface FileRouteTypes {
     | '/(main)/main/profiles/$type/detail/$uid'
     | '/(main)/main/profiles/folder/$folderId/'
     | '/(main)/main/settings/about/credits/'
+    | '/(main)/main/settings/chimera/integrations/'
     | '/(main)/main/settings/chimera/interface/'
     | '/(main)/main/settings/chimera/logs/'
     | '/(main)/main/settings/chimera/public-ip/'
@@ -1578,6 +1591,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof mainMainSettingsAboutCreditsIndexRouteImport
       parentRoute: typeof mainMainSettingsAboutRouteRoute
     }
+    '/(main)/main/settings/chimera/integrations/': {
+      id: '/(main)/main/settings/chimera/integrations/'
+      path: '/integrations'
+      fullPath: '/main/settings/chimera/integrations/'
+      preLoaderRoute: typeof mainMainSettingsChimeraIntegrationsIndexRouteImport
+      parentRoute: typeof mainMainSettingsChimeraRouteRoute
+    }
     '/(main)/main/settings/chimera/interface/': {
       id: '/(main)/main/settings/chimera/interface/'
       path: '/'
@@ -1886,6 +1906,7 @@ const mainMainSettingsChimeraInterfaceRouteRouteWithChildren =
 
 interface mainMainSettingsChimeraRouteRouteChildren {
   mainMainSettingsChimeraInterfaceRouteRoute: typeof mainMainSettingsChimeraInterfaceRouteRouteWithChildren
+  mainMainSettingsChimeraIntegrationsIndexRoute: typeof mainMainSettingsChimeraIntegrationsIndexRoute
   mainMainSettingsChimeraLogsIndexRoute: typeof mainMainSettingsChimeraLogsIndexRoute
   mainMainSettingsChimeraPublicIpIndexRoute: typeof mainMainSettingsChimeraPublicIpIndexRoute
   mainMainSettingsChimeraRemoteAccessIndexRoute: typeof mainMainSettingsChimeraRemoteAccessIndexRoute
@@ -1899,6 +1920,8 @@ const mainMainSettingsChimeraRouteRouteChildren: mainMainSettingsChimeraRouteRou
   {
     mainMainSettingsChimeraInterfaceRouteRoute:
       mainMainSettingsChimeraInterfaceRouteRouteWithChildren,
+    mainMainSettingsChimeraIntegrationsIndexRoute:
+      mainMainSettingsChimeraIntegrationsIndexRoute,
     mainMainSettingsChimeraLogsIndexRoute:
       mainMainSettingsChimeraLogsIndexRoute,
     mainMainSettingsChimeraPublicIpIndexRoute:

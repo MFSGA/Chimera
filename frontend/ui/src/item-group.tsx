@@ -1,0 +1,359 @@
+import { cn } from '@chimera/utils';
+import { cva, type VariantProps } from 'class-variance-authority';
+import { Slot } from 'radix-ui';
+import { useId, type ComponentProps, type ReactNode } from 'react';
+import { Ripple, useRipple } from './ripple';
+import { Switch } from './switch';
+
+export const itemSectionVariants = cva(['flex min-w-0 flex-col']);
+
+export const itemSectionHeaderVariants = cva([
+  'flex items-center justify-between gap-2 px-4 pt-3 pb-2',
+]);
+
+export const itemSectionTitleVariants = cva([
+  'text-primary text-sm leading-5 font-medium',
+]);
+
+export const itemSectionDescriptionVariants = cva([
+  'text-on-surface-variant px-4 pb-2 text-sm leading-5',
+]);
+
+export const itemGroupVariants = cva([
+  'flex min-w-0 flex-col gap-0.5',
+  '*:transition-[border-radius]',
+  '[&>*:first-child:not(:only-child)]:rounded-b-sm',
+  '[&>*:last-child:not(:only-child)]:rounded-t-sm',
+  '[&>*:not(:first-child):not(:last-child)]:rounded-sm',
+]);
+
+export const itemVariants = cva(
+  [
+    'relative flex min-h-18 w-full min-w-0 items-center gap-4 px-5 py-5 text-left',
+    'rounded-3xl overflow-hidden',
+    'bg-surface dark:bg-surface text-on-surface',
+    'transition-[background-color,color,border-radius] duration-150 motion-reduce:transition-none',
+  ],
+  {
+    variants: {
+      interactive: {
+        true: [
+          'cursor-pointer select-none',
+          'hover:bg-surface-variant dark:hover:bg-surface-variant',
+          'active:bg-surface-variant dark:active:bg-surface-variant',
+          'focus-visible:ring-primary focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset',
+        ],
+        false: '',
+      },
+      selected: {
+        true: [
+          'bg-secondary-container text-on-secondary-container',
+          'hover:bg-secondary-container/90 dark:bg-secondary-container dark:hover:bg-secondary-container/90',
+        ],
+        false: '',
+      },
+      destructive: {
+        true: 'text-error',
+        false: '',
+      },
+      disabled: {
+        true: 'pointer-events-none cursor-not-allowed opacity-38 select-none',
+        false: '',
+      },
+    },
+    defaultVariants: {
+      interactive: false,
+      selected: false,
+      destructive: false,
+      disabled: false,
+    },
+  },
+);
+
+export type ItemVariantsProps = VariantProps<typeof itemVariants>;
+
+export const itemLeadingVariants = cva(
+  ['grid shrink-0 place-items-center [&_svg]:size-5'],
+  {
+    variants: {
+      variant: {
+        plain: 'text-on-surface-variant size-6',
+        tonal:
+          'bg-surface-variant text-on-surface-variant size-10 rounded-full',
+      },
+    },
+    defaultVariants: {
+      variant: 'plain',
+    },
+  },
+);
+
+export type ItemLeadingVariantsProps = VariantProps<typeof itemLeadingVariants>;
+
+export function ItemSection({
+  className,
+  ...props
+}: ComponentProps<'section'>) {
+  return (
+    <section
+      data-slot="item-section"
+      className={cn(itemSectionVariants(), className)}
+      {...props}
+    />
+  );
+}
+
+export function ItemSectionHeader({
+  className,
+  ...props
+}: ComponentProps<'div'>) {
+  return (
+    <div
+      data-slot="item-section-header"
+      className={cn(itemSectionHeaderVariants(), className)}
+      {...props}
+    />
+  );
+}
+
+export function ItemSectionTitle({
+  asChild,
+  className,
+  ...props
+}: ComponentProps<'h2'> & { asChild?: boolean }) {
+  const Comp = asChild ? Slot.Root : 'h2';
+
+  return (
+    <Comp
+      data-slot="item-section-title"
+      className={cn(itemSectionTitleVariants(), className)}
+      {...props}
+    />
+  );
+}
+
+export function ItemSectionDescription({
+  className,
+  ...props
+}: ComponentProps<'p'>) {
+  return (
+    <p
+      data-slot="item-section-description"
+      className={cn(itemSectionDescriptionVariants(), className)}
+      {...props}
+    />
+  );
+}
+
+export function ItemGroup({ className, ...props }: ComponentProps<'div'>) {
+  return (
+    <div
+      data-slot="item-group"
+      className={cn(itemGroupVariants(), className)}
+      {...props}
+    />
+  );
+}
+
+export interface ItemProps extends ComponentProps<'div'>, ItemVariantsProps {
+  asChild?: boolean;
+}
+
+export function Item({
+  asChild,
+  interactive,
+  selected,
+  destructive,
+  disabled,
+  className,
+  ...props
+}: ItemProps) {
+  const Comp = asChild ? Slot.Root : 'div';
+
+  return (
+    <Comp
+      data-slot="item"
+      data-selected={selected ? '' : undefined}
+      data-disabled={disabled ? '' : undefined}
+      className={cn(
+        itemVariants({ interactive, selected, destructive, disabled }),
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export function ItemLeading({
+  variant,
+  className,
+  ...props
+}: ComponentProps<'div'> & ItemLeadingVariantsProps) {
+  return (
+    <div
+      data-slot="item-leading"
+      aria-hidden
+      className={cn(itemLeadingVariants({ variant }), className)}
+      {...props}
+    />
+  );
+}
+
+export function ItemContent({ className, ...props }: ComponentProps<'div'>) {
+  return (
+    <div
+      data-slot="item-content"
+      className={cn(
+        'flex min-w-0 flex-1 flex-col gap-0.5 text-left',
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export function ItemTitle({ className, ...props }: ComponentProps<'p'>) {
+  return (
+    <p
+      data-slot="item-title"
+      className={cn('text-base leading-snug font-medium', className)}
+      {...props}
+    />
+  );
+}
+
+export function ItemDescription({ className, ...props }: ComponentProps<'p'>) {
+  return (
+    <p
+      data-slot="item-description"
+      className={cn('text-on-surface-variant text-sm leading-snug', className)}
+      {...props}
+    />
+  );
+}
+
+export function ItemValue({ className, ...props }: ComponentProps<'span'>) {
+  return (
+    <span
+      data-slot="item-value"
+      className={cn(
+        'text-on-surface-variant max-w-[45%] min-w-0 shrink-0 truncate text-sm',
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export function ItemTrailing({ className, ...props }: ComponentProps<'div'>) {
+  return (
+    <div
+      data-slot="item-trailing"
+      className={cn(
+        'text-on-surface-variant flex shrink-0 items-center gap-2',
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export interface ItemSwitchProps extends Omit<ComponentProps<'div'>, 'title'> {
+  leading?: ReactNode;
+  leadingVariant?: ItemLeadingVariantsProps['variant'];
+  title: ReactNode;
+  description?: ReactNode;
+  checked?: boolean;
+  defaultChecked?: boolean;
+  onCheckedChange?: (checked: boolean) => void;
+  loading?: boolean;
+  disabled?: boolean;
+  switchLabel?: string;
+}
+
+export function ItemSwitch({
+  leading,
+  leadingVariant = 'plain',
+  title,
+  description,
+  checked,
+  defaultChecked,
+  onCheckedChange,
+  loading,
+  disabled,
+  switchLabel,
+  className,
+  onClick,
+  onPointerDown,
+  ...props
+}: ItemSwitchProps) {
+  const switchId = useId();
+  const titleId = useId();
+  const descriptionId = useId();
+  const ripple = useRipple();
+
+  const isInert = Boolean(disabled || loading);
+
+  return (
+    <Item
+      data-slot="item-switch"
+      disabled={disabled}
+      onClick={onClick}
+      onPointerDown={(event) => {
+        if (!isInert) {
+          ripple.onClick(event);
+        }
+        onPointerDown?.(event);
+      }}
+      className={cn(
+        'p-0',
+        isInert
+          ? 'cursor-not-allowed'
+          : 'hover:bg-surface-variant dark:hover:bg-surface-variant cursor-pointer',
+        className,
+      )}
+      {...props}
+    >
+      <label
+        htmlFor={switchId}
+        className={cn(
+          'relative z-1 flex min-h-18 w-full min-w-0 items-center gap-4 px-5 py-5 text-left select-none',
+          isInert ? 'cursor-not-allowed' : 'cursor-pointer',
+        )}
+      >
+        {leading != null && (
+          <ItemLeading variant={leadingVariant}>{leading}</ItemLeading>
+        )}
+
+        <ItemContent>
+          <ItemTitle id={titleId}>{title}</ItemTitle>
+
+          {description != null && (
+            <ItemDescription id={descriptionId}>{description}</ItemDescription>
+          )}
+        </ItemContent>
+
+        <ItemTrailing>
+          <Switch
+            id={switchId}
+            checked={checked}
+            defaultChecked={defaultChecked}
+            onCheckedChange={onCheckedChange}
+            loading={loading}
+            disabled={isInert}
+            aria-label={switchLabel}
+            aria-labelledby={switchLabel ? undefined : titleId}
+            aria-describedby={description != null ? descriptionId : undefined}
+          />
+        </ItemTrailing>
+      </label>
+
+      {!isInert && (
+        <Ripple
+          ripples={ripple.ripples}
+          onClear={(key) => ripple.onClear(key)}
+        />
+      )}
+    </Item>
+  );
+}

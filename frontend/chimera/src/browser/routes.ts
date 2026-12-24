@@ -31,6 +31,7 @@ export const browserPages = [
       'clash_api_query_dns',
       'clash_api_flush_dns_cache',
       'get_app_settings',
+      'get_http_server_status',
       'get_clash_settings',
       'clash_api_get_settings',
     ],
