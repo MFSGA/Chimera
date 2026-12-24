@@ -1,7 +1,7 @@
 {
   "name": "@chimera/scripts",
   "type": "module",
-  "version": "0.30.0",
+  "version": "0.30.1",
   "dependencies": {
     "@actions/github": "9.1.1",
     "smol-toml": "1.9.1",

@@ -1,3 +1,141 @@
+## [0.30.1] - 2026-12-24 07:00:49
+
+### ✅ Testing
+
+- **core:** Allocate a free SOCKS port in the sticky binding fixture by @MFSGA
+
+- **dashboard:** Protect unreadable widget settings and verify core artwork by @MFSGA
+
+- **desktop:** Follow current switches, responsive panels and remounted controls by @MFSGA
+
+- **desktop:** Drop obsolete selectors and imports after UI integration by @MFSGA
+
+- **network:** Target fixture connections and verify redacted proxy artwork by @MFSGA
+
+- **profiles:** Await receipt rejection and isolate desktop convergence by @MFSGA
+
+- **profiles:** Await the selected runtime root and preserve rejected revisions by @MFSGA
+
+- **settings:** Exercise visible routes, MIPS controls and updater restoration by @MFSGA
+
+- **traffic:** Cover local and public source address attribution by @MFSGA
+
+### ✨ Features
+
+- **config:** Unify checked mutations and explicit connection interruption by @MFSGA
+
+- **credits:** Generate and display open source license credits by @MFSGA
+
+- **dashboard:** Align widget registry and gallery by @MFSGA
+
+- **desktop:** Align settings, about and shortcut behavior by @MFSGA
+
+- **icons:** Serve cached images through a desktop URI handler by @MFSGA
+
+- **profiles:** Align editor, import and inspector workflows by @MFSGA
+
+- **rpc:** Register configuration commands and runtime observations by @MFSGA
+
+- **rpc:** Define the protocol, command registry and audit boundary by @MFSGA
+
+- **rpc:** Define caller permissions, grants and local wire frames by @MFSGA
+
+- **runtime:** Align service IPC, native storage and logging by @MFSGA
+
+- **runtime:** Align engine tests, DNS and startup recovery by @MFSGA
+
+- **scripts:** Preserve Lua map order and Clash RS network settings by @MFSGA
+
+- **settings:** Align DNS, core and network control settings by @MFSGA
+
+- **theme:** Add HCT picker and custom stylesheet management by @MFSGA
+
+- **tray:** Integrate webview tray and transparent proxy shortcuts by @MFSGA
+
+- **tray:** Port native menu rendering and window placement by @MFSGA
+
+- **tray:** Share icon presentation and widget preferences by @MFSGA
+
+- **ui:** Align header shortcuts and desktop diagnostics by @MFSGA
+
+- **ui:** Align profile navigation and verify reference controls by @MFSGA
+
+- **ui:** Align connection filters, logs and profile inspection by @MFSGA
+
+- **updater:** Expose native update workflow and release notes by @MFSGA
+
+- **widget:** Integrate native statistic widget and presentation controls by @MFSGA
+
+### 🐛 Bug Fixes
+
+- **core:** Use ordinary comments for interrupt_mode on nightly 2026-12-23 by @MFSGA
+
+- **desktop:** Gate widget controls on readable settings and apply theme previews immediately by @MFSGA
+
+- **desktop:** Invalidate proxy snapshots and refresh diagnostics after reconciliation by @MFSGA
+
+- **e2e:** Support Monaco input and check both YAML views on repeated reopen by @MFSGA
+
+- **e2e:** Deliver pointerleave to exited ancestors and verify tooltip dismissal by @MFSGA
+
+- **e2e:** Tolerate reset probes on the reserved controller port by @MFSGA
+
+- **nix:** Provide fontconfig to the Linux desktop runtime by @MFSGA
+
+- **prepare:** Renew expired GitHub asset redirects on retry by @MFSGA
+
+- **profiles:** Return original config and transform text to the editor by @MFSGA
+
+- **rpc:** Match profile failure payloads and report the desktop version by @MFSGA
+
+- **runtime:** Prove unchanged Core state after terminal failure by @MFSGA
+
+- **runtime:** Report rejected candidate transforms to the editor without applying them by @MFSGA
+
+- **ui:** Align checkbox, lazy image and controller tests by @MFSGA
+
+### 📚 Documentation
+
+- Record desktop regression evidence and manifest recovery by @MFSGA
+
+### 🔨 Refactor
+
+- **config:** Share source transactions and startup convergence in Core by @MFSGA
+
+- **core:** Move native client operations behind a typed facade by @MFSGA
+
+- **core:** Share derive helpers and network adapters by @MFSGA
+
+- **runtime:** Align reference reconcile request and admission baseline by @MFSGA
+
+- **runtime:** Align reference round identity and prepared apply execution by @MFSGA
+
+- **runtime:** Share reference Core error conversion by @MFSGA
+
+- **runtime:** Consolidate frozen inputs and desktop forwarding by @MFSGA
+
+- **runtime:** Sync reference service runtime crate split by @MFSGA
+
+- **runtime:** Assemble shared production reconciler and runtime owner by @MFSGA
+
+- **runtime:** Preserve typed apply outcomes and confirmed snapshots by @MFSGA
+
+- **runtime:** Move actor admission and workflow ownership into Core by @MFSGA
+
+- **runtime:** Centralize startup, service fallback and shutdown by @MFSGA
+
+- **ui:** Align navigation, shared controls and tasks by @MFSGA
+
+### 🧹 Miscellaneous Tasks
+
+- **runtime:** Pin released Chimera Service v1.13.0 by @MFSGA
+
+- Normalize widget assets and license line endings by @MFSGA
+
+---
+
+**Full Changelog**: https://github.com/MFSGA/Chimera/compare/v0.30.0...v0.30.1
+
 ## [0.30.0] - 2026-12-22 18:45:54
 
 ### ✅ Testing
