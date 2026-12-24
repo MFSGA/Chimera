@@ -980,6 +980,7 @@ mod tests {
                 "reorder_profile",
                 "reorder_profiles_by_list",
                 "replace_profile_definition",
+                "reset_remote_access_tls",
                 "save_profile_file",
                 "select_proxy",
                 "set_global_transforms",
@@ -987,6 +988,7 @@ mod tests {
                 "set_profile_valid_fields",
                 "set_proxy_group_layout",
                 "set_proxy_mode",
+                "set_remote_access",
                 "update_profile",
             ]
         );
