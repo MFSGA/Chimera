@@ -104,3 +104,10 @@ reqwest-websocket = { path = "vendor/reqwest-websocket" }
 # per-pixel transparency on macOS. Drop it once Slint moves to a softbuffer
 # release with the `AlphaMode` API.
 softbuffer = { git = 'https://github.com/libnyanpasu/softbuffer', rev = '6aec276d8b3a60eba555d620ac8e90df53a4f3ad' }
+
+[profile.release-cli]
+inherits = 'release'
+opt-level = 'z'
+lto = 'fat'
+panic = 'abort'
+strip = 'symbols'
