@@ -40,9 +40,6 @@ on:
         description: 'Release Body'
         required: false
         type: string
-    #secrets:
-    #SURGE_TOKEN:
-    #  required: true
 
 jobs:
   updater:
@@ -52,25 +49,26 @@ jobs:
       group: updater-manifests-${{ inputs.nightly }}-${{ inputs.fixed_webview }}
       cancel-in-progress: false
     permissions:
-      id-token: write # This is required to allow the GitHub Action to authenticate with Deno Deploy.
       contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ github.ref }}
-          # blocked by https://github.com/actions/checkout/issues/1467
-      - name: Fetch git tags
-        run: git fetch --tags
-      - name: Install Node latest
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
+          # The nightly updater falls back to the pre-release tag.
+          fetch-depth: 0
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@v6.1.1
         name: Install pnpm
         with:
           run_install: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: package.json
+          cache: 'pnpm'
 
       - name: Pnpm install
         run: pnpm install --frozen-lockfile

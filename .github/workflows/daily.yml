@@ -5,28 +5,32 @@ on:
 
 name: Daily
 
-permissions:
-  contents: write
-
 jobs:
   generate_manifest:
     name: Generate Manifest
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     if: startsWith(github.repository, 'MFSGA')
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
+          # The manifest commit is pushed to this branch.
+          persist-credentials: true
           ref: master
-      - name: Install Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@v6.1.1
         name: Install pnpm
         with:
           run_install: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: package.json
+          cache: 'pnpm'
+
       # Master uses the Node.js manifest generator; dev is kept on its
       # existing Deno setup until the dev branch has migrated.
       - name: Install dependencies
@@ -62,21 +66,28 @@ jobs:
   generate_manifest_v1:
     name: Generate Manifest V1
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     if: startsWith(github.repository, 'MFSGA')
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
+          # The manifest commit is pushed to this branch.
+          persist-credentials: true
           ref: dev
-      - name: Install Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@v6.1.1
         name: Install pnpm
         with:
           run_install: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+          cache: 'pnpm'
+
       - name: Install Deno
         uses: denoland/setup-deno@v2
         with:

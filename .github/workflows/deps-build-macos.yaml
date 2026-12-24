@@ -36,6 +36,16 @@ on:
         description: 'Release Tag'
         required: true
         type: string
+    secrets:
+      TAURI_PRIVATE_KEY:
+        description: 'Signing key of the updater bundles'
+        required: false
+      TAURI_KEY_PASSWORD:
+        description: 'Password of the signing key'
+        required: false
+      FILE_SERVER_TOKEN:
+        description: 'Token for nightly file server uploads'
+        required: false
 
 jobs:
   build:
@@ -45,18 +55,17 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
+          persist-credentials: false
           submodules: true
 
-      - uses: maxim-lobanov/setup-xcode@v1
+      - uses: maxim-lobanov/setup-xcode@v1.7.0
         with:
           xcode-version: latest-stable
 
-      - name: install Rust nightly
-        run: |
-          rustup install nightly --profile minimal --no-self-update
-          rustup default nightly
+      - name: Install Rust toolchain
+        run: rustup toolchain install --profile minimal --no-self-update
 
       # Generate the third-party credits before bundling the frontend.
       - name: Install cargo-about
@@ -73,37 +82,27 @@ jobs:
         run: |
           rustup target add aarch64-apple-darwin
 
-      - name: Install Node latest
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
-
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@v6.1.1
         name: Install pnpm
         with:
           run_install: false
 
-      - name: Get pnpm store directory
-        shell: bash
-        run: |
-          echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
-
-      - uses: actions/cache@v6
-        name: Setup pnpm cache
+      - name: Install Node.js
+        uses: actions/setup-node@v7.2.0
         with:
-          path: ${{ env.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
+          node-version-file: package.json
+          cache: 'pnpm'
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - uses: Swatinem/rust-cache@v2.9.3
         name: Cache Rust dependencies
         with:
           workspaces: 'backend'
           key: ${{ inputs.aarch64 == true && 'aarch64' || 'x86_64' }}
+          save-if: ${{ inputs.nightly == false }}
 
       - name: Pnpm install
         shell: bash
@@ -158,7 +157,7 @@ jobs:
           TARGET_ARCH: ${{ inputs.aarch64 == true && 'aarch64' || 'x86_64' }}
 
       - name: Upload to Github Artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Clash.Nyanpasu-macOS-${{ inputs.aarch64 == true && 'aarch64' || 'amd64' }}
           path: |
@@ -171,7 +170,7 @@ jobs:
         shell: bash
         run: |
           GIT_HASH=$(git rev-parse --short HEAD)
-          echo "FOLDER_PATH=nightly/${GIT_HASH}" >> $GITHUB_ENV
+          echo "FOLDER_PATH=nightly/${GIT_HASH}" >> "$GITHUB_ENV"
 
       - name: Upload to file server
         if: ${{ inputs.nightly == true }}
@@ -188,7 +187,7 @@ jobs:
 
       - name: Upload file server results
         if: ${{ inputs.nightly == true }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: upload-results-macos-${{ inputs.aarch64 == true && 'aarch64' || 'amd64' }}
           path: ./upload-results.json

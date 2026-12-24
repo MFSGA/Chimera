@@ -61,6 +61,13 @@ on:
         type: string
         description: 'build arch target'
         required: true
+    secrets:
+      TAURI_PRIVATE_KEY:
+        description: 'Signing key of the updater bundles'
+        required: false
+      TAURI_KEY_PASSWORD:
+        description: 'Password of the signing key'
+        required: false
 
 jobs:
   build:
@@ -70,14 +77,13 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
+          persist-credentials: false
           submodules: true
 
-      - name: Install Rust stable
-        run: |
-          rustup install stable --profile minimal --no-self-update
-          rustup default stable
+      - name: Install Rust toolchain
+        run: rustup toolchain install --profile minimal --no-self-update
 
       # Generate the third-party credits before bundling the frontend.
       - name: Install cargo-about
@@ -90,19 +96,23 @@ jobs:
         run: |
           rustup target add ${{ inputs.arch }}-pc-windows-msvc
 
-      - name: Install Node latest
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@v6.1.1
         name: Install pnpm
         with:
           run_install: false
 
-      - uses: denoland/setup-deno@v2
+      - name: Install Node.js
+        uses: actions/setup-node@v7.2.0
         with:
-          deno-version: v2.x
+          node-version-file: package.json
+          cache: 'pnpm'
+
+      - uses: Swatinem/rust-cache@v2.9.3
+        name: Cache Rust dependencies
+        with:
+          workspaces: 'backend'
+          key: ${{ inputs.arch }}
+          save-if: ${{ inputs.nightly == false }}
 
       - name: Install Node.js dependencies
         run: |
@@ -195,7 +205,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload NSIS Installer
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Clash.Nyanpasu-windows-${{ inputs.arch }}${{ inputs.fixed-webview == true && '-fixed-webview' || '' }}-nsis-installer
           path: |
@@ -212,7 +222,7 @@ jobs:
 
       - name: Upload portable
         if: ${{ inputs.portable == true }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Clash.Nyanpasu-windows-${{ inputs.arch }}${{ inputs.fixed-webview == true && '-fixed-webview' || '' }}-portable
           path: |

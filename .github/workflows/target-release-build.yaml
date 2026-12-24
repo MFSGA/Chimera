@@ -17,8 +17,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 env:
   CARGO_INCREMENTAL: 0
@@ -32,7 +31,9 @@ jobs:
       # GitHub only exposes draft releases to identities with push access.
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Validate release tag and draft
         env:
@@ -48,7 +49,10 @@ jobs:
       nightly: false
       aarch64: false
       tag: ${{ inputs.tag }}
-    secrets: inherit
+    secrets:
+      TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+      TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+
   macos_aarch64_build:
     name: macOS aarch64 Build
     needs: [release_preflight]
@@ -57,7 +61,10 @@ jobs:
       nightly: false
       aarch64: true
       tag: ${{ inputs.tag }}
-    secrets: inherit
+    secrets:
+      TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+      TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+
   windows_build:
     name: Windows Build
     needs: [release_preflight]
@@ -68,7 +75,10 @@ jobs:
       fixed-webview: false
       arch: 'x86_64'
       tag: ${{ inputs.tag }}
-    secrets: inherit
+    secrets:
+      TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+      TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+
   linux_build:
     name: Linux Build
     needs: [release_preflight]
@@ -77,7 +87,9 @@ jobs:
       nightly: false
       tag: ${{ inputs.tag }}
       arch: 'x86_64'
-    secrets: inherit
+    secrets:
+      TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+      TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
 
   linux_aarch64_build:
     name: Linux aarch64 Build
@@ -87,7 +99,9 @@ jobs:
       nightly: false
       tag: ${{ inputs.tag }}
       arch: 'aarch64'
-    secrets: inherit
+    secrets:
+      TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+      TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
 
   windows_aarch64_build:
     name: Windows aarch64 Build
@@ -99,7 +113,9 @@ jobs:
       fixed-webview: false
       arch: 'aarch64'
       tag: ${{ inputs.tag }}
-    secrets: inherit
+    secrets:
+      TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+      TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
 
   upload_release_assets:
     name: Upload Release Assets
@@ -112,20 +128,22 @@ jobs:
         macos_x86_64_build,
         macos_aarch64_build,
       ]
+    permissions:
+      contents: write
     uses: ./.github/workflows/deps-upload-release-assets.yaml
     with:
       tag: ${{ inputs.tag }}
-    secrets: inherit
 
   updater:
     name: Create Updater
+    permissions:
+      contents: write
     uses: ./.github/workflows/deps-create-updater.yaml
     needs: [upload_release_assets]
     with:
       nightly: false
       tag: ${{ inputs.tag }}
       release_body: ${{ inputs.release_body }}
-    secrets: inherit
 
   publish_release:
     name: Publish Release

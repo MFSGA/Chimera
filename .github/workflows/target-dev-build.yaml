@@ -9,6 +9,9 @@ concurrency:
   group: dev-build
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 env:
   CARGO_INCREMENTAL: 0
   RUST_BACKTRACE: short
@@ -24,7 +27,9 @@ jobs:
       fixed-webview: false
       arch: 'x86_64'
       tag: 'pre-release'
-    secrets: inherit
+    secrets:
+      TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+      TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
 
   windows_aarch64_build:
     name: Windows aarch64 Build
@@ -36,7 +41,9 @@ jobs:
       fixed-webview: false
       arch: 'aarch64'
       tag: 'pre-release'
-    secrets: inherit
+    secrets:
+      TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+      TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
 
   linux_x86_64_build:
     name: Linux x86_64 Build
@@ -46,7 +53,10 @@ jobs:
       nightly: true
       tag: 'pre-release'
       arch: 'x86_64'
-    secrets: inherit
+    secrets:
+      TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+      TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+      FILE_SERVER_TOKEN: ${{ secrets.FILE_SERVER_TOKEN }}
 
   linux_aarch64_build:
     name: Linux aarch64 Build
@@ -56,7 +66,10 @@ jobs:
       nightly: true
       tag: 'pre-release'
       arch: 'aarch64'
-    secrets: inherit
+    secrets:
+      TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+      TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+      FILE_SERVER_TOKEN: ${{ secrets.FILE_SERVER_TOKEN }}
 
   macos_x86_64_build:
     name: macOS x86_64 Build
@@ -66,7 +79,10 @@ jobs:
       nightly: true
       aarch64: false
       tag: 'pre-release'
-    secrets: inherit
+    secrets:
+      TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+      TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+      FILE_SERVER_TOKEN: ${{ secrets.FILE_SERVER_TOKEN }}
 
   macos_aarch64_build:
     name: macOS aarch64 Build
@@ -76,7 +92,10 @@ jobs:
       nightly: true
       aarch64: true
       tag: 'pre-release'
-    secrets: inherit
+    secrets:
+      TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+      TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+      FILE_SERVER_TOKEN: ${{ secrets.FILE_SERVER_TOKEN }}
 
   update_tag:
     name: Update tag
@@ -89,6 +108,8 @@ jobs:
         macos_x86_64_build,
         macos_aarch64_build,
       ]
+    permissions:
+      contents: write
     uses: ./.github/workflows/deps-update-tag.yaml
     with:
       tag: 'pre-release'
@@ -96,6 +117,8 @@ jobs:
   delete_current_releases:
     name: Delete Current Releases
     needs: [update_tag]
+    permissions:
+      contents: write
     uses: ./.github/workflows/deps-delete-releases.yaml
     with:
       tag: 'pre-release'
@@ -103,6 +126,8 @@ jobs:
   upload_release_assets:
     name: Upload Release Assets
     needs: [delete_current_releases]
+    permissions:
+      contents: write
     uses: ./.github/workflows/deps-upload-release-assets.yaml
     with:
       tag: 'pre-release'
@@ -110,7 +135,8 @@ jobs:
   updater:
     name: Create Updater
     needs: [upload_release_assets]
+    permissions:
+      contents: write
     uses: ./.github/workflows/deps-create-updater.yaml
     with:
       nightly: true
-    secrets: inherit

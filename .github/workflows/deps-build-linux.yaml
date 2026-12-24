@@ -35,10 +35,20 @@ on:
         type: string
         description: 'build arch target'
         required: true
+    secrets:
+      TAURI_PRIVATE_KEY:
+        description: 'Signing key of the updater bundles'
+        required: false
+      TAURI_KEY_PASSWORD:
+        description: 'Password of the signing key'
+        required: false
+      FILE_SERVER_TOKEN:
+        description: 'Token for nightly file server uploads'
+        required: false
 
 jobs:
   build:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-22.04
     permissions:
       contents: read
     env:
@@ -46,14 +56,13 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
+          persist-credentials: false
           submodules: true
 
-      - name: Install Rust nightly
-        run: |
-          rustup install nightly --profile minimal --no-self-update
-          rustup default nightly
+      - name: Install Rust toolchain
+        run: rustup toolchain install --profile minimal --no-self-update
 
       # Generate the third-party credits before bundling the frontend.
       - name: Install cargo-about
@@ -63,7 +72,7 @@ jobs:
 
       - name: Setup Cargo binstall
         if: ${{ inputs.arch != 'x86_64' }}
-        uses: cargo-bins/cargo-binstall@main
+        uses: cargo-bins/cargo-binstall@v1.28.0
 
       - name: Setup Cross Toolchain
         if: ${{ inputs.arch != 'x86_64' }}
@@ -83,38 +92,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libappindicator3-dev librsvg2-dev patchelf openssl
 
-      - name: Install Node latest
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@v6.1.1
         name: Install pnpm
         with:
           run_install: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: package.json
+          cache: 'pnpm'
 
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
 
-      - name: Get pnpm store directory
-        shell: bash
-        run: |
-          echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
-
-      - uses: actions/cache@v6
-        name: Setup pnpm cache
-        with:
-          path: ${{ env.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
-
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2.9.3
         name: Cache Rust dependencies
         with:
           workspaces: 'backend'
           key: ${{ inputs.arch }}
+          save-if: ${{ inputs.nightly == false }}
 
       - name: Install Node.js dependencies
         run: pnpm install --frozen-lockfile
@@ -220,7 +218,7 @@ jobs:
 
       - name: Calc the archive signature
         run: |
-          find ./backend/target \( -name "*.deb" -o -name "*.rpm" \) | while read file; do
+          find ./backend/target \( -name "*.deb" -o -name "*.rpm" \) -print0 | while IFS= read -r -d '' file; do
             sha_file="$file.sha256"
             if [[ ! -f "$sha_file" ]]; then
               sha256sum "$file" > "$sha_file"
@@ -230,7 +228,7 @@ jobs:
 
       - name: Upload AppImage to Github Artifact
         if: ${{ inputs.arch == 'x86_64' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Clash.Nyanpasu-linux-${{ inputs.arch }}-appimage
           path: |
@@ -240,7 +238,7 @@ jobs:
             ./backend/target/**/*.AppImage.tar.gz.sig
 
       - name: Upload deb to Github Artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Clash.Nyanpasu-linux-${{ inputs.arch }}-deb
           path: |
@@ -248,7 +246,7 @@ jobs:
             ./backend/target/**/*.deb.sha256
 
       - name: Upload rpm to Github Artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Clash.Nyanpasu-linux-${{ inputs.arch }}-rpm
           path: |
@@ -260,7 +258,7 @@ jobs:
         shell: bash
         run: |
           GIT_HASH=$(git rev-parse --short HEAD)
-          echo "FOLDER_PATH=nightly/${GIT_HASH}" >> $GITHUB_ENV
+          echo "FOLDER_PATH=nightly/${GIT_HASH}" >> "$GITHUB_ENV"
 
       - name: Upload to file server
         if: ${{ inputs.nightly == true }}
@@ -283,7 +281,7 @@ jobs:
 
       - name: Upload file server results
         if: ${{ inputs.nightly == true }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: upload-results-linux-${{ inputs.arch }}
           path: ./upload-results.json
