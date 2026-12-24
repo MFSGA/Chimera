@@ -70,6 +70,8 @@ serde_yaml_ng.workspace = true
 memmap2 = "0.9"
 notify-debouncer-full = "0.7.0"
 sha2 = "0.10"
+subtle = "2.6"
+zeroize = "1.8"
 tempfile = "3"
 mockall = { version = "0.15", optional = true }
 

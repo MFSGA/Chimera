@@ -593,6 +593,10 @@ impl UnifiedRpc {
 /// Registration errors: no fallback that could bypass admission.
 #[derive(Debug, snafu::Snafu)]
 pub enum SetupError {
+    #[snafu(display("HTTP authenticator already installed"))]
+    InstallAuthenticator,
+    #[snafu(display("HTTP TLS identity already installed"))]
+    InstallTlsIdentity,
     #[snafu(display("RPC routes already installed"))]
     InstallRoutes,
     #[snafu(display("duplicate RPC command: {name}"))]

@@ -74,6 +74,10 @@ impl super::ChimeraClient {
         &self,
         patch: ChimeraAppConfigPatch,
     ) -> anyhow::Result<MutationOutcome<()>> {
+        anyhow::ensure!(
+            patch.remote_access.is_none(),
+            "remote access edits require the dedicated command"
+        );
         self.configuration_mutations()?
             .patch_application(patch)
             .await

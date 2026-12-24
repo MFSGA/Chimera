@@ -84,6 +84,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             enable_local_ip_probe,
             stun_servers,
             ip_lookup_providers,
+            remote_access,
             network_automation,
             pac_url,
             enable_tray_text,
@@ -95,6 +96,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
 
         reject_present!(
             "system settings";
+            remote_access,
             hotkeys,
             enable_service_mode,
             core,

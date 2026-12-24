@@ -103,6 +103,14 @@ impl PathResolver {
         &self.0.data_dir
     }
 
+    pub fn remote_access_dir(&self) -> Utf8PathBuf {
+        self.0.data_dir.join("remote-access")
+    }
+
+    pub fn remote_access_secrets_path(&self) -> Utf8PathBuf {
+        self.remote_access_dir().join("auth-secrets.json")
+    }
+
     /// The directory the executable lives in; sidecars are placed here.
     pub fn app_install_dir(&self) -> Result<&Utf8Path, InstallDirError> {
         self.0
@@ -280,6 +288,19 @@ mod tests {
 
     fn resolver() -> PathResolver {
         PathResolver::with_base_dirs("/cfg".into(), "/data".into())
+    }
+
+    #[test]
+    fn remote_access_secret_paths_reside_in_private_data_subdir() {
+        let r = resolver();
+        assert_eq!(
+            r.remote_access_dir(),
+            Utf8Path::new("/data").join("remote-access")
+        );
+        assert_eq!(
+            r.remote_access_secrets_path(),
+            r.remote_access_dir().join("auth-secrets.json")
+        );
     }
 
     #[test]

@@ -123,6 +123,7 @@ impl TryFrom<ChimeraAppConfigPatch> for ApplicationPreferencesPatch {
             enable_local_ip_probe,
             stun_servers,
             ip_lookup_providers,
+            remote_access,
             network_automation,
             pac_url,
             enable_tray_text,
@@ -142,6 +143,7 @@ impl TryFrom<ChimeraAppConfigPatch> for ApplicationPreferencesPatch {
             enable_proxy_guard,
             system_proxy_bypass,
             proxy_guard_interval,
+            remote_access,
             network_automation,
             pac_url,
         )?;
@@ -266,6 +268,7 @@ impl From<ApplicationPreferencesPatch> for ChimeraAppConfigPatch {
             system_proxy_bypass: None,
             proxy_guard_interval: None,
             network_automation: None,
+            remote_access: None,
             core: None,
             hotkeys: None,
             pac_url: None,

@@ -194,7 +194,7 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         .filter(|c| c.handler.is_some())
         .map(|c| c.metadata.name)
         .collect();
-    assert_eq!(linked.len(), 107);
+    assert_eq!(linked.len(), 120);
     for name in [
         "activate_profile",
         "clash_api_delete_connections",
@@ -228,6 +228,7 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         "get_clash_settings",
         "get_clash_ws_snapshot",
         "get_config_features",
+        "get_configuration_status_summary",
         "get_core_dir",
         "get_core_log",
         "get_core_log_status",
@@ -236,6 +237,7 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         "get_core_status_summary",
         "get_hotkey_functions",
         "get_hotkeys",
+        "get_local_socket_status",
         "get_ip_lookup_providers",
         "get_postprocessing_output",
         "get_runtime_config",
@@ -297,12 +299,23 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         "set_global_transforms",
         "set_profile_layout",
         "set_proxy_mode",
+        "set_remote_access",
         "set_profile_valid_fields",
         "set_proxy_group_layout",
         "set_storage_item",
         "status_service",
         "update_profile",
         "update_proxy_provider",
+        "get_http_server_status",
+        "get_remote_access_certificate",
+        "list_local_networks",
+        "reset_remote_access_tls",
+        "create_http_launch_url",
+        "create_remote_access_token",
+        "list_remote_access_tokens",
+        "revoke_remote_access_token",
+        "list_remote_browser_sessions",
+        "revoke_remote_browser_session",
     ] {
         assert!(linked.contains(&name));
         assert!(commands[name].linked(RpcTarget::Desktop));

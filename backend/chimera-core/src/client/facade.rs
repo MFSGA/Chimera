@@ -88,6 +88,10 @@ impl WeakChimeraClient {
 }
 
 struct ChimeraClientInner {
+    remote_access: std::sync::OnceLock<super::remote_access::RemoteAccessClient>,
+    remote_auth: std::sync::OnceLock<super::remote_access::RemoteAccessAuthClient>,
+    local_networks:
+        std::sync::OnceLock<Arc<dyn chimera_contracts::local_networks::LocalNetworkSource>>,
     configuration_mutations:
         Option<Arc<dyn super::configuration_mutations::ConfigurationMutations>>,
     window: Option<Arc<dyn super::hotkey::ports::WindowControl>>,
@@ -130,32 +134,6 @@ impl Drop for ChimeraClientInner {
 }
 
 impl ChimeraClient {
-    /// Snapshot of the existing configuration owners for local RPC recovery.
-    pub fn configuration_status_snapshot(
-        &self,
-    ) -> Result<super::configuration::ConfigurationStatus> {
-        let status = self.runtime_reconciler()?.reconciler_status();
-        let effects = self
-            .inner
-            .effects
-            .as_ref()
-            .context("effects owner is not connected")?
-            .snapshot();
-        let profiles = self.profiles_client()?;
-        let versions = super::configuration::SourceVersions {
-            application: self.application().snapshot().version,
-            clash: self.inner.clash_config.snapshot().version,
-            session: self.session_state().snapshot().version,
-            profiles: profiles.snapshot().revision(),
-        };
-        Ok(super::configuration_status::configuration_status(
-            &status,
-            &effects,
-            profiles.sources(),
-            versions,
-        ))
-    }
-
     pub fn with_parts(parts: ClientParts) -> Self {
         let ref_facade = parts
             .core_api
@@ -170,6 +148,9 @@ impl ChimeraClient {
         ));
         Self {
             inner: Arc::new(ChimeraClientInner {
+                remote_access: std::sync::OnceLock::new(),
+                remote_auth: std::sync::OnceLock::new(),
+                local_networks: std::sync::OnceLock::new(),
                 configuration_mutations: parts.configuration_mutations,
                 window: parts.window,
                 effects: parts.effects,
@@ -419,6 +400,168 @@ impl ChimeraClient {
         self.inner
             .icons
             .get_cached_icon(url, self.clash_info().port)
+            .await
+    }
+
+    /// Snapshot of the existing configuration owners for local RPC recovery.
+    pub fn configuration_status_snapshot(
+        &self,
+    ) -> Result<super::configuration::ConfigurationStatus> {
+        let status = self.runtime_reconciler()?.reconciler_status();
+        let effects = self
+            .inner
+            .effects
+            .as_ref()
+            .context("effects owner is not connected")?
+            .snapshot();
+        let profiles = self.profiles_client()?;
+        let versions = super::configuration::SourceVersions {
+            application: self.application().snapshot().version,
+            clash: self.inner.clash_config.snapshot().version,
+            session: self.session_state().snapshot().version,
+            profiles: profiles.snapshot().revision(),
+        };
+        Ok(super::configuration_status::configuration_status(
+            &status,
+            &effects,
+            profiles.sources(),
+            versions,
+        ))
+    }
+
+    /// Install the authentication owner assembled from real host infrastructure.
+    pub fn install_remote_auth(
+        &self,
+        owner: super::remote_access::RemoteAccessAuthClient,
+    ) -> Result<()> {
+        self.inner
+            .remote_auth
+            .set(owner)
+            .map_err(|_| anyhow!("remote authentication owner already installed"))
+    }
+
+    /// Only the trusted host adapters use this client; no credential operation is exposed here over RPC.
+    pub fn remote_auth(
+        &self,
+    ) -> Result<&super::remote_access::RemoteAccessAuthClient, super::remote_access::RemoteAuthError>
+    {
+        self.inner
+            .remote_auth
+            .get()
+            .ok_or(super::remote_access::RemoteAuthError::OwnerStopped)
+    }
+
+    /// Install the sole remote-access writer after the composition root creates its listeners.
+    pub fn install_remote_access(
+        &self,
+        owner: super::remote_access::RemoteAccessClient,
+    ) -> Result<()> {
+        self.inner
+            .remote_access
+            .set(owner)
+            .map_err(|_| anyhow!("remote access owner already installed"))
+    }
+
+    pub fn install_local_networks(
+        &self,
+        source: Arc<dyn chimera_contracts::local_networks::LocalNetworkSource>,
+    ) -> Result<()> {
+        self.inner
+            .local_networks
+            .set(source)
+            .map_err(|_| anyhow!("local network source already installed"))
+    }
+
+    pub async fn local_networks(&self) -> Result<Vec<chimera_config::application::LocalNetwork>> {
+        let source = self
+            .inner
+            .local_networks
+            .get()
+            .ok_or_else(|| anyhow!("local network source unavailable"))?
+            .clone();
+        Ok(chimera_owner_support::blocking::join(
+            tokio::task::spawn_blocking(move || source.networks()).await,
+        ))
+    }
+
+    pub async fn http_server_status(
+        &self,
+    ) -> Result<super::http_server::HttpServerStatus, super::http_server::HttpServerControlError>
+    {
+        self.inner
+            .remote_access
+            .get()
+            .ok_or(super::http_server::HttpServerControlError::ReadStatusUnsupported)?
+            .status()
+            .await
+    }
+
+    pub async fn http_launch_url(&self) -> anyhow::Result<Option<String>> {
+        let Some(origin) = self.http_server_status().await?.url else {
+            return Ok(None);
+        };
+        let issued = self.remote_auth()?.issue_launch_code().await?;
+        Ok(Some(format!(
+            "{}/?code={}",
+            origin.trim_end_matches('/'),
+            issued.code.expose_secret()
+        )))
+    }
+
+    pub async fn remote_access_certificates(
+        &self,
+    ) -> anyhow::Result<Option<chimera_contracts::auth::RemoteAccessCertificates>> {
+        use chimera_contracts::auth::{RemoteAccessCertificates, TlsCertificateDetails};
+        let ders = self.remote_auth()?.tls_certificates().await?;
+        let Some(authority) = ders.authority else {
+            return Ok(None);
+        };
+        Ok(Some(RemoteAccessCertificates {
+            authority: TlsCertificateDetails::parse(&authority)?,
+            leaf: ders
+                .leaf
+                .as_deref()
+                .map(TlsCertificateDetails::parse)
+                .transpose()?,
+        }))
+    }
+
+    pub async fn reset_remote_access_tls(
+        &self,
+    ) -> anyhow::Result<chimera_contracts::runtime::MutationOutcome<()>> {
+        let owner = self
+            .inner
+            .remote_access
+            .get()
+            .ok_or(super::remote_access::SetRemoteAccessError::OwnerStopped)?;
+        self.remote_auth()?.reset_tls().await?;
+        Ok(owner.reconcile().await?)
+    }
+
+    pub async fn local_socket_status(
+        &self,
+    ) -> Result<super::local_socket::LocalSocketStatus, super::local_socket::LocalSocketControlError>
+    {
+        self.inner
+            .remote_access
+            .get()
+            .ok_or(super::local_socket::LocalSocketControlError::ReadStatusUnsupported)?
+            .local_socket_status()
+            .await
+    }
+
+    pub async fn set_remote_access(
+        &self,
+        config: chimera_config::application::RemoteAccessConfig,
+    ) -> Result<
+        chimera_contracts::runtime::MutationOutcome<()>,
+        super::remote_access::SetRemoteAccessError,
+    > {
+        self.inner
+            .remote_access
+            .get()
+            .ok_or(super::remote_access::SetRemoteAccessError::OwnerStopped)?
+            .set(config)
             .await
     }
 

@@ -6,6 +6,11 @@ license.workspace = true
 authors.workspace = true
 
 [features]
+http = [
+  'dep:axum', 'dep:hyper-util', 'dep:futures', 'dep:ipnet', 'dep:ractor',
+  'dep:reqwest', 'dep:rustls', 'dep:tokio-rustls', 'dep:tokio-tungstenite',
+  'dep:tokio-util', 'dep:uuid', 'dep:percent-encoding', 'dep:chimera-owner-support',
+]
 local-server = [
   'chimera-rpc-protocol/frame-io',
   'dep:chimera-single-instance',
@@ -16,6 +21,16 @@ local-server = [
 ]
 
 [dependencies]
+axum = { optional = true, version = '0.8', features = ['ws'] }
+hyper-util = { optional = true, version = '0.1', features = ['server-auto', 'service', 'tokio'] }
+futures = { version = '0.3', optional = true }
+ipnet = { version = '2.12', optional = true }
+reqwest = { optional = true, workspace = true }
+rustls = { optional = true, version = '0.23' }
+tokio-rustls = { optional = true, version = '0.26' }
+tokio-tungstenite = { optional = true, version = '0.30' }
+percent-encoding = { version = '2.3.1', optional = true }
+parking_lot = '0.12'
 ractor = { version = '0.16', optional = true }
 chimera-single-instance = { path = '../chimera-single-instance', optional = true }
 chimera-owner-support = { path = '../chimera-owner-support', optional = true }
@@ -47,4 +62,7 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+rcgen = { version = '0.14', default-features = false, features = ['aws_lc_rs', 'x509-parser'] }
+tower = { version = '0.5', features = ['util'] }
+tracing-subscriber = { workspace = true }
 tempfile = '3'
