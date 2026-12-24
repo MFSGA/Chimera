@@ -1,6 +1,7 @@
 //! Shared application facade over the already-composed actor owners.
 //! Legacy desktop mutation orchestration is still supplied by the shell.
 use super::{
+    agent_skills,
     app_update::AppUpdateClient,
     application::ApplicationClient,
     clash_config::ClashConfigClient,
@@ -42,6 +43,7 @@ mod profile_operations;
 pub use profile_operations::auto_activation_failure_degradation;
 
 pub struct ClientParts {
+    pub paths: chimera_paths::PathResolver,
     pub activity: super::activity::ActivityLogClient,
     pub configuration_mutations:
         Option<Arc<dyn super::configuration_mutations::ConfigurationMutations>>,
@@ -89,6 +91,7 @@ impl WeakChimeraClient {
 }
 
 struct ChimeraClientInner {
+    paths: chimera_paths::PathResolver,
     activity: super::activity::ActivityLogClient,
     remote_access: std::sync::OnceLock<super::remote_access::RemoteAccessClient>,
     remote_auth: std::sync::OnceLock<super::remote_access::RemoteAccessAuthClient>,
@@ -136,6 +139,27 @@ impl Drop for ChimeraClientInner {
 }
 
 impl ChimeraClient {
+    /// The agent skills `core`'s release archive ships, which the core updater keeps
+    /// in the core's data directory for agents to link.
+    pub async fn core_agent_skills(
+        &self,
+        core: chimera_config::application::ClashCore,
+    ) -> Vec<agent_skills::CoreAgentSkill> {
+        agent_skills::core_agent_skills(&self.inner.paths, core).await
+    }
+
+    /// Safe agent skill availability summary without exposing host directories.
+    pub async fn core_agent_skills_summary(
+        &self,
+        core: chimera_config::application::ClashCore,
+    ) -> Vec<agent_skills::CoreAgentSkillSummary> {
+        self.core_agent_skills(core)
+            .await
+            .iter()
+            .map(agent_skills::CoreAgentSkillSummary::from)
+            .collect()
+    }
+
     pub(super) fn activity_log(&self) -> &super::activity::ActivityLogClient {
         &self.inner.activity
     }
@@ -154,6 +178,7 @@ impl ChimeraClient {
         ));
         Self {
             inner: Arc::new(ChimeraClientInner {
+                paths: parts.paths,
                 remote_access: std::sync::OnceLock::new(),
                 remote_auth: std::sync::OnceLock::new(),
                 local_networks: std::sync::OnceLock::new(),
@@ -1138,6 +1163,7 @@ mod tests {
         let mut window = crate::client::hotkey::ports::MockWindowControl::new();
         window.expect_toggle_dashboard().once().returning(|| Ok(()));
         let client = ChimeraClient::with_parts(ClientParts {
+            paths: paths.clone(),
             activity: crate::client::activity::ActivityLogClient::spawn_local(&shutdown, &tasks)
                 .await
                 .unwrap(),

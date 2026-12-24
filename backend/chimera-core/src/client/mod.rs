@@ -1,4 +1,5 @@
 pub mod activity;
+pub mod agent_skills;
 pub mod clash_api;
 pub mod clash_info;
 pub mod convergence;

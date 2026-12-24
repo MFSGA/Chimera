@@ -1,4 +1,7 @@
-use chimera_core::client::runtime_inspection::{RuntimeInspection, RuntimeInspectionContent};
+use chimera_core::client::{
+    agent_skills::{CoreAgentSkill, CoreAgentSkillSummary},
+    runtime_inspection::{RuntimeInspection, RuntimeInspectionContent},
+};
 use std::{collections::HashMap, path::PathBuf, result::Result as StdResult};
 
 use anyhow::{Context, anyhow};
@@ -11,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, State, Webview};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
+    cli_install::{self, AgentSkillInstallation, CliIntegration, SkillAgent},
     client::{ChimeraClient, MutationOutcome, RuntimeTransformDiagnostics},
     config::{
         chimera::{self, IVerge},
@@ -1132,15 +1136,106 @@ pub async fn discard_app_update_package(
     Ok(client.discard_app_update_package().await?)
 }
 
-/// Native installation only: never expose filesystem placement through remote RPC.
+/// Run native CLI operations under the same desktop-only capability and audit
+/// checks as the shell's other filesystem operations. The shell resolves all paths.
+async fn call_native_cli<T, F>(
+    client: &ChimeraClient,
+    window: &str,
+    method: &'static str,
+    run: impl FnOnce(chimera_paths::PathResolver) -> F + Send + 'static,
+) -> Result<T>
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + Send + 'static,
+    F: Future<Output = StdResult<T, cli_install::InstallCliError>> + Send + 'static,
+{
+    use chimera_rpc::{
+        error::application_error_for,
+        registry::{RpcCaller, RpcCompletion},
+    };
+    let rpc = client.rpc()?;
+    let dependencies = rpc.dependencies();
+    let result = rpc
+        .call_native(method, RpcCaller::desktop(window), move |visibility| {
+            Ok(Box::pin(async move {
+                let result = run(dependencies.paths.clone())
+                    .await
+                    .map_err(anyhow::Error::from)
+                    .and_then(|value| Ok(serde_json::to_value(value)?));
+                RpcCompletion::unreported(
+                    result.map_err(|error| application_error_for(visibility, error)),
+                )
+            }))
+        })
+        .await
+        .map_err(|error| anyhow!(error.message))?;
+    Ok(serde_json::from_value(result).map_err(anyhow::Error::from)?)
+}
+
+/// Links the bundled command-line tool onto the current user’s PATH.
 #[tauri::command]
 #[specta::specta]
 pub async fn install_cli(
-    paths: State<'_, chimera_paths::PathResolver>,
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
 ) -> Result<crate::cli_install::CliInstallation> {
-    crate::cli_install::install_cli(&paths)
-        .await
-        .map_err(|error| anyhow!(error).into())
+    call_native_cli(
+        &client,
+        window.label(),
+        "install_cli",
+        move |paths| async move { cli_install::install_cli(&paths).await },
+    )
+    .await
+}
+
+/// Adds or removes only the bundled CLI's directory in the current Windows user's PATH.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_cli_user_path(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+    enabled: bool,
+) -> Result<()> {
+    call_native_cli(
+        &client,
+        window.label(),
+        "set_cli_user_path",
+        move |paths| async move { cli_install::set_cli_user_path(&paths, enabled).await },
+    )
+    .await
+}
+
+/// Reports the bundled command-line tool and the agent skill on this computer.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_cli_integration(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<CliIntegration> {
+    call_native_cli(
+        &client,
+        window.label(),
+        "get_cli_integration",
+        move |paths| async move { cli_install::cli_integration(&paths).await },
+    )
+    .await
+}
+
+/// Links or copies the bundled agent skill into one agent's folder.
+#[tauri::command]
+#[specta::specta]
+pub async fn install_agent_skill(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+    agent: SkillAgent,
+    force: bool,
+) -> Result<AgentSkillInstallation> {
+    call_native_cli(
+        &client,
+        window.label(),
+        "install_agent_skill",
+        move |paths| async move { cli_install::install_agent_skill(&paths, agent, force).await },
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1538,6 +1633,38 @@ pub async fn clear_proxy_fixed(group: String, client: State<'_, ChimeraClient>) 
 #[specta::specta]
 pub fn get_server_port() -> Result<u16> {
     Ok(*crate::core::server::SERVER_PORT)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_core_agent_skills(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+    core_type: chimera::ClashCore,
+) -> Result<Vec<CoreAgentSkill>> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "get_core_agent_skills",
+            serde_json::json!({"coreType": core_type}),
+        )
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_core_agent_skills_summary(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+    core_type: chimera::ClashCore,
+) -> Result<Vec<CoreAgentSkillSummary>> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "get_core_agent_skills_summary",
+            serde_json::json!({"coreType": core_type}),
+        )
+        .await?)
 }
 
 #[tauri::command]

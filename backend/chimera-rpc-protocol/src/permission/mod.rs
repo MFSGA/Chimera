@@ -113,6 +113,48 @@ mod tests {
     }
 
     #[test]
+    fn cli_integration_permissions_are_desktop_only() {
+        for (name, effect, access, sensitive) in [
+            (
+                "get_cli_integration",
+                CommandEffect::Query,
+                Access::Read,
+                true,
+            ),
+            (
+                "install_agent_skill",
+                CommandEffect::Mutation,
+                Access::Write,
+                false,
+            ),
+            (
+                "set_cli_user_path",
+                CommandEffect::Mutation,
+                Access::Write,
+                false,
+            ),
+            ("install_cli", CommandEffect::Mutation, Access::Write, false),
+        ] {
+            let row = RESOURCES.iter().find(|item| item.name == name).unwrap();
+            assert!(row.is_native_command(), "{name}");
+            assert_eq!(row.namespace, "system.os", "{name}");
+            assert_eq!(row.targets, &[RpcTarget::Desktop], "{name}");
+            assert_eq!(
+                row.capabilities,
+                &[ShellCapability::OsIntegration],
+                "{name}"
+            );
+            assert_eq!(row.effect, effect, "{name}");
+            assert_eq!(
+                row.permission,
+                Permission::new(Resource::System, access),
+                "{name}"
+            );
+            assert_eq!(row.sensitive, sensitive, "{name}");
+        }
+    }
+
+    #[test]
     fn latency_measurements_require_proxy_write() {
         for name in [
             "clash_api_get_proxy_delay",
@@ -141,6 +183,7 @@ mod tests {
                 "get_app_update_state",
                 "get_clash_config",
                 "get_clash_info",
+                "get_cli_integration",
                 "get_configuration_status",
                 "get_core_agent_skills",
                 "get_core_dir",

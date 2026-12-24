@@ -1,6 +1,10 @@
 //! The core: its status, version, lifecycle, updates and directory.
 use crate::registry::RpcState;
-use chimera_core::client::ChimeraClient;
+use chimera_config::application::ClashCore;
+use chimera_core::client::{
+    ChimeraClient,
+    agent_skills::{CoreAgentSkill, CoreAgentSkillSummary},
+};
 use chimera_runtime_values::{core_status::CoreStatusInfo, observation::CoreStatusSummary};
 
 #[chimera_rpc::rpc(query, expose = [http])]
@@ -35,6 +39,26 @@ pub async fn get_core_status(
         .routed_core_status()
         .ok_or_else(|| anyhow::anyhow!("CoreActor is not connected"))?
         .into())
+}
+
+/// The agent skills a core ships. Their folders are on the host that runs
+/// Chimera, which is also where an agent driving the core has to run.
+#[chimera_rpc::rpc(query, expose = [http], sensitive)]
+pub async fn get_core_agent_skills(
+    client: RpcState<'_, ChimeraClient>,
+    core_type: ClashCore,
+) -> anyhow::Result<Vec<CoreAgentSkill>> {
+    Ok(client.core_agent_skills(core_type).await)
+}
+
+/// Safe agent skill names and availability without local filesystem directories.
+/// The full skills (including `dir`) are returned by [`get_core_agent_skills`].
+#[chimera_rpc::rpc(query, expose = [http])]
+pub async fn get_core_agent_skills_summary(
+    client: RpcState<'_, ChimeraClient>,
+    core_type: ClashCore,
+) -> anyhow::Result<Vec<CoreAgentSkillSummary>> {
+    Ok(client.core_agent_skills_summary(core_type).await)
 }
 
 #[chimera_rpc::rpc(query, expose = [http], sensitive)]

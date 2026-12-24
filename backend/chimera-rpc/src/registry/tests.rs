@@ -194,7 +194,7 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         .filter(|c| c.handler.is_some())
         .map(|c| c.metadata.name)
         .collect();
-    assert_eq!(linked.len(), 120);
+    assert_eq!(linked.len(), 122);
     for name in [
         "activate_profile",
         "clash_api_delete_connections",
@@ -229,6 +229,8 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         "get_clash_ws_snapshot",
         "get_config_features",
         "get_configuration_status_summary",
+        "get_core_agent_skills",
+        "get_core_agent_skills_summary",
         "get_core_dir",
         "get_core_log",
         "get_core_log_status",

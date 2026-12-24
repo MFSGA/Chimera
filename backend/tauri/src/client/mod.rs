@@ -232,6 +232,7 @@ impl ChimeraClient {
                         &[
                             chimera_rpc_protocol::ShellCapability::Presentation,
                             chimera_rpc_protocol::ShellCapability::Clipboard,
+                            chimera_rpc_protocol::ShellCapability::OsIntegration,
                             chimera_rpc_protocol::ShellCapability::Lifecycle,
                         ]
                     } else {
@@ -249,6 +250,7 @@ impl ChimeraClient {
         let rpc = self.build_rpc(&[
             ShellCapability::Presentation,
             ShellCapability::Clipboard,
+            ShellCapability::OsIntegration,
             ShellCapability::Lifecycle,
             ShellCapability::HttpServer,
         ])?;
@@ -283,6 +285,10 @@ impl ChimeraClient {
         )?;
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         rpc.mark_native_linked([
+            "install_cli",
+            "get_cli_integration",
+            "install_agent_skill",
+            "set_cli_user_path",
             "set_tray_icon",
             "set_widget_icon",
             "copy_clash_env",
@@ -738,6 +744,7 @@ impl ChimeraClient {
                 Arc::new(DesktopConfigurationMutations::new(weak.clone()));
             let shared = chimera_core::client::ChimeraClient::with_parts(
                 chimera_core::client::ClientParts {
+                    paths: resolved_paths.clone(),
                     activity,
                     configuration_mutations: Some(configuration_mutations.clone()),
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -2449,6 +2456,87 @@ pub(crate) mod tests {
             .kind,
             "unsupported"
         );
+    }
+
+    #[tokio::test]
+    async fn cli_integration_is_desktop_only_and_core_skill_paths_are_sensitive() {
+        use chimera_contracts::auth::{Grant, Principal, Role};
+        use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
+        use chimera_rpc_protocol::{AuthContext, RpcOwner, RpcTarget};
+
+        let (client, _) = recording_client(false).await;
+        let rpc = client.rpc().unwrap();
+        let owner = RpcCaller::desktop("test-window");
+        let viewer = RpcCaller::new(
+            AuthContext::new(
+                Principal::Token {
+                    id: "test-id".into(),
+                    name: "viewer".into(),
+                },
+                Grant::Role(Role::Viewer),
+            ),
+            RpcOwner::new("viewer".into()),
+        );
+        for method in [
+            "install_cli",
+            "set_cli_user_path",
+            "install_agent_skill",
+            "get_cli_integration",
+        ] {
+            assert!(
+                rpc.describe(RpcTarget::Desktop, owner.auth())
+                    .commands
+                    .iter()
+                    .any(|c| c.name == method && c.allowed),
+                "{method}"
+            );
+            assert!(
+                !rpc.describe(RpcTarget::Desktop, viewer.auth())
+                    .commands
+                    .iter()
+                    .any(|c| c.name == method && c.allowed),
+                "{method}"
+            );
+            assert_eq!(
+                rpc.call_native(method, viewer.clone(), |_| panic!(
+                    "viewer reached {method}"
+                ))
+                .await
+                .unwrap_err()
+                .kind,
+                "forbidden",
+                "{method}"
+            );
+            for transport in [RpcTransport::Http, RpcTransport::Local] {
+                let error = rpc
+                    .call(transport, method, owner.clone(), serde_json::json!({}))
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.kind, "unsupported", "{method}");
+            }
+        }
+        let params = serde_json::json!({"coreType": "chimera-client-alpha"});
+        let error = rpc
+            .call(
+                RpcTransport::Http,
+                "get_core_agent_skills",
+                viewer.clone(),
+                params.clone(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, "forbidden");
+        for (method, caller) in [
+            ("get_core_agent_skills", owner),
+            ("get_core_agent_skills_summary", viewer),
+        ] {
+            assert_eq!(
+                rpc.call(RpcTransport::Http, method, caller, params.clone())
+                    .await
+                    .unwrap(),
+                serde_json::json!([]),
+            );
+        }
     }
 
     #[tokio::test]

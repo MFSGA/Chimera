@@ -557,6 +557,9 @@ impl UnifiedRpc {
                     RpcTarget::Desktop,
                     Some(&caller.auth().permissions),
                 )?;
+                // Native queries can also return sensitive host paths. Apply the
+                // same fence as shared dispatch and capability discovery.
+                crate::redaction::admit_sensitive(&command.metadata, &caller.auth().permissions)?;
                 call(crate::redaction::visibility(
                     &command.metadata,
                     &caller.auth().permissions,

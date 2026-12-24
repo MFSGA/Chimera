@@ -52,6 +52,20 @@ impl ClashCore {
             Self::ChimeraClientAlpha => "chimera-client-alpha",
         }
     }
+
+    /// Only advertise skills included in a supported core's release archive.
+    /// The desktop's chimera-cli skill is bundled separately.
+    pub fn agent_skills(&self) -> &'static [&'static str] {
+        match self {
+            Self::ClashPremium
+            | Self::ClashRs
+            | Self::ClashRsAlpha
+            | Self::Mihomo
+            | Self::MihomoAlpha
+            | Self::ChimeraClient
+            | Self::ChimeraClientAlpha => &[],
+        }
+    }
 }
 
 impl Default for ClashCore {

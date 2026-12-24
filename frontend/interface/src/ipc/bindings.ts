@@ -714,9 +714,20 @@ export const commands = {
     ),
   isPortable: () => typedError<boolean, string>(__TAURI_INVOKE('is_portable')),
   isAppimage: () => typedError<boolean, string>(__TAURI_INVOKE('is_appimage')),
-  /**  Native installation only: never expose filesystem placement through remote RPC. */
+  /**  Links the bundled command-line tool onto the current user’s PATH. */
   installCli: () =>
     typedError<CliInstallation, string>(__TAURI_INVOKE('install_cli')),
+  /**  Adds or removes only the bundled CLI's directory in the current Windows user's PATH. */
+  setCliUserPath: (enabled: boolean) =>
+    typedError<null, string>(__TAURI_INVOKE('set_cli_user_path', { enabled })),
+  /**  Reports the bundled command-line tool and the agent skill on this computer. */
+  getCliIntegration: () =>
+    typedError<CliIntegration, string>(__TAURI_INVOKE('get_cli_integration')),
+  /**  Links or copies the bundled agent skill into one agent's folder. */
+  installAgentSkill: (agent: SkillAgent, force: boolean) =>
+    typedError<AgentSkillInstallation, string>(
+      __TAURI_INVOKE('install_agent_skill', { agent, force }),
+    ),
   isTrayIconSet: (mode: TrayIcon) =>
     typedError<boolean, string>(__TAURI_INVOKE('is_tray_icon_set', { mode })),
   isWidgetIconSet: (mode: TrayIcon) =>
@@ -740,6 +751,14 @@ export const commands = {
   getServerPort: () =>
     typedError<number, string>(__TAURI_INVOKE('get_server_port')),
   getCoreDir: () => typedError<string, string>(__TAURI_INVOKE('get_core_dir')),
+  getCoreAgentSkills: (coreType: ClashCore_Deserialize) =>
+    typedError<CoreAgentSkill[], string>(
+      __TAURI_INVOKE('get_core_agent_skills', { coreType }),
+    ),
+  getCoreAgentSkillsSummary: (coreType: ClashCore_Deserialize) =>
+    typedError<CoreAgentSkillSummary[], string>(
+      __TAURI_INVOKE('get_core_agent_skills_summary', { coreType }),
+    ),
   getServiceInstallPrompt: () =>
     typedError<string, string>(__TAURI_INVOKE('get_service_install_prompt')),
   openAppConfigDir: () =>
@@ -1151,6 +1170,45 @@ export type AgentServiceSnapshot = {
 
 export type AgentServiceState =
   'not_installed' | 'stopped' | 'running' | 'unknown';
+
+/**  What `chimera-cli --json skill install` reports. */
+export type AgentSkillInstallation = {
+  /**  The agent the skill was installed for. */
+  agent: SkillAgent;
+  /**  The skill's entry in the agent's skill folder. */
+  directory: string;
+  /**  What the install did. */
+  outcome: SkillInstallOutcome;
+};
+
+/**  One agent's line of `chimera-cli --json skill status`. */
+export type AgentSkillReport = {
+  /**  The agent. */
+  agent: SkillAgent;
+  /**  The skill's entry in the agent's skill folder. */
+  directory: string;
+  /**  What the entry is. */
+  state: AgentSkillState;
+  /**  Where the entry links, when it is a link. */
+  target: string | null;
+};
+
+/**  What an agent's skill folder holds under the skill's name; the CLI's `AgentSkillState`. */
+export type AgentSkillState =
+  /**  Nothing. */
+  | 'not_installed'
+  /**  A link (on Windows, a junction) to the app's skill folder. */
+  | 'linked'
+  /**  A copy of the skill as it is now. */
+  | 'copy_current'
+  /**  A copy of an older skill, which installing again refreshes. */
+  | 'copy_stale'
+  /**  A link to another folder that exists, which only a forced install replaces. */
+  | 'linked_elsewhere'
+  /**  A link whose target is gone, which installing again replaces. */
+  | 'dangling'
+  /**  A file or folder the tool did not place, which it never replaces. */
+  | 'conflict';
 
 export type AgentStateChange = {
   field: string;
@@ -2415,6 +2473,51 @@ export type CliInstallation = {
   system_command: string;
 };
 
+/**  The command-line tool and the agent skill, as the Integrations page shows them. */
+export type CliIntegration = {
+  /**  Whether the tool can be called by name. */
+  cli: CliPathReport;
+  /**  Where each agent stands with the skill. */
+  skill: SkillReport;
+};
+
+/**  The persisted Windows PATH status or the CLI installation report on Unix. */
+export type CliPathReport = {
+  /**  The bundled executable. */
+  executable: string;
+  /**  Whether it can be called by name. */
+  state: CliPathState;
+  /**  `~/.local/bin/chimera-cli`, on platforms that link. */
+  link: string | null;
+  /**
+   *  Whether the directory that makes it callable is on `PATH`. `None` on macOS, where an
+   *  app started from Finder does not see the `PATH` of the user's terminal.
+   */
+  on_path: boolean | null;
+  /**
+   *  A command that makes it callable: the PowerShell line that appends the app's
+   *  directory to the user `PATH` on Windows, the shell `export` line elsewhere.
+   */
+  path_command: string | null;
+  /**  The elevated command that links it for every user, on platforms that link. */
+  system_command: string | null;
+};
+
+/**  Whether the tool can be called by name; the CLI's `CliPathState`. */
+export type CliPathState =
+  /**  The executable's own directory is on `PATH`: an installer or package put it there. */
+  | 'on_path'
+  /**  The current Windows user has this directory on their persisted PATH. */
+  | 'user_path'
+  /**  `~/.local/bin/chimera-cli` links to this app's executable. */
+  | 'linked'
+  /**  The link or the AppImage copy belongs to an app that was moved or updated. */
+  | 'stale'
+  /**  Nothing is placed. */
+  | 'not_installed'
+  /**  `~/.local/bin/chimera-cli` is a file or link the tool did not place. */
+  | 'conflict';
+
 export type ClosedConnection = {
   id: string;
   started_at: number;
@@ -2776,6 +2879,25 @@ export type ConvergenceHealth =
   | 'recovery_required';
 
 export type CopyEnvOption = 'shell' | 'cmd' | 'pwsh';
+
+/**
+ *  An agent skill a core's release archive ships. The core updater keeps it in the
+ *  core's data directory, beside the executable it drives.
+ */
+export type CoreAgentSkill = {
+  /**  The skill's name, which is also the name of its folder and of its executable. */
+  name: string;
+  /**  The skill's folder, which agents link so that core updates refresh it in place. */
+  dir: string;
+  /**  Whether a core update has installed the skill. */
+  installed: boolean;
+};
+
+/**  Safe agent skill availability summary without host filesystem paths. */
+export type CoreAgentSkillSummary = {
+  name: string;
+  installed: boolean;
+};
 
 /**  The active core's controller endpoint without its private credential. */
 export type CoreControllerInfo =
@@ -5850,6 +5972,34 @@ export type ServiceStatusSummary = {
   phase: ServicePhase;
   compat: ServiceCompatSummary;
   restart_attempts: number;
+};
+
+/**  An agent with a known skill folder; the CLI's `--agent` values. */
+export type SkillAgent =
+  /**  Claude Code: `~/.claude/skills`. */
+  | 'claude'
+  /**  Codex: `~/.codex/skills`. */
+  | 'codex'
+  /**  The shared `~/.agents/skills` folder. */
+  | 'agents';
+
+/**  What `chimera-cli skill install` did. */
+export type SkillInstallOutcome =
+  /**  A new link (on Windows, a junction) now points at the skill folder. */
+  | 'linked'
+  /**  The link already pointed there. */
+  | 'already_linked'
+  /**  Links are refused, so the folder was copied; installing again refreshes it. */
+  | 'copied';
+
+/**  What `chimera-cli --json skill status` reports. */
+export type SkillReport = {
+  /**  The skill folder agents link to. */
+  skill: string;
+  /**  `sha256:<hex>` of its content. */
+  digest: string;
+  /**  Claude Code, Codex and the shared folder, in that order. */
+  agents: AgentSkillReport[];
 };
 
 export type SnapshotDiffHunk = {
