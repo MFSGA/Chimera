@@ -8,26 +8,11 @@
 
 ## 1. 参考基线
 
-本次规则更新核对的本地参考版本：
+2026-12-24 核对了 [ref 主线 beddab478](https://github.com/libnyanpasu/clash-nyanpasu/commit/beddab47874580f81b70664d37dd92d0a626d428)。主仓库记录该提交作为参考基线，开发者本地的子模块工作区可以保留独立改动。
 
-```text
-repository: https://github.com/libnyanpasu/clash-nyanpasu
-branch:     main
-commit:     c4b35e04870a9caa53f21d10af6fcfde4a6f4c01
-verified:   2026-11-18; checked origin/main with git ls-remote over SSH, fetched the commit, and verified the detached checkout and nested submodules
-previous gitlink: dd42ab212bcab4c61601a8c6922b26231609ba49
-nested runtime: 3854f2c06331be0b36bb69adc59708802f661e57
-enable-loopback: f1b9f8693a328ca0a6094951035b81fe302b0848
-```
+本轮从 `1221latest@13cedcf0` 整合远程访问、CLI 安装、WebUI 和 Windows 便携包，保留主线的 Linux 开发环境修复、版本与内核清单。分支中的 E2E 和浏览器冒烟脚本未引入。上游后续变更中已同步 TLS 并发限制、证书续期后的主机名校验、编辑器按钮布局及固定 WebView 的 7z 打包。保留 Chimera 的内核文件名和便携包配置隔离，仅将新建的空标记放入包内的 `.config`。
 
-The target is 32 commits ahead of the previous gitlink. The reference root and
-checked-out nested submodules are clean. These commits include the RPC resource
-permission model, configuration sync setup, UI changes, and dependency updates.
-The startup reconciler and Service endpoint recovery sources used by this
-iteration are unchanged in this 32-commit range; the latest commit is still the
-baseline for review. The pin records the reference implementation only; it does
-not automatically apply upstream dependencies or product code to Chimera. Each
-shared feature still needs its own path and symbol review.
+远程访问的两个监听器默认关闭。开发环境准备步骤和启用方法见 [CLI 指南](../backend/chimera-cli/README.md)。本次没有迁移 OpenWrt 的宿主策略、IPv6 网段配置或完整的上游 UI 重构。
 
 每个迁移切片开始前执行：
 
