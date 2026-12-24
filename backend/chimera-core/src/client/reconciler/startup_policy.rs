@@ -826,6 +826,24 @@ mod tests {
     }
 
     #[test]
+    fn service_user_stop_allows_adoption_but_not_during_recovery() {
+        let stopped = evidence(
+            ServiceStatus::Running,
+            ServicePhase::Ready,
+            Some(Some(CoreStateDetail::Stopped {
+                reason: Some("stopped by user".into()),
+            })),
+            true,
+        );
+        assert!(stopped.proves_no_owned_core());
+        assert_eq!(
+            plan_owner(Service, Local, &stopped),
+            OwnerPlan::AdoptService
+        );
+        assert!(!owner_followup_required(Service, Local, &stopped, true));
+    }
+
+    #[test]
     fn error_stopped_service_requires_manager_recovery_before_another_host_starts() {
         let error_stopped = evidence(
             ServiceStatus::Running,

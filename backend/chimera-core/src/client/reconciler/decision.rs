@@ -205,7 +205,10 @@ pub fn plan_committed_target(
     let owner = host_for(observed.run_type);
     let core = match &observed.state {
         CoreState::Stopped(reason) => CoreFact::Stopped {
-            failed: reason.is_some(),
+            failed: reason.as_deref().is_some_and(|reason| {
+                owner != ExecutionHost::Service
+                    || !super::service_evidence::is_service_user_stop(reason)
+            }),
         },
         CoreState::Running => CoreFact::Running {
             verified: active_receipt.is_some() && verified_applied,
@@ -726,6 +729,40 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn service_restart_after_user_stop_does_not_fall_back_to_local() {
+        let restart = |reason: &str| {
+            plan_committed_target(
+                "target",
+                ExecutionHost::Service,
+                &CoreStatusSnapshot {
+                    instance_id: None,
+                    state: CoreState::Stopped(Some(reason.into())),
+                    state_changed_at: 3,
+                    run_type: crate::client::core_lifecycle::status::RunType::Service,
+                },
+                ServiceEvidence::CoreStopped {
+                    ready: true,
+                    phase: ServicePhase::Ready,
+                },
+                false,
+                None,
+                false,
+                Some(Attempt {
+                    target: "target".into(),
+                    host: ExecutionHost::Service,
+                    outcome: AttemptOutcome::Applied,
+                }),
+                Trigger::Start,
+            )
+        };
+        assert!(matches!(restart("stopped by user"), Some(Step::Apply)));
+        assert!(matches!(
+            restart("core crashed"),
+            Some(Step::FallBackToLocal)
+        ));
     }
 
     #[test]

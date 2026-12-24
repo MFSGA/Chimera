@@ -2,6 +2,12 @@ use super::plan::ServiceEvidence as ReconcilerServiceEvidence;
 use crate::actor_v2::{service_policy::ServicePhase, service_status::ServiceHostStatus};
 use chimera_core_manager::{CoreOwner, Epoch, RevisionId};
 use chimera_ipc::{api::status::ConfigRevisionInfo, types::ServiceStatus};
+// Service v1.13 serializes StopReason as Display text. Match only the
+// manager's exact user-stop marker. Unknown reasons may hide quarantine.
+pub(super) fn is_service_user_stop(reason: &str) -> bool {
+    reason == chimera_core_manager::StopReason::User.to_string()
+}
+
 /// What one Service probe says about a core the daemon may hold.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServiceEvidence {
@@ -13,7 +19,7 @@ pub enum ServiceEvidence {
         phase: ServicePhase,
         runtime_owned: bool,
     },
-    /// The daemon reports a stopped core with a reason. For this installation,
+    /// The daemon reports a stopped core with a non-user reason. For this installation,
     /// error stops may hide a quarantined process, so the manager must recover
     /// before another host is allowed to start. A foreign manager stays
     /// unproven and must never receive this installation's recovery command.
@@ -56,13 +62,13 @@ impl ServiceEvidence {
             (ServiceStatus::Running, Some(server)) => match &server.core_infos.detail {
                 Some(chimera_ipc::api::status::CoreStateDetail::Stopped {
                     reason: Some(reason),
-                }) => Self::CoreStoppedWithReason {
+                }) if !is_service_user_stop(reason) => Self::CoreStoppedWithReason {
                     ready,
                     phase: status.phase,
                     reason: reason.clone(),
                     runtime_owned: status.runtime_owned,
                 },
-                Some(chimera_ipc::api::status::CoreStateDetail::Stopped { reason: None }) => {
+                Some(chimera_ipc::api::status::CoreStateDetail::Stopped { .. }) => {
                     Self::CoreStopped {
                         ready,
                         phase: status.phase,

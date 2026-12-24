@@ -5842,6 +5842,12 @@ async fn service_readiness_follows_after_local_core_stops_without_explicit_inten
 /// runtime, and only then apply. Event order is the regression oracle.
 #[tokio::test]
 async fn startup_adopts_service_then_stops_running_service_owner_before_apply() {
+    for reason in [None, Some("stopped by user".to_owned())] {
+        check_service_retirement_before_apply(reason).await;
+    }
+}
+
+async fn check_service_retirement_before_apply(stopped_reason: Option<String>) {
     let events = Arc::new(Mutex::new(Vec::new()));
     let service_running = Arc::new(AtomicBool::new(true));
     let core = Arc::new(startup_owner_core(
@@ -5852,7 +5858,7 @@ async fn startup_adopts_service_then_stops_running_service_owner_before_apply() 
     let service = Arc::new(MutableStartupServiceProbe {
         events: events.clone(),
         running: service_running,
-        stopped_reason: None,
+        stopped_reason,
         runtime_owned: true,
     });
     let mut app = chimera_config::application::ChimeraAppConfig::default();
