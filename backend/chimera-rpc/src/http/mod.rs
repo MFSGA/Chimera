@@ -54,9 +54,30 @@ use self::{
     tls::HttpTlsIdentitySource,
 };
 
-/// Production assets are supplied by the composition root's Tauri adapter.
+/// A single static asset ready for HTTP delivery, optionally pre-compressed with gzip and tagged
+/// for conditional `304 Not Modified` responses.
+#[derive(Debug, Clone)]
+pub struct FrontendAsset {
+    pub mime: String,
+    pub bytes: Vec<u8>,
+    pub gzip: bool,
+    pub etag: Option<String>,
+}
+
+/// Production assets are supplied by the composition root's shell adapter.
 pub trait FrontendAssets: Send + Sync + 'static {
     fn get(&self, path: &str) -> Option<(String, Vec<u8>)>;
+
+    /// Content-negotiated lookup supporting pre-compressed `.gz` assets and ETags.
+    fn get_encoded(&self, path: &str, _accept_gzip: bool) -> Option<FrontendAsset> {
+        let (mime, bytes) = self.get(path)?;
+        Some(FrontendAsset {
+            mime,
+            bytes,
+            gzip: false,
+            etag: None,
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -284,9 +305,11 @@ impl HttpServerState {
         acceptor: Option<(TlsAcceptor, Arc<tls::CertificateSlot>)>,
     ) -> Result<Running> {
         let local = listener.local_addr()?;
+        let (acceptor, certificate) = acceptor.unzip();
         let endpoint = match (&identity, config.listen) {
-            (_, HttpListen::Lan | HttpListen::Any) => HttpEndpoint::lan(
+            (_, HttpListen::Lan | HttpListen::Any) => HttpEndpoint::lan_with_certificate(
                 local.port(),
+                certificate.clone(),
                 identity
                     .as_ref()
                     .map(|identity| identity.dns_names().to_vec())
@@ -320,7 +343,6 @@ impl HttpServerState {
             streams.watch(watcher_auth, watcher_stop).await;
         });
         let peers = PeerPolicy::of(config);
-        let (acceptor, certificate) = acceptor.unzip();
         if certificate.is_some() {
             let refresh = myself.clone();
             let stop = cancellation.clone();
@@ -622,8 +644,13 @@ enum HostPolicy {
         authority: String,
         aliases: Vec<String>,
     },
-    /// A LAN listener: any IP literal on the port, or one of the names its certificate covers.
-    Lan { port: u16, names: Vec<String> },
+    /// A LAN listener: any IP literal on the port, or one of the names its certificate covers
+    /// (read dynamically from `certificate` when present so renewed SANs work immediately).
+    Lan {
+        port: u16,
+        names: Vec<String>,
+        certificate: Option<Arc<tls::CertificateSlot>>,
+    },
 }
 
 fn authority_matches(host: &str, authority: &str, default_port: u16) -> bool {
@@ -664,9 +691,23 @@ impl HttpEndpoint {
     }
 
     /// A LAN listener, which always serves HTTPS.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn lan(port: u16, names: Vec<String>) -> Self {
+        Self::lan_with_certificate(port, None, names)
+    }
+
+    /// A LAN listener reading SAN hostnames dynamically from the live `CertificateSlot`.
+    fn lan_with_certificate(
+        port: u16,
+        certificate: Option<Arc<tls::CertificateSlot>>,
+        names: Vec<String>,
+    ) -> Self {
         Self {
-            hosts: HostPolicy::Lan { port, names },
+            hosts: HostPolicy::Lan {
+                port,
+                names,
+                certificate,
+            },
             secure: true,
         }
     }
@@ -688,7 +729,11 @@ impl HttpEndpoint {
                         .iter()
                         .any(|alias| authority_matches(host, alias, self.default_port()))
             }
-            HostPolicy::Lan { port, names } => {
+            HostPolicy::Lan {
+                port,
+                names,
+                certificate,
+            } => {
                 let (name, host_port) = match host.strip_prefix('[') {
                     Some(rest) => match rest.split_once(']') {
                         Some((address, "")) => (address, None),
@@ -708,6 +753,11 @@ impl HttpEndpoint {
                 host_port.map_or(Some(self.default_port()), |text| text.parse::<u16>().ok())
                     == Some(*port)
                     && (name.parse::<IpAddr>().is_ok()
+                        || certificate.as_ref().is_some_and(|slot| {
+                            slot.dns_names()
+                                .iter()
+                                .any(|known| known.eq_ignore_ascii_case(name))
+                        })
                         || names.iter().any(|known| known.eq_ignore_ascii_case(name)))
             }
         }
@@ -1163,6 +1213,41 @@ pub fn frontend_router(frontend: Frontend, shutdown: CancellationToken) -> Resul
     }
 }
 
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    headers
+        .get(axum::http::header::ACCEPT_ENCODING)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value.split(',').any(|item| {
+                let mut parts = item.split(';');
+                let encoding = parts.next().map(str::trim).unwrap_or("");
+                if !encoding.eq_ignore_ascii_case("gzip") {
+                    return false;
+                }
+                !parts.any(|param| {
+                    let Some((key, val)) = param.split_once('=') else {
+                        return false;
+                    };
+                    key.trim().eq_ignore_ascii_case("q")
+                        && val.trim().parse::<f32>().is_ok_and(|weight| weight <= 0.0)
+                })
+            })
+        })
+}
+
+fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
+    let target = etag.strip_prefix("W/").unwrap_or(etag);
+    headers
+        .get(axum::http::header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|header| {
+            header.split(',').any(|candidate| {
+                let candidate = candidate.trim();
+                candidate == "*" || candidate.strip_prefix("W/").unwrap_or(candidate) == target
+            })
+        })
+}
+
 async fn embedded(State(assets): State<Arc<dyn FrontendAssets>>, request: Request) -> Response {
     if request.method() != Method::GET && request.method() != Method::HEAD {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
@@ -1173,8 +1258,9 @@ async fn embedded(State(assets): State<Arc<dyn FrontendAssets>>, request: Reques
     }
     let path = decoded.trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
+    let accept_gzip = accepts_gzip(request.headers());
     // Assets and API typos must return 404 rather than the SPA HTML.
-    let asset = assets.get(path).or_else(|| {
+    let asset = assets.get_encoded(path, accept_gzip).or_else(|| {
         if !path.starts_with("bridge/")
             && !path.rsplit('/').next().unwrap_or("").contains('.')
             && request
@@ -1183,25 +1269,49 @@ async fn embedded(State(assets): State<Arc<dyn FrontendAssets>>, request: Reques
                 .and_then(|v| v.to_str().ok())
                 .is_some_and(|v| v.contains("text/html"))
         {
-            assets.get("index.html")
+            assets.get_encoded("index.html", accept_gzip)
         } else {
             None
         }
     });
     match asset {
-        Some((mime, bytes)) => {
-            let length = bytes.len();
+        Some(asset) => {
+            let cache_control = if path.starts_with("assets/") {
+                "public, max-age=31536000, immutable"
+            } else {
+                "no-cache"
+            };
+            if let Some(etag) = asset.etag.as_deref()
+                && etag_matches(request.headers(), etag)
+            {
+                let mut builder = Response::builder()
+                    .status(StatusCode::NOT_MODIFIED)
+                    .header("etag", etag)
+                    .header("vary", "Accept-Encoding")
+                    .header("cache-control", cache_control);
+                if asset.gzip {
+                    builder = builder.header("content-encoding", "gzip");
+                }
+                return builder.body(Body::empty()).unwrap();
+            }
+            let length = asset.bytes.len();
             let body = if request.method() == Method::HEAD {
                 Body::empty()
             } else {
-                Body::from(bytes)
+                Body::from(asset.bytes)
             };
-            Response::builder()
-                .header("content-type", mime)
+            let mut builder = Response::builder()
+                .header("content-type", asset.mime)
                 .header("content-length", length)
-                .header("cache-control", "no-cache")
-                .body(body)
-                .unwrap()
+                .header("vary", "Accept-Encoding")
+                .header("cache-control", cache_control);
+            if asset.gzip {
+                builder = builder.header("content-encoding", "gzip");
+            }
+            if let Some(etag) = asset.etag {
+                builder = builder.header("etag", etag);
+            }
+            builder.body(body).unwrap()
         }
         None => StatusCode::NOT_FOUND.into_response(),
     }
