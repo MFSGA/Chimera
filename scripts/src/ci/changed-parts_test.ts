@@ -6,7 +6,13 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { WORKSPACE_ROOT } from '../shared/repo-paths.ts';
-import { changedParts, partsOf, type Part } from './changed-parts.ts';
+import {
+  changedParts,
+  creditsChanged,
+  partsOf,
+  ZERO_SHA,
+  type Part,
+} from './changed-parts.ts';
 
 const sorted = (parts: Iterable<Part>) => [...parts].sort();
 
@@ -63,9 +69,26 @@ test('a change checks the union of its files parts', () => {
   assert.deepEqual(sorted(changedParts([])), []);
 });
 
+test('credits cover dependency inputs in every workspace', () => {
+  for (const file of [
+    'Cargo.toml',
+    'backend/Cargo.lock',
+    'backend/tauri/Cargo.toml',
+    'frontend/chimera/package.json',
+    'pnpm-lock.yaml',
+    'credits/components.toml',
+  ]) {
+    assert.equal(creditsChanged(['docs/README.md', file]), true, file);
+  }
+  assert.equal(
+    creditsChanged(['backend/src/lib.rs', 'src/package.json.bak']),
+    false,
+  );
+});
+
 const execFileAsync = promisify(execFile);
 
-test('Node CLI reports changes and appends GITHUB_OUTPUT with original semantics', async () => {
+test('Node CLI reports changes and appends GITHUB_OUTPUT with every output', async () => {
   const temp = await mkdtemp(path.join(tmpdir(), 'chimera-changed-parts-'));
   const output = path.join(temp, 'github-output.txt');
   const cliPath = path.join(WORKSPACE_ROOT, 'scripts/src/ci/changed-parts.ts');
@@ -77,11 +100,11 @@ test('Node CLI reports changes and appends GITHUB_OUTPUT with original semantics
     });
     assert.equal(
       full.stdout.trim(),
-      'frontend=true\nbackend=true\nscripts=true',
+      'frontend=true\nbackend=true\nscripts=true\ncredits=true',
     );
     assert.equal(
       await readFile(output, 'utf8'),
-      'frontend=true\nbackend=true\nscripts=true\n',
+      'frontend=true\nbackend=true\nscripts=true\ncredits=true\n',
     );
 
     const unchanged = await execFileAsync(process.execPath, [cliPath, 'HEAD'], {
@@ -90,25 +113,24 @@ test('Node CLI reports changes and appends GITHUB_OUTPUT with original semantics
     });
     assert.equal(
       unchanged.stdout.trim(),
-      'frontend=false\nbackend=false\nscripts=false',
+      'frontend=false\nbackend=false\nscripts=false\ncredits=false',
     );
     assert.equal(
       await readFile(output, 'utf8'),
-      'frontend=true\nbackend=true\nscripts=true\n' +
-        'frontend=false\nbackend=false\nscripts=false\n',
+      'frontend=true\nbackend=true\nscripts=true\ncredits=true\n' +
+        'frontend=false\nbackend=false\nscripts=false\ncredits=false\n',
     );
 
-    await assert.rejects(
-      execFileAsync(process.execPath, [cliPath, 'chimera-nonexistent-ref'], {
+    for (const base of [ZERO_SHA, 'chimera-nonexistent-ref']) {
+      const fallback = await execFileAsync(process.execPath, [cliPath, base], {
         cwd: temp,
         env,
-      }),
-    );
-    // An invalid Git base must not append a misleading successful classification.
+      });
+      assert.equal(fallback.stdout, full.stdout);
+    }
     assert.equal(
       await readFile(output, 'utf8'),
-      'frontend=true\nbackend=true\nscripts=true\n' +
-        'frontend=false\nbackend=false\nscripts=false\n',
+      full.stdout + unchanged.stdout + full.stdout.repeat(2),
     );
   } finally {
     await rm(temp, { recursive: true, force: true });

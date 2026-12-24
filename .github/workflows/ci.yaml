@@ -5,6 +5,9 @@ on:
       - master
       - dev
       - release-*
+  pull_request_target:
+    types: [closed]
+  merge_group:
   push:
     branches:
       - main
@@ -19,45 +22,99 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
 jobs:
+  # Entering the same concurrency group cancels the PR's running or pending CI.
+  # This base-branch event also handles conflicted PRs; never run PR code here.
+  cancel:
+    name: Cancel Closed Pull Request CI
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: echo 'Pull request closed; previous CI cancelled by concurrency.'
+
   changes:
     name: Changes
+    if: github.event_name != 'pull_request_target'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       frontend: ${{ steps.classify.outputs.frontend }}
       backend: ${{ steps.classify.outputs.backend }}
       scripts: ${{ steps.classify.outputs.scripts }}
+      credits: ${{ steps.classify.outputs.credits }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          # The pull request merge commit and its first parent, the base tip.
           fetch-depth: 2
 
-      - name: Install Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-
       - name: Install pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@v6.1.1
         with:
           run_install: false
 
+      - name: Install Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: package.json
+
+      # Resolve and fetch the diff base commit for non-PR events:
+      # - merge_group: compare against the target branch base SHA.
+      # - push: compare against the latest successful push run on this branch so
+      #   commits whose push runs failed or were dropped by concurrency are not
+      #   skipped. Missing, unreachable, or API-failed bases fall back to a full
+      #   check in `check:changed-parts`.
+      - name: Resolve diff base commit
+        id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          BRANCH_NAME: ${{ github.ref_name }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          BASE=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE="HEAD^1"
+          elif [ "$EVENT_NAME" = "merge_group" ]; then
+            BASE="$MERGE_GROUP_BASE"
+            if [ -n "$BASE" ]; then
+              git fetch --no-tags --depth=1 origin "$BASE" || true
+            fi
+          elif [ "$EVENT_NAME" = "push" ]; then
+            BASE=$(gh api --method GET \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yaml/runs" \
+              -f branch="$BRANCH_NAME" \
+              -f event=push \
+              -f status=success \
+              -f per_page=5 \
+              | jq -r --arg sha "$CURRENT_SHA" '[.workflow_runs[] | select(.head_sha != $sha) | .head_sha][0] // ""') || BASE=""
+            if [ -n "$BASE" ]; then
+              git fetch --no-tags --depth=1 origin "$BASE" || true
+            fi
+          fi
+          echo "sha=$BASE" >> "$GITHUB_OUTPUT"
+
+      # The rules live in scripts/src/ci/changed-parts.ts.
       - name: Classify changed paths
         id: classify
         run: pnpm run check:changed-parts "$BASE"
         env:
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+          BASE: ${{ steps.base.outputs.sha }}
 
   lint:
     name: Lint
     needs: [changes]
-    if: ${{ always() && !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request_target' }}
     strategy:
       matrix:
         targets:
@@ -71,6 +128,7 @@ jobs:
     env:
       FRONTEND: ${{ needs.changes.outputs.frontend }}
       BACKEND: ${{ needs.changes.outputs.backend }}
+      CREDITS: ${{ needs.changes.outputs.credits }}
       SCRIPTS: ${{ needs.changes.outputs.scripts }}
       # Match ref: Ubuntu always runs formatting; non-Linux lint needs Rust changes.
       # Script-only cross-platform coverage belongs in a separate unit-test matrix.
@@ -153,7 +211,7 @@ jobs:
       - name: Get pnpm store directory
         if: env.RUN == 'true'
         shell: bash
-        run: echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_ENV"
 
       - uses: actions/cache@v6
         name: Setup pnpm cache
