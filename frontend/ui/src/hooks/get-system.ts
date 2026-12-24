@@ -26,8 +26,9 @@ export function getSystem() {
 
   if (ua.includes('Mac OS X') || platform === 'darwin') return 'macos';
 
-  if (/windows nt|win64|win32/i.test(ua) || platform === 'win32')
+  if (/windows nt|win64|win32/i.test(ua) || platform === 'win32') {
     return 'windows';
+  }
 
   if (/linux/i.test(ua)) return 'linux';
 
