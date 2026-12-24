@@ -1107,7 +1107,7 @@ mod tests {
                 server: Some(StatusResBody {
                     logs: None,
                     log_query_version: None,
-                    version: Cow::Borrowed("1.11.2"),
+                    version: Cow::Borrowed(crate::service::compat::REQUIRED_SERVICE_MIN),
                     core_infos: CoreInfos {
                         instance_id: None,
                         r#type: None,

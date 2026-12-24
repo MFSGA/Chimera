@@ -2823,7 +2823,7 @@ pub(crate) mod tests {
         async fn probe(&self) -> Result<String, chimera_contracts::service::ServiceCommandError> {
             Ok(serde_json::to_string(&chimera_ipc::types::StatusInfo {
                 name: "chimera-service".into(),
-                version: "1.10.1".into(),
+                version: chimera_core::service::compat::REQUIRED_SERVICE_MIN.into(),
                 status: chimera_ipc::types::ServiceStatus::NotInstalled,
                 server: None,
             })

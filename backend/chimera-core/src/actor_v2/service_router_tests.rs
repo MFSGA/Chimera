@@ -4,6 +4,7 @@ use std::sync::{
 };
 
 use super::*;
+use crate::service::compat::REQUIRED_SERVICE_MIN;
 
 fn service_command_error(reason: &'static str) -> chimera_contracts::service::ServiceCommandError {
     chimera_contracts::service::ServiceCommandError::RunServiceStatus {
@@ -232,7 +233,7 @@ impl ServiceProcessControl for FakeDaemon {
             self.release.notified().await;
         }
         self.updates.fetch_add(1, Ordering::SeqCst);
-        self.state.lock().unwrap().2 = "1.10.1".to_owned();
+        self.state.lock().unwrap().2 = REQUIRED_SERVICE_MIN.to_owned();
         Ok(())
     }
     async fn restart_daemon(&self) -> Result<(), chimera_contracts::service::ServiceCommandError> {
@@ -296,7 +297,7 @@ async fn adopt_once_reaped(client: &ServiceClient, daemon: &FakeDaemon) -> Endpo
 /// start another elevated command.
 #[tokio::test]
 async fn a_helper_that_outlives_its_bound_blocks_endpoint_handing_until_it_ends() {
-    let daemon = FakeDaemon::new(false, false, "1.10.1");
+    let daemon = FakeDaemon::new(false, false, REQUIRED_SERVICE_MIN);
     let client = ServiceClient::spawn_with_bounds(
         daemon.clone(),
         daemon.clone(),
@@ -314,7 +315,7 @@ async fn a_helper_that_outlives_its_bound_blocks_endpoint_handing_until_it_ends(
 
     // The elevated install has already taken effect; its helper has not
     // returned. A probe now reads a stable `Ready`.
-    *daemon.state.lock().unwrap() = (true, true, "1.10.1".to_owned());
+    *daemon.state.lock().unwrap() = (true, true, REQUIRED_SERVICE_MIN.to_owned());
     assert_eq!(client.probe().await.unwrap().phase, ServicePhase::Ready);
     let conflicts = [
         client.adopt_if_ready().await.err().map(|error| error.kind),
@@ -363,7 +364,7 @@ async fn a_startup_update_that_outlives_its_bound_blocks_adoption_until_it_ends(
     .unwrap();
     daemon.parked.notified().await;
 
-    daemon.state.lock().unwrap().2 = "1.10.1".to_owned();
+    daemon.state.lock().unwrap().2 = REQUIRED_SERVICE_MIN.to_owned();
     assert_eq!(client.probe().await.unwrap().phase, ServicePhase::Ready);
     assert_eq!(
         client.adopt_if_ready().await.err().map(|error| error.kind),
@@ -383,7 +384,7 @@ async fn a_startup_update_that_outlives_its_bound_blocks_adoption_until_it_ends(
 /// follows what the helper did.
 #[tokio::test]
 async fn command_settled_waits_out_a_running_helper_and_reaps_it_with_one_probe() {
-    let daemon = FakeDaemon::new(false, false, "1.10.1");
+    let daemon = FakeDaemon::new(false, false, REQUIRED_SERVICE_MIN);
     daemon.fail_start.store(true, Ordering::SeqCst);
     let client = ServiceClient::spawn_with_bounds(
         daemon.clone(),
@@ -421,7 +422,7 @@ async fn command_settled_waits_out_a_running_helper_and_reaps_it_with_one_probe(
 
 #[tokio::test]
 async fn ensure_ready_converges_from_not_installed_through_the_gate() {
-    let daemon = FakeDaemon::new(false, false, "1.10.1");
+    let daemon = FakeDaemon::new(false, false, REQUIRED_SERVICE_MIN);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
         .unwrap();
@@ -438,7 +439,16 @@ async fn ensure_ready_converges_from_not_installed_through_the_gate() {
 
 #[tokio::test]
 async fn an_outdated_daemon_is_upgraded_once_at_startup() {
-    for version in ["1.4.5", "1.9.9", "1.10.0"] {
+    for version in [
+        "1.4.5",
+        "1.9.9",
+        "1.10.0",
+        "1.10.1",
+        "1.11.1",
+        "1.11.2",
+        "1.12.0",
+        "1.13.0-rc.1",
+    ] {
         let daemon = FakeDaemon::new(true, true, version);
         let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
             .await
@@ -520,7 +530,7 @@ async fn the_version_gate_fails_closed() {
 
 #[tokio::test]
 async fn uninstall_refuses_while_the_daemon_owns_a_running_core() {
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     daemon.set_detail(Some(CoreStateDetail::Running { epoch: 1, pid: 42 }));
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
@@ -539,7 +549,7 @@ async fn uninstall_refuses_while_the_daemon_owns_a_running_core() {
 
 #[tokio::test]
 async fn uninstall_stops_the_daemon_before_removing_it() {
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     daemon.set_detail(Some(CoreStateDetail::Stopped { reason: None }));
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
@@ -554,7 +564,7 @@ async fn uninstall_stops_the_daemon_before_removing_it() {
 
 #[tokio::test]
 async fn uninstall_refuses_when_the_daemon_will_not_stop() {
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     daemon.set_detail(Some(CoreStateDetail::Stopped { reason: None }));
     daemon.stop_succeeds.store(false, Ordering::SeqCst);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
@@ -570,7 +580,7 @@ async fn uninstall_refuses_when_the_daemon_will_not_stop() {
 
 #[tokio::test]
 async fn explicit_start_rearms_an_exhausted_daemon() {
-    let daemon = FakeDaemon::new(true, false, "1.10.1");
+    let daemon = FakeDaemon::new(true, false, REQUIRED_SERVICE_MIN);
     let client = ServiceClient::spawn(daemon.clone(), daemon, 0)
         .await
         .unwrap();
@@ -584,7 +594,7 @@ async fn explicit_start_rearms_an_exhausted_daemon() {
 #[tokio::test]
 async fn recovery_distinguishes_failed_start_from_an_unconfirmed_timeout() {
     for hangs in [false, true] {
-        let daemon = FakeDaemon::new(true, false, "1.10.1");
+        let daemon = FakeDaemon::new(true, false, REQUIRED_SERVICE_MIN);
         daemon.fail_start.store(!hangs, Ordering::SeqCst);
         daemon.hang_start.store(hangs, Ordering::SeqCst);
         let client = ServiceClient::spawn_with_bounds(
@@ -615,7 +625,7 @@ async fn recovery_distinguishes_failed_start_from_an_unconfirmed_timeout() {
 
 #[tokio::test]
 async fn recovery_retries_a_live_daemon_without_a_status_response() {
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 3)
         .await
         .unwrap();
@@ -629,7 +639,7 @@ async fn recovery_retries_a_live_daemon_without_a_status_response() {
 
 #[tokio::test]
 async fn endpoint_down_restarts_within_budget_then_latches_exhausted() {
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 1)
         .await
         .unwrap();
@@ -668,7 +678,7 @@ async fn endpoint_down_restarts_within_budget_then_latches_exhausted() {
 /// a core that is coming up.
 #[tokio::test]
 async fn uninstall_refuses_on_transitional_detail() {
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     daemon.set_detail(Some(CoreStateDetail::Starting { epoch: 3 }));
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
@@ -683,7 +693,7 @@ async fn uninstall_refuses_on_transitional_detail() {
 /// nothing is not permission.
 #[tokio::test]
 async fn uninstall_refuses_when_the_running_daemon_cannot_be_probed() {
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     daemon.probe_blind.store(true, Ordering::SeqCst);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
@@ -707,7 +717,7 @@ async fn uninstall_refuses_when_the_running_daemon_cannot_be_probed() {
 /// `StopDaemon` first, which makes the answer knowable.
 #[tokio::test]
 async fn uninstall_refuses_when_detail_is_missing() {
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     daemon.set_detail(None);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
@@ -730,7 +740,7 @@ async fn uninstall_refuses_when_detail_is_missing() {
 /// whatever its last published detail said.
 #[tokio::test]
 async fn uninstall_proceeds_when_the_daemon_is_stopped() {
-    let daemon = FakeDaemon::new(true, false, "1.10.1");
+    let daemon = FakeDaemon::new(true, false, REQUIRED_SERVICE_MIN);
     daemon.set_detail(Some(CoreStateDetail::Running { epoch: 1, pid: 42 }));
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
@@ -751,7 +761,7 @@ async fn uninstall_proceeds_when_the_daemon_is_stopped() {
 /// the next `RecoverEndpoint` restart it.
 #[tokio::test]
 async fn exhausted_survives_probes_until_an_explicit_ensure_ready() {
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 0)
         .await
         .unwrap();
@@ -804,7 +814,7 @@ async fn refused_service_command_keeps_the_probed_phase() {
         (false, ServiceCommand::Install, ServicePhase::NotInstalled),
         (true, ServiceCommand::Start, ServicePhase::DaemonStopped),
     ] {
-        let daemon = FakeDaemon::new(installed, false, "1.10.1");
+        let daemon = FakeDaemon::new(installed, false, REQUIRED_SERVICE_MIN);
         *daemon.command_failure.lock().unwrap() = Some(consent_refusal(command));
         let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
             .await
@@ -819,7 +829,7 @@ async fn refused_service_command_keeps_the_probed_phase() {
         assert_eq!(client.probe().await.unwrap().phase, phase);
     }
 
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     *daemon.command_failure.lock().unwrap() = Some(consent_refusal(ServiceCommand::Stop));
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
@@ -856,7 +866,7 @@ async fn service_consent_refusal_is_not_retryable() {
             true,
         ),
     ] {
-        let daemon = FakeDaemon::new(true, false, "1.10.1");
+        let daemon = FakeDaemon::new(true, false, REQUIRED_SERVICE_MIN);
         *daemon.command_failure.lock().unwrap() = Some(failure);
         let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 3)
             .await
@@ -876,7 +886,7 @@ async fn service_consent_refusal_is_not_retryable() {
 /// published. `Installing` forever reads as "still working".
 #[tokio::test]
 async fn a_failed_install_leaves_the_probed_phase_not_the_transitional_one() {
-    let daemon = FakeDaemon::new(false, false, "1.10.1");
+    let daemon = FakeDaemon::new(false, false, REQUIRED_SERVICE_MIN);
     daemon.fail_install.store(true, Ordering::SeqCst);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
@@ -897,7 +907,7 @@ async fn a_failed_install_leaves_the_probed_phase_not_the_transitional_one() {
 
 #[tokio::test]
 async fn a_failed_start_leaves_the_probed_phase_not_the_transitional_one() {
-    let daemon = FakeDaemon::new(true, false, "1.10.1");
+    let daemon = FakeDaemon::new(true, false, REQUIRED_SERVICE_MIN);
     daemon.fail_start.store(true, Ordering::SeqCst);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
@@ -925,7 +935,7 @@ async fn a_failed_start_leaves_the_probed_phase_not_the_transitional_one() {
 /// a "cannot be determined" message.
 #[tokio::test]
 async fn uninstall_refuses_when_the_probe_fails_outright() {
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     daemon.probe_fail.store(true, Ordering::SeqCst);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
@@ -952,7 +962,7 @@ async fn uninstall_refuses_when_the_probe_fails_outright() {
 /// loop instead of reporting the true, retryable unknown.
 #[tokio::test]
 async fn ensure_ready_reports_a_retryable_error_when_the_probe_fails() {
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     daemon.probe_fail.store(true, Ordering::SeqCst);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
@@ -976,7 +986,7 @@ async fn ensure_ready_reports_a_retryable_error_when_the_probe_fails() {
 /// anything: it does not know there is nothing already running.
 #[tokio::test]
 async fn endpoint_down_does_not_start_when_the_probe_fails() {
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     daemon.probe_fail.store(true, Ordering::SeqCst);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
@@ -991,7 +1001,7 @@ async fn endpoint_down_does_not_start_when_the_probe_fails() {
 
 #[tokio::test]
 async fn session_end_probe_publishes_unknown_without_starting_the_daemon() {
-    let daemon = FakeDaemon::new(true, false, "1.10.1");
+    let daemon = FakeDaemon::new(true, false, REQUIRED_SERVICE_MIN);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
         .unwrap();
@@ -1012,7 +1022,7 @@ async fn session_end_probe_publishes_unknown_without_starting_the_daemon() {
 /// test's wall clock.
 #[tokio::test]
 async fn ensure_ready_times_out_a_hung_install_and_the_actor_stays_responsive() {
-    let daemon = FakeDaemon::new(false, false, "1.10.1");
+    let daemon = FakeDaemon::new(false, false, REQUIRED_SERVICE_MIN);
     daemon.hang_install.store(true, Ordering::SeqCst);
     let client = ServiceClient::spawn_with_bounds(
         daemon.clone(),
@@ -1162,7 +1172,7 @@ fn every_message_budget_outlasts_its_own_worst_case_leg_sum() {
 /// changed, and never converges the daemon it finds stopped.
 #[tokio::test]
 async fn the_health_check_probes_while_on_and_publishes_only_changes() {
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
         .unwrap();
@@ -1221,7 +1231,7 @@ async fn the_health_check_probes_while_on_and_publishes_only_changes() {
 /// that failed proves no restart, a daemon seen stopped does.
 #[tokio::test]
 async fn only_a_settled_restart_makes_a_new_ready_generation() {
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
         .unwrap();
@@ -1247,7 +1257,7 @@ async fn only_a_settled_restart_makes_a_new_ready_generation() {
 /// stop/start commands that could leave a usable daemon in between.
 #[tokio::test]
 async fn native_restart_preserves_single_service_actor_command_boundary() {
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
         .unwrap();
@@ -1273,7 +1283,7 @@ async fn native_restart_preserves_single_service_actor_command_boundary() {
 /// that stopped answering.
 #[tokio::test]
 async fn daemon_not_running_answers_from_the_os_state() {
-    let daemon = FakeDaemon::new(true, true, "1.10.1");
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
         .await
         .unwrap();

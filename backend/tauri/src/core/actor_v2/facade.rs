@@ -1774,7 +1774,9 @@ mod tests {
         async fn probe(&self) -> Result<String, ServiceCommandError> {
             let info = chimera_ipc::types::StatusInfo {
                 name: std::borrow::Cow::Borrowed("chimera-service"),
-                version: std::borrow::Cow::Borrowed("1.11.1"),
+                version: std::borrow::Cow::Borrowed(
+                    chimera_core::service::compat::REQUIRED_SERVICE_MIN,
+                ),
                 status: if self.running_probe {
                     chimera_ipc::types::ServiceStatus::Running
                 } else {

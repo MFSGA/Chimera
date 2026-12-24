@@ -75,7 +75,9 @@ fn startup_recovery_evidence_detects_same_generation_probe_recovery() {
             server: Some(chimera_ipc::api::status::StatusResBody {
                 logs: None,
                 log_query_version: None,
-                version: std::borrow::Cow::Borrowed("1.11.1"),
+                version: std::borrow::Cow::Borrowed(
+                    chimera_core::service::compat::REQUIRED_SERVICE_MIN,
+                ),
                 core_infos: chimera_ipc::api::status::CoreInfos {
                     instance_id: Some("service-instance".into()),
                     r#type: None,
@@ -367,7 +369,7 @@ async fn ref_service_actor_does_not_publish_duplicate_legacy_status_or_probe() {
 
     client.observe_service_status(chimera_ipc::types::StatusInfo {
         name: "chimera-service".into(),
-        version: "1.10.1".into(),
+        version: chimera_core::service::compat::REQUIRED_SERVICE_MIN.into(),
         status: chimera_ipc::types::ServiceStatus::Stopped,
         server: None,
     });
@@ -2305,7 +2307,7 @@ impl ServiceLifecyclePort for ActorEvidenceService {
         }
         Ok(chimera_ipc::types::StatusInfo {
             name: "chimera-service".into(),
-            version: "1.10.1".into(),
+            version: chimera_core::service::compat::REQUIRED_SERVICE_MIN.into(),
             status: chimera_ipc::types::ServiceStatus::NotInstalled,
             server: None,
         })
@@ -2373,12 +2375,16 @@ impl ServiceLifecyclePort for StartupServiceProbe {
         };
         Ok(chimera_ipc::types::StatusInfo {
             name: std::borrow::Cow::Borrowed("chimera-service"),
-            version: std::borrow::Cow::Borrowed("1.11.1"),
+            version: std::borrow::Cow::Borrowed(
+                chimera_core::service::compat::REQUIRED_SERVICE_MIN,
+            ),
             status: chimera_ipc::types::ServiceStatus::Running,
             server: Some(chimera_ipc::api::status::StatusResBody {
                 logs: None,
                 log_query_version: None,
-                version: std::borrow::Cow::Borrowed("1.11.1"),
+                version: std::borrow::Cow::Borrowed(
+                    chimera_core::service::compat::REQUIRED_SERVICE_MIN,
+                ),
                 core_infos: chimera_ipc::api::status::CoreInfos {
                     instance_id: Some("9af54a67-fc31-4dcb-8422-26644c6277c8".into()),
                     r#type: None,
@@ -2835,12 +2841,16 @@ impl ServiceLifecyclePort for MutableStartupServiceProbe {
         };
         Ok(chimera_ipc::types::StatusInfo {
             name: std::borrow::Cow::Borrowed("chimera-service"),
-            version: std::borrow::Cow::Borrowed("1.11.1"),
+            version: std::borrow::Cow::Borrowed(
+                chimera_core::service::compat::REQUIRED_SERVICE_MIN,
+            ),
             status: chimera_ipc::types::ServiceStatus::Running,
             server: Some(chimera_ipc::api::status::StatusResBody {
                 logs: None,
                 log_query_version: None,
-                version: std::borrow::Cow::Borrowed("1.11.1"),
+                version: std::borrow::Cow::Borrowed(
+                    chimera_core::service::compat::REQUIRED_SERVICE_MIN,
+                ),
                 core_infos: chimera_ipc::api::status::CoreInfos {
                     instance_id: Some("9af54a67-fc31-4dcb-8422-26644c6277c8".into()),
                     r#type: None,
@@ -2896,7 +2906,9 @@ impl ServiceLifecyclePort for ToggleStartupServiceProbe {
         };
         Ok(chimera_ipc::types::StatusInfo {
             name: std::borrow::Cow::Borrowed("chimera-service"),
-            version: std::borrow::Cow::Borrowed("1.11.1"),
+            version: std::borrow::Cow::Borrowed(
+                chimera_core::service::compat::REQUIRED_SERVICE_MIN,
+            ),
             status: if ready {
                 chimera_ipc::types::ServiceStatus::Running
             } else {
@@ -2905,7 +2917,9 @@ impl ServiceLifecyclePort for ToggleStartupServiceProbe {
             server: ready.then(|| chimera_ipc::api::status::StatusResBody {
                 logs: None,
                 log_query_version: None,
-                version: std::borrow::Cow::Borrowed("1.11.1"),
+                version: std::borrow::Cow::Borrowed(
+                    chimera_core::service::compat::REQUIRED_SERVICE_MIN,
+                ),
                 core_infos: chimera_ipc::api::status::CoreInfos {
                     instance_id: Some("9af54a67-fc31-4dcb-8422-26644c6277c8".into()),
                     r#type: None,

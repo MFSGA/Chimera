@@ -71,7 +71,7 @@ impl ServiceProcessControl for PersistentlyStoppedService {
         }
         Ok(serde_json::to_string(&StatusInfo {
             name: "chimera-service".into(),
-            version: "1.10.1".into(),
+            version: chimera_core::service::compat::REQUIRED_SERVICE_MIN.into(),
             status: ServiceStatus::Stopped,
             server: None,
         })
@@ -107,7 +107,7 @@ impl ServiceProcessControl for OfflineService {
         self.probes.fetch_add(1, Ordering::SeqCst);
         Ok(serde_json::to_string(&StatusInfo {
             name: "chimera-service".into(),
-            version: "1.10.1".into(),
+            version: chimera_core::service::compat::REQUIRED_SERVICE_MIN.into(),
             status: ServiceStatus::NotInstalled,
             server: None,
         })
@@ -251,7 +251,10 @@ async fn lifecycle_service_probe_and_settlement_use_ref_actor_not_facade() {
         .await
         .expect("ServiceActor probe must remain authoritative");
     assert_eq!(observed.name, "chimera-service");
-    assert_eq!(observed.version, "1.10.1");
+    assert_eq!(
+        observed.version,
+        chimera_core::service::compat::REQUIRED_SERVICE_MIN
+    );
     assert_eq!(observed.status, ServiceStatus::NotInstalled);
     assert!(daemon.probes.load(Ordering::SeqCst) > 0);
     let actor_status = ServiceLifecyclePort::actor_status(&adapter)

@@ -37,12 +37,12 @@ mod tests {
     fn actor_status(phase: ActorServicePhase) -> ActorServiceStatus {
         ActorServiceStatus {
             name: "chimera-service".into(),
-            version: "1.10.1".into(),
+            version: chimera_core::service::compat::REQUIRED_SERVICE_MIN.into(),
             status: ServiceStatus::Running,
             server: None,
             phase,
             compat: ServiceCompat::Compatible {
-                server_version: "1.10.1".into(),
+                server_version: chimera_core::service::compat::REQUIRED_SERVICE_MIN.into(),
             },
             restart_attempts: 2,
             settled_ready: true,

@@ -433,12 +433,12 @@ mod tests {
         fn status_json(&self) -> String {
             let info = StatusInfo {
                 name: Cow::Borrowed("chimera-service"),
-                version: Cow::Borrowed("1.11.1"),
+                version: Cow::Borrowed(crate::service::compat::REQUIRED_SERVICE_MIN),
                 status: *self.status.lock().unwrap(),
                 server: Some(StatusResBody {
                     logs: None,
                     log_query_version: None,
-                    version: Cow::Borrowed("1.11.1"),
+                    version: Cow::Borrowed(crate::service::compat::REQUIRED_SERVICE_MIN),
                     core_infos: CoreInfos {
                         instance_id: None,
                         r#type: None,

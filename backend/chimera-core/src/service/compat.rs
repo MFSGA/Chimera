@@ -11,9 +11,9 @@ use chimera_ipc::types::{ServiceStatus, StatusInfo};
 /// The service release line used by the app.
 pub const REQUIRED_SERVICE_MAJOR: u64 = 1;
 
-/// The first service release with the complete CoreControl endpoint set used
-/// by this app. Version 1.10.0 lacks `/core/check` and cannot host a runtime.
-pub const REQUIRED_SERVICE_MIN: &str = "1.10.1";
+/// Require the bundled native-store and log-directory contract. Earlier daemons
+/// may decode status but lack owner-checked stop/recovery or service log metadata.
+pub const REQUIRED_SERVICE_MIN: &str = "1.13.0";
 
 pub use chimera_runtime_values::core_status::ServiceCompat;
 
