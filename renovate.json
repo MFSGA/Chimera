@@ -79,6 +79,18 @@
     {
       "groupName": "Testing packages",
       "matchPackageNames": ["/vitest/", "/cypress/", "/wdio/"]
+    },
+    {
+      "description": "Review Actions updates with a regenerated actions.lock",
+      "matchManagers": ["github-actions"],
+      "automerge": false
+    },
+    {
+      "description": "Keep the Linux packaging glibc baseline until deliberately migrated",
+      "matchManagers": ["github-actions"],
+      "matchFileNames": [".github/workflows/deps-build-linux.yaml"],
+      "matchPackageNames": ["ubuntu"],
+      "enabled": false
     }
   ],
   "prConcurrentLimit": 10,

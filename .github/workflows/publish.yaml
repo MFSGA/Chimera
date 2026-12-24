@@ -87,7 +87,7 @@ jobs:
           GITHUB_REPO: ${{ github.repository }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Commit changes
-        uses: stefanzweifel/git-auto-commit-action@v7
+        uses: stefanzweifel/git-auto-commit-action@v7.3.1
         with:
           commit_message: 'chore: bump version to v${{ steps.update-version.outputs.version }}'
           commit_user_name: 'github-actions[bot]'
@@ -101,7 +101,7 @@ jobs:
           name: Clash Chimera v${{steps.update-version.outputs.version}}
           tag_name: 'v${{ steps.update-version.outputs.version }}'
       - name: Trigger release build
-        uses: actions/github-script@v9
+        uses: actions/github-script@v9.0.0
         env:
           RELEASE_TAG: v${{ steps.update-version.outputs.version }}
           RELEASE_BODY: ${{ steps.build-changelog.outputs.content }}

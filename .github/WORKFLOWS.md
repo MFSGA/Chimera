@@ -6,16 +6,16 @@
 
 ## 1. 已部署流程
 
-| 工作流                                  | 触发条件                                                     | 当前实际边界/权限                                                                                                                                                                                                               |
-| --------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ci.yaml`（CI）                         | PR/push 至 `main`、`master`、`dev`、`release-*`              | `contents: read`；按路径分类运行跨系统 lint/Rust/frontend/tests/build，文档类变化可能仅运行 Ubuntu 格式/基础步骤                                                                                                                |
-| `e2e.yaml`（Tauri E2E）                 | PR 至上述分支、相关路径 push、定时每日及 workflow_dispatch   | `contents: read`；Windows PR/定时先运行 `hermetic`，E2E 二进制成功构建后再以独立 app 会话运行 `subscription-onboarding` 和 `profile-auto-update-main`；相关 push 为 `smoke`；手动运行可选独立套件；额外执行 controller-fallback |
-| `renovate.yaml`（Renovate）             | 每 6 小时/手动/配置变更 push                                 | 有 `contents/pull-requests/issues: write`，使用 `RENOVATE_TOKEN`；`renovate.json` 允许 **patch/minor 在检查通过后自动合并**，不是通用 Codex auto-merge                                                                          |
-| `daily.yml`（Daily）                    | 定时每日/手动                                                | `contents: write`；master 清单变化时通过 GraphQL `createCommitOnBranch` 写入，`expectedHeadOid` 防止覆盖新提交；master 规则集只要求线性历史，不要求签名；`dev` 分支旧式 Git 推送未改动                                          |
-| `target-dev-build.yaml`（开发版构建）   | 定时每日/手动                                                | 为各平台构建 `pre-release` 资产，串联 tag、上传、updater 等**写状态**作业                                                                                                                                                       |
-| `publish.yaml`（稳定发布入口）          | **手动 workflow_dispatch**，versionType 为 major/minor/patch | `contents/actions/discussions: write`，更新版本/变更日志、提交/tag，生成 draft Release 并 dispatch `target-release-build.yaml`                                                                                                  |
-| `target-release-build.yaml`（发行链路） | 手动 workflow_dispatch（由 Publish 触发或单独调用）          | 预检 tag 与 draft Release；构建多个平台资产、创建 updater；部分 job 使用 `contents: write`、`id-token: write`，并向子工作流传递 secrets                                                                                         |
-| `deps-*.yaml`                           | 受控可复用工作流                                             | 打包/上传/更新 tag、签名及 updater；属于发行权限边界，需单独 L3 审查                                                                                                                                                            |
+| 工作流                                  | 触发条件                                                        | 当前实际边界/权限                                                                                                                                                                                                               |
+| --------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ci.yaml`（CI）                         | PR、合并队列、推送至 main、master、dev、release-*，以及 PR 关闭 | 关闭事件只取消对应 PR 的旧任务，无权限且不检出代码。其他事件默认只读，Changes 额外读取 Actions 历史。推送以同分支上一次成功的 CI 为基线，基线不可用时全量检查，保留运行中的推送检查。                                           |
+| `e2e.yaml`（Tauri E2E）                 | PR 至上述分支、相关路径 push、定时每日及 workflow_dispatch      | `contents: read`；Windows PR/定时先运行 `hermetic`，E2E 二进制成功构建后再以独立 app 会话运行 `subscription-onboarding` 和 `profile-auto-update-main`；相关 push 为 `smoke`；手动运行可选独立套件；额外执行 controller-fallback |
+| `renovate.yaml`（Renovate）             | 每 6 小时、手动或配置变更推送                                   | 使用 RENOVATE_TOKEN 管理更新。普通 patch/minor 通过检查后可自动合并，Actions 依赖需要人工审查及更新锁文件。                                                                                                                     |
+| `daily.yml`（Daily）                    | 定时每日或手动                                                  | master 用 Node、dev 用 Deno 生成清单。两者只暂存 `manifest/version.json`，有变化时提交并普通推送到对应分支。                                                                                                                    |
+| `target-dev-build.yaml`（开发版构建）   | 定时每日/手动                                                   | 为各平台构建 `pre-release` 资产，串联 tag、上传、updater 等**写状态**作业                                                                                                                                                       |
+| `publish.yaml`（稳定发布入口）          | **手动 workflow_dispatch**，versionType 为 major/minor/patch    | `contents/actions: write`，更新版本/变更日志、提交/tag，生成 draft Release 并 dispatch `target-release-build.yaml`                                                                                                              |
+| `target-release-build.yaml`（发行链路） | 手动或 Publish 派发                                             | 预检标签与草稿，六个目标构建完成后上传、生成对应标签的 updater，再公开草稿。默认只读，按任务赋予写权限，按需传递签名凭据。                                                                                                      |
+| `deps-*.yaml`                           | 受控可复用工作流                                                | 打包/上传/更新 tag、签名及 updater；属于发行权限边界，需单独 L3 审查                                                                                                                                                            |
 
 重要：`ci.yaml` 中 Rust 测试只在相关路径分类为 backend 后执行，并非所有 PR 都有完整跨平台 Rust 覆盖。更重要的是 `e2e.yaml` 的 PR hermetic 测试包含 Agent fixture，不会验证真实系统代理修改、Service 安装、TUN、网络、升级或冷启动。
 
@@ -30,7 +30,9 @@
 - **根因必须与 ref 和用户行为交叉验证**：按固定 ref SHA 对照对应 UI/路由/实现，再结合提交历史和真实用户路径区分产品缺陷、测试选择器错误、驱动/环境差异与时序问题；明确事实/假设/复现证据。E2E 优先由 WebDriver 点击、输入、导航、拖动和窗口操作驱动，最终验证可见与可操作的 UI；内部 DOM/IPC/React 数据仅用于准备、独立诊断或清理，不能绕过被测操作。禁止为变绿跳过测试、放宽断言、盲目延长超时或用内部状态替代用户验收。
 - Windows Service/TUN 的 `test:system` 可能安装/修改真实系统服务和路由，**禁止在一般 CI、日常机器或无明确授权的 Agent 中运行**；须按 E2E README 在专用一次性 VM 中人工开启。
 - `pnpm prepare:check`、`pnpm check:service-runtime`、Rust lock/core pin、生成代码/sidecar/updater 一致性属于实际边界；不可删掉失败校验来使 PR 通过。
-- 参照固定 `ref/.github/workflows/ci.yml` 的独立跨平台 Unit Test 矩阵：`ci.yaml` 的 `test_prepare` 作业在 `scripts` 或 `backend` 改动时，对 Ubuntu、macOS、Windows 运行 Node.js 24 类型检查及 `node:test` 资源准备测试。与上游一样，真实 `pnpm run prepare:check` 下载只在 backend 相关 lint/build 执行，避免脚本改动导致三个平台重复下载资源；原有 Ubuntu Deno `test:manifest` 保留为迁移兼容回归。CI 保持 `pnpm install --frozen-lockfile`、既有分支触发器和只读权限，正式构建及 E2E 仍调用根目录脚本入口。
+- `build_frontend` 在前端或后端变化时生成一次共享 CI 产物。只在此作业设置 `CHIMERA_CI_SHARED_FRONTEND=1`，应用由 WebView 识别系统。正式包仍按目标平台构建。
+- 三平台 lint、`test_unit`、Build Tauri 分开运行。后端变化时校验 Service 固定版本、执行 `pnpm prepare:check --cli-profile dev`，以 `ci-release` 检查优化构建。脚本单独变化时只运行相应检查和资源准备测试，不下载真实内核。依赖变化时用 cargo-about 检查开源声明。
+- 更改工作流的外部 Action 后，运行 `gh actions-lock` 更新 `.github/workflows/actions.lock`，审查版本和 SHA 差异，再执行 `gh actions-lock --no-fix` 与 `actionlint`。
 - PR/push 执行权限不等于有发布授权；Release/Dev 发布流程可能修改 Git tag、draft Release、资产、manifest 或签名，不能把预发布说成纯只读构建。
 
 ## 3. 新增 Codex 自动化的门槛（计划，不是现状）

@@ -93,7 +93,7 @@ jobs:
           node-version-file: package.json
           cache: 'pnpm'
 
-      - uses: denoland/setup-deno@v2
+      - uses: denoland/setup-deno@v2.0.5
         with:
           deno-version: v2.x
 

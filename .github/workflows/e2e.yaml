@@ -61,7 +61,7 @@ jobs:
       E2E_SUITE: ${{ github.event_name == 'schedule' && 'hermetic' || github.event_name == 'workflow_dispatch' && inputs.suite || github.event_name == 'pull_request' && 'hermetic' || 'smoke' }}
       CHIMERA_E2E_ARTIFACT_DIR: ${{ github.workspace }}/artifacts/e2e
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           submodules: true
           persist-credentials: false
@@ -73,7 +73,7 @@ jobs:
           rustc --version
           cargo --version
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@v6.1.1
         name: Install pnpm
         with:
           run_install: false
@@ -85,11 +85,11 @@ jobs:
           cache: 'pnpm'
 
       - name: Install Deno
-        uses: denoland/setup-deno@v2
+        uses: denoland/setup-deno@v2.0.5
         with:
           deno-version: v2.x
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2.9.3
         name: Cache Rust dependencies
         with:
           workspaces: |
@@ -141,7 +141,7 @@ jobs:
 
       - name: Upload E2E diagnostics
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: tauri-e2e-diagnostics-${{ github.run_id }}
           path: ${{ github.workspace }}/artifacts/e2e
