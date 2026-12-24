@@ -63,7 +63,7 @@ jobs:
     needs: [release_preflight]
     uses: ./.github/workflows/deps-build-windows-nsis.yaml
     with:
-      portable: false
+      portable: true
       nightly: false
       fixed-webview: false
       arch: 'x86_64'
@@ -94,7 +94,7 @@ jobs:
     needs: [release_preflight]
     uses: ./.github/workflows/deps-build-windows-nsis.yaml
     with:
-      portable: false
+      portable: true
       nightly: false
       fixed-webview: false
       arch: 'aarch64'

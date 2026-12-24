@@ -217,4 +217,5 @@ jobs:
           name: Clash.Nyanpasu-windows-${{ inputs.arch }}${{ inputs.fixed-webview == true && '-fixed-webview' || '' }}-portable
           path: |
             ./*_portable.zip
+            ./*_portable.7z
           if-no-files-found: error

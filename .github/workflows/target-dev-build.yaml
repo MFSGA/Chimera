@@ -19,7 +19,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.repository, 'MFSGA/Chimera') }}
     uses: ./.github/workflows/deps-build-windows-nsis.yaml
     with:
-      portable: false
+      portable: true
       nightly: true
       fixed-webview: false
       arch: 'x86_64'
@@ -31,7 +31,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.repository, 'MFSGA/Chimera') }}
     uses: ./.github/workflows/deps-build-windows-nsis.yaml
     with:
-      portable: false
+      portable: true
       nightly: true
       fixed-webview: false
       arch: 'aarch64'

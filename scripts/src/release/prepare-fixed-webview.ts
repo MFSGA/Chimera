@@ -4,7 +4,7 @@ import { pathExists } from '../shared/path-exists.ts';
 import { WORKSPACE_ROOT } from '../shared/repo-paths.ts';
 import { resolveFixedWebviewDirectory } from './portable.ts';
 
-/** Use the same runtime directory name in the NSIS config and portable ZIP.
+/** Use the same runtime directory name in the NSIS config and portable archive.
  * Keep the base configuration untouched so standard and fixed builds stay separate.
  */
 export async function prepareFixedWebview(tauriDir: string) {

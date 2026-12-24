@@ -1,6 +1,16 @@
-import { readdir, readFile, stat } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import AdmZip from 'adm-zip';
+import { runCommand } from '../shared/command.ts';
 import { consola } from '../shared/logger.ts';
 import { pathExists } from '../shared/path-exists.ts';
 import { WORKSPACE_ROOT } from '../shared/repo-paths.ts';
@@ -30,17 +40,17 @@ export async function resolveFixedWebviewDirectory(
   return matches[0];
 }
 
-export async function createPortableArchive(
+async function collectPortableContents(
   buildDir: string,
   tauriDir: string,
   variant: WindowsBundleVariant,
-): Promise<AdmZip> {
+) {
   if (!(await pathExists(buildDir))) {
     throw new Error('release build directory not found');
   }
   // Only the explicit portable marker belongs in the archive. Never package
   // an existing .config directory: it can contain user profiles and credentials.
-  const zip = new AdmZip();
+
   let mainEntryPath = path.join(buildDir, 'Chimera.exe');
   if (!(await pathExists(mainEntryPath))) {
     mainEntryPath = path.join(buildDir, 'chimera.exe');
@@ -64,7 +74,6 @@ export async function createPortableArchive(
   for (const binary of binaries) {
     if (!(await stat(binary)).isFile())
       throw new Error(`bundle binary missing: ${binary}`);
-    zip.addLocalFile(binary);
   }
   const requiredResources = [
     'skills/chimera-cli/SKILL.md',
@@ -79,10 +88,10 @@ export async function createPortableArchive(
     if (!(await stat(path.join(buildDir, file))).isFile())
       throw new Error(`bundle resource missing: ${file}`);
   }
-  for (const directory of ['resources', 'skills', 'completions']) {
+  const directories = ['resources', 'skills', 'completions'];
+  for (const directory of directories) {
     if (!(await stat(path.join(buildDir, directory))).isDirectory())
       throw new Error(`bundle directory missing: ${directory}`);
-    zip.addLocalFolder(path.join(buildDir, directory), directory);
   }
 
   if (variant === 'fixed-webview') {
@@ -90,11 +99,72 @@ export async function createPortableArchive(
     if (!(await pathExists(path.join(webviewPath, 'msedgewebview2.exe')))) {
       throw new Error('WebView2 runtime not found');
     }
-    zip.addLocalFolder(webviewPath, FIXED_WEBVIEW_DIR);
+    return { binaries, directories, webviewPath };
+  }
+  return { binaries, directories, webviewPath: undefined };
+}
+
+export async function createPortableArchive(
+  buildDir: string,
+  tauriDir: string,
+  variant: WindowsBundleVariant,
+): Promise<AdmZip> {
+  const contents = await collectPortableContents(buildDir, tauriDir, variant);
+  const zip = new AdmZip();
+  for (const binary of contents.binaries) zip.addLocalFile(binary);
+  for (const directory of contents.directories)
+    zip.addLocalFolder(path.join(buildDir, directory), directory);
+  if (contents.webviewPath) {
+    zip.addLocalFolder(contents.webviewPath, FIXED_WEBVIEW_DIR);
   }
 
   zip.addFile('.config/PORTABLE', Buffer.alloc(0));
   return zip;
+}
+
+export async function createPortable7z(
+  buildDir: string,
+  tauriDir: string,
+  archiveFile: string,
+) {
+  const contents = await collectPortableContents(
+    buildDir,
+    tauriDir,
+    'fixed-webview',
+  );
+  if (
+    !contents.webviewPath ||
+    path.basename(contents.webviewPath) !== FIXED_WEBVIEW_DIR
+  )
+    throw new Error('Run prepare:fixed-webview before archiving');
+  // Only include a fresh marker, never the build directory's private .config.
+  const staging = await mkdtemp(path.join(tmpdir(), 'chimera-portable-'));
+  try {
+    await mkdir(path.join(staging, '.config'));
+    await writeFile(path.join(staging, '.config', 'PORTABLE'), '');
+    const destination = path.resolve(archiveFile);
+    await rm(destination, { force: true });
+    const result = await runCommand('7z', {
+      cwd: staging,
+      args: [
+        'a',
+        '-t7z',
+        '-mx9',
+        '-bd',
+        destination,
+        '.config',
+        ...contents.binaries,
+        ...contents.directories.map((name) => path.join(buildDir, name)),
+        contents.webviewPath,
+      ],
+      stdout: 'inherit',
+      stderr: 'inherit',
+    });
+    if (!result.success)
+      throw new Error('Failed to create fixed WebView archive');
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
 }
 
 async function resolvePortable() {
@@ -111,23 +181,21 @@ async function resolvePortable() {
     rustArch === 'x86_64'
       ? 'backend/target/release'
       : `backend/target/${rustArch}-pc-windows-msvc/release`;
-  const zip = await createPortableArchive(
-    path.join(cwd, buildDir),
-    path.join(cwd, 'backend/tauri'),
-    variant,
-  );
-
   const packageJson = JSON.parse(
     await readFile(path.join(cwd, 'package.json'), 'utf8'),
   );
   const version = packageJson.version;
 
-  const zipFile = `Chimera_${version}_${rustArch}${
-    variant === 'fixed-webview' ? '_fixed-webview' : ''
-  }_portable.zip`;
-  zip.writeZip(zipFile);
-
-  consola.success('create portable zip successfully');
+  const dir = path.join(cwd, buildDir);
+  const tauri = path.join(cwd, 'backend/tauri');
+  const base = `Chimera_${version}_${rustArch}`;
+  if (variant === 'fixed-webview') {
+    await createPortable7z(dir, tauri, `${base}_fixed-webview_portable.7z`);
+  } else {
+    const zip = await createPortableArchive(dir, tauri, variant);
+    zip.writeZip(`${base}_portable.zip`);
+  }
+  consola.success('Created portable archive');
 }
 
 if (import.meta.main) {
