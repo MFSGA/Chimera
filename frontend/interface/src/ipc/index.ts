@@ -77,3 +77,15 @@ export const setCustomAppDir = commands.setCustomAppDir;
 export * from './use-file-logs';
 
 export * from './configuration-status';
+
+export * from './use-remote-access';
+
+export * from './rpc-transport';
+
+export { createQueryBindings } from './rpc-query-bindings';
+
+export * from './use-rpc-observations';
+
+export * from './use-rpc-settings';
+
+export * from './use-rpc-file-logs';

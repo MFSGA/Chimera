@@ -1,5 +1,5 @@
 import { unwrapResult } from '@interface/utils';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { commands } from './bindings';
 import { IS_APPIMAGE_QUERY_KEY } from './consts';
 
@@ -10,3 +10,11 @@ export const useIsAppImage = () => {
     staleTime: Infinity,
   });
 };
+
+/** Native installation only. A lost response must not replay filesystem placement. */
+export const useInstallCli = () =>
+  useMutation({
+    mutationKey: ['install-cli'],
+    mutationFn: async () => unwrapResult(await commands.installCli()),
+    retry: false,
+  });

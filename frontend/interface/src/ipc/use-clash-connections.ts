@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { useClashWSContext } from '../provider/clash-ws-provider';
-import { unwrapResult } from '../utils';
-import { commands } from './bindings';
+import {
+  useClashWSHistory,
+  useClashWSStatus,
+} from '../provider/clash-ws-provider';
+import { useRpc } from '../provider/rpc-provider';
 
 export type ClashConnectionsSnapshot =
   import('./bindings').ClashConnectionsSummary;
@@ -42,6 +44,7 @@ export type ClashConnectionMetadata = {
 
 /** Mutation lifecycle is independent of high-frequency connection snapshots. */
 export const useDeleteClashConnections = () => {
+  const rpc = useRpc();
   const [deleteError, setDeleteError] = useState<unknown>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -53,7 +56,7 @@ export const useDeleteClashConnections = () => {
       setDeleteError(null);
 
       try {
-        unwrapResult(await commands.clashApiDeleteConnections(id ?? null));
+        await rpc.clashApiDeleteConnections(id ?? null);
       } catch (error) {
         setDeleteError(error);
         throw error;
@@ -65,7 +68,8 @@ export const useDeleteClashConnections = () => {
 };
 
 export const useClashConnections = () => {
-  const { connections, isLoading, error } = useClashWSContext();
+  const connections = useClashWSHistory('connections');
+  const { isLoading, error } = useClashWSStatus();
   const deleteConnections = useDeleteClashConnections();
 
   return {

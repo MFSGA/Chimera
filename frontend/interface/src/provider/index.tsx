@@ -11,15 +11,40 @@ import {
   CHIMERA_SETTING_UPDATED_EVENT,
 } from '../ipc/consts';
 import {
+  createDefaultRpcTransport,
+  createRpcClient,
+} from '../ipc/rpc-transport';
+import {
   ClashConnectionDetailsProvider,
   useClashConnectionDetails,
 } from './clash-connection-details-provider';
-import { ClashWSProvider, useClashWSContext } from './clash-ws-provider';
+import {
+  ClashWSProvider,
+  useClashWSContext,
+  useClashWSStatus,
+} from './clash-ws-provider';
 import { KvStorageProvider } from './kv-storage-provider';
 import { MutationProvider } from './mutation-provider';
+import { RpcProvider } from './rpc-provider';
+
+export {
+  clearKvStorageLocalCache,
+  KvStorageProvider,
+  type KvStoragePersistence,
+} from './kv-storage-provider';
+
+export {
+  RpcProvider,
+  useRpc,
+  useQueryBindings,
+  useQueryApi,
+} from './rpc-provider';
 
 export { ClashWSFreezeBoundary } from './clash-ws-provider';
-export { ClashConnectionDetailsFreezeBoundary } from './clash-connection-details-provider';
+export {
+  ClashConnectionDetailsProvider,
+  ClashConnectionDetailsFreezeBoundary,
+} from './clash-connection-details-provider';
 
 let mutationDegradationHandler: ((degradations: Degradation[]) => void) | null =
   null;
@@ -82,24 +107,30 @@ const SettingSyncProvider = ({ children }: PropsWithChildren) => {
   return children;
 };
 
+// The existing desktop page has one application lifetime. Its original providers
+// keep their native adapters until each domain has been migrated.
+const desktopRpc = createRpcClient(createDefaultRpcTransport());
+
 export const RootProvider: any = ({ children }: PropsWithChildren) => {
   return (
     <QueryClientProvider client={queryClient}>
-      <KvStorageProvider>
-        <SettingSyncProvider>
-          <MutationProvider>
-            <ClashWSProvider>
-              <ConnectionDetailsBridge>{children}</ConnectionDetailsBridge>
-            </ClashWSProvider>
-          </MutationProvider>
-        </SettingSyncProvider>
-      </KvStorageProvider>
+      <RpcProvider rpc={desktopRpc}>
+        <KvStorageProvider>
+          <SettingSyncProvider>
+            <MutationProvider>
+              <ClashWSProvider>
+                <ConnectionDetailsBridge>{children}</ConnectionDetailsBridge>
+              </ClashWSProvider>
+            </MutationProvider>
+          </SettingSyncProvider>
+        </KvStorageProvider>
+      </RpcProvider>
     </QueryClientProvider>
   );
 };
 
 const ConnectionDetailsBridge = ({ children }: PropsWithChildren) => {
-  const { connectorState } = useClashWSContext();
+  const { connectorState } = useClashWSStatus();
   return (
     <ClashConnectionDetailsProvider connectorState={connectorState}>
       {children}
@@ -108,6 +139,11 @@ const ConnectionDetailsBridge = ({ children }: PropsWithChildren) => {
 };
 
 export { useClashWSContext, useClashConnectionDetails };
+export {
+  ClashWSProvider,
+  useClashWSHistory,
+  useClashWSStatus,
+} from './clash-ws-provider';
 
 export {
   ConfigurationStatusProvider,

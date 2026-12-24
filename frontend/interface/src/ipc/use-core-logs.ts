@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRpc } from '../provider/rpc-provider';
 import { unwrapResult } from '../utils';
 import {
   commands,
   events,
   type CoreLogCursor,
   type CoreLogError,
+  type CoreLogQuery,
   type CoreLogRow,
   type CoreLogStatus,
 } from './bindings';
 import { mergeCoreLogRows } from './core-log-viewer-state';
+import { rpcDomainError } from './rpc-transport/rpc-failure';
 
 type View = {
   data: CoreLogRow[];
@@ -27,6 +30,7 @@ const empty = (): View => ({
   more: false,
 });
 const failure = (error: unknown): CoreLogError => {
+  error = rpcDomainError(error) ?? error;
   return typeof error === 'object' && error !== null && 'kind' in error
     ? (error as CoreLogError)
     : { kind: 'unavailable', message: String(error) };
@@ -37,7 +41,39 @@ export function useCoreLogs(
   level: string | null = null,
   keyword = '',
   following = true,
+  shared = false,
 ) {
+  const rpc = useRpc();
+  const api = useMemo(
+    () =>
+      shared
+        ? {
+            status: rpc.getCoreLogStatus,
+            query: rpc.queryCoreLogs,
+            detail: rpc.getCoreLog,
+            clear: rpc.clearCoreLogs,
+            listen: (handler: (status: CoreLogStatus) => void) =>
+              rpc.events.listen<{ status: CoreLogStatus }>(
+                'core-logs-changed',
+                ({ payload }) => handler(payload.status),
+              ),
+            resync: rpc.events.listenResync,
+          }
+        : {
+            status: async () => unwrapResult(await commands.getCoreLogStatus()),
+            query: async (query: CoreLogQuery) =>
+              unwrapResult(await commands.queryCoreLogs(query)),
+            detail: async (cursor: CoreLogCursor) =>
+              unwrapResult(await commands.getCoreLog(cursor)),
+            clear: async () => unwrapResult(await commands.clearCoreLogs()),
+            listen: (handler: (status: CoreLogStatus) => void) =>
+              events.coreLogsChangedEvent.listen(({ payload }) =>
+                handler(payload),
+              ),
+            resync: (_handler: () => void) => () => {},
+          },
+    [rpc, shared],
+  );
   const [view, setView] = useState<View>(empty);
   const controls = useRef({
     older: () => {},
@@ -113,7 +149,7 @@ export function useCoreLogs(
       try {
         if (needsStatus) {
           needsStatus = false;
-          const next = unwrapResult(await commands.getCoreLogStatus());
+          const next = await api.status();
           if (disposed || epoch !== requestEpoch) return;
           acceptStatus(next);
           publish();
@@ -124,15 +160,13 @@ export function useCoreLogs(
         if (loaded && !requestOlder && (!live.current || !hasNew)) return;
         const direction =
           requestOlder && older ? 'before' : tail ? 'after' : 'latest';
-        const page = unwrapResult(
-          await commands.queryCoreLogs({
-            direction,
-            cursor: direction === 'before' ? older : tail,
-            level,
-            keyword,
-            limit: 200,
-          }),
-        );
+        const page = await api.query({
+          direction,
+          cursor: direction === 'before' ? older : tail,
+          level,
+          keyword,
+          limit: 200,
+        });
         if (disposed || epoch !== requestEpoch) return;
         acceptStatus(page.status);
         // A clear event can arrive while the old generation's page is in flight.
@@ -181,7 +215,7 @@ export function useCoreLogs(
     };
     const subscribe = async () => {
       try {
-        const stop = await events.coreLogsChangedEvent.listen(({ payload }) => {
+        const stop = await api.listen((payload) => {
           if (disposed || !acceptStatus(payload)) return;
           publish();
           sync();
@@ -197,6 +231,10 @@ export function useCoreLogs(
         if (!disposed) {
           loaded = true;
           publish(failure(error));
+          if (shared) {
+            ready = true;
+            sync();
+          }
         }
       }
     };
@@ -210,7 +248,7 @@ export function useCoreLogs(
       clear: async () => {
         epoch += 1;
         try {
-          unwrapResult(await commands.clearCoreLogs());
+          await api.clear();
           if (disposed) return;
           reset();
           needsStatus = true;
@@ -237,6 +275,9 @@ export function useCoreLogs(
     const resume = () => {
       if (!document.hidden) resync();
     };
+    const stopResync = api.resync(resync);
+    // A disconnected event stream must not leave the browser permanently stale.
+    const timer = shared ? setInterval(resume, 10000) : undefined;
     window.addEventListener('focus', resume);
     document.addEventListener('visibilitychange', resume);
     subscribe();
@@ -244,6 +285,8 @@ export function useCoreLogs(
     return () => {
       disposed = true;
       unlisten?.();
+      stopResync();
+      if (timer !== undefined) clearInterval(timer);
       window.removeEventListener('focus', resume);
       document.removeEventListener('visibilitychange', resume);
       controls.current = {
@@ -252,7 +295,7 @@ export function useCoreLogs(
         retry: () => {},
       };
     };
-  }, [level, keyword]);
+  }, [level, keyword, api, shared]);
 
   const wasFollowing = useRef(following);
   useEffect(() => {
@@ -261,17 +304,20 @@ export function useCoreLogs(
   }, [following]);
 
   const detailBusy = useRef(false);
-  const detail = useCallback(async (cursor: CoreLogCursor) => {
-    if (detailBusy.current) {
-      throw new Error('A Core log detail request is already running');
-    }
-    detailBusy.current = true;
-    try {
-      return unwrapResult(await commands.getCoreLog(cursor));
-    } finally {
-      detailBusy.current = false;
-    }
-  }, []);
+  const detail = useCallback(
+    async (cursor: CoreLogCursor) => {
+      if (detailBusy.current) {
+        throw new Error('A Core log detail request is already running');
+      }
+      detailBusy.current = true;
+      try {
+        return await api.detail(cursor);
+      } finally {
+        detailBusy.current = false;
+      }
+    },
+    [api],
+  );
   const clean = useMemo(
     () => ({ mutateAsync: () => controls.current.clear() }),
     [],

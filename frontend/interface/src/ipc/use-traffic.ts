@@ -4,6 +4,7 @@ import {
   useQuery,
   type UseQueryOptions,
 } from '@tanstack/react-query';
+import { useRpc } from '../provider/rpc-provider';
 import { unwrapResult } from '../utils';
 import {
   commands,
@@ -20,13 +21,15 @@ import {
   type UsageGroup,
   type UsagePage,
 } from './bindings';
+import type { RpcClient } from './rpc-transport/client';
 
 const TRAFFIC_SUMMARY_QUERY_KEY = 'traffic-summary';
 
 export function useTrafficSummary() {
+  const rpc = useRpc();
   return useQuery({
     queryKey: [TRAFFIC_SUMMARY_QUERY_KEY],
-    queryFn: async () => unwrapResult(await commands.getTrafficSummary()),
+    queryFn: rpc.getTrafficSummary,
     refetchInterval: 5_000,
   });
 }
@@ -34,13 +37,16 @@ export function useTrafficSummary() {
 export function trafficReportQueryOptions(
   request: ReportRequest,
   options?: { enabled?: boolean; refetchInterval?: number | false },
+  rpc?: Pick<RpcClient, 'queryTrafficReport'>,
 ) {
   const paused = options?.refetchInterval === false;
 
   return {
     queryKey: ['traffic-report', request],
     queryFn: async () =>
-      unwrapResult(await commands.queryTrafficReport(request)),
+      rpc
+        ? rpc.queryTrafficReport(request)
+        : unwrapResult(await commands.queryTrafficReport(request)),
     ...options,
     refetchOnWindowFocus: !paused,
     refetchOnReconnect: !paused,
@@ -53,9 +59,10 @@ export function useTrafficReports(
   requests: ReportRequest[],
   options?: { enabled?: boolean; refetchInterval?: number | false },
 ) {
+  const rpc = useRpc();
   return useQueries({
     queries: requests.map((request) =>
-      trafficReportQueryOptions(request, options),
+      trafficReportQueryOptions(request, options, rpc),
     ),
   });
 }
@@ -64,17 +71,18 @@ export function useTrafficReport(
   request: ReportRequest,
   options?: { enabled?: boolean; refetchInterval?: number | false },
 ) {
-  return useQuery(trafficReportQueryOptions(request, options));
+  const rpc = useRpc();
+  return useQuery(trafficReportQueryOptions(request, options, rpc));
 }
 
 export function useTrafficActiveConnectionIds(
   filters: TrafficFilter[],
   options?: Pick<UseQueryOptions<string[], Error>, 'enabled'>,
 ) {
+  const rpc = useRpc();
   return useQuery({
     queryKey: ['traffic-active-connection-ids', filters],
-    queryFn: async () =>
-      unwrapResult(await commands.queryTrafficActiveConnectionIds(filters)),
+    queryFn: async () => rpc.queryTrafficActiveConnectionIds(filters),
     ...options,
   });
 }
@@ -90,19 +98,13 @@ export function useTrafficClosedConnections({
   limit?: number;
   enabled?: boolean;
 }) {
+  const rpc = useRpc();
   return useInfiniteQuery({
     queryKey: ['traffic-closed-connections', range, filters, limit],
     enabled,
     initialPageParam: null as ClosedPage['next'],
     queryFn: async ({ pageParam }) =>
-      unwrapResult(
-        await commands.queryTrafficClosedConnections(
-          range,
-          filters,
-          pageParam,
-          limit,
-        ),
-      ),
+      rpc.queryTrafficClosedConnections(range, filters, pageParam, limit),
     getNextPageParam: (page) => page.next,
   });
 }
@@ -113,19 +115,12 @@ export function useTrafficUsage(
   metric: Metric,
   limit = 50,
 ) {
+  const rpc = useRpc();
   return useInfiniteQuery({
     queryKey: ['traffic-usage', query, dimension, metric, limit],
     initialPageParam: null as UsageCursor | null,
     queryFn: async ({ pageParam }) =>
-      unwrapResult(
-        await commands.queryTrafficUsage(
-          query,
-          dimension,
-          metric,
-          pageParam,
-          limit,
-        ),
-      ),
+      rpc.queryTrafficUsage(query, dimension, metric, pageParam, limit),
     getNextPageParam: (page: UsagePage) => page.next,
     retry: false,
   });
@@ -137,12 +132,10 @@ export function useTrafficUsageByKeys(
   keys: string[],
   options?: { refetchInterval?: number | false },
 ) {
+  const rpc = useRpc();
   return useQuery<UsageGroup[]>({
     queryKey: ['traffic-usage-by-keys', query, dimension, keys],
-    queryFn: async () =>
-      unwrapResult(
-        await commands.queryTrafficUsageByKeys(query, dimension, keys),
-      ),
+    queryFn: async () => rpc.queryTrafficUsageByKeys(query, dimension, keys),
     ...options,
   });
 }

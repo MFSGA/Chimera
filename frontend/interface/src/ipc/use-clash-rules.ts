@@ -1,8 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
+import { useRpc } from '../provider/rpc-provider';
 import { queries } from './query-bindings.js';
-import { unwrapQueryOptions } from './query-options.js';
 
-export const useClashRules = () => {
-  const rules = queries.clashApiGetRules();
-  return useQuery(unwrapQueryOptions(rules, rules.queryFn!));
+export const useClashRules = (options: { enabled?: boolean } = {}) => {
+  const rpc = useRpc();
+  return useQuery({
+    queryKey: queries.clashApiGetRules().queryKey,
+    queryFn: rpc.clashApiGetRules,
+    ...options,
+  });
 };
