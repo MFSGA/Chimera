@@ -349,6 +349,7 @@ pub fn setup(
     let window: Arc<dyn WindowControl> = Arc::new(TauriWindowControl::new(app.handle().clone()));
 
     let rpc_events = chimera_rpc::events::EventBus::new();
+    app.manage(rpc_events.clone());
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let service_updates = service_actor.subscribe();
     let update_proxy_port = Arc::new(LegacySelfProxyPort);
@@ -480,28 +481,18 @@ pub fn setup(
             .context("failed to install widget runtime")?;
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    if std::env::var_os("CHIMERA_LOCAL_RPC").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        match tauri::async_runtime::block_on(local_rpc::start(
+    {
+        let socket = tauri::async_runtime::block_on(local_rpc::start(
             &client,
             &resolved_paths,
             rpc_events.clone(),
-        )) {
-            Ok(socket) => {
-                app.manage(rpc_events.clone());
-                spawn_tracked_on_tauri_runtime(
-                    &tasks,
-                    local_rpc::observe_service(service_updates, rpc_events, shutdown.child_token()),
-                );
-                let stop = shutdown.child_token();
-                spawn_tracked_on_tauri_runtime(&tasks, async move {
-                    stop.cancelled().await;
-                    if let Err(error) = socket.shutdown().await {
-                        tracing::warn!(%error, "local RPC shutdown failed");
-                    }
-                });
-            }
-            Err(error) => tracing::warn!(%error, "local RPC startup failed"),
-        }
+            Some(local_rpc::http_server_frontend(app.handle())),
+        ))?;
+        app.manage(socket);
+        spawn_tracked_on_tauri_runtime(
+            &tasks,
+            local_rpc::observe_service(service_updates, rpc_events, shutdown.child_token()),
+        );
     }
     app.manage(resolved_paths);
     app.manage(client);

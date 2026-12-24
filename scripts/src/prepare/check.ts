@@ -5,6 +5,7 @@ import { runCommand } from '../shared/command.ts';
 import { colorize, consola } from '../shared/logger.ts';
 import { WORKSPACE_ROOT } from '../shared/repo-paths.ts';
 import { createBinaryResolvers } from './binaries.ts';
+import { prepareCliSidecarAndCompletions } from './cli.ts';
 import { normalizeArch, normalizePlatform } from './platform.ts';
 import {
   formatProgressSize,
@@ -21,6 +22,7 @@ interface CheckArgs {
   force?: boolean;
   arch?: string;
   'sidecar-host'?: string;
+  'cli-profile'?: string;
 }
 
 async function runTask(
@@ -84,6 +86,7 @@ export async function main(
       force: { type: 'boolean' },
       arch: { type: 'string' },
       'sidecar-host': { type: 'string' },
+      'cli-profile': { type: 'string' },
     },
     strict: false,
   }).values as CheckArgs,
@@ -96,8 +99,9 @@ export async function main(
     if (debug) consola.debug(message);
   };
 
-  const sidecarHost = await resolveSidecarHost(args['sidecar-host']);
-  if (!sidecarHost) {
+  const rustHost = await resolveSidecarHost();
+  const sidecarHost = args['sidecar-host'] ?? rustHost;
+  if (!sidecarHost || !rustHost) {
     consola.fatal(colorize`{red.bold SIDECAR_HOST} not found`);
     process.exit(1);
   }
@@ -130,6 +134,22 @@ export async function main(
     versionManifest,
     binary,
     resourceContext,
+  });
+  tasks.push({
+    name: 'chimera-cli',
+    retry: 1,
+    func: () =>
+      prepareCliSidecarAndCompletions({
+        workspaceRoot: WORKSPACE_ROOT,
+        sidecarDir: resourceContext.sidecarDir,
+        completionsDir: path.join(WORKSPACE_ROOT, 'backend/tauri/completions'),
+        sidecarHost,
+        rustHost,
+        profile: args['cli-profile'] === 'dev' ? 'dev' : 'release',
+        prebuiltBinaryPath: process.env.CHIMERA_PREPARE_CLI_BIN || undefined,
+        platform: process.platform,
+        debugLog,
+      }),
   });
   const activeTasks = selectPrepareTasks(tasks, platform);
   const progress = new ProgressRenderer(

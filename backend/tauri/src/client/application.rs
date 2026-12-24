@@ -144,6 +144,10 @@ impl ChimeraClient {
         &self,
         patch: ChimeraAppConfigPatch,
     ) -> anyhow::Result<chimera_contracts::runtime::MutationOutcome<()>> {
+        anyhow::ensure!(
+            patch.remote_access.is_none(),
+            "remote access edits require the dedicated command"
+        );
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let _system_proxy_mutation = if application_patch_touches_system_proxy(&patch) {
             Some(self.lock_system_proxy_mutation().await)

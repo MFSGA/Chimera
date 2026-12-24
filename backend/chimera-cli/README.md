@@ -1,11 +1,10 @@
 # Desktop local RPC and CLI
 
-This port follows the local transport in upstream `4b95db25a` and the Chimera
-adaptation in `1221latest` (`3d6e92b5`). The desktop starts no listener by
-default. Set `CHIMERA_LOCAL_RPC=1` in the desktop process environment at startup
-to enable a Unix socket or Windows named pipe for the same OS user. Other
-processes running as that user may issue commands, including mutations. Fully
-exit the desktop and restart without that variable to disable access.
+Open Settings → Remote Access and turn on Local socket to enable a Unix socket
+or Windows named pipe for the same OS user. Other processes running as that
+user may issue commands, including mutations. Turn off Local socket in the
+same settings to revoke access. The setting persists across restarts.
+HTTP and the local socket are independently disabled by default.
 
 ## Try the development instance
 
@@ -13,11 +12,11 @@ In PowerShell, from the repository root, close any existing development
 instance before starting the desktop.
 
 ```powershell
-$env:CHIMERA_LOCAL_RPC = '1'
+pnpm prepare:cli --profile dev
 pnpm dev:diff
 ```
 
-In another PowerShell window, run the following from the same checkout.
+Enable Local socket in the development desktop. In another PowerShell window, run the following from the same checkout.
 
 ```powershell
 cargo build --locked --manifest-path backend/Cargo.toml -p chimera-cli --features verge-dev
@@ -28,7 +27,7 @@ $cli = '.\backend\target\debug\chimera-cli.exe'
 & $cli --transport socket profile list
 ```
 
-On Linux and macOS start with `CHIMERA_LOCAL_RPC=1 pnpm dev:diff`, then use
+On Linux and macOS start with `pnpm prepare:cli --profile dev && pnpm dev:diff`, then use
 the same Cargo command and `./backend/target/debug/chimera-cli --transport socket status`.
 Adjust the executable path if Cargo uses a custom target directory.
 
@@ -40,12 +39,10 @@ The socket transport flag rejects HTTP targets.
 
 ## Scope
 
-The CLI is built separately. Its help also covers shells with additional
-capabilities. Use `methods` to inspect the connected shell. This desktop port
-does not expose remote administration, core restart or switching, individual proxy delay
-tests or system proxy status through the socket. The client can target an
-existing HTTP server explicitly. This change starts no HTTP server and ships
-no WebUI. A socket startup failure is logged and leaves the desktop usable.
+Use `methods` to inspect capabilities for the current caller. The desktop
+can also serve the browser UI over HTTP or HTTPS when explicitly configured.
+Keep authentication required and use HTTPS for LAN access. The CLI installation
+action is available only from the desktop.
 
 ## Prepare the CLI and completions
 

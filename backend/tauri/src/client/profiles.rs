@@ -14,7 +14,7 @@ pub use chimera_core::client::profiles::ProfilesClient;
 #[cfg(test)]
 use std::{sync::Arc, time::Duration};
 #[cfg(test)]
-async fn test_client_new(
+pub(super) async fn test_client_new(
     mutations: MutationCoordinator,
     profiles_path: Utf8PathBuf,
     fs: Arc<dyn ProfileFsPort>,

@@ -530,6 +530,283 @@ pub async fn probe_direct_egress(
     Ok(crate::network_info::probe_direct_egress(&client).await?)
 }
 
+/// Native projection of the remote-access owner's exact committed outcome. The legacy
+/// desktop mutation DTO uses a different Degradation schema; keep both wire shapes intact.
+#[derive(serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum RemoteAccessMutationResult {
+    Committed {
+        value: (),
+        commits: Vec<chimera_contracts::runtime::CommitReceipt>,
+        notifications_pending: bool,
+    },
+    CommittedDegraded {
+        value: (),
+        commits: Vec<chimera_contracts::runtime::CommitReceipt>,
+        notifications_pending: bool,
+        degradations: Vec<RemoteAccessDegradation>,
+    },
+}
+
+#[derive(serde::Serialize, serde::Deserialize, specta::Type)]
+pub struct RemoteAccessDegradation {
+    pub phase: chimera_contracts::runtime::DegradationPhase,
+    pub reason: RemoteAccessDegradationReason,
+    pub message: String,
+    pub retryable: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(tag = "code", rename_all = "snake_case")]
+pub enum RemoteAccessDegradationReason {
+    HttpServerUnavailable,
+    LocalSocketUnavailable,
+}
+
+/// Shared command transport entrypoint; the window identity is resolved by Tauri, never by input.
+#[tauri::command]
+#[specta::specta]
+pub async fn call_rpc(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+    method: String,
+    params: chimera_rpc_protocol::RpcValue,
+) -> StdResult<chimera_rpc_protocol::RpcValue, chimera_rpc_protocol::RpcError> {
+    use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
+    let rpc = client.rpc().map_err(|_| {
+        chimera_rpc_protocol::RpcError::new("unsupported", "RPC registry unavailable")
+    })?;
+    rpc.call(
+        RpcTransport::TauriIpc,
+        &method,
+        RpcCaller::desktop(window.label()),
+        params.0,
+    )
+    .await
+    .map(chimera_rpc_protocol::RpcValue)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_remote_access_settings(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<chimera_config::application::RemoteAccessConfig> {
+    let settings: serde_json::Value = client
+        .call_shared_rpc(window.label(), "get_app_settings", serde_json::json!({}))
+        .await?;
+    Ok(serde_json::from_value(settings["remote_access"].clone())
+        .context("invalid remote access settings")?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_http_server_status(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<chimera_core::client::http_server::HttpServerStatus> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "get_http_server_status",
+            serde_json::json!({}),
+        )
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_local_socket_status(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<chimera_core::client::local_socket::LocalSocketStatus> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "get_local_socket_status",
+            serde_json::json!({}),
+        )
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_remote_access_certificate(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<Option<chimera_contracts::auth::RemoteAccessCertificates>> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "get_remote_access_certificate",
+            serde_json::json!({}),
+        )
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_local_networks(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<Vec<chimera_config::application::LocalNetwork>> {
+    Ok(client
+        .call_shared_rpc(window.label(), "list_local_networks", serde_json::json!({}))
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn create_http_launch_url(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<Option<String>> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "create_http_launch_url",
+            serde_json::json!({}),
+        )
+        .await?)
+}
+
+/// Open a fresh, short-lived launch URL using the native shell. Do not return the
+/// bearer launch code to the GUI or include it in an opener failure.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_http_webui(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+    app_handle: AppHandle,
+) -> Result {
+    use tauri_plugin_opener::OpenerExt;
+    if !client.get_app_config()?.remote_access.http.serve_webui {
+        return Err(anyhow!("WebUI is disabled").into());
+    }
+    let url: Option<String> = client
+        .call_shared_rpc(
+            window.label(),
+            "create_http_launch_url",
+            serde_json::json!({}),
+        )
+        .await?;
+    let url = url.ok_or_else(|| anyhow!("HTTP server is not running"))?;
+    app_handle
+        .opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| anyhow!("Could not open WebUI in the system browser"))?;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_remote_access_tokens(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<Vec<chimera_contracts::auth::AccessTokenSummary>> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "list_remote_access_tokens",
+            serde_json::json!({}),
+        )
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn create_remote_access_token(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+    request: chimera_rpc::commands::remote::tokens::CreateRemoteAccessTokenRequest,
+) -> Result<chimera_rpc::commands::remote::tokens::CreatedRemoteAccessToken> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "create_remote_access_token",
+            serde_json::json!({"request": request}),
+        )
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn revoke_remote_access_token(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+    id: chimera_contracts::auth::TokenId,
+) -> Result<()> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "revoke_remote_access_token",
+            serde_json::json!({"id": id}),
+        )
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_remote_browser_sessions(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<Vec<chimera_contracts::auth::BrowserSessionSummary>> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "list_remote_browser_sessions",
+            serde_json::json!({}),
+        )
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn revoke_remote_browser_session(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+    id: chimera_contracts::auth::SessionId,
+) -> Result<()> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "revoke_remote_browser_session",
+            serde_json::json!({"id": id}),
+        )
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_remote_access(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+    config: chimera_config::application::RemoteAccessConfig,
+) -> Result<RemoteAccessMutationResult> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "set_remote_access",
+            serde_json::json!({"config": config}),
+        )
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn reset_remote_access_tls(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+) -> Result<RemoteAccessMutationResult> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "reset_remote_access_tls",
+            serde_json::json!({}),
+        )
+        .await?)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn get_app_config(
@@ -548,6 +825,10 @@ fn ensure_general_settings_patch_scope(
     anyhow::ensure!(
         patch.network_automation.is_none(),
         "network automation policy edits require the dedicated authorized settings command"
+    );
+    anyhow::ensure!(
+        patch.remote_access.is_none(),
+        "remote access edits require the dedicated authorized settings command"
     );
     Ok(())
 }
@@ -849,6 +1130,17 @@ pub async fn discard_app_update_package(
     client: State<'_, ChimeraClient>,
 ) -> Result<chimera_core::client::app_update::AppUpdateSnapshot> {
     Ok(client.discard_app_update_package().await?)
+}
+
+/// Native installation only: never expose filesystem placement through remote RPC.
+#[tauri::command]
+#[specta::specta]
+pub async fn install_cli(
+    paths: State<'_, chimera_paths::PathResolver>,
+) -> Result<crate::cli_install::CliInstallation> {
+    crate::cli_install::install_cli(&paths)
+        .await
+        .map_err(|error| anyhow!(error).into())
 }
 
 #[tauri::command]

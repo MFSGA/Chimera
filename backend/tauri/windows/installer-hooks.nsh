@@ -25,7 +25,82 @@
   Delete "${ROOT}\clash.yaml"
 !macroend
 
+; CLI integration follows the reference replacement policy without forking the
+; Tauri NSIS template. The current-user install mode is explicit in tauri.conf.json.
+Var CliReplacementSource
+Var CliReplacementDestination
+Var CliReplacementIndex
+
+!macro CHIMERA_PREPARE_CLI_REPLACEMENT SUFFIX
+  StrCpy $CliReplacementSource "$INSTDIR\chimera-cli.exe"
+  IfFileExists "$CliReplacementSource" 0 prepare_cli_replacement_done${SUFFIX}
+
+  ; Remove backups whose old processes have exited; locked ones are cleaned later.
+  Delete "$CliReplacementSource.old-*"
+
+  StrCpy $CliReplacementIndex 1
+  prepare_cli_replacement_find_name${SUFFIX}:
+    StrCpy $CliReplacementDestination "$CliReplacementSource.old-$CliReplacementIndex"
+    IfFileExists "$CliReplacementDestination" 0 prepare_cli_replacement_rename${SUFFIX}
+    IntOp $CliReplacementIndex $CliReplacementIndex + 1
+    Goto prepare_cli_replacement_find_name${SUFFIX}
+
+  prepare_cli_replacement_rename${SUFFIX}:
+    ClearErrors
+    Rename "$CliReplacementSource" "$CliReplacementDestination"
+    IfErrors prepare_cli_replacement_failed${SUFFIX}
+    DetailPrint "Moved the installed chimera-cli.exe aside for replacement."
+    Goto prepare_cli_replacement_done${SUFFIX}
+
+  prepare_cli_replacement_failed${SUFFIX}:
+    Abort "Cannot move the installed chimera-cli.exe aside. It may be in use or read-only. Close any process using chimera-cli.exe (including an MCP server), check write permission for $INSTDIR, then retry the update."
+
+  prepare_cli_replacement_done${SUFFIX}:
+!macroend
+
+; Best-effort cleanup for old CLI images that are no longer running.
+!macro CHIMERA_CLEANUP_CLI_REPLACEMENTS
+  Delete "$INSTDIR\chimera-cli.exe.old-*"
+!macroend
+
+!define /ifndef HWND_BROADCAST 0xffff
+!define /ifndef WM_WININICHANGE 0x001A
+!macro CHIMERA_UPDATE_CLI_PATH Action
+  Push $0
+  System::Call 'kernel32::SetEnvironmentVariable(t "CHIMERA_PATH_DIR", t "$INSTDIR")'
+  System::Call 'kernel32::SetEnvironmentVariable(t "CHIMERA_PATH_ACTION", t "${Action}")'
+  nsExec::ExecToLog `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -Command "$$ErrorActionPreference='Stop';$$dir=($$env:CHIMERA_PATH_DIR).TrimEnd([char]92,[char]47);if(-not $$dir -or $$dir.Contains(';')){exit 1};$$act=$$env:CHIMERA_PATH_ACTION;$$r=[Microsoft.Win32.Registry]::CurrentUser;$$k=$$r.CreateSubKey('Environment');$$owner=$$r.CreateSubKey('Software\Clash Chimera\Installer\CliPath');try{$$kind=[Microsoft.Win32.RegistryValueKind]::ExpandString;$$raw='';if($$null -ne $$k.GetValue('Path')){$$kind=$$k.GetValueKind('Path');$$raw=[string]$$k.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)};$$items=@($$raw -split ';');$$has=@($$items|Where-Object{$$_.Trim().TrimEnd([char]92,[char]47) -ie $$dir}).Count -gt 0;if($$act -eq 'add'){if(-not $$has){$$next=if($$raw){$$raw+';'+$$dir}else{$$dir};$$k.SetValue('Path',$$next,$$kind);$$owner.SetValue($$dir,'1')}}elseif($$act -eq 'remove' -and $$owner.GetValue($$dir) -eq '1'){if($$has){$$kept=@($$items|Where-Object{$$_.Trim().TrimEnd([char]92,[char]47) -ine $$dir});$$next=$$kept -join ';';if($$next){$$k.SetValue('Path',$$next,$$kind)}else{$$k.DeleteValue('Path',$$false)}};$$owner.DeleteValue($$dir,$$false)}}finally{$$owner.Close();$$k.Close()}"`
+  Pop $0
+  System::Call 'kernel32::SetEnvironmentVariable(t "CHIMERA_PATH_DIR", t "")'
+  System::Call 'kernel32::SetEnvironmentVariable(t "CHIMERA_PATH_ACTION", t "")'
+  ${If} $0 == "0"
+    SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=500
+  ${Else}
+    DetailPrint "Failed to update PATH (${Action}) with exit code $0"
+  ${EndIf}
+  Pop $0
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  !insertmacro CHIMERA_PREPARE_CLI_REPLACEMENT install
+!macroend
+
+!macro NSIS_HOOK_POSTINSTALL
+  !insertmacro CHIMERA_CLEANUP_CLI_REPLACEMENTS
+  ; Updates must not silently change a user's PATH preference.
+  ${If} $UpdateMode <> 1
+    MessageBox MB_YESNO|MB_ICONQUESTION "Add chimera-cli to your user PATH?" /SD IDYES IDNO chimera_cli_skip_path
+    !insertmacro CHIMERA_UPDATE_CLI_PATH "add"
+    chimera_cli_skip_path:
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREUNINSTALL
+  ${If} $UpdateMode = 1
+    ; Tauri's updater invokes the old uninstaller before installing the new
+    ; payload. Move the running image out of the way before its Delete step.
+    !insertmacro CHIMERA_PREPARE_CLI_REPLACEMENT update
+  ${EndIf}
   ${If} $UpdateMode <> 1
     ; Resolve ProgramData at uninstall time. NSIS does not expose a portable
     ; $COMMONAPPDATA variable in this template; ref resolves the same Windows
@@ -77,6 +152,10 @@
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  !insertmacro CHIMERA_CLEANUP_CLI_REPLACEMENTS
+  ${If} $UpdateMode <> 1
+    !insertmacro CHIMERA_UPDATE_CLI_PATH "remove"
+  ${EndIf}
   ; Older Chimera builds bundled the service sidecar as nyanpasu-service.exe.
   ; It is an obsolete installation artifact, not user data, so remove it for
   ; both a real uninstall and Tauri's /UPDATE uninstall phase.
