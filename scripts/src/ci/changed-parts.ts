@@ -37,6 +37,11 @@ export const CHANGE_RULES: readonly ChangeRule[] = [
     parts: [],
   },
   {
+    // Tauri's Rust tests check the generated TypeScript contract for drift.
+    patterns: ['frontend/interface/src/ipc/bindings.ts'],
+    parts: ['frontend', 'backend'],
+  },
+  {
     // Root package metadata is consumed by frontend, backend builds and scripts.
     patterns: [
       'package.json',
@@ -61,7 +66,13 @@ export const CHANGE_RULES: readonly ChangeRule[] = [
     parts: ['frontend'],
   },
   {
-    patterns: ['backend/**', '.cargo/**', 'rust-toolchain*', '.gitmodules'],
+    patterns: [
+      'backend/**',
+      'skills/**',
+      '.cargo/**',
+      'rust-toolchain*',
+      '.gitmodules',
+    ],
     parts: ['backend'],
   },
   {
