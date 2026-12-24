@@ -216,9 +216,9 @@ function ProfileEditor({ uid }: { uid: string }) {
             </div>
           )}
 
-          <EditorFooter>
-            <EditorStatus editor={editorInstance} markers={markers} />
-            <div className="flex-1" />
+          <EditorFooter
+            status={<EditorStatus editor={editorInstance} markers={markers} />}
+          >
             <ActionButton disabled={!dirty || readOnly} onClick={reset}>
               {m.common_reset()}
             </ActionButton>

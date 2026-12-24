@@ -145,8 +145,9 @@ function RouteComponent() {
         />
       </div>
 
-      <EditorFooter>
-        <EditorStatus editor={editorInstance} markers={markers} />
+      <EditorFooter
+        status={<EditorStatus editor={editorInstance} markers={markers} />}
+      >
         <ActionButton
           data-slot="editor-css-clear"
           disabled={!initialized || !ready}
@@ -154,8 +155,6 @@ function RouteComponent() {
         >
           {m.common_clear()}
         </ActionButton>
-
-        <div className="flex-1" />
 
         <ShortcutTooltip shortcut={EDITOR_SHORTCUTS.close}>
           <ActionButton
