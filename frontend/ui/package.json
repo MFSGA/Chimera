@@ -58,7 +58,7 @@
     "@emotion/react": "11.14.0",
     "@types/d3": "7.4.3",
     "@types/lodash-es": "4.17.12",
-    "vite": "8.3.8",
+    "vite": "8.4.6",
     "unplugin-icons": "24.0.0",
     "@types/d3-array": "3.2.2",
     "@types/d3-scale": "4.0.9",
