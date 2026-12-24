@@ -130,6 +130,12 @@ pnpm generate:manifest
 pnpm prepare:check
 ```
 
+开发启动时会自动检查随应用提供的 Chimera Service，版本匹配时复用本地文件。仅需刷新该文件时可以执行 `pnpm prepare:service`。这一步不会安装或启动系统服务。
+
+当前桌面端要求运行中的 Service 为 1.x 且至少为 1.13.0。启动时检测到不兼容的服务会尝试一次升级，可能弹出系统授权提示。若升级未成功，桌面端会拒绝使用不兼容的服务。Linux 需要可用的 `pkexec` 和图形认证代理。
+
+在 Windows 上可通过 `.\backend\target\debug\chimera-service.exe status --json` 查看状态。顶层 `version` 是随应用提供的程序版本，`server.version` 才是已连接的系统服务版本。若 `server` 为空，请先确认服务是否已安装、正在运行且允许当前用户连接。
+
 启动桌面应用：
 
 ```bash

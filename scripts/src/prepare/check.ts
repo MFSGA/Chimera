@@ -23,6 +23,7 @@ interface CheckArgs {
   arch?: string;
   'sidecar-host'?: string;
   'cli-profile'?: string;
+  'service-only'?: boolean;
 }
 
 async function runTask(
@@ -87,6 +88,7 @@ export async function main(
       arch: { type: 'string' },
       'sidecar-host': { type: 'string' },
       'cli-profile': { type: 'string' },
+      'service-only': { type: 'boolean' },
     },
     strict: false,
   }).values as CheckArgs,
@@ -151,7 +153,13 @@ export async function main(
         debugLog,
       }),
   });
-  const activeTasks = selectPrepareTasks(tasks, platform);
+  const selected = selectPrepareTasks(tasks, platform);
+  const activeTasks = args['service-only']
+    ? selected.filter(({ name }) => name === 'chimera-service')
+    : selected;
+  if (args['service-only'] && activeTasks.length !== 1) {
+    throw new Error('Expected exactly one Chimera Service preparation task');
+  }
   const progress = new ProgressRenderer(
     activeTasks.map((task) => task.name),
     consola,
@@ -167,6 +175,7 @@ export async function main(
   );
   progress.finish();
 
+  if (args['service-only']) return;
   consola.log('Chimera');
   consola.success('all resources download finished\n');
   consola.log('  next command:\n');
