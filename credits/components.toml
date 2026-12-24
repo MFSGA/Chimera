@@ -61,6 +61,13 @@ bundles = ['sidecar/chimera-service']
 notes = 'Downloaded service binary; license metadata could not be verified from the upstream repository.'
 
 [[component]]
+name = 'chimera-cli'
+kind = 'sidecar'
+homepage = 'https://github.com/MFSGA/Chimera'
+license = 'GPL-3.0-only'
+bundles = ['sidecar/chimera-cli']
+
+[[component]]
 name = 'meta-rules-dat'
 kind = 'resource'
 homepage = 'https://github.com/MetaCubeX/meta-rules-dat'
