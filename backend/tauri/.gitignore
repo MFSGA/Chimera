@@ -17,3 +17,5 @@ tmp/
 tauri.nightly.conf.json
 
 /completions/
+
+/tauri.fixed-webview.conf.json
