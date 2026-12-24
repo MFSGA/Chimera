@@ -36,6 +36,12 @@ pub struct ConfigurationStatusSummaryChanged(
 );
 
 pub(crate) trait UiEventSink: Send + Sync + 'static {
+    fn configuration_status_changed(
+        &self,
+        _status: &chimera_core::client::configuration::ConfigurationStatus,
+    ) {
+    }
+
     fn configuration_status_summary_changed(
         &self,
         _status: chimera_core::client::configuration_observation::ConfigurationStatusSummary,
@@ -124,27 +130,71 @@ impl CommitNotifications for UiCommitNotifications {
 #[derive(Clone)]
 pub(crate) struct TauriUiEventSink<R: Runtime = tauri::Wry> {
     app_handle: tauri::AppHandle<R>,
+    rpc_events: chimera_rpc::events::EventBus,
 }
 
 impl<R: Runtime> TauriUiEventSink<R> {
-    pub(crate) fn new(app_handle: tauri::AppHandle<R>) -> Self {
-        Self { app_handle }
+    pub(crate) fn new(
+        app_handle: tauri::AppHandle<R>,
+        rpc_events: chimera_rpc::events::EventBus,
+    ) -> Self {
+        Self {
+            app_handle,
+            rpc_events,
+        }
     }
 }
 
 impl<R: Runtime> UiEventSink for TauriUiEventSink<R> {
+    fn configuration_status_changed(
+        &self,
+        status: &chimera_core::client::configuration::ConfigurationStatus,
+    ) {
+        if let Err(error) = self.rpc_events.publish_serialized(
+            chimera_rpc_protocol::EventName::ConfigurationStatusChanged,
+            status,
+        ) {
+            tracing::warn!(%error, "local RPC configuration status publication failed");
+        }
+    }
+
     fn configuration_status_summary_changed(
         &self,
         status: chimera_core::client::configuration_observation::ConfigurationStatusSummary,
     ) {
+        if let Err(error) = self.rpc_events.publish_serialized(
+            chimera_rpc_protocol::EventName::ConfigurationStatusSummaryChanged,
+            &status,
+        ) {
+            tracing::warn!(%error, "RPC configuration status summary publication failed");
+        }
         crate::log_err!(ConfigurationStatusSummaryChanged(status).emit(&self.app_handle));
     }
 
     fn core_status_changed(&self, status: chimera_core::actor_v2::router::CoreStatusInfo) {
+        let summary = chimera_runtime_values::observation::CoreStatusSummary::from(&status);
+        if let Err(error) = self.rpc_events.publish_serialized(
+            chimera_rpc_protocol::EventName::CoreStatusSummaryChanged,
+            &summary,
+        ) {
+            tracing::warn!(%error, "RPC Core status summary publication failed");
+        }
+        if let Err(error) = self
+            .rpc_events
+            .publish_serialized(chimera_rpc_protocol::EventName::CoreStatusChanged, &status)
+        {
+            tracing::warn!(%error, "local RPC Core status publication failed");
+        }
         crate::log_err!(CoreStatusChangedEvent(status).emit(&self.app_handle));
     }
 
     fn state_changed(&self, state: StateChanged) {
+        if let Err(error) = self
+            .rpc_events
+            .publish_serialized(chimera_rpc_protocol::EventName::StateChanged, &state)
+        {
+            tracing::warn!(%error, "RPC state invalidation publication failed");
+        }
         crate::log_err!(StateChangedEvent(state).emit(&self.app_handle));
     }
 
