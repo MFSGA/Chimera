@@ -377,7 +377,7 @@ mod tests {
     /// the serialized default config, so a newly added field takes part automatically.
     #[test]
     fn every_config_field_has_exactly_one_request_type() {
-        const DEDICATED: [&str; 3] = ["hotkeys", "enable_service_mode", "core"];
+        const DEDICATED: [&str; 4] = ["hotkeys", "enable_service_mode", "remote_access", "core"];
         let config = serde_json::to_value(ChimeraAppConfig::default()).unwrap();
         for (field, value) in config.as_object().unwrap() {
             // A default `null` (an unset clearable field) is spelled as a write in both requests.
