@@ -383,6 +383,9 @@ impl ChimeraClient {
             clash_config: ClashConfigClient::from_shared(typed.clash_config),
         };
         let file_ports = (host_adapters.profile_files)(self_proxy_port.clone());
+        let activity = tauri::async_runtime::block_on(
+            chimera_core::client::activity::ActivityLogClient::spawn_local(&shutdown, &tasks),
+        )?;
         let observers = tauri::async_runtime::block_on(
             chimera_core::client::composition::spawn_runtime_observers(
                 paths.app_logs_dir().join("core"),
@@ -476,6 +479,7 @@ impl ChimeraClient {
             host_adapters.icon_fetcher,
         );
         let client = Self::with_parts_and_typed_config(
+            activity,
             storage,
             resolved_paths,
             typed,
@@ -632,7 +636,14 @@ impl ChimeraClient {
         .await
         .expect("test streams actor should start");
 
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let tasks = tokio_util::task::TaskTracker::new();
+        let activity =
+            chimera_core::client::activity::ActivityLogClient::spawn_local(&shutdown, &tasks)
+                .await
+                .unwrap();
         Self::with_parts_and_typed_config(
+            activity,
             chimera_core::storage::Storage::try_new(
                 &test_profile_dir.path().join("rpc-test-storage.redb"),
             )
@@ -669,8 +680,8 @@ impl ChimeraClient {
                 Arc::new(chimera_contracts::net::MockIconFetcher::new()),
             ),
             None,
-            tokio_util::sync::CancellationToken::new(),
-            tokio_util::task::TaskTracker::new(),
+            shutdown,
+            tasks,
             Some(test_profile_dir),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             effects,
@@ -684,6 +695,7 @@ impl ChimeraClient {
     }
 
     fn with_parts_and_typed_config(
+        activity: chimera_core::client::activity::ActivityLogClient,
         storage: chimera_core::storage::Storage,
         resolved_paths: chimera_paths::PathResolver,
         typed: TypedConfigClients,
@@ -726,6 +738,7 @@ impl ChimeraClient {
                 Arc::new(DesktopConfigurationMutations::new(weak.clone()));
             let shared = chimera_core::client::ChimeraClient::with_parts(
                 chimera_core::client::ClientParts {
+                    activity,
                     configuration_mutations: Some(configuration_mutations.clone()),
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     window: Some(window),

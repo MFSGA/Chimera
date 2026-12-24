@@ -3,6 +3,7 @@
 //! Existing shared contracts retain their owner until all consumers migrate.
 //! The remaining upstream definitions require a coordinated owner migration.
 
+pub mod activity;
 pub mod app_update;
 pub mod check;
 pub mod configuration;

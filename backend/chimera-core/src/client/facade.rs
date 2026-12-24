@@ -42,6 +42,7 @@ mod profile_operations;
 pub use profile_operations::auto_activation_failure_degradation;
 
 pub struct ClientParts {
+    pub activity: super::activity::ActivityLogClient,
     pub configuration_mutations:
         Option<Arc<dyn super::configuration_mutations::ConfigurationMutations>>,
     pub window: Option<Arc<dyn super::hotkey::ports::WindowControl>>,
@@ -88,6 +89,7 @@ impl WeakChimeraClient {
 }
 
 struct ChimeraClientInner {
+    activity: super::activity::ActivityLogClient,
     remote_access: std::sync::OnceLock<super::remote_access::RemoteAccessClient>,
     remote_auth: std::sync::OnceLock<super::remote_access::RemoteAccessAuthClient>,
     local_networks:
@@ -134,6 +136,10 @@ impl Drop for ChimeraClientInner {
 }
 
 impl ChimeraClient {
+    pub(super) fn activity_log(&self) -> &super::activity::ActivityLogClient {
+        &self.inner.activity
+    }
+
     pub fn with_parts(parts: ClientParts) -> Self {
         let ref_facade = parts
             .core_api
@@ -168,6 +174,7 @@ impl ChimeraClient {
                 core_api: parts.core_api,
                 service_actor: parts.service_actor,
                 core: parts.core,
+                activity: parts.activity,
                 shutdown: parts.shutdown,
                 tasks: parts.tasks,
                 file_logs: parts.file_logs,
@@ -1131,6 +1138,9 @@ mod tests {
         let mut window = crate::client::hotkey::ports::MockWindowControl::new();
         window.expect_toggle_dashboard().once().returning(|| Ok(()));
         let client = ChimeraClient::with_parts(ClientParts {
+            activity: crate::client::activity::ActivityLogClient::spawn_local(&shutdown, &tasks)
+                .await
+                .unwrap(),
             configuration_mutations: Some(mutations.clone()),
             window: Some(Arc::new(window)),
             effects: None,
