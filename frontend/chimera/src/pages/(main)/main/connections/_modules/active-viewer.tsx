@@ -40,6 +40,7 @@ const ActiveViewer = memo(function ActiveViewer({
   onViewRuleUsage,
   focusRowId,
   openDetailsOnClick,
+  canClose = true,
 }: {
   search: string;
   proxy?: string | null;
@@ -49,6 +50,7 @@ const ActiveViewer = memo(function ActiveViewer({
   // The row to scroll to and highlight once it appears.
   focusRowId?: string;
   openDetailsOnClick?: boolean;
+  canClose?: boolean;
 }) {
   const { connections, rows, loading, unavailable } = useActiveConnectionRows({
     search,
@@ -70,11 +72,13 @@ const ActiveViewer = memo(function ActiveViewer({
       <TableRow
         {...props}
         onViewDetails={() => setDetailId(row.id)}
-        onCloseConnection={() => deleteConnectionsRef.current(row.id)}
+        onCloseConnection={
+          canClose ? () => deleteConnectionsRef.current(row.id) : undefined
+        }
         openDetailsOnClick={openDetailsOnClick}
       />
     ),
-    [openDetailsOnClick],
+    [openDetailsOnClick, canClose],
   );
 
   const detail = useActiveConnectionDetail(connections, detailId);
@@ -83,10 +87,10 @@ const ActiveViewer = memo(function ActiveViewer({
 
   const closeDetailConnection = useMemo(
     () =>
-      detailId === null
+      !canClose || detailId === null
         ? undefined
         : () => deleteConnectionsRef.current(detailId),
-    [detailId],
+    [detailId, canClose],
   );
 
   const columns = useMemo(

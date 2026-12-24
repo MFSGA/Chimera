@@ -2,6 +2,7 @@ import { Button, buttonVariants } from '@chimera/ui/button';
 import HighlightText from '@chimera/ui/highlight-text';
 import { SearchField } from '@chimera/ui/search-field';
 import { cn } from '@chimera/utils';
+import { isTauri } from '@interface/ipc/connection-details-channel';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import ArrowDownwardRounded from '~icons/material-symbols/arrow-downward-rounded';
 import CheckRounded from '~icons/material-symbols/check-rounded';
@@ -307,7 +308,8 @@ export const LogRecord = memo(function LogRecord({
                     : typeof value === 'string'
                       ? value
                       : JSON.stringify(value, null, 2);
-                await writeText(text);
+                if (isTauri()) await writeText(text);
+                else await navigator.clipboard.writeText(text);
                 setCopied(true);
                 setCopyError(false);
               } catch {

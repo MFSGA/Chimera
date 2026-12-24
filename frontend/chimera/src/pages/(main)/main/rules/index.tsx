@@ -28,9 +28,9 @@ import {
   useDataPageBottomInset,
 } from '../_modules/data-page';
 import { useFocusHighlight } from '../_modules/focus-highlight';
-import { ruleLabel } from '../_modules/traffic-filters';
 import { useSearchTerm } from '../_modules/use-search-term';
 import { rankByValue } from './_modules/rank-by-value';
+import { ruleEntries, type RuleEntry } from './_modules/rule-entries';
 import {
   RULE_ROW_HEIGHT,
   RuleRow,
@@ -45,18 +45,6 @@ export const Route = createFileRoute('/(main)/main/rules/')({
 });
 
 const EMPTY_RULES: ClashRule[] = [];
-
-type RuleEntry = {
-  /** 1-based position in the rule list. */
-  index: number;
-  rule: ClashRule;
-  label: string;
-  /**
-   * Only the first of the rules sharing a type and payload can match, so the
-   * stats keyed by them are its alone.
-   */
-  first: boolean;
-};
 
 const liveValue: Record<
   'connections' | 'speed',
@@ -108,36 +96,10 @@ const Viewer = memo(function Viewer({
   // Every rule is queried, whatever the filter, so sorting sees them all.
   const { live, totals } = useRuleStats(rules);
 
-  const entries = useMemo(() => {
-    const seen = new Set<string>();
-
-    const all = rules.map<RuleEntry>((rule, index) => {
-      const label = ruleLabel(rule.type, rule.payload);
-      const first = !seen.has(label);
-
-      seen.add(label);
-
-      return { index: index + 1, rule, label, first };
-    });
-
-    const proxyFiltered = proxy
-      ? all.filter(({ rule }) => rule.proxy === proxy)
-      : all;
-
-    if (!search.trim()) {
-      return proxyFiltered;
-    }
-
-    const searchLower = search.toLowerCase();
-
-    return proxyFiltered.filter(({ rule }) => {
-      return (
-        rule.type?.toLowerCase().includes(searchLower) ||
-        rule.payload?.toLowerCase().includes(searchLower) ||
-        rule.proxy?.toLowerCase().includes(searchLower)
-      );
-    });
-  }, [rules, proxy, search]);
+  const entries = useMemo(
+    () => ruleEntries(rules, search, proxy),
+    [rules, proxy, search],
+  );
 
   // Live stats change with every sample and totals with every poll, so each
   // sort depends only on the stats it ranks by.

@@ -172,6 +172,13 @@ export default function SettingsNavigate() {
           description={m.settings_label_logs_description()}
         />
         <SettingsNavigationItem
+          to="/main/settings/chimera/remote-access"
+          color="blue"
+          icon={<PublicRounded />}
+          label={m.settings_label_remote_access()}
+          description={m.settings_label_remote_access_description()}
+        />
+        <SettingsNavigationItem
           to="/main/settings/chimera/public-ip"
           color="blue"
           icon={<PublicRounded />}

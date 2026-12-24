@@ -244,7 +244,10 @@ const editableTarget = (el: Element | null): Element | null => {
   }
   return null;
 };
-export default function ContextMenuProvider({ children }: PropsWithChildren) {
+export default function ContextMenuProvider({
+  children,
+  nativeClipboard = true,
+}: PropsWithChildren<{ nativeClipboard?: boolean }>) {
   const [hasSelection, setHasSelection] = useState(false);
 
   const [editable, setEditable] = useState(false);
@@ -639,15 +642,16 @@ export default function ContextMenuProvider({ children }: PropsWithChildren) {
             <>
               {customChildren}
 
-              {!launcher && <ContextMenuSeparator />}
+              {!launcher && nativeClipboard && <ContextMenuSeparator />}
             </>
           )}
 
-          {launcher ? (
-            <LauncherMenuGroup>{clipboardItems}</LauncherMenuGroup>
-          ) : (
-            clipboardItems
-          )}
+          {nativeClipboard &&
+            (launcher ? (
+              <LauncherMenuGroup>{clipboardItems}</LauncherMenuGroup>
+            ) : (
+              clipboardItems
+            ))}
         </ContextMenuContent>
       </ContextMenu>
       {selectionRects.length > 0 &&

@@ -81,6 +81,7 @@ import { Route as mainMainSettingsAboutCreditsIndexRouteImport } from './pages/(
 import { Route as mainMainSettingsChimeraInterfaceIndexRouteImport } from './pages/(main)/main/settings/chimera/interface/index'
 import { Route as mainMainSettingsChimeraLogsIndexRouteImport } from './pages/(main)/main/settings/chimera/logs/index'
 import { Route as mainMainSettingsChimeraPublicIpIndexRouteImport } from './pages/(main)/main/settings/chimera/public-ip/index'
+import { Route as mainMainSettingsChimeraRemoteAccessIndexRouteImport } from './pages/(main)/main/settings/chimera/remote-access/index'
 import { Route as mainMainSettingsChimeraShortcutsIndexRouteImport } from './pages/(main)/main/settings/chimera/shortcuts/index'
 import { Route as mainMainSettingsChimeraTrayIndexRouteImport } from './pages/(main)/main/settings/chimera/tray/index'
 import { Route as mainMainSettingsChimeraUpdatesIndexRouteImport } from './pages/(main)/main/settings/chimera/updates/index'
@@ -492,6 +493,12 @@ const mainMainSettingsChimeraPublicIpIndexRoute =
     path: '/public-ip/',
     getParentRoute: () => mainMainSettingsChimeraRouteRoute,
   } as any)
+const mainMainSettingsChimeraRemoteAccessIndexRoute =
+  mainMainSettingsChimeraRemoteAccessIndexRouteImport.update({
+    id: '/remote-access/',
+    path: '/remote-access/',
+    getParentRoute: () => mainMainSettingsChimeraRouteRoute,
+  } as any)
 const mainMainSettingsChimeraShortcutsIndexRoute =
   mainMainSettingsChimeraShortcutsIndexRouteImport.update({
     id: '/shortcuts/',
@@ -648,6 +655,7 @@ export interface FileRoutesByFullPath {
   '/main/settings/chimera/interface/': typeof mainMainSettingsChimeraInterfaceIndexRoute
   '/main/settings/chimera/logs/': typeof mainMainSettingsChimeraLogsIndexRoute
   '/main/settings/chimera/public-ip/': typeof mainMainSettingsChimeraPublicIpIndexRoute
+  '/main/settings/chimera/remote-access/': typeof mainMainSettingsChimeraRemoteAccessIndexRoute
   '/main/settings/chimera/shortcuts/': typeof mainMainSettingsChimeraShortcutsIndexRoute
   '/main/settings/chimera/tray/': typeof mainMainSettingsChimeraTrayIndexRoute
   '/main/settings/chimera/updates/': typeof mainMainSettingsChimeraUpdatesIndexRoute
@@ -720,6 +728,7 @@ export interface FileRoutesByTo {
   '/main/settings/chimera/interface': typeof mainMainSettingsChimeraInterfaceIndexRoute
   '/main/settings/chimera/logs': typeof mainMainSettingsChimeraLogsIndexRoute
   '/main/settings/chimera/public-ip': typeof mainMainSettingsChimeraPublicIpIndexRoute
+  '/main/settings/chimera/remote-access': typeof mainMainSettingsChimeraRemoteAccessIndexRoute
   '/main/settings/chimera/shortcuts': typeof mainMainSettingsChimeraShortcutsIndexRoute
   '/main/settings/chimera/tray': typeof mainMainSettingsChimeraTrayIndexRoute
   '/main/settings/chimera/updates': typeof mainMainSettingsChimeraUpdatesIndexRoute
@@ -809,6 +818,7 @@ export interface FileRoutesById {
   '/(main)/main/settings/chimera/interface/': typeof mainMainSettingsChimeraInterfaceIndexRoute
   '/(main)/main/settings/chimera/logs/': typeof mainMainSettingsChimeraLogsIndexRoute
   '/(main)/main/settings/chimera/public-ip/': typeof mainMainSettingsChimeraPublicIpIndexRoute
+  '/(main)/main/settings/chimera/remote-access/': typeof mainMainSettingsChimeraRemoteAccessIndexRoute
   '/(main)/main/settings/chimera/shortcuts/': typeof mainMainSettingsChimeraShortcutsIndexRoute
   '/(main)/main/settings/chimera/tray/': typeof mainMainSettingsChimeraTrayIndexRoute
   '/(main)/main/settings/chimera/updates/': typeof mainMainSettingsChimeraUpdatesIndexRoute
@@ -897,6 +907,7 @@ export interface FileRouteTypes {
     | '/main/settings/chimera/interface/'
     | '/main/settings/chimera/logs/'
     | '/main/settings/chimera/public-ip/'
+    | '/main/settings/chimera/remote-access/'
     | '/main/settings/chimera/shortcuts/'
     | '/main/settings/chimera/tray/'
     | '/main/settings/chimera/updates/'
@@ -969,6 +980,7 @@ export interface FileRouteTypes {
     | '/main/settings/chimera/interface'
     | '/main/settings/chimera/logs'
     | '/main/settings/chimera/public-ip'
+    | '/main/settings/chimera/remote-access'
     | '/main/settings/chimera/shortcuts'
     | '/main/settings/chimera/tray'
     | '/main/settings/chimera/updates'
@@ -1057,6 +1069,7 @@ export interface FileRouteTypes {
     | '/(main)/main/settings/chimera/interface/'
     | '/(main)/main/settings/chimera/logs/'
     | '/(main)/main/settings/chimera/public-ip/'
+    | '/(main)/main/settings/chimera/remote-access/'
     | '/(main)/main/settings/chimera/shortcuts/'
     | '/(main)/main/settings/chimera/tray/'
     | '/(main)/main/settings/chimera/updates/'
@@ -1586,6 +1599,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof mainMainSettingsChimeraPublicIpIndexRouteImport
       parentRoute: typeof mainMainSettingsChimeraRouteRoute
     }
+    '/(main)/main/settings/chimera/remote-access/': {
+      id: '/(main)/main/settings/chimera/remote-access/'
+      path: '/remote-access'
+      fullPath: '/main/settings/chimera/remote-access/'
+      preLoaderRoute: typeof mainMainSettingsChimeraRemoteAccessIndexRouteImport
+      parentRoute: typeof mainMainSettingsChimeraRouteRoute
+    }
     '/(main)/main/settings/chimera/shortcuts/': {
       id: '/(main)/main/settings/chimera/shortcuts/'
       path: '/shortcuts'
@@ -1868,6 +1888,7 @@ interface mainMainSettingsChimeraRouteRouteChildren {
   mainMainSettingsChimeraInterfaceRouteRoute: typeof mainMainSettingsChimeraInterfaceRouteRouteWithChildren
   mainMainSettingsChimeraLogsIndexRoute: typeof mainMainSettingsChimeraLogsIndexRoute
   mainMainSettingsChimeraPublicIpIndexRoute: typeof mainMainSettingsChimeraPublicIpIndexRoute
+  mainMainSettingsChimeraRemoteAccessIndexRoute: typeof mainMainSettingsChimeraRemoteAccessIndexRoute
   mainMainSettingsChimeraShortcutsIndexRoute: typeof mainMainSettingsChimeraShortcutsIndexRoute
   mainMainSettingsChimeraTrayIndexRoute: typeof mainMainSettingsChimeraTrayIndexRoute
   mainMainSettingsChimeraUpdatesIndexRoute: typeof mainMainSettingsChimeraUpdatesIndexRoute
@@ -1882,6 +1903,8 @@ const mainMainSettingsChimeraRouteRouteChildren: mainMainSettingsChimeraRouteRou
       mainMainSettingsChimeraLogsIndexRoute,
     mainMainSettingsChimeraPublicIpIndexRoute:
       mainMainSettingsChimeraPublicIpIndexRoute,
+    mainMainSettingsChimeraRemoteAccessIndexRoute:
+      mainMainSettingsChimeraRemoteAccessIndexRoute,
     mainMainSettingsChimeraShortcutsIndexRoute:
       mainMainSettingsChimeraShortcutsIndexRoute,
     mainMainSettingsChimeraTrayIndexRoute:
