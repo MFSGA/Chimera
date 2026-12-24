@@ -130,6 +130,32 @@ impl Drop for ChimeraClientInner {
 }
 
 impl ChimeraClient {
+    /// Snapshot of the existing configuration owners for local RPC recovery.
+    pub fn configuration_status_snapshot(
+        &self,
+    ) -> Result<super::configuration::ConfigurationStatus> {
+        let status = self.runtime_reconciler()?.reconciler_status();
+        let effects = self
+            .inner
+            .effects
+            .as_ref()
+            .context("effects owner is not connected")?
+            .snapshot();
+        let profiles = self.profiles_client()?;
+        let versions = super::configuration::SourceVersions {
+            application: self.application().snapshot().version,
+            clash: self.inner.clash_config.snapshot().version,
+            session: self.session_state().snapshot().version,
+            profiles: profiles.snapshot().revision(),
+        };
+        Ok(super::configuration_status::configuration_status(
+            &status,
+            &effects,
+            profiles.sources(),
+            versions,
+        ))
+    }
+
     pub fn with_parts(parts: ClientParts) -> Self {
         let ref_facade = parts
             .core_api

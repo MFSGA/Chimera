@@ -38,3 +38,6 @@ pub mod redaction;
 pub mod registry;
 
 pub mod privacy;
+
+#[cfg(feature = "local-server")]
+pub mod local;

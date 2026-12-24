@@ -23,6 +23,7 @@ pub mod runtime;
 mod runtime_error;
 pub mod runtime_recovery;
 
+pub mod local_socket;
 pub mod logs;
 
 pub mod frontend_events;

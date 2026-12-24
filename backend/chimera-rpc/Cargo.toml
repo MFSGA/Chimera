@@ -5,7 +5,22 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[features]
+local-server = [
+  'chimera-rpc-protocol/frame-io',
+  'dep:chimera-single-instance',
+  'dep:chimera-owner-support',
+  'dep:tokio-util',
+  'dep:uuid',
+  'dep:ractor',
+]
+
 [dependencies]
+ractor = { version = '0.16', optional = true }
+chimera-single-instance = { path = '../chimera-single-instance', optional = true }
+chimera-owner-support = { path = '../chimera-owner-support', optional = true }
+tokio-util = { workspace = true, optional = true }
+uuid = { version = '1', features = ['v4'], optional = true }
 chimera-logging = { path = "../chimera-runtime/crates/chimera-logging", features = ["specta"] }
 chimera-traffic = { path = "../chimera-traffic" }
 chimera-jobs = { path = "../chimera-jobs" }
@@ -30,3 +45,6 @@ snafu = { workspace = true }
 specta = { version = '^2.0.0-rc.25', features = ['function'] }
 tokio = { workspace = true }
 tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = '3'
