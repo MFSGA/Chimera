@@ -171,7 +171,11 @@ export default defineConfig(({ command, mode, isPreview }) => {
       sourcemap: isDev || IS_NIGHTLY ? 'inline' : false,
     },
     define: {
-      OS_PLATFORM: `"${process.platform}"`,
+      // A shared CI artifact is consumed by all three host platforms.
+      OS_PLATFORM:
+        process.env.CHIMERA_CI_SHARED_FRONTEND === '1'
+          ? 'undefined'
+          : JSON.stringify(process.platform),
       WIN_PORTABLE: !!process.env.VITE_WIN_PORTABLE,
       IS_NIGHTLY: IS_NIGHTLY,
     },

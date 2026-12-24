@@ -44,7 +44,7 @@ on:
 
 concurrency:
   group: tauri-e2e-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && inputs.suite || 'default' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -64,24 +64,25 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: true
+          persist-credentials: false
 
       - name: Install Rust
         shell: pwsh
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+          rustup toolchain install --profile minimal --no-self-update
           rustc --version
           cargo --version
-
-      - name: Install Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
 
       - uses: pnpm/action-setup@v6
         name: Install pnpm
         with:
           run_install: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: package.json
+          cache: 'pnpm'
 
       - name: Install Deno
         uses: denoland/setup-deno@v2
@@ -94,18 +95,6 @@ jobs:
           workspaces: |
             backend -> target
           cache-on-failure: true
-
-      - name: Get pnpm store directory
-        shell: pwsh
-        run: echo "STORE_PATH=$(pnpm store path --silent)" >> $env:GITHUB_ENV
-
-      - uses: actions/cache@v6
-        name: Cache pnpm store
-        with:
-          path: ${{ env.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

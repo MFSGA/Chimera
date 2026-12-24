@@ -111,3 +111,9 @@ opt-level = 'z'
 lto = 'fat'
 panic = 'abort'
 strip = 'symbols'
+
+# CI compiles optimized code without changing the shipping release profile.
+[profile.ci-release]
+inherits = 'release'
+lto = 'thin'
+codegen-units = 16
