@@ -8,7 +8,7 @@ import {
 } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useCapabilities } from '@/components/auth/capabilities';
 import * as m from '@/paraglide/messages';
 import {
@@ -200,12 +200,15 @@ export function SettingsPage() {
     ...api.queries.clashApiGetSettings(),
     enabled: canCall('clash_api_get_settings'),
   });
-  const refresh = () =>
-    Promise.all(
-      ['getAppSettings', 'getClashSettings', 'clashApiGetSettings'].map((key) =>
-        cache.invalidateQueries({ queryKey: ['rpc', key] }),
+  const refresh = useCallback(
+    () =>
+      Promise.all(
+        ['getAppSettings', 'getClashSettings', 'clashApiGetSettings'].map(
+          (key) => cache.invalidateQueries({ queryKey: ['rpc', key] }),
+        ),
       ),
-    );
+    [cache],
+  );
   useEffect(() => {
     let disposed = false;
     let stop: (() => void) | undefined;
@@ -227,7 +230,7 @@ export function SettingsPage() {
       stop?.();
       resync();
     };
-  }, [api, cache, canCall]);
+  }, [api, canCall, refresh]);
   const patchApp = useMutation({
     ...api.mutations.patchAppPreferences(),
     onSettled: refresh,

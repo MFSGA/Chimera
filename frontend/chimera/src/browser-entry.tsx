@@ -163,10 +163,10 @@ const root = createRootRoute({
 function AuthorizedHome() {
   const { canCall } = useCapabilities();
   const navigate = useNavigate();
-  const first = visibleBrowserPages(canCall)[0];
+  const first = visibleBrowserPages(canCall)[0]?.path;
   useEffect(() => {
-    if (first) void navigate({ to: first.path, replace: true });
-  }, [first?.path, navigate]);
+    if (first) void navigate({ to: first, replace: true });
+  }, [first, navigate]);
   return first ? <BrowserMessage>{m.common_loading()}</BrowserMessage> : null;
 }
 const index = createRoute({

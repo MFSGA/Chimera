@@ -165,7 +165,7 @@ function SummaryLogs() {
     if (cursor && status.data && status.data.generation !== cursor.generation) {
       setCursor(null);
     }
-  }, [cursor, status.data?.generation]);
+  }, [cursor, status.data]);
   const clear = useMutation({
     mutationFn: rpc.clearCoreLogs,
     retry: false,
