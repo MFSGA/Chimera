@@ -12,7 +12,7 @@ use std::{
 };
 
 use chimera_contracts::auth::TlsFingerprint;
-use clap::CommandFactory as _;
+use clap::{CommandFactory as _, ValueEnum as _};
 use reqwest::Url;
 use serde_json::{Value, json};
 
@@ -412,41 +412,53 @@ fn running_appimage<C>(services: &Services<C>) -> Option<&AppImage> {
         .filter(|appimage| appimage.runs(executable))
 }
 
+/// This executable, through any link it was started by.
+fn this_executable<C>(services: &Services<C>) -> Result<PathBuf, CliError> {
+    let executable = services
+        .executable
+        .as_deref()
+        .ok_or_else(|| CliError::failed("the path of this executable is unknown"))?;
+    Ok(dunce::canonicalize(executable).unwrap_or_else(|_| executable.to_owned()))
+}
+
+/// The directory `install` links into: `--dir`, else `~/.local/bin`.
+fn link_directory<C>(arguments: &InstallArgs, services: &Services<C>) -> Result<PathBuf, CliError> {
+    match &arguments.dir {
+        Some(directory) => Ok(directory.clone()),
+        None => Ok(services
+            .home
+            .as_deref()
+            .ok_or_else(|| CliError::failed("the home directory is unknown"))?
+            .join(".local")
+            .join("bin")),
+    }
+}
+
 fn install_command<C>(
     arguments: &InstallArgs,
     json: bool,
     services: &Services<C>,
     io: &mut Io<'_>,
 ) -> Result<ExitStatus, CliError> {
+    if arguments.check {
+        return check_command(arguments, json, services, io);
+    }
     if cfg!(windows) {
         return Err(CliError::Unsupported {
             message: "the Windows installer puts chimera-cli on PATH".to_owned(),
         });
     }
-    let executable = services
-        .executable
-        .as_deref()
-        .ok_or_else(|| CliError::failed("the path of this executable is unknown"))?;
-    let mut target = executable
-        .canonicalize()
-        .unwrap_or_else(|_| executable.to_owned());
+    let mut target = this_executable(services)?;
     if let Some(appimage) = running_appimage(services) {
         // The mount is gone once the app exits, so link a copy that stays.
         let skill = skill::locate(services.skill_dir.as_deref(), Some(&target)).ok();
-        target = appimage.standalone_executable(&target)?;
+        // A conflicting legacy skill must fail before updating the executable.
         if let Some(skill) = skill {
             appimage.standalone_skill(&skill)?;
         }
+        target = appimage.standalone_executable(&target)?;
     }
-    let directory = match &arguments.dir {
-        Some(directory) => directory.clone(),
-        None => services
-            .home
-            .as_deref()
-            .ok_or_else(|| CliError::failed("the home directory is unknown"))?
-            .join(".local")
-            .join("bin"),
-    };
+    let directory = link_directory(arguments, services)?;
     let installed = install::install(
         &target,
         &directory,
@@ -487,6 +499,40 @@ fn install_command<C>(
     Ok(ExitStatus::Success)
 }
 
+/// `install --check`: whether the tool can be called by name, changing nothing.
+fn check_command<C>(
+    arguments: &InstallArgs,
+    json: bool,
+    services: &Services<C>,
+    io: &mut Io<'_>,
+) -> Result<ExitStatus, CliError> {
+    let report = install::check(
+        &this_executable(services)?,
+        &link_directory(arguments, services)?,
+        services.search_path.as_deref(),
+        running_appimage(services),
+    )?;
+    if json {
+        let text = serde_json::to_string(&report)
+            .map_err(|error| CliError::failed(format!("cannot encode the result: {error}")))?;
+        writeln!(io.stdout, "{text}")?;
+        return Ok(ExitStatus::Success);
+    }
+    let state: &str = report.state.into();
+    let place = report.link.as_deref().unwrap_or(&report.executable);
+    writeln!(io.stdout, "{state} {}", place.display())?;
+    if let Some(command) = &report.path_command {
+        writeln!(io.stdout, "To put it on PATH, run: {command}")?;
+    }
+    if let Some(command) = &report.system_command {
+        writeln!(
+            io.stdout,
+            "To install it for every user instead, run: {command}"
+        )?;
+    }
+    Ok(ExitStatus::Success)
+}
+
 fn skill_command<C>(
     command: &SkillCommand,
     json: bool,
@@ -497,7 +543,9 @@ fn skill_command<C>(
         services.skill_dir.as_deref(),
         services.executable.as_deref(),
     )?;
-    if let Some(appimage) = running_appimage(services) {
+    if !matches!(command, SkillCommand::Status)
+        && let Some(appimage) = running_appimage(services)
+    {
         // Agents link the folder, so it must outlive the mount.
         folder = appimage.standalone_skill(&folder)?;
     }
@@ -509,31 +557,71 @@ fn skill_command<C>(
                 writeln!(io.stdout, "{}", folder.display())?;
             }
         }
+        SkillCommand::Status => {
+            let home = services
+                .home
+                .as_deref()
+                .ok_or_else(|| CliError::failed("the home directory is unknown"))?;
+            let report = match running_appimage(services) {
+                Some(image) => {
+                    skill::status_for_target(&folder, &image.standalone_skill_path(), home)?
+                }
+                None => skill::status(&folder, home)?,
+            };
+            if json {
+                let text = serde_json::to_string(&report).map_err(|error| {
+                    CliError::failed(format!("cannot encode the result: {error}"))
+                })?;
+                writeln!(io.stdout, "{text}")?;
+                return Ok(ExitStatus::Success);
+            }
+            for line in &report.agents {
+                let agent = line
+                    .agent
+                    .to_possible_value()
+                    .expect("every agent has a name");
+                let state: &str = line.state.into();
+                writeln!(
+                    io.stdout,
+                    "{} {state} {}",
+                    agent.get_name(),
+                    line.directory.display()
+                )?;
+            }
+        }
         SkillCommand::Install { agent, force } => {
             let home = services
                 .home
                 .as_deref()
                 .ok_or_else(|| CliError::failed("the home directory is unknown"))?;
             let directory = skill::agent_directory(home, *agent);
-            match skill::install(&folder, &directory, *force)? {
-                skill::InstallOutcome::Linked(path) => {
+            let outcome = skill::install(&folder, &directory, *force)?;
+            let installation = skill::SkillInstallation {
+                agent: *agent,
+                directory: directory.join(skill::SKILL_NAME),
+                outcome,
+            };
+            if json {
+                let text = serde_json::to_string(&installation).map_err(|error| {
+                    CliError::failed(format!("cannot encode the result: {error}"))
+                })?;
+                writeln!(io.stdout, "{text}")?;
+                return Ok(ExitStatus::Success);
+            }
+            let path = installation.directory.display();
+            match outcome {
+                skill::InstallOutcome::Linked => {
+                    writeln!(io.stdout, "linked {path} -> {}", folder.display())?;
+                }
+                skill::InstallOutcome::AlreadyLinked => {
+                    writeln!(io.stdout, "{path} already links the skill")?;
+                }
+                skill::InstallOutcome::Copied => {
                     writeln!(
                         io.stdout,
-                        "linked {} -> {}",
-                        path.display(),
-                        folder.display()
-                    )?;
-                }
-                skill::InstallOutcome::AlreadyLinked(path) => {
-                    writeln!(io.stdout, "{} already links the skill", path.display())?;
-                }
-                skill::InstallOutcome::Copied(path) => {
-                    writeln!(
-                        io.stdout,
-                        "copied the skill to {}; symlinks are not permitted here, so the copy does \
-                         not follow app updates: delete that folder and rerun this command \
-                         after updating",
-                        path.display()
+                        "copied the skill to {path}; links are not permitted here, so the copy \
+                         does not follow app updates: rerun this command after updating to \
+                         refresh it"
                     )?;
                 }
             }
@@ -1716,7 +1804,7 @@ mod tests {
         assert_eq!(plain.status, ExitStatus::Success, "{}", plain.stderr);
         assert_eq!(
             plain.stdout.trim_end(),
-            folder.canonicalize().unwrap().display().to_string()
+            dunce::canonicalize(&folder).unwrap().display().to_string()
         );
         let json = invoke(
             &harness,
@@ -1727,7 +1815,7 @@ mod tests {
         .await;
         assert_eq!(
             serde_json::from_str::<Value>(json.stdout.trim()).unwrap()["path"],
-            json!(folder.canonicalize().unwrap())
+            json!(dunce::canonicalize(&folder).unwrap())
         );
         assert!(
             harness
@@ -1738,6 +1826,67 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn skill_status_reports_each_agent() {
+        let harness = skill_harness();
+        let folder = dunce::canonicalize(harness.services.skill_dir.clone().unwrap()).unwrap();
+        let home = harness.services.home.clone().unwrap();
+        let install = invoke(
+            &harness,
+            &Environment::default(),
+            &["skill", "install", "--agent", "codex"],
+            "",
+        )
+        .await;
+        assert_eq!(install.status, ExitStatus::Success, "{}", install.stderr);
+
+        let json = invoke(
+            &harness,
+            &Environment::default(),
+            &["--json", "skill", "status"],
+            "",
+        )
+        .await;
+        assert_eq!(json.status, ExitStatus::Success, "{}", json.stderr);
+        let report: Value = serde_json::from_str(json.stdout.trim()).unwrap();
+        assert_eq!(report["skill"], json!(folder));
+        assert!(report["digest"].as_str().unwrap().starts_with("sha256:"));
+        let codex = home.join(".codex").join("skills").join("chimera-cli");
+        assert_eq!(
+            report["agents"][1],
+            json!({"agent": "codex", "directory": codex, "state": "linked", "target": folder})
+        );
+        assert_eq!(report["agents"][0]["state"], "not_installed");
+        assert_eq!(report["agents"][2]["agent"], "agents");
+
+        let text = invoke(&harness, &Environment::default(), &["skill", "status"], "").await;
+        let lines: Vec<_> = text.stdout.lines().collect();
+        assert_eq!(lines.len(), 3, "{}", text.stdout);
+        assert_eq!(lines[1], format!("codex linked {}", codex.display()));
+    }
+
+    #[tokio::test]
+    async fn skill_install_prints_what_it_did_as_json() {
+        let harness = skill_harness();
+        let home = harness.services.home.clone().unwrap();
+        let directory = home.join(".claude").join("skills").join("chimera-cli");
+        for outcome in ["linked", "already_linked"] {
+            let run = invoke(
+                &harness,
+                &Environment::default(),
+                &["--json", "skill", "install", "--agent", "claude"],
+                "",
+            )
+            .await;
+            assert_eq!(run.status, ExitStatus::Success, "{}", run.stderr);
+            assert_eq!(
+                serde_json::from_str::<Value>(run.stdout.trim()).unwrap(),
+                json!({"agent": "claude", "directory": directory, "outcome": outcome})
+            );
+        }
+        assert!(directory.join("SKILL.md").is_file(), "the link resolves");
     }
 
     #[cfg(unix)]
@@ -1802,7 +1951,7 @@ mod tests {
         .await;
         assert_eq!(run.status, ExitStatus::Success, "{}", run.stderr);
         let result: Value = serde_json::from_str(run.stdout.trim()).unwrap();
-        let target = executable.canonicalize().unwrap();
+        let target = dunce::canonicalize(&executable).unwrap();
         assert_eq!(result["link"], json!(bin.join("chimera-cli")));
         assert_eq!(result["target"], json!(target));
         assert_eq!(result["already_linked"], json!(false));
@@ -1883,6 +2032,89 @@ mod tests {
                 .is_file(),
             "the copy keeps its skill beside it"
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_unmarked_appimage_copy_is_reused_only_when_identical() {
+        let (harness, image) = appimage_harness();
+        let copy = image.standalone_skill_path();
+        let binary = image.standalone_dir.join("chimera-cli");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(copy.join("SKILL.md"), "skill").unwrap();
+        let args = ["skill", "install", "--agent", "codex"];
+        let install = invoke(&harness, &Environment::default(), &args, "").await;
+        assert_eq!(install.status, ExitStatus::Success, "{}", install.stderr);
+        let report = invoke(
+            &harness,
+            &Environment::default(),
+            &["--json", "skill", "status"],
+            "",
+        )
+        .await;
+        let json: Value = serde_json::from_str(&report.stdout).unwrap();
+        assert_eq!(json["agents"][1]["state"], "linked");
+        assert!(!copy.join(skill::COPY_MARKER).exists());
+        std::fs::write(&binary, "v1").unwrap();
+        std::fs::write(copy.join("SKILL.md"), "custom edits").unwrap();
+        let install = invoke(&harness, &Environment::default(), &["install"], "").await;
+        assert_eq!(install.status, ExitStatus::Application);
+        assert_eq!(std::fs::read_to_string(&binary).unwrap(), "v1");
+        assert_eq!(
+            std::fs::read_to_string(copy.join("SKILL.md")).unwrap(),
+            "custom edits"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn appimage_status_never_materializes_or_refreshes_the_skill() {
+        let (harness, image) = appimage_harness();
+        let home = harness.services.home.clone().unwrap();
+        let copy = image.standalone_skill_path();
+        let status = || async {
+            let run = invoke(
+                &harness,
+                &Environment::default(),
+                &["--json", "skill", "status"],
+                "",
+            )
+            .await;
+            assert_eq!(run.status, ExitStatus::Success, "{}", run.stderr);
+            let report: Value = serde_json::from_str(&run.stdout).unwrap();
+            assert_eq!(report["skill"], json!(copy));
+            report["agents"][0]["state"].clone()
+        };
+        assert_eq!(status().await, "not_installed");
+        assert!(!image.standalone_dir.exists());
+        assert!(!home.exists());
+        let args = ["skill", "install", "--agent", "claude"];
+        let run = invoke(&harness, &Environment::default(), &args, "").await;
+        assert_eq!(run.status, ExitStatus::Success, "{}", run.stderr);
+        assert_eq!(status().await, "linked");
+        std::fs::write(
+            image
+                .mount
+                .join("usr/lib/Chimera/skills/chimera-cli/SKILL.md"),
+            "v2",
+        )
+        .unwrap();
+        assert_eq!(status().await, "copy_stale");
+        assert_eq!(
+            std::fs::read_to_string(copy.join("SKILL.md")).unwrap(),
+            "skill"
+        );
+        std::fs::write(copy.join("notes.txt"), "private").unwrap();
+        assert_eq!(status().await, "conflict");
+        let run = invoke(&harness, &Environment::default(), &args, "").await;
+        assert_eq!(run.status, ExitStatus::Application);
+        assert_eq!(
+            std::fs::read_to_string(copy.join("notes.txt")).unwrap(),
+            "private"
+        );
+        std::fs::remove_dir_all(&copy).unwrap();
+        assert_eq!(status().await, "dangling");
+        assert!(!copy.exists());
     }
 
     #[cfg(unix)]

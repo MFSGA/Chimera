@@ -26,6 +26,13 @@ change, and never falls back to another target.
   exactly that. Never put a token on a command line.
 - Never run several mutations in parallel. Run one, read its result, then continue.
 
+## Checking the local integration
+
+For setup issues, `chimera-cli --json install --check` and
+`chimera-cli --json skill status` inspect this machine without connecting to
+the app. Only install or repair a skill for the agent the user selected.
+Do not share the local paths in these reports.
+
 ## Choosing the target
 
 Resolution is strict and picks exactly one target: `--context <name>`, else the

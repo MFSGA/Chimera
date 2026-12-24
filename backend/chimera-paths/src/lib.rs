@@ -26,6 +26,8 @@ mod platform;
 mod platform;
 #[cfg(windows)]
 pub mod registry;
+#[cfg(any(windows, test))]
+pub mod windows_path;
 
 pub const CLASH_CFG_GUARD_OVERRIDES: &str = "clash-guard-overrides.yaml";
 pub const CHIMERA_CONFIG: &str = "chimera-config.yaml";

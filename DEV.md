@@ -18,6 +18,11 @@ features. `pnpm dev:prod` uses the upstream production frontend development
 flow: build once, watch the production bundle, and serve it on port 3000
 through Vite preview. Tauri still runs in development mode.
 
+Before launching Tauri, all three modes run `pnpm prepare:desktop-dev`.
+This checks the pinned Service and builds the CLI with the dev profile so the
+bundled sidecar supports the same skill operations as the settings page.
+It does not install a skill or change the user PATH.
+
 All three modes use the base Tauri configuration and the upstream command
 structure, with the Chimera frontend package name substituted. The Windows
 configuration only selects the NSIS bundle target.

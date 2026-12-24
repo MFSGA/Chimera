@@ -70,6 +70,7 @@ objc2-foundation = { version = '0.3', default-features = false, features = [
 
 [target.'cfg(windows)'.dependencies]
 chimera-utils = { workspace = true, default-features = false, features = ['os'] }
+winreg = { version = '0.56', features = ['transactions'] }
 windows-sys = { version = '0.61', features = [
   'Win32_Foundation',
   'Win32_NetworkManagement_WiFi',

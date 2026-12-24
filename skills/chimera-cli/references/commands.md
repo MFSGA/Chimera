@@ -33,8 +33,15 @@ Every command accepts the global flags `--json`, `--context <name>`,
 | `chimera-cli methods`                                       | none             | What this caller may call (`rpc_describe`) |
 | `chimera-cli call <method> '<json object>'`                 | per method       | Raw call of any allowed command            |
 | `chimera-cli completion bash`                               | none             | Shell completion script                    |
+| `chimera-cli install --check`                               | none             | Reports CLI availability on PATH           |
+| `chimera-cli skill status`                                  | none             | Reports the skill state for each agent     |
 | `chimera-cli skill path`                                    | none             | Folder that holds this skill               |
 | `chimera-cli skill install --agent <claude\|codex\|agents>` | none             | Links the skill into an agent's folder     |
+
+Use `--json` for status and installation reports. A skill install creates a link
+(a junction on Windows) or refreshes a managed fallback copy. If a link points
+elsewhere, confirm the replacement with the user before adding `--force`.
+A conflicting unmanaged directory must be left alone.
 
 A scope the caller lacks ends in exit code 4 before anything is sent. A method the
 target does not expose ends in exit code 5.
