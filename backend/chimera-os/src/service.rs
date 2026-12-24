@@ -161,24 +161,37 @@ pub async fn install_service(
     .await
 }
 
-fn chimera_update_args() -> Vec<OsString> {
-    vec!["update".into()]
-}
-
-/// Updates the Chimera service with the binary's supported CLI arguments.
-/// Unlike the pinned ref, Chimera's `update` accepts no `--user` or data-dir.
+/// Updates the service using its existing platform command arguments.
 pub async fn update_service(
     consent: &dyn ElevationConsent,
     service_binary: &Path,
+    data_dir: &Path,
 ) -> Result<(), ServiceCommandError> {
     run_elevated(
         ServiceCommand::Update,
         service_binary,
-        async { Ok(chimera_update_args()) },
+        service_update_args(data_dir),
         consent,
         Arc::new(OsCommandRunner),
     )
     .await
+}
+
+async fn service_update_args(data_dir: &Path) -> Result<Vec<OsString>, ServiceCommandError> {
+    #[cfg(unix)]
+    let args = vec![
+        "update".into(),
+        "--user".into(),
+        whoami::username().context(ResolveServiceUserSnafu)?.into(),
+        "--nyanpasu-data-dir".into(),
+        data_dir.into(),
+    ];
+    #[cfg(windows)]
+    let args = {
+        let _ = data_dir;
+        vec!["update".into()]
+    };
+    Ok(args)
 }
 
 /// Removes the service through its elevated command.
@@ -333,7 +346,12 @@ impl ServiceProcessControl for OsServiceProcessControl {
     }
 
     async fn update(&self) -> Result<(), ServiceCommandError> {
-        update_service(self.consent.as_ref(), &self.service_binary).await
+        update_service(
+            self.consent.as_ref(),
+            &self.service_binary,
+            self.paths.app_data_dir().as_std_path(),
+        )
+        .await
     }
 
     // Chimera Service exposes one native restart command; no stop/start emulation.
@@ -346,9 +364,23 @@ impl ServiceProcessControl for OsServiceProcessControl {
 mod tests {
     use super::*;
 
-    #[test]
-    fn chimera_update_cli_accepts_no_ref_only_user_or_data_dir_flags() {
-        assert_eq!(chimera_update_args(), vec![OsString::from("update")]);
+    #[tokio::test]
+    async fn update_preserves_the_platform_owner_contract() {
+        let data = Path::new("/desktop data/Chimera");
+        let args = service_update_args(data).await.unwrap();
+        #[cfg(windows)]
+        assert_eq!(args, [OsString::from("update")]);
+        #[cfg(unix)]
+        assert_eq!(
+            args,
+            [
+                OsString::from("update"),
+                "--user".into(),
+                whoami::username().unwrap().into(),
+                "--nyanpasu-data-dir".into(),
+                data.into()
+            ]
+        );
     }
 
     #[tokio::test]
