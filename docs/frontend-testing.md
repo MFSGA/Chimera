@@ -15,7 +15,7 @@ pnpm exec playwright install --with-deps chromium
 
 | 目的                            | 命令                                                          |
 | ------------------------------- | ------------------------------------------------------------- |
-| 运行全部前端用例                | `pnpm test:frontend`                                          |
+| 运行两个 Vitest 项目            | `pnpm test:frontend`                                          |
 | 仅运行 Node 项目，无需 Chromium | `pnpm test:frontend --project unit`                           |
 | 仅运行 Chromium 项目            | `pnpm test:frontend --project browser`                        |
 | 运行一个包                      | `pnpm test:frontend frontend/interface/tests`                 |
@@ -24,9 +24,31 @@ pnpm exec playwright install --with-deps chromium
 | 检查测试的 TypeScript 类型      | `pnpm lint:ts:tests`                                          |
 | 检查整个工作区的类型            | `pnpm typecheck`                                              |
 
-测试与独立类型检查都会准备 Paraglide。两者会写入同一个生成目录，请依次执行。已有的聚焦命令如 `pnpm --filter chimera-ui test:integrations` 仍可使用。CI 通过统一入口执行全部前端用例。
+测试与独立类型检查都会准备 Paraglide。两者会写入同一个生成目录，请依次执行。已有的聚焦命令如 `pnpm --filter chimera-ui test:integrations` 仍可使用。CI 通过统一入口执行两个 Vitest 项目。
 
-## 新增测试
+## 构建后 WebUI 冒烟测试
+
+在仓库根目录运行以下命令。先构建当前版本，避免使用旧产物。
+
+```sh
+pnpm web:build
+pnpm test:webui:browser
+# 只运行日志文件相关的用例
+pnpm test:webui:browser -g 'file-'
+```
+
+默认读取 `backend/tauri/tmp/dist`。需要保留已有构建时，可指定独立的输出目录。以下为 POSIX shell 示例。
+
+```sh
+pnpm web:build --outDir "$PWD/.tmp/webui-build"
+CHIMERA_WEBUI_DIST="$PWD/.tmp/webui-build" pnpm test:webui:browser
+```
+
+默认使用 Playwright 安装的 Chromium，可通过 `CHIMERA_BROWSER_BIN` 指定兼容的浏览器可执行文件。每个用例使用独立的浏览器上下文和本机临时 HTTP 服务。测试覆盖路由、读写权限、会话退出与撤销、配置摘要和日志租约。RPC、事件和登录页面使用合成数据。该套件需单独运行，`pnpm test:frontend` 与现有 CI 均不执行这些场景。测试代码的类型检查已接入 `pnpm lint:ts:tests`。
+
+失败时查看 `.tmp/webui-smoke/<运行 ID>/<用例>/` 下的截图、错误上下文和 `bridge.json`。构建或浏览器启动失败时可能只有命令输出。详见[浏览器测试契约](testing/contracts/browser-webui-smoke.md)。
+
+## 新增 Vitest 测试
 
 把文件放入所属包的 `frontend/<package>/tests/`，可以使用子目录。以 `*.test.ts` 或 `*.test.tsx` 命名 Node 测试，以 `*.browser.test.ts` 或 `*.browser.test.tsx` 命名 Chromium 测试。两个项目的匹配范围互斥，无需逐个登记文件。已有的两个 JavaScript 契约测试也会执行。
 

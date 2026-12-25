@@ -18,6 +18,7 @@
   },
   "include": [
     "vitest.config.ts",
+    "scripts/src/testing/**/*.ts",
     "frontend/chimera/src/services/types.d.ts",
     "frontend/chimera/src/desktop-entry.tsx",
     "frontend/*/tests/**/*.ts",

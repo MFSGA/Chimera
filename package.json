@@ -49,6 +49,7 @@
     "smoke:tun:windows": "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ./scripts/windows-tun-smoke.ps1",
     "lint:frontend-boundaries": "tsx scripts/check-frontend-boundaries.ts",
     "test:frontend": "vitest run",
+    "test:webui:browser": "playwright test --config scripts/src/testing/playwright.config.ts",
     "test:hotkeys": "vitest run frontend/chimera/tests/parse-hotkey.test.ts",
     "test:core-status": "vitest run frontend/chimera/tests/core-service-status.test.ts",
     "test:backend": "cargo test --locked --manifest-path ./backend/Cargo.toml --workspace --all-features",
