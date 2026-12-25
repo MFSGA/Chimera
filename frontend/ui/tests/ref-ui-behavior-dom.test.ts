@@ -4,11 +4,11 @@
  * or visual E2E proof of browser layout, pointer input or keyboard focus.
  */
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
 import { act, createElement as h } from 'react';
 import { createServer } from 'vite';
+import { test } from 'vitest';
 
 type AnimationRecord = {
   frames: Keyframe[];
@@ -464,12 +464,14 @@ test('dropdown exposes the historical main E2E locator on the reference menu sur
                 children: React.ReactNode;
                 'data-slot'?: string;
               }>,
-              { 'data-slot': 'theme-mode-selector-menu' },
-              h(
-                DropdownMenuItem as React.ComponentType<{ children: string }>,
-                null,
-                'Dark',
-              ),
+              {
+                'data-slot': 'theme-mode-selector-menu',
+                children: h(
+                  DropdownMenuItem as React.ComponentType<{ children: string }>,
+                  null,
+                  'Dark',
+                ),
+              },
             ),
           ),
         );

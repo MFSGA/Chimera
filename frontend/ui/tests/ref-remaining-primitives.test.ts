@@ -4,11 +4,11 @@
  * so this test checks its module export but leaves behavior to browser E2E.
  */
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
+import { test } from 'vitest';
 
 test(
   'DateTimeField, tooltip, glass controls and navigation sidebar preserve contracts',

@@ -4,11 +4,11 @@
  * Radix semantics, and HCT parsing, but not browser focus/keyboard or animation.
  */
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
+import { test } from 'vitest';
 
 test(
   'ref menu/navigation/color primitives preserve semantic markup and HCT input rules',

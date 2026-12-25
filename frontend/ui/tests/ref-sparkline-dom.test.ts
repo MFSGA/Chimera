@@ -4,12 +4,12 @@
  * Real compositor timing and CSS layout still require an actual browser run.
  */
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
 import { act, createElement as h, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createServer } from 'vite';
+import { test } from 'vitest';
 
 type ResizeRecord = {
   target: Element | null;
@@ -244,7 +244,8 @@ test('Sparkline uses ResizeObserver for resize and skips layout reads on equal d
         assert.equal(resize.length, 1);
         await act(async () => resize[0].emit(300, 100));
         const line = rootElement.querySelector('path.line');
-        assert.ok(line?.getAttribute('d'));
+        assert.ok(line);
+        assert.ok(line.getAttribute('d'));
         const beforeResize = line.getAttribute('d');
 
         await act(async () => controls.rerender());

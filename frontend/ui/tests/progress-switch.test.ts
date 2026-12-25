@@ -7,9 +7,9 @@
  * that fixture environment only, without changing product behavior.
  */
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { test } from 'vitest';
 import { LinearProgress as LegacyLinearProgress } from '../src/linear-progress';
 import { CircularProgress, LinearProgress } from '../src/progress';
 import { Switch, SwitchItem } from '../src/switch';

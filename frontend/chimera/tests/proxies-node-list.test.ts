@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
 import type { Proxies_Serialize, ProxyGroup } from '@chimera/interface';
+import { describe, it } from 'vitest';
 import {
   DEFAULT_NODE_VIEW,
   memberDelay,
@@ -106,11 +106,14 @@ describe('ref proxy group view over the native graph', () => {
         node2: {
           ...proxies.nodes.node2,
           extra: {
-            [group.delayKey]: { history: [{ delay: 99 }] },
+            [group.delayKey]: {
+              alive: true,
+              history: [{ time: 'latest', delay: 99 }],
+            },
           },
         },
       },
-    } as Proxies_Serialize;
+    } satisfies Proxies_Serialize;
     assert.equal(memberDelay('node2', group, withSpecific), 99);
     assert.equal(memberDelay('Untested', group, proxies), undefined);
   });
@@ -123,20 +126,21 @@ describe('ref proxy group view over the native graph', () => {
         node2: {
           ...proxies.nodes.node2,
           extra: {
-            '': { history: [{ delay: 77 }] },
-            Automatic: { history: [{ delay: 99 }] },
+            '': { alive: true, history: [{ time: 'latest', delay: 77 }] },
+            Automatic: {
+              alive: true,
+              history: [{ time: 'latest', delay: 99 }],
+            },
           },
         },
       },
-    } as Proxies_Serialize;
+    } satisfies Proxies_Serialize;
     assert.equal(
       memberDelay('node2', { ...group, delayKey: '' }, withSources),
       77,
     );
-    assert.equal(
-      memberDelay('node2', { ...group, name: 'SameSource' }, withSources),
-      99,
-    );
+    const sameSource = { ...group, name: 'SameSource' };
+    assert.equal(memberDelay('node2', sameSource, withSources), 99);
     assert.equal(
       memberDelay('node2', { ...group, delayKey: 'Other' }, withSources),
       35,

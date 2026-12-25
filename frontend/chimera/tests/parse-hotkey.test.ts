@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { parseHotkey } from './parse-hotkey';
+import { test } from 'vitest';
+import { parseHotkey } from '@/utils/parse-hotkey';
 
 test('normalizes modifiers and named keyboard keys', () => {
   assert.equal(parseHotkey('Control'), 'CTRL');

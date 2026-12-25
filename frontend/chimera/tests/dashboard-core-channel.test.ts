@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { coreControllerChannel } from '../src/components/widgets/dashboard-core-channel.ts';
 
 test('shows the ref control channel labels for each actual CoreActor endpoint', () => {

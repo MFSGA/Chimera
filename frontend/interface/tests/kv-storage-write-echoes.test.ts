@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { KvStorageWriteEchoes } from '../src/hooks/kv-storage-write-echoes.ts';
 
 test('retains and consumes a delayed write echo after switching A to B to A', () => {

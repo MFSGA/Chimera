@@ -37,6 +37,7 @@ release.sh
 
 # Keep governing guides versionable without exposing local reports and evidence.
 /docs/*
+!/docs/frontend-testing.md
 !/docs/ai-development-governance.md
 !/docs/ai-review-checklist.md
 !/docs/ref-alignment-guide.md
@@ -70,3 +71,5 @@ target/
 .direnv/*
 
 /frontend/chimera/src/assets/credits/open-source-credits.json
+
+/.vitest/

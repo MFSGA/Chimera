@@ -1,7 +1,7 @@
 # Hotkey binding unit-test contract
 
 These contracts apply to `backend/tauri/src/client/hotkey/tests.rs` and the
-frontend parser test `frontend/chimera/src/utils/parse-hotkey.test.ts`.
+frontend parser test `frontend/chimera/tests/parse-hotkey.test.ts`.
 
 ## Persisted accelerator parsing
 
@@ -58,6 +58,8 @@ cargo test --locked --manifest-path backend/Cargo.toml -p chimera --lib client::
 pnpm test:hotkeys
 ```
 
-The same commands are registered in the Ubuntu job of `.github/workflows/ci.yaml`.
+The Ubuntu job in `.github/workflows/ci.yaml` includes the frontend parser in
+`pnpm test:frontend` and the Rust tests in `pnpm test:backend` when their respective
+change filters match.
 They are unit tests only; a dedicated macOS desktop run is still required to
 claim real global-shortcut registration or callback behavior.

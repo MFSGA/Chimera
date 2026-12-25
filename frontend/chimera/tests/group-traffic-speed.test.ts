@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { latestGroupTrafficSpeed } from '../src/pages/(main)/main/proxies/_modules/group-traffic-speed';
 
 const snapshot = (

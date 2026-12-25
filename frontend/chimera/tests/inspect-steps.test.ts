@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import type {
   RuntimeInspectionNode,
   SnapshotDiffHunk,
 } from '@chimera/interface';
+import { test } from 'vitest';
 import {
   buildSteps,
   filterSteps,

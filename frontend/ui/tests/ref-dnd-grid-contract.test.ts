@@ -3,7 +3,7 @@
  * This does not simulate pointer/keyboard/desktop drag interactions.
  */
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import type { DndGridItemType } from '../src/dnd-grid/types';
 import {
   calculateResize,

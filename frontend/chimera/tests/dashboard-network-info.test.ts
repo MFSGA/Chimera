@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { maskAddress } from '../src/components/widgets/network-info-utils.ts';
 
 test('masking hides IPv4 digits without modifying separators', () => {

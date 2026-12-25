@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { runServiceOperation } from './service-operation';
+import { test } from 'vitest';
+import { runServiceOperation } from '@/features/system-service/service-operation';
 
 test('OS Service success and ref Core reconcile success are distinct completed steps', async () => {
   const events: string[] = [];

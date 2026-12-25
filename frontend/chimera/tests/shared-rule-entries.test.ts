@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { ruleEntries } from '../src/pages/(main)/main/rules/_modules/rule-entries';
 
 const rules = [

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import type { ClashProxiesProviderQueryItem } from '@chimera/interface';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { test } from 'vitest';
 import { useProxiesSubscription } from '../src/pages/(main)/main/providers/_modules/use-proxies-subscription';
 import { getLocale, overwriteGetLocale } from '../src/paraglide/runtime';
 import { formatBytes } from '../src/utils/format-bytes';

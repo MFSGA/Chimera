@@ -3,9 +3,9 @@
  * declarative markup only, not transitions, loading completion, or pointer input.
  */
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { test } from 'vitest';
 import { ActionSwapText } from '../src/action-swap-text';
 import { Kbd } from '../src/kbd';
 import {

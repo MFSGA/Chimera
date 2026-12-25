@@ -31,6 +31,7 @@
 - Windows Service/TUN 的 `test:system` 可能安装/修改真实系统服务和路由，**禁止在一般 CI、日常机器或无明确授权的 Agent 中运行**；须按 E2E README 在专用一次性 VM 中人工开启。
 - `pnpm prepare:check`、`pnpm check:service-runtime`、Rust lock/core pin、生成代码/sidecar/updater 一致性属于实际边界；不可删掉失败校验来使 PR 通过。
 - `build_frontend` 在前端或后端变化时生成一次共享 CI 产物。只在此作业设置 `CHIMERA_CI_SHARED_FRONTEND=1`，应用由 WebView 识别系统。正式包仍按目标平台构建。
+- 前端变更在 Ubuntu 的 `test_unit` 中单独运行 Tauri E2E 框架单元测试，安装 Playwright Chromium，并通过 `pnpm test:frontend` 执行 [Vitest 两个项目](../docs/frontend-testing.md)。前端步骤失败时收集 Vitest 浏览器失败截图，保留一天。
 - 三平台 lint、`test_unit`、Build Tauri 分开运行。后端变化时校验 Service 固定版本、执行 `pnpm prepare:check --cli-profile dev`，以 `ci-release` 检查优化构建。脚本单独变化时只运行相应检查和资源准备测试，不下载真实内核。依赖变化时用 cargo-about 检查开源声明。
 - 更改工作流的外部 Action 后，运行 `gh actions-lock` 更新 `.github/workflows/actions.lock`，审查版本和 SHA 差异，再执行 `gh actions-lock --no-fix` 与 `actionlint`。
 - PR/push 执行权限不等于有发布授权；Release/Dev 发布流程可能修改 Git tag、draft Release、资产、manifest 或签名，不能把预发布说成纯只读构建。

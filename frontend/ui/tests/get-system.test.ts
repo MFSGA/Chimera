@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { getSystem } from '../src/hooks/get-system.ts';
 
 test('shared frontend identifies the running webview without a build host', () => {

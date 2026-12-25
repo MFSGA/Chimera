@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import test, { type TestContext } from 'node:test';
 import { QueryClient } from '@tanstack/react-query';
+import { test, type TestContext } from 'vitest';
 import {
   clearKvStorageLocalCache,
   createKvStorageStore,
@@ -29,7 +29,7 @@ function environment(t: TestContext) {
     configurable: true,
     value: window,
   });
-  t.after(() => {
+  t.onTestFinished(() => {
     for (const [key, descriptor] of descriptors) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);
@@ -46,7 +46,7 @@ test('local persistence reads and writes only browser-owned values', async (t) =
   const cache = new QueryClient();
   const store = createKvStorageStore(cache, api, 1, () => true, false);
   const stop = store.connect();
-  t.after(() => {
+  t.onTestFinished(() => {
     stop();
     cache.clear();
   });
@@ -90,7 +90,7 @@ test('browser session closure prevents queued writes from restoring cleared valu
     false,
   );
   const stop = store.connect();
-  t.after(() => {
+  t.onTestFinished(() => {
     stop();
     cache.clear();
   });
@@ -115,7 +115,7 @@ test('local storage event triggers resync and listener releases', async (t) => {
     false,
   );
   const stop = store.connect();
-  t.after(() => {
+  t.onTestFinished(() => {
     stop();
     cache.clear();
   });

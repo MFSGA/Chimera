@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import {
   argbFromHex,
   themeFromSourceColor,
 } from '@material/material-color-utilities';
+import { test } from 'vitest';
 import {
   createMonacoTheme,
   monacoThemeName,

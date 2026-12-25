@@ -4,11 +4,11 @@
  * behavior must also be checked with desktop E2E; SSR cannot prove these.
  */
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
+import { test } from 'vitest';
 
 async function withScrollArea(run: (api: Record<string, any>) => void) {
   const vite = await createServer({

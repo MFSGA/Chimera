@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { commands } from '../src/ipc/bindings.js';
 import { mutations } from '../src/ipc/query-bindings.js';
 import {

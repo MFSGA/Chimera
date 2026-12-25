@@ -3,16 +3,17 @@
  * Vite's TypeScript transpilation and boundary mocks do not simulate browser layout,
  * native pointer movement, or focus; use the upstream WebDriver tests for those.
  */
-const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const test = require('node:test');
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'vitest';
+
 async function createSlider() {
   // TypeScript 7 removed transpileModule from the public JS API. Reuse Vite's
   // existing transformer instead of pinning a second TypeScript version.
   const { transformWithEsbuild } = await import('vite');
   const source = readFileSync(
-    path.join(__dirname, '../src/slider.tsx'),
+    path.join(import.meta.dirname, '../src/slider.tsx'),
     'utf8',
   );
   const compiled = await transformWithEsbuild(source, 'slider.tsx', {

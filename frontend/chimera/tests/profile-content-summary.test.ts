@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { profileContentSummary } from '../src/pages/(main)/main/profiles/_modules/profile-content-summary';
 
 test('counts only static YAML entries, excluding providers and group membership', () => {

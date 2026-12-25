@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import type { DashboardItem } from '../src/components/widgets/consts.ts';
 import { WidgetId } from '../src/components/widgets/widget-config.ts';
 import {

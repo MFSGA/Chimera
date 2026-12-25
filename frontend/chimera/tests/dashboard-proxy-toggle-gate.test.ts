@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { createProxyToggleGate } from '../src/features/system-proxy/proxy-toggle-gate.ts';
 
 function deferred() {

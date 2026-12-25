@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
 import type { TopologyEdge, TopologyNode } from '@chimera/interface';
+import { describe, it } from 'vitest';
 import {
   layoutSankey,
   NODE_GAP,

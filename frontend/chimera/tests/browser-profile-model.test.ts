@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import type {
   ProfileListingItem_Serialize,
   ProfilesListing_Serialize,
 } from '@chimera/interface';
+import { test } from 'vitest';
 import {
   listingGroups,
   listingSource,

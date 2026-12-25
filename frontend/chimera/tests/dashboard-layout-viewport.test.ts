@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { createDashboardViewportCoordinator } from '../src/pages/(main)/main/dashboard/_modules/layout-viewport.ts';
 
 const size = (cols: number, rows: number) => ({ cols, rows });

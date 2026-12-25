@@ -3,11 +3,11 @@
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
+import { test } from 'vitest';
 
 test('reference Tooltip renders beneath a shared application provider', async () => {
   const vite = await createServer({

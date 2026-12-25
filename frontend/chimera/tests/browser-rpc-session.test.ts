@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import test, { type TestContext } from 'node:test';
 import {
   createQueryBindings,
   createRpcClient,
@@ -8,6 +7,7 @@ import {
   type RpcTransport,
 } from '@chimera/interface';
 import { QueryClient } from '@tanstack/react-query';
+import { test, type TestContext } from 'vitest';
 import { createBrowserRpcSession } from '../src/components/auth/browser-rpc-session';
 import { capabilitiesFor } from '../src/components/auth/capabilities';
 import {
@@ -83,7 +83,7 @@ function environment(t: TestContext) {
     configurable: true,
     value: { head: { querySelectorAll: () => styles } },
   });
-  t.after(() => {
+  t.onTestFinished(() => {
     for (const [key, old] of [
       ['localStorage', oldStorage],
       ['document', oldDocument],
@@ -295,7 +295,7 @@ test('unauthorized queries are not retried and closing does not navigate twice',
 test('logout posts same-origin, preserves session on failed response, and clears after success', async (t) => {
   const { values } = environment(t);
   const old = globalThis.fetch;
-  t.after(() => {
+  t.onTestFinished(() => {
     globalThis.fetch = old;
   });
   let status = 503;
@@ -335,7 +335,7 @@ test('logout posts same-origin, preserves session on failed response, and clears
 test('logout releases owned log sessions before invalidating the browser cookie', async (t) => {
   const { values } = environment(t);
   const originalFetch = globalThis.fetch;
-  t.after(() => {
+  t.onTestFinished(() => {
     globalThis.fetch = originalFetch;
   });
   const calls: string[] = [];
@@ -428,7 +428,7 @@ test('WebUI queries the core skill summary by core without adding native placeme
   );
   const { queries } = createQueryBindings(rpc);
   const cache = new QueryClient();
-  t.after(() => cache.clear());
+  t.onTestFinished(() => cache.clear());
   const summary = queries.getCoreAgentSkillsSummary('chimera-client');
   assert.deepEqual(summary.queryKey, [
     'rpc',

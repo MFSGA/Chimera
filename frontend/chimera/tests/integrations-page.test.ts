@@ -4,12 +4,11 @@
  * Unexpected writes, stale retries and missing conflict guards must fail.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createElement, type ComponentType } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
+import { test } from 'vitest';
 
 const modules =
   '/src/pages/(main)/main/settings/chimera/integrations/_modules/';
@@ -25,9 +24,6 @@ const hooks = `
 `;
 
 test('integrations show only applicable actions for agent folders and Windows PATH', async (t) => {
-  const english = JSON.parse(
-    readFileSync(new URL('../messages/en.json', import.meta.url), 'utf8'),
-  );
   const vite = await createServer({
     root: fileURLToPath(new URL('../', import.meta.url)),
     configFile: false,
@@ -37,6 +33,9 @@ test('integrations show only applicable actions for agent folders and Windows PA
         name: 'integrations-fixtures',
         enforce: 'pre',
         resolveId(id) {
+          if (id === '@/paraglide/messages') {
+            return this.resolve('/src/paraglide/messages.js');
+          }
           if (id.startsWith('~icons/')) return '\0icon';
           if (
             [
@@ -44,7 +43,6 @@ test('integrations show only applicable actions for agent folders and Windows PA
               '@/utils',
               '@chimera/interface',
               '@chimera/ui/button',
-              '@/paraglide/messages',
             ].includes(id)
           ) {
             return '\0' + id;
@@ -68,18 +66,6 @@ test('integrations show only applicable actions for agent folders and Windows PA
               if (!disabled && onClick) actions.push(onClick);
               return createElement('button',{disabled},children);
             }`;
-            case '\0@/paraglide/messages':
-              return Object.keys(english)
-                .filter(
-                  (k) =>
-                    k.startsWith('settings_integrations_') ||
-                    k === 'common_copy',
-                )
-                .map(
-                  (k) =>
-                    `export {${k}} from '/src/paraglide/messages/${k}.js';`,
-                )
-                .join('\n');
           }
         },
       },
@@ -89,7 +75,7 @@ test('integrations show only applicable actions for agent folders and Windows PA
     appType: 'custom',
     logLevel: 'error',
   });
-  t.after(() => vite.close());
+  t.onTestFinished(() => vite.close());
   const runtime = await vite.ssrLoadModule('/src/paraglide/runtime.js');
   runtime.overwriteGetLocale(() => 'en');
   const { calls, actions, install, appImage } =

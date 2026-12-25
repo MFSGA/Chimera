@@ -6,7 +6,6 @@
  * Tests exercise the real ScrollArea hooks and React update lifecycle.
  */
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Window } from 'happy-dom';
 import {
@@ -17,6 +16,7 @@ import {
 } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createServer } from 'vite';
+import { test } from 'vitest';
 
 interface Flags {
   isScrolling: boolean;

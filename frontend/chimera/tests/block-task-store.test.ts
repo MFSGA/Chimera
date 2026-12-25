@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { createBlockTaskStore } from '../src/components/providers/block-task-store';
 
 test('unrelated tasks preserve the identity of a keyed snapshot', async () => {

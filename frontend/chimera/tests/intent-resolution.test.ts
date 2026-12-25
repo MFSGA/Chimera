@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import type { AgentIntentResolution } from '@chimera/interface';
-import { resolveAgentIntentForDisplay } from './intent-resolution';
+import { test } from 'vitest';
+import { resolveAgentIntentForDisplay } from '@/features/agent/model/intent-resolution';
 
 const diagnosis: AgentIntentResolution = {
   status: 'resolved',

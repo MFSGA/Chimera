@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { QueryClient } from '@tanstack/react-query';
+import { test } from 'vitest';
 import { commands } from '../src/ipc/bindings.js';
 import { mutations, queries } from '../src/ipc/query-bindings.js';
 import {
@@ -62,8 +62,14 @@ test('content save delegates the tuple and scopes cache invalidation', async () 
     const queryClient = new QueryClient();
     const own = queries.readProfileFile('profile-a').queryKey;
     const other = queries.readProfileFile('profile-b').queryKey;
-    queryClient.setQueryData(own, 'old-a');
-    queryClient.setQueryData(other, 'old-b');
+    queryClient.setQueryData(
+      own,
+      () => ({ status: 'ok', data: 'old-a' }) as const,
+    );
+    queryClient.setQueryData(
+      other,
+      () => ({ status: 'ok', data: 'old-b' }) as const,
+    );
 
     assert.deepEqual(mutations.saveProfileFile.mutationKey, [
       'saveProfileFile',

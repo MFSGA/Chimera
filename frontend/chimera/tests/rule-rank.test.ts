@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { rankByValue } from '../src/pages/(main)/main/rules/_modules/rank-by-value.ts';
 
 const entries = Array.from({ length: 200 }, (_, i) => ({

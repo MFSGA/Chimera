@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { parse } from 'yaml';
 import type { DnsDraft } from '../src/pages/(main)/main/settings/clash/dns/_modules/dns-draft';
 import { dnsDraftToYaml } from '../src/pages/(main)/main/settings/clash/dns/_modules/dns-yaml';

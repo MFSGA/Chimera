@@ -1520,3 +1520,7 @@ Windows run 51238999777 passed 59 of 62 spec files. Monaco never acquired focus 
 ### 2026-12-23 — Monaco diff view selectors
 
 Hermetic run 51256314721 passed 61 of 62 files. The diff test counted all descendants with the monaco-editor class, which Monaco 0.57.0 also assigns to the gutter. The post-cleanup capture cannot establish the original count. Require two model-backed views and check the original and runtime YAML panes separately on all 20 opens. On timeout report only counts before cleanup.
+
+### 2026-12-24 — Frontend test discovery and cold browser startup
+
+At `50364f93` the frontend CI commands selected 46 of 108 test files. The 37 WebUI and RPC cases in seven files passed when explicitly selected. Use the shared Vitest projects to discover tests and compare the collected paths with the repository inventory. In the first Chromium runs, Vite optimized imports during collection and reloaded the page before assertions ran. Prebundling React Router, filesize, Monaco and nanoid eliminated the reload in a clean workspace. Both projects also reported deliberately failing nested probes. See the [migration evidence](docs/testing/contracts/frontend-vitest.md).

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { historyDirection } from '../src/components/router/cross-navigation';
 import { overwriteGetLocale } from '../src/paraglide/runtime';
 import {

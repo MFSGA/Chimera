@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { connectionWidgetStreamState } from '../src/features/dashboard/active-connections-display.ts';
 
 test('controller and connection-details stream each report their own connecting stage', () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { parseDeepLink } from './parser';
+import { test } from 'vitest';
+import { parseDeepLink } from '@/features/deep-link/parser';
 
 test('parses public deep-link commands', () => {
   assert.deepEqual(parseDeepLink('chimera://system-proxy?mode=on'), {

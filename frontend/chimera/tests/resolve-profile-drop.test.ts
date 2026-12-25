@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
 import type { ProfileLayout } from '@chimera/interface';
+import { describe, it } from 'vitest';
 import {
   collapsedSectionId,
   NAV_ALL_ID,

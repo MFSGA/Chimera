@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { runProviderAction } from '../src/pages/(main)/main/providers/_modules/provider-action';
 import { formatRelativeTime } from '../src/utils/date';
 

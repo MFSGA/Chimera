@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import {
   collectDelayKeys,
   groupDelayKey,
@@ -13,6 +12,7 @@ import {
   type Proxy_Serialize,
   type ProxyGroup,
 } from '@chimera/interface';
+import { test } from 'vitest';
 
 const node = (name: string, delays: number[] = []): Proxy_Serialize =>
   ({

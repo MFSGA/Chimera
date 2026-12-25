@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { test } from 'vitest';
 import { commands, type ReportRequest, type TrafficReport } from '../src/ipc';
 import { trafficReportQueryOptions } from '../src/ipc/use-traffic';
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { QueryClient } from '@tanstack/react-query';
+import { test } from 'vitest';
 import { commands, type Proxies_Serialize } from '../src/ipc/bindings.js';
 import {
   CLASH_CONFIG_QUERY_KEY,
@@ -37,10 +37,26 @@ test('proxy view and delay descriptors keep typed keys and arguments', async () 
       status: 'ok',
       data: {
         groups: [],
-        global: { name: 'GLOBAL' },
-        direct: { name: 'DIRECT' },
+        global: {
+          name: 'GLOBAL',
+          hidden: false,
+          all: [],
+          history: [],
+          now: null,
+          type: 'Selector',
+          udp: true,
+        },
+        direct: {
+          name: 'DIRECT',
+          hidden: false,
+          all: null,
+          history: [],
+          now: null,
+          type: 'Direct',
+          udp: true,
+        },
       },
-    } as Awaited<ReturnType<typeof commands.getProxies>>;
+    };
   };
   commands.clashApiGetProxyDelay = async (name, url, provider, expected) => {
     calls.push(`node:${name}:${url}:${provider}:${expected}`);
@@ -358,7 +374,10 @@ test('provider reconciliation invalidates provider and both proxy graph caches',
     queries.getNativeProxies().queryKey,
   ];
   for (const key of keys) {
-    client.setQueryData(key, {});
+    client.setQueryData(
+      key,
+      () => ({ status: 'error', error: 'cached reply' }) as const,
+    );
     assert.equal(client.getQueryState(key)?.isInvalidated, false);
   }
   await invalidateProxyProviderViews(client);

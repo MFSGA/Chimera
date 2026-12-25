@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test, { type TestContext } from 'node:test';
+import { test, type TestContext } from 'vitest';
 import { createIconTransport } from '../src/ipc/icon-transport';
 import { getClientId, withClientId } from '../src/ipc/rpc-transport/client-id';
 import { createCommandTransport } from '../src/ipc/rpc-transport/command-transport';
@@ -39,7 +39,7 @@ function withSources(t: TestContext) {
   const original = globalThis.EventSource;
   FakeEventSource.instances = [];
   globalThis.EventSource = FakeEventSource as unknown as typeof EventSource;
-  t.after(() => {
+  t.onTestFinished(() => {
     globalThis.EventSource = original;
   });
 }
@@ -54,7 +54,7 @@ test('HTTP requests stay same-origin, use a stable client id and preserve RPC en
     calls.push({ path, init });
     return response;
   }) as typeof fetch;
-  t.after(() => {
+  t.onTestFinished(() => {
     globalThis.fetch = original;
   });
   const rpc = createCommandTransport('none', 'browser', {
@@ -143,7 +143,7 @@ test('SSE is shared, resyncs, handles once and releases idle connections', async
   assert.equal(source.closed, 0);
   releaseResync();
   assert.equal(source.closed, 1);
-  const releaseNext = await transport.listen('state', (e) =>
+  const releaseNext = await transport.listen<string>('state', (e) =>
     values.push(e.payload),
   );
   source.message(JSON.stringify({ name: 'state', payload: 'stale' }));
@@ -260,7 +260,7 @@ test('desktop transport retains native error envelopes without attempting HTTP',
       },
     },
   });
-  t.after(() => {
+  t.onTestFinished(() => {
     if (original) Object.defineProperty(globalThis, 'window', original);
     else Reflect.deleteProperty(globalThis, 'window');
   });
@@ -291,7 +291,7 @@ test('native details release cleans up a subscription that resolves after unmoun
     configurable: true,
     value: { __TAURI_INTERNALS__: { transformCallback: () => 123 } },
   });
-  t.after(() => {
+  t.onTestFinished(() => {
     if (original) Object.defineProperty(globalThis, 'window', original);
     else Reflect.deleteProperty(globalThis, 'window');
   });

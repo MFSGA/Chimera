@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { canReadLogBodies } from '../src/browser/logs-policy';
 import { visibleBrowserPages } from '../src/browser/routes';
 

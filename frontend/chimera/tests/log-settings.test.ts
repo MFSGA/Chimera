@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { coreLogShardPatch } from '../src/pages/(main)/main/settings/chimera/logs/_modules/core-log-policy';
 
 test('a larger core log shard expands the budget atomically to hold two shards', () => {

@@ -3,13 +3,13 @@
  * markup and the visible text, not browser selection or desktop interactions.
  */
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { test } from 'vitest';
 import HighlightText from '../src/highlight-text';
 
 const render = (searchText: string, children: string, className?: string) =>
-  renderToStaticMarkup(h(HighlightText, { searchText, className }, children));
+  renderToStaticMarkup(h(HighlightText, { searchText, className, children }));
 
 test('HighlightText highlights case-insensitive matches in order', () => {
   const markup = render('al', 'Alpha ALpha', 'custom-highlight');

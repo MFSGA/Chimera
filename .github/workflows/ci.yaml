@@ -599,26 +599,29 @@ jobs:
         if: startsWith(matrix.targets.os, 'ubuntu-') && env.SCRIPTS == 'true'
         run: pnpm test:manifest
 
-      - name: Test E2E harness and frontend models
+      - name: Test E2E harness
         if: startsWith(matrix.targets.os, 'ubuntu-') && env.FRONTEND == 'true'
-        run: |
-          pnpm --filter @chimera/ui test:unit
-          pnpm --filter @chimera/tauri-e2e test:unit
-          pnpm --filter chimera-ui test:connections
-          pnpm --filter chimera-ui test:localization
-          pnpm --filter chimera-ui test:integrations
-          pnpm --filter chimera-ui test:custom-css
-          pnpm --filter chimera-ui test:update-policy
-          pnpm --filter chimera-ui test:log-settings
-          pnpm --filter chimera-ui test:hotkey-model
-          pnpm --filter chimera-ui test:block-task-store
-          pnpm --filter chimera-ui test:subscription-url
-          pnpm --filter chimera-ui test:traffic
-          pnpm --filter chimera-ui test:profile-sync-history
-          pnpm --filter chimera-ui test:dashboard-widget-config
-          pnpm test:profiles:query
-          pnpm test:hotkeys
-          pnpm test:agent:intent
+        run: pnpm --filter @chimera/tauri-e2e test:unit
+
+      - name: Install test browser
+        id: test_browser
+        if: ${{ !cancelled() && startsWith(matrix.targets.os, 'ubuntu-') && env.FRONTEND == 'true' }}
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Test frontend
+        id: frontend_tests
+        if: ${{ !cancelled() && steps.test_browser.outcome == 'success' }}
+        run: pnpm run test:frontend
+
+      - name: Save frontend failure screenshots
+        if: ${{ failure() && steps.frontend_tests.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: frontend-failures-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .vitest/attachments/failure-screenshots/**/*.png
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 1
 
       - name: Test backend workspace
         if: env.BACKEND == 'true'

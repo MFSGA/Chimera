@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import type { TrafficReport, Usage, UsageGroup } from '@chimera/interface';
+import { test } from 'vitest';
 import {
   addTrafficUsage,
   createTrafficReportRequest,

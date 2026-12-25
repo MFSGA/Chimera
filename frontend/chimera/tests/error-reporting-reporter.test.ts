@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import type { FrontendEventBatch } from '@chimera/interface';
+import { test } from 'vitest';
 import { fromConsole } from '../src/services/error-reporting/normalize';
 import { createReporter } from '../src/services/error-reporting/reporter';
 

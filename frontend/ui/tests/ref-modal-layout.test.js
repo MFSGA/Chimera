@@ -2,17 +2,21 @@
  * Node contract tests for the real Modal JSX using a mocked React/Radix/Motion
  * boundary. These do not measure layout or replace browser/desktop E2E.
  */
-const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const test = require('node:test');
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'vitest';
+
 global.Element ??= class Element {};
 
 async function loadModal() {
   // TypeScript 7 no longer exposes transpileModule. Vite is already part of
   // this workspace, so transform the real component through its TSX pipeline.
   const { transformWithEsbuild } = await import('vite');
-  const source = readFileSync(path.join(__dirname, '../src/modal.tsx'), 'utf8');
+  const source = readFileSync(
+    path.join(import.meta.dirname, '../src/modal.tsx'),
+    'utf8',
+  );
   const compiled = await transformWithEsbuild(source, 'modal.tsx', {
     loader: 'tsx',
     jsx: 'automatic',

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import type { ClashWsEvent, ClashWsSnapshot } from '../src/ipc/bindings';
 import { applyClashWsEvent } from '../src/provider/clash-ws-state.ts';
 

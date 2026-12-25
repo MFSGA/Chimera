@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import type { LogRowSummary } from '../src/ipc/bindings';
 import { createRpcClient } from '../src/ipc/rpc-transport/client';
 import type { RpcTransport } from '../src/ipc/rpc-transport/transport';

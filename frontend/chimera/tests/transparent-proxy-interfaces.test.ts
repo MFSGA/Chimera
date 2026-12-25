@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import { normalizeTransparentProxyInterfaces } from '../src/pages/(main)/main/settings/clash/_modules/transparent-proxy-interfaces';
 
 describe('transparent proxy gateway interface normalization', () => {

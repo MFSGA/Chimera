@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import type { Locale } from '@/paraglide/runtime';
+import { test } from 'vitest';
 import {
   applySettingsDeepLink,
   type DeepLinkSettingsGateway,
-} from './settings';
+} from '@/features/deep-link/settings';
+import type { Locale } from '@/paraglide/runtime';
 
 const createGateway = (initialProxy = false) => {
   let proxy = initialProxy;

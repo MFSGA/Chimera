@@ -6,6 +6,8 @@
 
 依据核对日期：2026-09-13。“上游”专指 WebdriverIO、Tauri service、Rust WebDriver 插件、Mocha 等测试依赖。版本、源码定位和工具限制见[上游依据](upstream-evidence.md)。用例设计和交付记录使用[测试契约模板](test-contract-template.md)。Runtime 配置字段所有权的单元测试边界见[Runtime field ownership contract](contracts/runtime-field-ownership.md)。
 
+前端单元测试与 Chromium 组件测试的安装、自动发现和执行方式见[前端测试](../frontend-testing.md)。[迁移契约](contracts/frontend-vitest.md)记录了与固定参考的对应关系和验证范围。
+
 ## 1. 先定义测试能证明什么
 
 ### T01：每个用例必须有可证伪的契约

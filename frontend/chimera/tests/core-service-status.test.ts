@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import type { CoreStatusInfo } from '@chimera/interface';
-import * as m from '@/paraglide/messages';
-import { overwriteGetLocale } from '../../paraglide/runtime.js';
+import { test } from 'vitest';
 import {
   getRoutedCoreHostLabel,
   getRoutedCoreStatusMessage,
   isCoreLifecycleTransitioning,
   isRoutedCoreRunning,
-} from './core-service-status';
+} from '@/features/dashboard/core-service-status';
+import * as m from '@/paraglide/messages';
+import { overwriteGetLocale } from '@/paraglide/runtime.js';
 
 overwriteGetLocale(() => 'en');
 

@@ -3,11 +3,11 @@
  * Real CSS layout, ResizeObserver and Web Animations require browser E2E.
  */
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
+import { test } from 'vitest';
 
 test('Sparkline keeps the dashboard prop contract and ref layered markup', async () => {
   const vite = await createServer({

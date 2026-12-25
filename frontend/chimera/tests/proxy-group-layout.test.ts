@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import type { ProxyGroupLayout } from '@chimera/interface';
+import { test } from 'vitest';
 import {
   locateGroup,
   moveGroupByInLayout,

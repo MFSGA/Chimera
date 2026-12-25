@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import type { AgentIntent } from '@chimera/interface';
-import { routeAgentIntent } from './intent-routing';
+import { test } from 'vitest';
+import { routeAgentIntent } from '@/features/agent/model/intent-routing';
 
 test('diagnostics are read-only, and every network change becomes a proposal', () => {
   assert.deepEqual(routeAgentIntent({ intent: 'diagnose' }), {

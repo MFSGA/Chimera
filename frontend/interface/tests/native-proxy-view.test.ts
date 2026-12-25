@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import type { Proxies_Serialize } from '../src/ipc/bindings.js';
 import {
   CLASH_PROXIES_QUERY_KEY,

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { controlChannelPatch } from '../src/pages/(main)/main/settings/clash/control/_modules/control-channel-policy';
 import {
   DEFAULT_LATENCY_TEST_URL,

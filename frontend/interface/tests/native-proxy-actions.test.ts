@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import type {
   Proxies_Serialize,
   Proxy_Serialize,
@@ -7,7 +7,20 @@ import type {
 import { withNativeDelaySample } from '../src/ipc/use-native-proxy-actions.js';
 
 function graph(): Proxies_Serialize {
+  const defaults = {
+    id: null,
+    now: null,
+    all: null,
+    testUrl: null,
+    expectedStatus: null,
+    fixed: null,
+    hidden: null,
+    icon: null,
+    emptyFallback: null,
+    provider: null,
+  };
   const sharedNode = {
+    ...defaults,
     name: 'Shared',
     type: 'Vless',
     udp: true,
@@ -18,13 +31,14 @@ function graph(): Proxies_Serialize {
         history: [{ time: 'older', delay: 17 }],
       },
     },
-  } as Proxy_Serialize;
+  } satisfies Proxy_Serialize;
   const otherNode = {
+    ...defaults,
     name: 'DIRECT',
     type: 'Direct',
     udp: false,
     history: [],
-  } as Proxy_Serialize;
+  } satisfies Proxy_Serialize;
   return {
     global: null,
     groups: [

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { mergeGroupDelayHistory } from '../src/ipc/use-clash-proxies.js';
 
 test('partial group delay updates only reported members and preserves omitted history', () => {

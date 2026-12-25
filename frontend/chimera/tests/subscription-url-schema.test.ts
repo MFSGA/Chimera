@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe, it } from 'vitest';
 import { subscriptionUrlSchema } from '../src/pages/(main)/main/profiles/_modules/subscription-url-schema';
 
 describe('subscriptionUrlSchema (ref parity)', () => {
