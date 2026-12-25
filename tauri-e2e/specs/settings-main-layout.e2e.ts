@@ -3,6 +3,32 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ensureMainWindow, openMainRoute } from './main-window.js';
 
+// See docs/testing/contracts/settings-navigation.md.
+const expectedGroups = [
+  ['system/proxy', 'system/service'],
+  [
+    'clash/core-manager',
+    'clash/core',
+    'clash/network',
+    'clash/dns',
+    'clash/control',
+    'clash/runtime',
+  ],
+  [
+    'chimera/interface',
+    'chimera/tray',
+    'chimera/widget',
+    'chimera/shortcuts',
+    'chimera/logs',
+    'chimera/remote-access',
+    'chimera/integrations',
+    'chimera/public-ip',
+    'chimera',
+    'debug',
+  ],
+  ['chimera/updates', 'about'],
+].map((group) => group.map((route) => `/main/settings/${route}`));
+
 const targetPath = '/main/settings/system/proxy';
 type ThemeMode = 'light' | 'dark' | 'system';
 
@@ -268,9 +294,14 @@ describe('main settings reference layout', () => {
           animatedOutlet && getComputedStyle(animatedOutlet).flexDirection,
         outletGrow: animatedOutlet && getComputedStyle(animatedOutlet).flexGrow,
         navigation: rect(nav ?? null),
-        navigationGroups:
-          nav?.querySelectorAll('[data-slot="navigation-list-group"]').length ??
-          0,
+        navigationGroups: Array.from(
+          nav?.querySelectorAll('[data-slot="navigation-list-group"]') ?? [],
+          (group) =>
+            Array.from(
+              group.querySelectorAll('[data-slot="navigation-list-item"]'),
+              (item) => item.getAttribute('href'),
+            ),
+        ),
         navigationItems:
           nav?.querySelectorAll('[data-slot="navigation-list-item"]').length ??
           0,
@@ -287,8 +318,12 @@ describe('main settings reference layout', () => {
       JSON.stringify(state),
     );
     assert.ok(state.navigation && state.proxyLink, JSON.stringify(state));
-    assert.equal(state.navigationGroups, 4, JSON.stringify(state));
-    assert.equal(state.navigationItems, 18, JSON.stringify(state));
+    assert.deepEqual(state.navigationGroups, expectedGroups);
+    assert.equal(
+      state.navigationItems,
+      expectedGroups.flat().length,
+      JSON.stringify(state),
+    );
     assert.equal(state.proxyActive, 'true', JSON.stringify(state));
     assert.equal(state.proxyCurrent, 'page', JSON.stringify(state));
     assert.equal(state.outletDisplay, 'flex', JSON.stringify(state));
@@ -413,6 +448,38 @@ describe('main settings reference layout', () => {
       assert.ok(await slider.getAttribute('aria-label'));
     }
   });
+
+  for (const [route, title, slot] of [
+    ['remote-access', '远程访问', 'remote-access-server-container'],
+    ['integrations', '集成', 'integrations-cli-section'],
+  ] as const) {
+    it(`opens desktop ${route} settings from the sidebar`, async () => {
+      const href = `/main/settings/chimera/${route}`;
+      assert.notEqual(new URL(await browser.getUrl()).pathname, href);
+      await clickVisibleSettingsLink(href);
+      await waitForActiveSettingsLink(href);
+      await visibleElement(`[data-slot="${slot}"]`);
+      await browser.waitUntil(
+        async () => {
+          for (const heading of await $$(
+            '[data-slot="settings-title"][data-show-title="true"] p',
+          )) {
+            if (
+              (await heading.isDisplayed()) &&
+              (await heading.getText()) === title
+            ) {
+              return true;
+            }
+          }
+          return false;
+        },
+        {
+          timeout: 15_000,
+          timeoutMsg: `Missing visible settings title: ${title}`,
+        },
+      );
+    });
+  }
 
   it('opens public IP settings while retaining the original controls', async () => {
     await clickVisibleSettingsLink('/main/settings/chimera/public-ip');
