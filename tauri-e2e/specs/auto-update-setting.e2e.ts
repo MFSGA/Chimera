@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { UpdateSource } from '../../frontend/interface/src/ipc/bindings.js';
 import { clickElement } from './interaction.js';
 import { openMainRoute } from './main-window.js';
@@ -46,29 +48,123 @@ async function openLegacySettings() {
   await waitForSourceControl('chimera');
 }
 
-async function getAutoUpdateSwitch() {
-  const toggle = await $(switchSelector);
-  await toggle.waitForClickable({ timeout: 15_000 });
-  return toggle;
+// See docs/testing/contracts/auto-update-preference.md. A route transition
+// can replace the switch while a previous WebDriver element is still cached.
+async function readAutoUpdate() {
+  const matches = await $$(switchSelector);
+  const count = await matches.length;
+  if (count !== 1) return { count };
+
+  const toggle = await matches[0].getElement();
+  const clickable = await toggle.isClickable();
+  const checked = await toggle.getAttribute('aria-checked');
+  // Capture transient detachment or obstruction before afterTest sees a later frame.
+  const blocked = clickable
+    ? undefined
+    : await browser.execute((node: Element) => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+        return {
+          connected: node.isConnected,
+          disabled: node.matches(':disabled'),
+          centerHit: node.contains(hit),
+          hitTag: hit?.tagName,
+        };
+      }, toggle);
+  const { enable_auto_check_update: configured } =
+    await invoke<AppConfig>('get_app_config');
+  return { count, clickable, checked, blocked, configured, toggle };
 }
 
-async function isChecked() {
-  const toggle = await getAutoUpdateSwitch();
-  return (await toggle.getAttribute('aria-checked')) === 'true';
-}
-
-async function setChecked(expected: boolean) {
-  const toggle = await getAutoUpdateSwitch();
-  const current = (await toggle.getAttribute('aria-checked')) === 'true';
-
-  if (current !== expected) {
-    await toggle.click();
+async function observeAutoUpdate() {
+  try {
+    const { toggle, ...state } = await readAutoUpdate();
+    const control =
+      toggle &&
+      state.clickable &&
+      typeof state.configured === 'boolean' &&
+      state.checked === String(state.configured)
+        ? { toggle, checked: state.configured }
+        : undefined;
+    return { control, diagnostic: JSON.stringify(state) };
+  } catch (error) {
+    if (error instanceof Error && error.name === 'stale element reference') {
+      return { control: undefined, diagnostic: error.name };
+    }
+    throw error;
   }
+}
 
-  await browser.waitUntil(async () => (await isChecked()) === expected, {
-    timeout: 15_000,
-    timeoutMsg: `Auto-update setting did not become ${String(expected)}.`,
-  });
+async function waitForAutoUpdate(expected?: boolean) {
+  let last = 'no observation';
+  const result = await browser.waitUntil(
+    async () => {
+      try {
+        const { control, diagnostic } = await observeAutoUpdate();
+        last = diagnostic;
+        if (
+          !control ||
+          (expected !== undefined && control.checked !== expected)
+        ) {
+          return false;
+        }
+        return control;
+      } catch (error) {
+        // waitUntil retries thrown errors. Propagate non-transient errors once.
+        return { error };
+      }
+    },
+    {
+      timeout: 15_000,
+      interval: 250,
+      timeoutMsg: () =>
+        `Auto-update switch did not settle (expected ${expected ?? 'initial value'}). Last observation: ${last}`,
+    },
+  );
+  if ('error' in result) throw result.error;
+  return result;
+}
+
+async function reloadUpdateSettings() {
+  const previous = await browser.execute(() => performance.timeOrigin);
+  await browser.refresh();
+  let last = 'no observation';
+  await browser.waitUntil(
+    async () => {
+      const state = await browser.execute(
+        (origin, route) => ({
+          newDocument: performance.timeOrigin !== origin,
+          ready: document.readyState,
+          correctRoute: location.pathname === route,
+        }),
+        previous,
+        aboutPath,
+      );
+      last = JSON.stringify(state);
+      return (
+        state.newDocument && state.ready === 'complete' && state.correctRoute
+      );
+    },
+    {
+      timeout: 30_000,
+      timeoutMsg: () =>
+        `Update settings did not load in a new document. Last observation: ${last}`,
+    },
+  );
+}
+
+async function verifyReload(expected: boolean) {
+  await reloadUpdateSettings();
+  await waitForAutoUpdate(expected);
+}
+
+async function captureBeforeRestore() {
+  const directory = process.env.CHIMERA_E2E_ARTIFACT_DIR;
+  if (!directory) return;
+  fs.mkdirSync(directory, { recursive: true });
+  await browser.saveScreenshot(
+    path.join(directory, `auto-update-before-restore-${Date.now()}.png`),
+  );
 }
 
 // Main renders a Radix switch, legacy renders a native checkbox.
@@ -142,25 +238,38 @@ async function waitForPersistedSources(expected: UpdateSource[]) {
 }
 
 describe('Chimera auto-update preference', () => {
-  it('persists the setting across a page reload and restores the original value', async () => {
-    await waitForApp();
+  it('keeps the setting across a page reload and restores the original value', async () => {
     await openAboutSettings();
+    const { toggle, checked: original } = await waitForAutoUpdate();
 
-    const original = await isChecked();
-    const changed = !original;
+    await withCleanup('auto-update preference', async (defer) => {
+      let verified = false;
+      // withCleanup runs in registration order, even if capture fails.
+      defer('capture the failed check before restoring', async () => {
+        if (!verified) await captureBeforeRestore();
+      });
+      defer('restore the original setting and verify reload', async () => {
+        // Recover the route and any UI/backend mismatch after capturing the
+        // failure. A broken refresh must not prevent an otherwise possible restore.
+        if (!verified) {
+          await openAboutSettings();
+          if (!(await observeAutoUpdate()).control) {
+            await reloadUpdateSettings();
+          }
+        }
+        const current = await waitForAutoUpdate();
+        if (current.checked !== original) {
+          await clickElement(current.toggle);
+          await waitForAutoUpdate(original);
+        }
+        await verifyReload(original);
+      });
 
-    try {
-      await setChecked(changed);
-      await browser.refresh();
-      await waitForApp();
-
-      assert.equal(await isChecked(), changed);
-    } finally {
-      await setChecked(original);
-      await browser.refresh();
-      await waitForApp();
-      assert.equal(await isChecked(), original);
-    }
+      await clickElement(toggle);
+      await waitForAutoUpdate(!original);
+      await verifyReload(!original);
+      verified = true;
+    });
   });
 
   // Contract (T01/T02/T06/T14): with both WebViews mounted, clicking the
