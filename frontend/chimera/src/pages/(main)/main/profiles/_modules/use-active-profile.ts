@@ -1,5 +1,6 @@
 import {
-  useClashConnections,
+  useCurrentProfileUid,
+  useDeleteClashConnections,
   useProfile,
   type ProfileQueryResultItem,
 } from '@chimera/interface';
@@ -7,48 +8,54 @@ import { useBlockTask } from '@/components/providers/block-task-provider';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
-import { message } from '@/utils/notification';
+import { profileMessage, reportProfileError } from '@/utils/profile-message';
 
 export const useActiveProfile = (profile: ProfileQueryResultItem) => {
   const { query, activate } = useProfile();
-  const isActive = query.data?.current === profile.uid;
-  const { deleteConnections } = useClashConnections();
+  const isActive = useCurrentProfileUid() === profile.uid;
+  const deleteConnections = useDeleteClashConnections();
 
   const blockTask = useBlockTask(`active-profile-${profile.uid}`, async () => {
-    try {
-      await activate.mutateAsync(profile.uid);
-    } catch (error) {
-      await message(
-        `${m.profile_active_title_error({ name: profile.name })} \n ${formatError(error)}`,
-        { title: m.common_error(), kind: 'error' },
-      );
-      return;
-    }
+    const outcome = await activate.mutateAsync(profile.uid);
 
     // Ref behavior: a failed connection cleanup must not report the
     // successful profile activation as a failed activation.
     try {
-      await deleteConnections.mutateAsync(undefined);
+      await deleteConnections.mutateAsync(null);
     } catch (error) {
       console.warn('[active-profile] failed to delete connections:', error);
     }
-
-    await message(m.profile_active_title_success({ name: profile.name }), {
-      title: m.profile_active_title(),
-      kind: 'info',
-    });
+    return outcome.status;
   });
 
   const handleClick = useLockFn(async () => {
     if (isActive) {
-      await message(m.profile_is_active_description(), {
+      await profileMessage(m.profile_is_active_description(), {
         title: m.profile_active_title(),
         kind: 'info',
       });
       return;
     }
 
-    await blockTask.execute();
+    try {
+      // The global mutation handler already reports degraded effects.
+      if ((await blockTask.execute()) !== 'committed') return;
+    } catch (error) {
+      await reportProfileError(
+        error,
+        `${m.profile_active_title_error({ name: profile.name })}\n${formatError(error)}`,
+        query.refetch,
+      );
+      return;
+    }
+
+    await profileMessage(
+      m.profile_active_title_success({ name: profile.name }),
+      {
+        title: m.profile_active_title(),
+        kind: 'info',
+      },
+    );
   });
 
   return { isActive, handleClick, isPending: blockTask.isPending };

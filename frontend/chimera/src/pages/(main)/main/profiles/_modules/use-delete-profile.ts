@@ -4,7 +4,7 @@ import { useBlockTask } from '@/components/providers/block-task-provider';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
-import { message } from '@/utils/notification';
+import { profileMessage, reportProfileError } from '@/utils/profile-message';
 
 export const useDeleteProfile = (
   profile: ProfileQueryResultItem,
@@ -13,27 +13,47 @@ export const useDeleteProfile = (
     onSuccess?: () => void | Promise<void>;
   },
 ) => {
-  const { drop } = useProfile();
+  const { query, drop } = useProfile();
 
-  const blockTask = useBlockTask(`delete-profile-${profile.uid}`, async () => {
-    try {
-      await drop.mutateAsync(profile.uid);
-      await options?.onSuccess?.();
-    } catch (error) {
-      await message(`${m.profile_delete_failed()} \n ${formatError(error)}`, {
-        title: m.common_error(),
-        kind: 'error',
-      });
-    }
-  });
+  const blockTask = useBlockTask(`delete-profile-${profile.uid}`, () =>
+    drop.mutateAsync(profile.uid),
+  );
 
   const handleClick = useLockFn(async () => {
-    const accepted = await ask(
+    const answer = await ask(
       options?.description ?? m.profile_delete_description(),
       { title: m.profile_delete_title(), kind: 'warning' },
-    );
-    if (!accepted) return;
-    await blockTask.execute();
+    ).catch(async (error: unknown) => {
+      await profileMessage(formatError(error), {
+        title: m.profile_delete_title(),
+        kind: 'error',
+      });
+      return false;
+    });
+    if (!answer) return;
+    try {
+      await blockTask.execute();
+    } catch (error) {
+      await reportProfileError(
+        error,
+        `${m.profile_delete_failed()}\n${formatError(error)}`,
+        query.refetch,
+      );
+      return;
+    }
+
+    // Navigation can fail after the delete has already committed.
+    try {
+      await options?.onSuccess?.();
+    } catch (error) {
+      await profileMessage(
+        m.profile_deleted_navigation_failed({ error: formatError(error) }),
+        {
+          title: m.profile_delete_title(),
+          kind: 'warning',
+        },
+      );
+    }
   });
 
   return { handleClick, isPending: blockTask.isPending };
