@@ -69,6 +69,8 @@ export default defineConfig({
           // has would be found mid-run, and optimizing it reloads the tests.
           entries: [
             ...browserTests,
+            // Load the form dependencies in the initial React optimization pass.
+            'frontend/chimera/src/**/profiles/**/_modules/{subscription-url,update-option}-editor.tsx',
             'frontend/ui/src/index.ts',
             'frontend/chimera/src/**/*.worker.ts',
           ],

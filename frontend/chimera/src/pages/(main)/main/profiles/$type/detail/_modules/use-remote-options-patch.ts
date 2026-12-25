@@ -5,7 +5,7 @@ import {
 import { useBlockTask } from '@/components/providers/block-task-provider';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
-import { message } from '@/utils/notification';
+import { showSubscriptionError } from '../../../_modules/show-subscription-error';
 
 /** A patch that leaves every remote option unchanged. */
 export const UNCHANGED_REMOTE_OPTIONS = {
@@ -25,20 +25,22 @@ export function useRemoteOptionsPatch(uid: string, field: string) {
   const task = useBlockTask(
     `update-remote-profile-options-${uid}-${field}`,
     async (patch: RemoteProfileOptionsPatch_Deserialize) => {
-      try {
-        await patchRemoteOptions.mutateAsync({ uid, patch });
-
-        return true;
-      } catch (error) {
-        await message(`${m.profile_update_failed()} \n ${formatError(error)}`, {
-          title: m.common_error(),
-          kind: 'error',
-        });
-
-        return false;
-      }
+      await patchRemoteOptions.mutateAsync({ uid, patch });
+      return true;
     },
   );
 
-  return { patch: task.execute, isPending: task.isPending };
+  const patch = async (options: RemoteProfileOptionsPatch_Deserialize) => {
+    try {
+      return await task.execute(options);
+    } catch (error) {
+      await showSubscriptionError(
+        `${m.profile_update_failed()} \n ${formatError(error)}`,
+        m.common_error(),
+      );
+      return false;
+    }
+  };
+
+  return { patch, isPending: task.isPending };
 }

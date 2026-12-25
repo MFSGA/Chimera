@@ -13,6 +13,7 @@ import type { ComponentProps } from 'react';
 import { AnimatedOutletPreset } from '@/components/router/animated-outlet';
 import { Sidebar, SidebarContent } from '@/components/ui/sidebar';
 import useIsMobile from '@/hooks/use-is-moblie';
+import { ProviderActivity } from './_modules/provider-batch';
 
 export const Route = createFileRoute('/(main)/main/providers')({
   component: ProvidersLayout,
@@ -146,7 +147,9 @@ function ProvidersLayout() {
           className={cn('container mx-auto w-full max-w-7xl', 'min-h-full')}
           data-slot="providers-content"
         >
-          <AnimatedOutletPreset />
+          <ProviderActivity>
+            <AnimatedOutletPreset />
+          </ProviderActivity>
         </div>
       </AppContentScrollArea>
     </Sidebar>

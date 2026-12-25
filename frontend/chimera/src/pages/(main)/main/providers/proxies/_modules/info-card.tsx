@@ -7,18 +7,20 @@ import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
 import { getLocale } from '@/paraglide/runtime';
 import { formatRelativeTime } from '@/utils/date';
+import { useProviderGroup } from '../../_modules/provider-batch';
 import { useProxiesProviderHealthcheck } from '../../_modules/use-proxies-provider-healthcheck';
 import { useProxiesProviderUpdate } from '../../_modules/use-proxies-provider-update';
 
 export const InfoCard = ({ data }: { data: ClashProxiesProviderQueryItem }) => {
+  const group = useProviderGroup('retryProvider');
   const blockTask = useProxiesProviderUpdate(data);
   const healthcheckTask = useProxiesProviderHealthcheck(data);
 
   const handleRefreshClick = useLockFn(async () => {
     try {
-      await blockTask.execute();
+      await group.updateMember(data.name, blockTask.execute);
     } catch {
-      // The task already displayed its error dialog and retained error state.
+      // Single-item errors use the native dialog. Sibling errors stay on the list.
     }
   });
   const handleHealthcheckClick = useLockFn(async () => {
@@ -38,7 +40,11 @@ export const InfoCard = ({ data }: { data: ClashProxiesProviderQueryItem }) => {
 
       <CardContent>
         <div className="flex items-center justify-between px-1">
-          <div className="text-secondary text-sm">
+          <div
+            className="text-secondary text-sm"
+            data-slot="providers-proxy-count"
+            data-provider-name={data.name}
+          >
             {m.providers_proxies_proxy_count_label({
               count: data.proxyCount,
             })}
@@ -55,7 +61,7 @@ export const InfoCard = ({ data }: { data: ClashProxiesProviderQueryItem }) => {
           className="flex items-center gap-2"
           onClick={handleRefreshClick}
           loading={blockTask.isPending}
-          disabled={healthcheckTask.isPending}
+          disabled={healthcheckTask.isPending || group.task.isPending}
           data-slot="providers-detail-update"
           data-error={String(blockTask.isError)}
         >

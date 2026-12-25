@@ -11,13 +11,14 @@ import { Button } from '@chimera/ui/button';
 import { EmptyState } from '@chimera/ui/empty-state';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import RefreshRounded from '~icons/material-symbols/refresh-rounded';
-import type { ComponentProps, PropsWithChildren } from 'react';
-import { useBlockTask } from '@/components/providers/block-task-provider';
+import type { PropsWithChildren } from 'react';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
-import { formatError } from '@/utils';
-import { message } from '@/utils/notification';
-import { runProviderAction } from './_modules/provider-action';
+import {
+  BatchSummary,
+  ProviderCardFooter,
+  useProviderBatch,
+} from './_modules/provider-batch';
 import {
   ProxyProviderSummary,
   RuleProviderSummary,
@@ -29,27 +30,11 @@ export const Route = createFileRoute('/(main)/main/providers/')({
   component: RouteComponent,
 });
 
-const NavigateButton = ({
-  className,
-  ...props
-}: ComponentProps<typeof Button>) => {
-  return (
-    <Button
-      variant="fab"
-      className={cn(
-        'flex h-auto w-full flex-col justify-center gap-1 p-3 text-left',
-        'bg-on-background/3!',
-        'dark:bg-surface!',
-        'shadow-none',
-        'hover:shadow-none',
-        'hover:bg-surface-variant/30',
-        className,
-      )}
-      asChild
-      {...props}
-    />
-  );
-};
+const ProviderCard = ({ children }: PropsWithChildren) => (
+  <div className="bg-on-background/3 dark:bg-surface hover:bg-surface-variant/30 flex min-w-0 flex-col justify-between gap-2 rounded-2xl p-3 transition-colors motion-reduce:transition-none">
+    {children}
+  </div>
+);
 
 const Group = ({ children }: PropsWithChildren) => {
   return (
@@ -84,7 +69,13 @@ const GroupContent = ({ children }: PropsWithChildren) => {
   );
 };
 
-const Proxies = ({ data }: { data: ClashProxiesProviderQueryItem }) => {
+const Proxies = ({
+  data,
+  batch,
+}: {
+  data: ClashProxiesProviderQueryItem;
+  batch: ReturnType<typeof useProviderBatch>;
+}) => {
   const blockTask = useProxiesProviderUpdate(data);
 
   const handleClick = useLockFn(async () => {
@@ -96,46 +87,39 @@ const Proxies = ({ data }: { data: ClashProxiesProviderQueryItem }) => {
   });
 
   return (
-    <NavigateButton className="flex flex-col gap-2">
+    <ProviderCard>
       <Link
         to="/main/providers/proxies/$key"
-        params={{
-          key: data.name,
-        }}
+        params={{ key: data.name }}
+        className="flex flex-1 flex-col gap-2"
       >
         <ProxyProviderSummary data={data} />
-
-        <div className="flex items-center justify-between">
-          <div className="bg-surface-variant text-secondary rounded-full px-2 py-1 text-[10px]">
-            {m.providers_proxies_proxy_count_label({
-              count: data.proxyCount,
-            })}
-          </div>
-
-          <Button
-            className="size-6"
-            icon
-            loading={blockTask.isPending}
-            aria-label={data.name}
-            data-slot="providers-item-update"
-            data-provider-name={data.name}
-            data-error={String(blockTask.isError)}
-            data-loading={String(blockTask.isPending)}
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              handleClick();
-            }}
-          >
-            <RefreshRounded />
-          </Button>
-        </div>
+        <span
+          className="bg-surface-variant text-secondary self-start rounded-full px-2 py-1 text-[10px]"
+          data-slot="providers-proxy-count"
+          data-provider-name={data.name}
+        >
+          {m.providers_proxies_proxy_count_label({ count: data.proxyCount })}
+        </span>
       </Link>
-    </NavigateButton>
+      <ProviderCardFooter
+        name={data.name}
+        batch={batch}
+        onRefresh={handleClick}
+        loading={blockTask.isPending}
+        error={blockTask.isError}
+      />
+    </ProviderCard>
   );
 };
 
-const Rules = ({ data }: { data: ClashRulesProviderQueryItem }) => {
+const Rules = ({
+  data,
+  batch,
+}: {
+  data: ClashRulesProviderQueryItem;
+  batch: ReturnType<typeof useProviderBatch>;
+}) => {
   const blockTask = useRulesProviderUpdate(data);
 
   const handleClick = useLockFn(async () => {
@@ -147,42 +131,29 @@ const Rules = ({ data }: { data: ClashRulesProviderQueryItem }) => {
   });
 
   return (
-    <NavigateButton className="flex flex-col gap-2">
+    <ProviderCard>
       <Link
         to="/main/providers/rules/$key"
-        params={{
-          key: data.name,
-        }}
+        params={{ key: data.name }}
+        className="flex flex-1 flex-col gap-2"
       >
         <RuleProviderSummary data={data} />
-
-        <div className="flex items-center justify-between">
-          <div className="bg-surface-variant text-secondary rounded-full px-2 py-1 text-[10px]">
-            {m.providers_rules_rule_count_label({
-              count: data.ruleCount ?? 0,
-            })}
-          </div>
-
-          <Button
-            className="size-6"
-            icon
-            loading={blockTask.isPending}
-            aria-label={data.name}
-            data-slot="providers-item-update"
-            data-provider-name={data.name}
-            data-error={String(blockTask.isError)}
-            data-loading={String(blockTask.isPending)}
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              handleClick();
-            }}
-          >
-            <RefreshRounded />
-          </Button>
-        </div>
+        <span
+          className="bg-surface-variant text-secondary self-start rounded-full px-2 py-1 text-[10px]"
+          data-slot="providers-rule-count"
+          data-provider-name={data.name}
+        >
+          {m.providers_rules_rule_count_label({ count: data.ruleCount ?? 0 })}
+        </span>
       </Link>
-    </NavigateButton>
+      <ProviderCardFooter
+        name={data.name}
+        batch={batch}
+        onRefresh={handleClick}
+        loading={blockTask.isPending}
+        error={blockTask.isError}
+      />
+    </ProviderCard>
   );
 };
 
@@ -195,33 +166,11 @@ function RouteComponent() {
 
   const updateProxies = useUpdateClashProxiesProvider();
 
-  const proxiesBlockTask = useBlockTask('update-proxies-provider', async () => {
-    if (!proxies) {
-      return;
-    }
-
-    await runProviderAction(
-      () =>
-        Promise.all(
-          proxies.map(([_, data]) => updateProxies.mutateAsync(data.name)),
-        ),
-      async (error) => {
-        console.error('Failed to update proxies provider', error);
-        await message(`Update provider failed: \n ${formatError(error)}`, {
-          title: 'Error',
-          kind: 'error',
-        });
-      },
-    );
-  });
-
-  const handleUpdateProxies = useLockFn(async () => {
-    try {
-      await proxiesBlockTask.execute();
-    } catch {
-      // A rejected native update is already reported by the task.
-    }
-  });
+  const proxiesBatch = useProviderBatch(
+    'retryProvider',
+    proxies?.map(([, data]) => data.name) ?? [],
+    (name) => updateProxies.mutateAsync(name),
+  );
 
   const rulesProvider = useClashRulesProvider();
 
@@ -229,33 +178,11 @@ function RouteComponent() {
 
   const updateRules = useUpdateClashRulesProvider();
 
-  const rulesBlockTask = useBlockTask('update-rules-provider', async () => {
-    if (!rules) {
-      return;
-    }
-
-    await runProviderAction(
-      () =>
-        Promise.all(
-          rules.map(([_, data]) => updateRules.mutateAsync(data.name)),
-        ),
-      async (error) => {
-        console.error('Failed to update rules provider', error);
-        await message(`Update provider failed: \n ${formatError(error)}`, {
-          title: 'Error',
-          kind: 'error',
-        });
-      },
-    );
-  });
-
-  const handleUpdateRules = useLockFn(async () => {
-    try {
-      await rulesBlockTask.execute();
-    } catch {
-      // A rejected native update is already reported by the task.
-    }
-  });
+  const rulesBatch = useProviderBatch(
+    'retryRule',
+    rules?.map(([, data]) => data.name) ?? [],
+    (name) => updateRules.mutateAsync(name),
+  );
 
   return (
     <div
@@ -268,21 +195,23 @@ function RouteComponent() {
 
           <Button
             icon
-            onClick={handleUpdateProxies}
-            loading={proxiesBlockTask.isPending}
+            onClick={() => proxiesBatch.execute()}
+            disabled={proxiesBatch.busy}
+            loading={proxiesBatch.pending}
             data-slot="providers-update-all-proxies"
-            data-error={String(proxiesBlockTask.isError)}
-            data-loading={String(proxiesBlockTask.isPending)}
+            data-error={String(proxiesBatch.parent?.status === 'failed')}
+            data-loading={String(proxiesBatch.pending)}
             aria-label={m.providers_proxies_title()}
           >
             <RefreshRounded />
           </Button>
         </GroupTitle>
 
+        <BatchSummary batch={proxiesBatch} />
         {proxies && proxies.length ? (
           <GroupContent>
             {proxies.map(([key, data]) => (
-              <Proxies key={key} data={data} />
+              <Proxies key={key} data={data} batch={proxiesBatch} />
             ))}
           </GroupContent>
         ) : (
@@ -299,21 +228,23 @@ function RouteComponent() {
 
           <Button
             icon
-            onClick={handleUpdateRules}
-            loading={rulesBlockTask.isPending}
+            onClick={() => rulesBatch.execute()}
+            disabled={rulesBatch.busy}
+            loading={rulesBatch.pending}
             data-slot="providers-update-all-rules"
-            data-error={String(rulesBlockTask.isError)}
-            data-loading={String(rulesBlockTask.isPending)}
+            data-error={String(rulesBatch.parent?.status === 'failed')}
+            data-loading={String(rulesBatch.pending)}
             aria-label={m.providers_rules_title()}
           >
             <RefreshRounded />
           </Button>
         </GroupTitle>
 
+        <BatchSummary batch={rulesBatch} />
         {rules && rules.length ? (
           <GroupContent>
             {rules.map(([key, data]) => (
-              <Rules key={key} data={data} />
+              <Rules key={key} data={data} batch={rulesBatch} />
             ))}
           </GroupContent>
         ) : (
