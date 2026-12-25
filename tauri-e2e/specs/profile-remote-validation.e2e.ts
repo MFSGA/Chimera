@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { clickElement, displayedElement } from './interaction.js';
-import { openMainRoute } from './main-window.js';
+import { ensureMainWindow, openMainRoute } from './main-window.js';
 
+// See docs/testing/contracts/profile-remote-validation.md.
+const importToggle = '[data-slot="profile-import-toggle"]';
 const profilesPath = '/main/profiles/profile';
 
 type ProfilesResponse = {
@@ -23,32 +25,19 @@ async function readProfileIds(): Promise<string[]> {
 }
 
 async function openRemoteProfileForm() {
-  await browser.setWindowSize(1240, 638);
-  await openMainRoute(profilesPath);
+  // Clear any previous import action before waiting for the final route.
   const currentUrl = new URL(await browser.getUrl());
   currentUrl.pathname = profilesPath;
   currentUrl.search = '';
   await browser.url(currentUrl.href);
+  await openMainRoute(profilesPath);
 
-  await browser.waitUntil(
-    async () =>
-      browser.execute(
-        () => (document.getElementById('root')?.childElementCount ?? 0) > 0,
-      ),
-    { timeout: 15_000, timeoutMsg: 'The profiles page did not render.' },
+  // A plain $ lookup can predate the mounted trigger and leave pointerMove
+  // without a WebDriver element id even after waitForDisplayed succeeds.
+  await clickElement(await displayedElement(importToggle));
+  await clickElement(
+    await displayedElement('[data-slot="profile-import-remote-action"]'),
   );
-
-  const createButton = await $('[data-slot="profile-import-toggle"]');
-  await clickElement(createButton);
-
-  const remoteImportButton = await $(
-    '[data-slot="profile-import-remote-action"]',
-  );
-  await remoteImportButton.waitForDisplayed({
-    timeout: 15_000,
-    timeoutMsg: 'The profile import menu did not expand.',
-  });
-  await clickElement(remoteImportButton);
 
   const urlInput = await displayedElement(
     '[data-slot="create-profile-modal"] input[name="url"]',
@@ -62,16 +51,31 @@ async function expectProfileIds(expected: string[]) {
 }
 
 describe('Chimera remote profile validation', () => {
+  let originalSize: { width: number; height: number } | undefined;
+  before(async () => {
+    await ensureMainWindow();
+    originalSize = await browser.getWindowSize();
+    await browser.setWindowSize(1240, 638);
+  });
+
+  after(async () => {
+    if (originalSize) {
+      await browser.setWindowSize(originalSize.width, originalSize.height);
+    }
+  });
+
   // Contract: with the main Profile list loaded, choosing remote import and
   // submitting an empty URL must expose field validation without changing the
   // Profile UID set, including after reload. The selector assertions fail if
   // the import menu cannot be opened or validation is removed.
-  it('keeps a remote profile with an empty URL invalid and unpersisted', async () => {
+  it('rejects an empty remote URL and keeps profile IDs unchanged after reload', async () => {
     const urlInput = await openRemoteProfileForm();
     const initialProfileIds = await readProfileIds();
     await urlInput.setValue('');
 
-    const okButton = await $('[data-slot="create-profile-submit"]');
+    const okButton = await displayedElement(
+      '[data-slot="create-profile-submit"]',
+    );
     await okButton.waitForClickable({ timeout: 15_000 });
     await okButton.click();
 
@@ -83,18 +87,43 @@ describe('Chimera remote profile validation', () => {
       },
     );
     assert.equal(await urlInput.isDisplayed(), true);
+    const feedback = await displayedElement(
+      '[data-slot="create-profile-modal"] div:has(> input[name="url"]) + div',
+    );
+    assert.ok(
+      (await feedback.getText()).trim(),
+      'Expected a visible URL validation message.',
+    );
     await expectProfileIds(initialProfileIds);
 
-    const closeButton = await $('[data-slot="create-profile-cancel"]');
+    const dialog = await displayedElement('[data-slot="create-profile-modal"]');
+    const closeButton = await displayedElement(
+      '[data-slot="create-profile-cancel"]',
+    );
     await closeButton.click();
+    await dialog.waitForDisplayed({ reverse: true, timeout: 15_000 });
+    await displayedElement(importToggle);
+    await expectProfileIds(initialProfileIds);
+
+    const previousTimeOrigin = await browser.execute(
+      () => performance.timeOrigin,
+    );
     await browser.refresh();
     await browser.waitUntil(
       async () =>
         browser.execute(
-          () => (document.getElementById('root')?.childElementCount ?? 0) > 0,
+          (previous) =>
+            document.readyState === 'complete' &&
+            performance.timeOrigin !== previous,
+          previousTimeOrigin,
         ),
-      { timeout: 15_000, timeoutMsg: 'The profiles page did not reload.' },
+      {
+        timeout: 15_000,
+        timeoutMsg: 'The profiles page did not load a new document.',
+      },
     );
+    await displayedElement(importToggle);
+    assert.equal(new URL(await browser.getUrl()).pathname, profilesPath);
     await expectProfileIds(initialProfileIds);
   });
 });
