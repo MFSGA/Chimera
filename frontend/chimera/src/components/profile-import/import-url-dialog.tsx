@@ -33,7 +33,7 @@ import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
 import { formatDate } from '@/utils/date';
 import { formatBytes } from '@/utils/format-bytes';
-import { message } from '@/utils/notification';
+import { reportProfileError } from '@/utils/profile-message';
 import {
   definitionOf,
   IMPORT_KIND_LABELS,
@@ -169,7 +169,7 @@ function ImportUrlConfirm({
   onCommitStart: () => boolean;
   onCommitEnd: () => void;
 }) {
-  const { create } = useProfile();
+  const { query, create } = useProfile();
 
   const suggested =
     probe.classification.suggested &&
@@ -229,24 +229,25 @@ function ImportUrlConfirm({
     return outcome.value;
   };
 
-  const blockTask = useBlockTask(IMPORT_TASK, async () => {
+  const blockTask = useBlockTask(IMPORT_TASK, commit);
+  const handleImport = useLockFn(async () => {
     if (!kind || !probe.accepted.includes(kind) || !onCommitStart()) {
       return;
     }
 
+    let uid: ProfileId;
     try {
-      onClose(await commit(kind));
+      uid = await blockTask.execute(kind).finally(onCommitEnd);
     } catch (error) {
-      message(m.profile_create_failed_message({ error: formatError(error) }), {
-        title: 'Error',
-        kind: 'error',
-      });
-    } finally {
-      onCommitEnd();
+      await reportProfileError(
+        error,
+        m.profile_create_failed_message({ error: formatError(error) }),
+        query.refetch,
+      );
+      return;
     }
+    onClose(uid);
   });
-
-  const handleImport = useLockFn(blockTask.execute);
 
   return (
     <>

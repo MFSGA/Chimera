@@ -1,4 +1,5 @@
 import {
+  MutationUnconfirmedError,
   useProfile,
   type FolderId,
   type NewProfileRequest_Deserialize,
@@ -25,7 +26,7 @@ import { useBlockTask } from '@/components/providers/block-task-provider';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
-import { message } from '@/utils/notification';
+import { profileMessage, reportProfileError } from '@/utils/profile-message';
 import {
   CompositionMembersField,
   ExternalFileField,
@@ -71,7 +72,7 @@ export default function CreateProfileModal({
 }) {
   const { open, setOpen } = useModal();
 
-  const { create, patchMetadata } = useProfile();
+  const { query, create, patchMetadata } = useProfile();
   const importUrl = useImportUrl();
   const [fileLoading, setFileLoading] = useState(false);
 
@@ -112,8 +113,8 @@ export default function CreateProfileModal({
     });
     if (uid === null) return false;
 
-    // The profile exists once import returns, so a failed desc patch must not
-    // be reported as a create failure (retrying would import a duplicate).
+    // The profile already exists. Retrying the import after a description
+    // failure would create a duplicate.
     if (values.desc) {
       try {
         await patchMetadata.mutateAsync({
@@ -121,10 +122,14 @@ export default function CreateProfileModal({
           patch: { name: null, desc: values.desc },
         });
       } catch (error) {
-        message(
-          m.profile_import_rename_failed_message({
-            error: formatError(error),
-          }),
+        const unconfirmed = error instanceof MutationUnconfirmedError;
+        if (unconfirmed) await query.refetch();
+        await profileMessage(
+          unconfirmed
+            ? m.profile_import_description_unconfirmed()
+            : m.profile_import_rename_failed_message({
+                error: formatError(error),
+              }),
           { title: m.common_error(), kind: 'warning' },
         );
       }
@@ -183,35 +188,36 @@ export default function CreateProfileModal({
     await create.mutateAsync({ type: 'manual', data: { request, fileData } });
   };
 
-  const blockTask = useBlockTask(
-    'create-profile',
+  const blockTask = useBlockTask('create-profile', createManual);
+
+  // URL confirmation owns the import-url task. A probe or cancellation
+  // must never complete a second creation task.
+  const handleSubmit = useLockFn(
     form.handleSubmit(async (values) => {
       if (fileLoading) return;
       try {
         if (values.kind !== 'composition' && values.source === 'remote') {
-          if (!(await createRemote(values))) {
-            return;
-          }
+          if (!(await createRemote(values))) return;
         } else {
-          await createManual(values);
+          await blockTask.execute(values);
         }
-
-        setOpen(false);
       } catch (error) {
-        message(
+        await reportProfileError(
+          error,
           m.profile_create_failed_message({ error: formatError(error) }),
-          { title: m.common_error(), kind: 'error' },
+          query.refetch,
         );
+        return;
       }
+      setOpen(false);
     }),
   );
-
-  const handleSubmit = useLockFn(blockTask.execute);
+  const submitting = form.formState.isSubmitting || blockTask.isPending;
 
   const kinds = isConfig ? CONFIG_KINDS : TRANSFORM_KINDS;
 
   return (
-    <ModalContent dismissible={!blockTask.isPending && !fileLoading}>
+    <ModalContent dismissible={!submitting && !fileLoading}>
       <Card
         className="w-96 max-w-[calc(100vw-2rem)]"
         data-slot="create-profile-modal"
@@ -228,7 +234,7 @@ export default function CreateProfileModal({
           <ScrollArea className="max-h-[80dvh]">
             <FormProvider {...form}>
               <fieldset
-                disabled={blockTask.isPending || fileLoading}
+                disabled={submitting || fileLoading}
                 className="space-y-4 pt-2"
               >
                 {/* A remote kind is confirmed after the download. */}
@@ -239,7 +245,7 @@ export default function CreateProfileModal({
                     value={currentKind}
                     onValueChange={(value) => {
                       if (value) {
-                        if (fileLoading || blockTask.isPending) return;
+                        if (fileLoading || submitting) return;
                         form.setValue('kind', value as CreateKind);
                         // accepted file types follow the kind
                         form.setValue('fileName', null);
@@ -262,7 +268,7 @@ export default function CreateProfileModal({
                     value={currentSource}
                     onValueChange={(value) => {
                       if (value) {
-                        if (fileLoading || blockTask.isPending) return;
+                        if (fileLoading || submitting) return;
                         form.setValue('source', value as CreateSource);
                         form.clearErrors();
                       }
@@ -285,12 +291,12 @@ export default function CreateProfileModal({
                 ) : currentSource === 'local' ? (
                   <LocalFileField
                     key={currentKind}
-                    disabled={blockTask.isPending || fileLoading}
+                    disabled={submitting || fileLoading}
                     onLoadingChange={setFileLoading}
                   />
                 ) : (
                   <ExternalFileField
-                    disabled={blockTask.isPending || fileLoading}
+                    disabled={submitting || fileLoading}
                     onLoadingChange={setFileLoading}
                   />
                 )}
@@ -302,15 +308,15 @@ export default function CreateProfileModal({
         <CardFooter className="gap-1">
           <Button
             onClick={handleSubmit}
-            loading={blockTask.isPending}
-            disabled={blockTask.isPending || fileLoading}
+            loading={submitting}
+            disabled={submitting || fileLoading}
             data-slot="create-profile-submit"
           >
             {m.common_submit()}
           </Button>
 
           <ModalClose
-            disabled={blockTask.isPending || fileLoading}
+            disabled={submitting || fileLoading}
             data-slot="create-profile-cancel"
           >
             {m.common_cancel()}

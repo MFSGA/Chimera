@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { MutationOutcome } from '../../frontend/interface/src/ipc/bindings.js';
+import { readAppMessageCatalog, xpathLiteral } from './app-message-catalog.js';
 import {
   appliedValue,
   committedValue,
@@ -29,30 +30,27 @@ async function openMainWindow() {
 }
 
 async function getActiveClickableElement(selector: string) {
+  await browser.waitUntil(async () => await $(selector).isClickable(), {
+    timeout: 15_000,
+    timeoutMsg: `No active clickable element matched ${selector}.`,
+  });
+  return $(selector);
+}
+
+async function waitForVisibleText(selector: string, expected: string) {
+  let observed: string | undefined;
   await browser.waitUntil(
     async () => {
-      const elements = await $$(selector);
-      const elementCount = await elements.length;
-      for (let index = elementCount - 1; index >= 0; index -= 1) {
-        if (await elements[index].isClickable().catch(() => false)) return true;
-      }
-      return false;
+      const item = await $(selector);
+      observed = (await item.isDisplayed()) ? await item.getText() : undefined;
+      return observed === expected;
     },
     {
       timeout: 15_000,
-      timeoutMsg: `No active clickable element matched ${selector}.`,
+      timeoutMsg: () =>
+        `Expected ${selector} to show ${expected}, observed ${observed}`,
     },
   );
-
-  const elements = await $$(selector);
-  const elementCount = await elements.length;
-  for (let index = elementCount - 1; index >= 0; index -= 1) {
-    if (await elements[index].isClickable().catch(() => false)) {
-      return elements[index];
-    }
-  }
-
-  throw new Error(`No active clickable element matched ${selector}.`);
 }
 
 describe('main profile detail reference editors', () => {
@@ -168,40 +166,54 @@ describe('main profile detail reference editors', () => {
     await runCleanupActions('main profile detail spec', cleanupActions);
   });
 
-  // Contract: a locally created file Profile opens in the main detail route;
-  // clearing and saving invalid metadata must preserve the last valid value
-  // and expose the inline error within the ref field wrapper. The generated
-  // Profile request and authoritative document make obsolete IPC fail setup.
-  it('uses the ref field wrapper and animated validation error', async () => {
-    const editButton = await getActiveClickableElement(
-      '[data-slot="profile-name-edit"]',
-    );
-    await editButton.click();
+  // See docs/testing/contracts/profile-lifecycle.md. Commit a new name, then
+  // reopen and submit invalid metadata. Both the mounted header and the same
+  // UID in the profile document must retain the last accepted value.
+  it('saves a name and retains it after invalid input in the ref field wrapper', async () => {
+    const headerSelector = '[data-slot="profile-detail-header"] h1';
+    await waitForVisibleText(headerSelector, profileName);
+    const editorSelector = '[data-slot="profile-name-edit"]';
+    const dialogSelector = '[data-slot="profile-field-dialog"]';
+    await (await getActiveClickableElement(editorSelector)).click();
+    const draft = await getActiveClickableElement(dialogSelector + ' input');
+    assert.equal(await draft.getValue(), profileName);
+    const renamed = 'Renamed ' + Date.now();
+    await draft.setValue(renamed);
+    assert.equal(await draft.getValue(), renamed);
+    const messages = await readAppMessageCatalog();
+    const saveLabel = messages.common_save;
+    const nameError = messages.profile_create_config_name_required;
+    assert.ok(typeof saveLabel === 'string' && saveLabel.length > 0);
+    assert.ok(typeof nameError === 'string' && nameError.length > 0);
+    const saveSelector = `//*[@data-slot="profile-field-dialog"]//button[normalize-space(.)=${xpathLiteral(saveLabel)}]`;
+    await (await getActiveClickableElement(saveSelector)).click();
 
-    const modal = await $('[data-slot="modal-content"]');
-    await modal.waitForDisplayed({ timeout: 15_000 });
-
-    const input = await modal.$('input');
-    await input.waitForDisplayed({ timeout: 15_000 });
-    await input.setValue('');
-
-    const saveButton = await modal.$('button');
-    await saveButton.waitForClickable({ timeout: 15_000 });
-    await saveButton.click();
-
+    let observed: unknown;
     await browser.waitUntil(
-      async () =>
-        browser.execute(() => {
-          const modalContent = document.querySelector<HTMLElement>(
-            '[data-slot="modal-content"]',
-          );
-          return Boolean(modalContent?.querySelector('.text-error'));
-        }),
+      async () => {
+        const stored = (await readProfiles()).items.find(
+          (item) => item.uid === profileUid,
+        )?.name;
+        const title = await $(headerSelector).getText();
+        const editing = await $(dialogSelector).isExisting();
+        observed = { stored, title, editing };
+        return !editing && title === renamed && stored === renamed;
+      },
       {
         timeout: 15_000,
-        timeoutMsg: 'The profile name validation error did not render.',
+        timeoutMsg: () =>
+          `Expected profile name ${renamed}, observed ${JSON.stringify(observed)}`,
       },
     );
+
+    await (await getActiveClickableElement(editorSelector)).click();
+    const input = await getActiveClickableElement(dialogSelector + ' input');
+    assert.equal(await input.getValue(), renamed);
+    await input.setValue('');
+    await (await getActiveClickableElement(saveSelector)).click();
+
+    await waitForVisibleText(dialogSelector + ' .text-error', nameError);
+    const modal = await $('[data-slot="modal-content"]');
 
     await browser.waitUntil(
       async () =>
@@ -255,10 +267,11 @@ describe('main profile detail reference editors', () => {
     const profiles = await invoke<ProfilesResponse>('get_profiles');
     assert.equal(
       profiles.items.find((item) => item.uid === profileUid)?.name,
-      profileName,
+      renamed,
       'Invalid metadata must not replace the persisted Profile name.',
     );
 
+    assert.equal(await $(headerSelector).getText(), renamed);
     const evidencePath = process.env.CHIMERA_E2E_EVIDENCE_PATH;
     if (evidencePath) {
       fs.mkdirSync(path.dirname(evidencePath), { recursive: true });
