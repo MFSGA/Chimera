@@ -1,10 +1,20 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { unwrapResult } from '../utils';
 import { commands } from './bindings';
 import { executeServiceMutation } from './service-mutation';
 
 export type ServiceType =
   'install' | 'uninstall' | 'start' | 'stop' | 'restart';
+
+export const systemServiceQueryOptions = queryOptions({
+  queryKey: ['system-service'],
+  queryFn: async () => unwrapResult(await commands.statusService()),
+});
 
 /**
  * Custom hook to fetch and manage the system service status using TanStack Query.
@@ -14,20 +24,16 @@ export type ServiceType =
 export const useSystemService = () => {
   const queryClient = useQueryClient();
 
-  const query = useQuery({
-    queryKey: ['system-service'],
-    queryFn: async () => {
-      return unwrapResult(await commands.statusService());
-    },
-  });
+  const query = useQuery(systemServiceQueryOptions);
 
   const upsert = useMutation({
     mutationFn: async (type: ServiceType) => {
       await executeServiceMutation(commands, type);
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['system-service'] });
-    },
+    onSettled: () =>
+      queryClient.invalidateQueries({
+        queryKey: systemServiceQueryOptions.queryKey,
+      }),
   });
 
   return {

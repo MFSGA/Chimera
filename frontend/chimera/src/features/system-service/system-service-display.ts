@@ -1,16 +1,46 @@
-import type { CoreState, CoreType, ServiceStatus } from '@chimera/interface';
+import type {
+  CoreState,
+  CoreType,
+  ServiceBusyPhase,
+  ServiceView,
+} from '@chimera/interface';
 import * as m from '@/paraglide/messages';
 
-export function getSystemServiceStatusLabel(status?: ServiceStatus): string {
-  switch (status) {
-    case 'not_installed':
-      return m.dashboard_widget_core_service_not_installed();
-    case 'running':
-      return m.dashboard_widget_core_status_running();
-    case 'stopped':
-      return m.dashboard_widget_core_status_stopped();
+const getBusyStatusLabel = (busy: ServiceBusyPhase | null) => {
+  switch (busy) {
+    case 'installing':
+      return m.settings_system_proxy_system_service_ctrl_status_installing();
+    case 'starting_daemon':
+      return m.settings_system_proxy_system_service_ctrl_status_starting();
+    case 'restarting':
+      return m.settings_system_proxy_system_service_ctrl_status_restarting();
+    case 'uninstalling':
+      return m.settings_system_proxy_system_service_ctrl_status_uninstalling();
     default:
-      return m.common_unknown();
+      return m.settings_system_proxy_system_service_ctrl_status_checking();
+  }
+};
+
+export function getSystemServiceStatusLabel(view: ServiceView): string {
+  switch (view.kind) {
+    case 'loading':
+      return m.settings_system_proxy_system_service_ctrl_status_checking();
+    case 'busy':
+      return getBusyStatusLabel(view.busy);
+    case 'not_installed':
+      return m.settings_system_proxy_system_service_ctrl_status_not_installed();
+    case 'stopped':
+      return m.settings_system_proxy_system_service_ctrl_status_stopped();
+    case 'ready':
+      return m.settings_system_proxy_system_service_ctrl_status_running();
+    case 'incompatible':
+      return view.serviceVersion && !view.requiredVersion
+        ? m.settings_system_proxy_system_service_ctrl_status_unverified()
+        : m.settings_system_proxy_system_service_ctrl_status_needs_update();
+    case 'exhausted':
+      return m.settings_system_proxy_system_service_ctrl_status_exhausted();
+    case 'unknown':
+      return m.settings_system_proxy_system_service_ctrl_status_unknown();
   }
 }
 

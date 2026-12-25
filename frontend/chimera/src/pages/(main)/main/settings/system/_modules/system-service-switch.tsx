@@ -21,7 +21,9 @@ export default function SystemServiceSwitch() {
         </ItemLabelText>
 
         <ItemLabelDescription>
-          {m.settings_system_proxy_service_mode_description()}
+          {serviceMode.readError
+            ? hint
+            : m.settings_system_proxy_service_mode_description()}
         </ItemLabelDescription>
       </ItemLabel>
 
@@ -29,6 +31,7 @@ export default function SystemServiceSwitch() {
         <TooltipTrigger asChild>
           <div data-slot="system-service-switch-trigger-wrapper">
             <Switch
+              aria-label={m.settings_system_proxy_service_mode_label()}
               checked={Boolean(serviceMode.value)}
               onCheckedChange={serviceMode.toggle}
               loading={serviceMode.isPending}

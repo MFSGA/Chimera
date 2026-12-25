@@ -20,7 +20,6 @@ import {
 import {
   getAppCoreStatusLabel,
   getServiceCoreTypeLabel,
-  getSystemServiceStatusLabel,
 } from '@/features/system-service/system-service-display';
 import { useSystemServiceActions } from '@/features/system-service/use-system-service-actions';
 import * as m from '@/paraglide/messages';
@@ -70,17 +69,10 @@ export default function SystemServiceCtrl() {
   const actorStatusQuery = useCoreActorStatus();
   const coreStatusQuery = useCoreStatus({ enabled: !actorStatusQuery.data });
   const promptDialog = useServerManualPromptDialog();
-  const {
-    query,
-    isInstalled,
-    installPending,
-    controlPending,
-    isBusy: serviceBusy,
-    handleInstall,
-    handleControl,
-  } = useSystemServiceActions(promptDialog.show);
+  const actions = useSystemServiceActions(promptDialog.show);
+  const { query } = actions;
   const [refreshPending, startRefresh] = useTransition();
-  const isBusy = serviceBusy || refreshPending;
+  const isBusy = actions.isBusy || refreshPending;
 
   const serviceServer = query.data?.server;
   const runtimeInfos = serviceServer?.runtime_infos;
@@ -125,38 +117,38 @@ export default function SystemServiceCtrl() {
           />
           <DetailRow
             label={m.common_current_status()}
-            value={getSystemServiceStatusLabel(query.data?.status)}
+            value={actions.statusLabel}
           />
+          {actions.hint && <p>{actions.hint}</p>}
         </SettingsCardContent>
         <SettingsCardFooter className="flex-wrap-reverse gap-2">
-          {isInstalled ? (
-            <>
-              <Button
-                variant="flat"
-                loading={controlPending}
-                disabled={isBusy}
-                onClick={handleControl}
-              >
-                {query.data?.status === 'running'
-                  ? m.settings_system_proxy_system_service_ctrl_stop()
-                  : m.settings_system_proxy_system_service_ctrl_start()}
-              </Button>
-              <Button
-                loading={installPending}
-                disabled={isBusy}
-                onClick={handleInstall}
-              >
-                {m.settings_system_proxy_system_service_ctrl_uninstall()}
-              </Button>
-            </>
-          ) : (
+          {actions.showRestart && (
+            <Button
+              loading={actions.restartPending}
+              disabled={actions.controlDisabled || refreshPending}
+              onClick={actions.handleRestart}
+            >
+              {m.settings_system_proxy_system_service_ctrl_action_restart()}
+            </Button>
+          )}
+          {actions.controlLabel && (
             <Button
               variant="flat"
-              loading={installPending}
-              disabled={isBusy}
-              onClick={handleInstall}
+              loading={actions.controlPending}
+              disabled={actions.controlDisabled || refreshPending}
+              onClick={actions.handleControl}
             >
-              {m.settings_system_proxy_system_service_ctrl_install()}
+              {actions.controlLabel}
+            </Button>
+          )}
+          {actions.installLabel && (
+            <Button
+              variant="flat"
+              loading={actions.installPending}
+              disabled={actions.installDisabled || refreshPending}
+              onClick={actions.handleInstall}
+            >
+              {actions.installLabel}
             </Button>
           )}
           <DetailsButton details={details} />
@@ -169,6 +161,7 @@ export default function SystemServiceCtrl() {
               startRefresh(async () => {
                 await Promise.all([
                   query.refetch(),
+                  actions.refreshSettings(),
                   coreStatusQuery.refetch(),
                   actorStatusQuery.refetch(),
                 ]);

@@ -4,75 +4,48 @@ import { useSystemServiceActions } from '@/features/system-service/use-system-se
 import * as m from '@/paraglide/messages';
 import { useServerManualPromptDialog } from './service-manual-prompt-dialog';
 
-const getInstallButtonLabel = (
-  status: 'running' | 'stopped' | 'not_installed' | undefined,
-) => {
-  switch (status) {
-    case 'running':
-    case 'stopped':
-      return m.settings_system_proxy_system_service_ctrl_uninstall();
-    case 'not_installed':
-      return m.settings_system_proxy_system_service_ctrl_install();
-    default:
-      return m.settings_system_proxy_system_service_ctrl_install();
-  }
-};
-
-const getControlButtonLabel = (
-  status: 'running' | 'stopped' | 'not_installed' | undefined,
-) => {
-  switch (status) {
-    case 'running':
-      return m.settings_system_proxy_system_service_ctrl_stop();
-    case 'stopped':
-      return m.settings_system_proxy_system_service_ctrl_start();
-    default:
-      return m.settings_system_proxy_system_service_ctrl_start();
-  }
-};
-
 export const ServiceStatusControl = () => {
   const promptDialog = useServerManualPromptDialog();
-  const {
-    status,
-    installPending,
-    controlPending,
-    isBusy,
-    handleInstall,
-    handleControl,
-  } = useSystemServiceActions(promptDialog.show);
-  // todo use enum
-  const isDisabled = status === 'not_installed';
+  const actions = useSystemServiceActions(promptDialog.show);
 
   return (
     <ListItem sx={{ pl: 0, pr: 0 }}>
       <ListItemText
-        primary={
-          m.common_current_status() + ': ' + (status ?? m.common_unknown())
-        }
+        primary={m.common_current_status() + ': ' + actions.statusLabel}
+        secondary={actions.hint}
       />
 
       <div className="flex gap-2">
-        {!isDisabled && (
+        {actions.showRestart && (
           <LoadingButton
             variant="contained"
-            onClick={handleControl}
-            loading={controlPending}
-            disabled={isBusy}
+            loading={actions.restartPending}
+            disabled={actions.controlDisabled}
+            onClick={actions.handleRestart}
           >
-            {getControlButtonLabel(status)}
+            {m.settings_system_proxy_system_service_ctrl_action_restart()}
           </LoadingButton>
         )}
-
-        <LoadingButton
-          variant="contained"
-          onClick={handleInstall}
-          loading={installPending}
-          disabled={isBusy}
-        >
-          {getInstallButtonLabel(status)}
-        </LoadingButton>
-
+        {actions.controlLabel && (
+          <LoadingButton
+            variant="contained"
+            loading={actions.controlPending}
+            disabled={actions.controlDisabled}
+            onClick={actions.handleControl}
+          >
+            {actions.controlLabel}
+          </LoadingButton>
+        )}
+        {actions.installLabel && (
+          <LoadingButton
+            variant="contained"
+            loading={actions.installPending}
+            disabled={actions.installDisabled}
+            onClick={actions.handleInstall}
+          >
+            {actions.installLabel}
+          </LoadingButton>
+        )}
         {import.meta.env.DEV && (
           <Button
             variant="contained"

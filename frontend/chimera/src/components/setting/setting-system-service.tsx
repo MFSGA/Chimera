@@ -16,7 +16,6 @@ import {
 import {
   getAppCoreStatusLabel,
   getServiceCoreTypeLabel,
-  getSystemServiceStatusLabel,
 } from '@/features/system-service/system-service-display';
 import { useSystemServiceActions } from '@/features/system-service/use-system-service-actions';
 import { useSystemServiceMode } from '@/features/system-service/use-system-service-mode';
@@ -30,46 +29,9 @@ export const SettingSystemService = () => {
   const actorStatusQuery = useCoreActorStatus();
   const coreStatusQuery = useCoreStatus({ enabled: !actorStatusQuery.data });
   const promptDialog = useServerManualPromptDialog();
-  const {
-    query,
-    isInstalled: isServiceInstalled,
-    installPending: installOrUninstallPending,
-    controlPending: serviceControlPending,
-    isBusy: serviceActionPending,
-    handleInstall: handleInstallClick,
-    handleControl: handleControlClick,
-  } = useSystemServiceActions(promptDialog.show);
+  const actions = useSystemServiceActions(promptDialog.show);
+  const { query } = actions;
   const serviceMode = useSystemServiceMode();
-
-  const getInstallButtonString = () => {
-    switch (query.data?.status) {
-      case 'running':
-      case 'stopped': {
-        return m.settings_system_proxy_system_service_ctrl_uninstall();
-      }
-
-      case 'not_installed': {
-        return m.settings_system_proxy_system_service_ctrl_install();
-      }
-
-      default:
-        return undefined;
-    }
-  };
-  const getControlButtonString = () => {
-    switch (query.data?.status) {
-      case 'running': {
-        return m.settings_system_proxy_system_service_ctrl_stop();
-      }
-
-      case 'stopped': {
-        return m.settings_system_proxy_system_service_ctrl_start();
-      }
-
-      default:
-        return undefined;
-    }
-  };
 
   const isDisabled = serviceMode.isDisabled;
 
@@ -78,6 +40,7 @@ export const SettingSystemService = () => {
     startRefresh(async () => {
       await Promise.all([
         query.refetch(),
+        actions.refreshSettings(),
         coreStatusQuery.refetch(),
         actorStatusQuery.refetch(),
       ]);
@@ -123,38 +86,45 @@ export const SettingSystemService = () => {
 
         <ListItem sx={{ pl: 0, pr: 0 }}>
           <ListItemText
-            primary={
-              m.common_current_status() +
-              ': ' +
-              getSystemServiceStatusLabel(query.data?.status)
-            }
+            primary={m.common_current_status() + ': ' + actions.statusLabel}
+            secondary={actions.hint}
           />
           <div className="flex gap-2">
-            {isServiceInstalled && (
+            {actions.showRestart && (
               <Button
                 variant="contained"
-                onClick={handleControlClick}
-                loading={serviceControlPending}
-                disabled={serviceActionPending || refreshPending}
+                loading={actions.restartPending}
+                disabled={actions.controlDisabled || refreshPending}
+                onClick={actions.handleRestart}
               >
-                {getControlButtonString()}
+                {m.settings_system_proxy_system_service_ctrl_action_restart()}
               </Button>
             )}
-
-            <Button
-              variant="contained"
-              onClick={handleInstallClick}
-              loading={installOrUninstallPending}
-              disabled={serviceActionPending || refreshPending}
-            >
-              {getInstallButtonString()}
-            </Button>
-
+            {actions.controlLabel && (
+              <Button
+                variant="contained"
+                loading={actions.controlPending}
+                disabled={actions.controlDisabled || refreshPending}
+                onClick={actions.handleControl}
+              >
+                {actions.controlLabel}
+              </Button>
+            )}
+            {actions.installLabel && (
+              <Button
+                variant="contained"
+                loading={actions.installPending}
+                disabled={actions.installDisabled || refreshPending}
+                onClick={actions.handleInstall}
+              >
+                {actions.installLabel}
+              </Button>
+            )}
             <Button
               variant="contained"
               onClick={handleRefreshClick}
               loading={refreshPending}
-              disabled={serviceActionPending || refreshPending}
+              disabled={actions.isBusy || refreshPending}
             >
               {m.common_refresh()}
             </Button>

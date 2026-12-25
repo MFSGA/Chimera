@@ -71,6 +71,8 @@ export default defineConfig({
             ...browserTests,
             // Load the form dependencies in the initial React optimization pass.
             'frontend/chimera/src/**/profiles/**/_modules/{subscription-url,update-option}-editor.tsx',
+            // Vitest fetches the mocked manual dialog's dependencies as well.
+            'frontend/chimera/src/components/setting/modules/service-manual-prompt-dialog.tsx',
             'frontend/ui/src/index.ts',
             'frontend/chimera/src/**/*.worker.ts',
           ],

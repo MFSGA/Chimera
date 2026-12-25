@@ -54,6 +54,7 @@ const useTypedConfigField = <
     value,
     upsert,
     isPending: update.isPending,
+    isError: query.isError,
     refetch: query.refetch,
   };
 };
