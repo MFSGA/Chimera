@@ -186,7 +186,13 @@ jobs:
           - os: macos-latest
           - os: windows-latest
       fail-fast: false
-    runs-on: ${{ matrix.targets.os }}
+    # Keep matrix check names and step gates. Only idle Mac jobs can use Linux.
+    runs-on: >-
+      ${{ matrix.targets.os == 'macos-latest' &&
+          needs.changes.result == 'success' &&
+          needs.build_frontend.result == 'success' &&
+          needs.changes.outputs.backend == 'false' &&
+          'ubuntu-24.04' || matrix.targets.os }}
     env:
       FRONTEND: ${{ needs.changes.outputs.frontend }}
       BACKEND: ${{ needs.changes.outputs.backend }}
@@ -348,7 +354,12 @@ jobs:
           - os: macos-latest
           - os: windows-latest
       fail-fast: false
-    runs-on: ${{ matrix.targets.os }}
+    runs-on: >-
+      ${{ matrix.targets.os == 'macos-latest' &&
+          needs.changes.result == 'success' &&
+          needs.build_frontend.result == 'success' &&
+          needs.changes.outputs.backend == 'false' &&
+          'ubuntu-24.04' || matrix.targets.os }}
     env:
       FRONTEND: ${{ needs.changes.outputs.frontend }}
       BACKEND: ${{ needs.changes.outputs.backend }}
@@ -471,7 +482,14 @@ jobs:
           - os: macos-latest
           - os: windows-latest
       fail-fast: false
-    runs-on: ${{ matrix.targets.os }}
+    # Script tests also need a real Mac, even without backend changes.
+    runs-on: >-
+      ${{ matrix.targets.os == 'macos-latest' &&
+          needs.changes.result == 'success' &&
+          needs.build_frontend.result == 'success' &&
+          needs.changes.outputs.backend == 'false' &&
+          needs.changes.outputs.scripts == 'false' &&
+          'ubuntu-24.04' || matrix.targets.os }}
     env:
       FRONTEND: ${{ needs.changes.outputs.frontend }}
       BACKEND: ${{ needs.changes.outputs.backend }}
