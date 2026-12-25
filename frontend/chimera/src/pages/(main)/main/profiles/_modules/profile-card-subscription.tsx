@@ -22,9 +22,9 @@ import * as m from '@/paraglide/messages';
 import { getLocale } from '@/paraglide/runtime';
 import { formatError } from '@/utils';
 import { formatDate, formatRelativeTime } from '@/utils/date';
-import { message } from '@/utils/notification';
 import ProfileCardAction from './profile-card-action';
 import ProfileCardContentSummary from './profile-card-content-summary';
+import { showSubscriptionError } from './show-subscription-error';
 
 export function ProfileCardUpdate({
   profile,
@@ -36,27 +36,26 @@ export function ProfileCardUpdate({
   detail?: boolean;
 }) {
   const { update } = useProfile();
-  const task = useBlockTask(
-    `update-remote-profile-${profile.uid}`,
-    async () => {
-      try {
-        await update.mutateAsync({ uid: profile.uid, option: null });
-      } catch (error) {
-        await message(formatError(error), {
-          title: m.profile_card_update_failed(),
-          kind: 'error',
-        });
-      }
-    },
+  const task = useBlockTask(`update-remote-profile-${profile.uid}`, () =>
+    update.mutateAsync({ uid: profile.uid, option: null }),
   );
-  const refresh = useLockFn(() => task.execute());
+  const refresh = useLockFn(async () => {
+    try {
+      await task.execute();
+    } catch (error) {
+      await showSubscriptionError(
+        formatError(error),
+        m.profile_card_update_failed(),
+      );
+    }
+  });
 
   return (
     <ProfileCardAction label={m.profile_subscription_update()}>
       <Button
         icon
         className="size-9 shrink-0 sm:size-11"
-        disabled={disabled}
+        disabled={disabled || task.isPending}
         loading={task.isPending}
         aria-label={m.profile_subscription_update()}
         {...(detail && {

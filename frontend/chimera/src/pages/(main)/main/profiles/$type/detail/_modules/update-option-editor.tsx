@@ -1,6 +1,5 @@
 import {
   getRemoteSource,
-  useProfile,
   type ProfileQueryResultItem,
 } from '@chimera/interface';
 import { AnimatedItem } from '@chimera/ui/animated-item';
@@ -19,12 +18,12 @@ import { AnimatePresence } from 'motion/react';
 import { useCallback, useEffect, useState, type ComponentProps } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { useBlockTask } from '@/components/providers/block-task-provider';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
-import { message } from '@/utils/notification';
 import AnimatedErrorItem from '../../../_modules/error-item';
+import { showSubscriptionError } from '../../../_modules/show-subscription-error';
+import { useRemoteOptionsPatch } from './use-remote-options-patch';
 
 // Mirrors the backend default; saved when auto update is on and the interval
 // is left empty. The subscription's suggested interval is applied at import.
@@ -54,7 +53,7 @@ export default function UpdateOptionEditor({
 }: ComponentProps<typeof ModalTrigger> & {
   profile: ProfileQueryResultItem;
 }) {
-  const { patchRemoteOptions } = useProfile();
+  const { patch, isPending } = useRemoteOptionsPatch(profile.uid, 'all');
   const [open, setOpen] = useState(false);
 
   const getDefaultValues = useCallback(() => {
@@ -86,41 +85,27 @@ export default function UpdateOptionEditor({
     form.reset(getDefaultValues());
   };
 
-  const blockTask = useBlockTask(
-    `update-remote-profile-${profile.uid}`,
+  const handleSubmit = useLockFn(
     form.handleSubmit(
       async (data) => {
-        try {
-          await patchRemoteOptions.mutateAsync({
-            uid: profile.uid,
-            patch: {
-              user_agent: data.user_agent || null,
-              with_proxy: data.with_proxy ?? null,
-              self_proxy: data.self_proxy ?? null,
-              update_interval_minutes: data.auto_update
-                ? (data.update_interval ?? DEFAULT_UPDATE_INTERVAL_MINUTES)
-                : AUTO_UPDATE_OFF_MINUTES,
-            },
-          });
-          handleClose();
-        } catch (error) {
-          message(`Update failed: \n ${formatError(error)}`, {
-            title: m.common_error(),
-            kind: 'error',
-          });
-        }
-      },
-      (error) => {
-        console.error(error);
-        message(formatError(error), {
-          title: m.common_error(),
-          kind: 'error',
+        const saved = await patch({
+          user_agent: data.user_agent || null,
+          with_proxy: data.with_proxy ?? null,
+          self_proxy: data.self_proxy ?? null,
+          update_interval_minutes: data.auto_update
+            ? (data.update_interval ?? DEFAULT_UPDATE_INTERVAL_MINUTES)
+            : AUTO_UPDATE_OFF_MINUTES,
         });
+        if (saved) handleClose();
       },
+      (error) =>
+        showSubscriptionError(
+          formatError(error.update_interval?.message ?? ''),
+          m.common_error(),
+        ),
     ),
   );
 
-  const handleSubmit = useLockFn(blockTask.execute);
   const option = remoteOptionOf(profile);
 
   if (!option) return null;
@@ -139,7 +124,7 @@ export default function UpdateOptionEditor({
     >
       <ModalTrigger {...props} />
 
-      <ModalContent>
+      <ModalContent dismissible={!isPending}>
         <Card className="w-96">
           <CardHeader>
             <ModalTitle>{m.profile_update_option_editor_title()}</ModalTitle>
@@ -155,6 +140,7 @@ export default function UpdateOptionEditor({
                     label={m.profile_user_agent_label()}
                     variant="outlined"
                     {...field}
+                    disabled={isPending}
                   />
                 </div>
               )}
@@ -165,6 +151,7 @@ export default function UpdateOptionEditor({
               name="auto_update"
               render={({ field }) => (
                 <SwitchItem
+                  disabled={isPending}
                   className="mt-2"
                   data-slot="profile-auto-update-switch"
                   checked={field.value}
@@ -184,6 +171,7 @@ export default function UpdateOptionEditor({
                     render={({ field }) => (
                       <div className="mt-2 space-y-2">
                         <NumericInput
+                          disabled={isPending}
                           data-slot="profile-update-interval"
                           label={m.profile_update_interval_label()}
                           variant="outlined"
@@ -216,6 +204,7 @@ export default function UpdateOptionEditor({
               name="with_proxy"
               render={({ field }) => (
                 <SwitchItem
+                  disabled={isPending}
                   checked={field.value}
                   onCheckedChange={field.onChange}
                 >
@@ -228,6 +217,7 @@ export default function UpdateOptionEditor({
               name="self_proxy"
               render={({ field }) => (
                 <SwitchItem
+                  disabled={isPending}
                   checked={field.value}
                   onCheckedChange={field.onChange}
                 >
@@ -241,12 +231,14 @@ export default function UpdateOptionEditor({
             <Button
               data-slot="profile-update-options-save"
               onClick={() => void handleSubmit()}
-              loading={blockTask.isPending}
+              loading={isPending}
+              disabled={isPending}
             >
               {m.common_save()}
             </Button>
             <Button
               data-slot="profile-update-options-cancel"
+              disabled={isPending}
               onClick={handleClose}
             >
               {m.common_cancel()}

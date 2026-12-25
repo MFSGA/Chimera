@@ -15,8 +15,8 @@ import { useBlockTask } from '@/components/providers/block-task-provider';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
-import { message } from '@/utils/notification';
 import AnimatedErrorItem from '../../../_modules/error-item';
+import { showSubscriptionError } from '../../../_modules/show-subscription-error';
 import { subscriptionUrlSchema } from '../../../_modules/subscription-url-schema';
 import ProfileFieldDialog from './profile-field-dialog';
 
@@ -70,40 +70,49 @@ function SubscriptionUrlEditorForm({
 
   const blockTask = useBlockTask(
     `update-remote-profile-url-${profile.uid}`,
-    form.handleSubmit(
-      async ({ url }) => {
-        try {
-          const definition = withRemoteUrl(profile, url);
-          if (definition) {
-            await replaceDefinition.mutateAsync({
-              uid: profile.uid,
-              definition,
-            });
-            // The materialized file still holds the old subscription until a
-            // refresh; re-download from the new url immediately so the active
-            // rebuild does not keep serving stale content.
-            await update.mutateAsync({ uid: profile.uid, option: null });
-          }
-
-          setOpen(false);
-        } catch (error) {
-          message(m.profile_update_failed({ error: formatError(error) }), {
-            title: m.profile_error_title(),
-            kind: 'error',
-          });
-        }
-      },
-      (error) => {
-        console.error(error);
-        message(formatError(error.url?.message ?? ''), {
-          title: m.profile_error_title(),
-          kind: 'error',
-        });
-      },
-    ),
+    (save: () => Promise<void>) => save(),
   );
 
-  const handleSubmit = useLockFn(blockTask.execute);
+  const handleSubmit = useLockFn(
+    form.handleSubmit(
+      async ({ url }) => {
+        const definition = withRemoteUrl(profile, url);
+        if (!definition) return;
+
+        // A refresh can fail after the new definition has already committed.
+        // On retry, use the latest profile and avoid writing it a second time.
+        let saved = url === currentUrl;
+        try {
+          await blockTask.execute(async () => {
+            if (!saved) {
+              await replaceDefinition.mutateAsync({
+                uid: profile.uid,
+                definition,
+              });
+              saved = true;
+            }
+            await update.mutateAsync({ uid: profile.uid, option: null });
+          });
+          setOpen(false);
+        } catch (error) {
+          await showSubscriptionError(
+            [
+              saved
+                ? m.profile_subscription_url_saved_refresh_unconfirmed()
+                : m.profile_update_failed(),
+              formatError(error),
+            ].join('\n'),
+            m.profile_error_title(),
+          );
+        }
+      },
+      (error) =>
+        showSubscriptionError(
+          formatError(error.url?.message ?? ''),
+          m.profile_error_title(),
+        ),
+    ),
+  );
 
   return (
     <ProfileFieldDialog

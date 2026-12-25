@@ -3,6 +3,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { readAppMessageCatalog } from './app-message-catalog.js';
 import { openMainRoute } from './main-window.js';
 import {
   appliedValue,
@@ -19,15 +21,24 @@ import {
  * Each path has an isolated request counter and mutable response version.
  * A successful button click alone is not sufficient: verify a new HTTP
  * request, the Core's authoritative provider count, and the live UI count.
+ *
+ * See docs/testing/contracts/subscription-tasks.md.
+ * provider-batch-retry (main / hermetic). With two healthy loopback sources,
+ * Update All receives four nodes and an HTTP 503. The failed card must retain
+ * three nodes and offer Retry. Recovery must show five nodes without fetching
+ * the successful sibling again. IPC is for fixture setup, readback and teardown.
+ * Check the mounted page before cleanup, without reload or native input claims.
  */
-const profileName = `E2E Remote Providers ${process.pid}-${Date.now()}`;
+const runId = `${process.pid}-${Date.now()}`;
+const profileName = `E2E Remote Providers ${runId}`;
 const proxyProviderName = 'e2e-http-proxy-provider';
+const retryProviderName = 'e2e-http-retry-provider';
 const ruleProviderName = 'e2e-http-rule-provider';
 const proxyNodeBase = 'E2E HTTP SOCKS';
 const fixtureDir = path.join(
   process.env.CHIMERA_E2E_RUNTIME_DIR ?? '',
   'data',
-  'remote-providers-fixture',
+  `remote-providers-fixture-${runId}`,
 );
 
 type NativeProxyProvider = { proxyCount: number };
@@ -36,16 +47,18 @@ type NativeRuleProviderResponse = {
   providers: Record<string, NativeRuleProvider>;
 };
 
-const requestCounts = { proxies: 0, rules: 0 };
+const requestCounts = { proxies: 0, retry: 0, rules: 0 };
 let proxyVersion = 1;
+let retryVersion = 3;
 let ruleVersion = 1;
 let proxyHttpStatus = 200;
+let retryHttpStatus = 200;
 let server: Server | null = null;
 
-const proxyYaml = (count: number) =>
+const proxyYaml = (count: number, base = proxyNodeBase) =>
   `proxies:\n${Array.from(
     { length: count },
-    (_, index) => `  - name: ${proxyNodeBase} ${index + 1}
+    (_, index) => `  - name: ${base} ${index + 1}
     type: socks5
     server: 127.0.0.1
     port: 65535
@@ -68,15 +81,22 @@ tun:
 proxy-providers:
   ${proxyProviderName}:
     type: http
-    url: "http://127.0.0.1:${port}/proxies.yaml"
+    url: "http://127.0.0.1:${port}/${runId}/proxies.yaml"
     interval: 86400
     path: ${JSON.stringify(proxyPath)}
+    health-check:
+      enable: false
+  ${retryProviderName}:
+    type: http
+    url: "http://127.0.0.1:${port}/${runId}/retry.yaml"
+    interval: 86400
+    path: ${JSON.stringify(path.join(fixtureDir, 'retry.yaml'))}
     health-check:
       enable: false
 rule-providers:
   ${ruleProviderName}:
     type: http
-    url: "http://127.0.0.1:${port}/rules.yaml"
+    url: "http://127.0.0.1:${port}/${runId}/rules.yaml"
     interval: 86400
     behavior: classical
     format: yaml
@@ -86,6 +106,7 @@ proxy-groups:
     type: select
     use:
       - ${proxyProviderName}
+      - ${retryProviderName}
     proxies:
       - DIRECT
 rules:
@@ -101,11 +122,13 @@ async function closeServer() {
   );
 }
 
-async function proxyCount(): Promise<number | undefined> {
+async function proxyCount(
+  name = proxyProviderName,
+): Promise<number | undefined> {
   const providers = await invoke<Record<string, NativeProxyProvider>>(
     'clash_api_get_providers_proxies',
   );
-  return providers[proxyProviderName]?.proxyCount;
+  return providers[name]?.proxyCount;
 }
 
 async function ruleCount(): Promise<number | null | undefined> {
@@ -144,7 +167,128 @@ async function waitForRealRefresh(
   }
 }
 
-// Tauri message dialogs are OS-native and not in WebDriver's DOM. Only
+const batchSelector = (group: 'proxies' | 'rules') =>
+  `[data-slot="providers-update-all-${group}"]`;
+const cardSelector = (slot: string, name: string) =>
+  `[data-slot="providers-${slot}"][data-provider-name="${name}"]`;
+
+async function visibleText(selector: string) {
+  const matches = await $$(selector);
+  const count = await matches.length;
+  assert.ok(count <= 1, `Duplicate provider control: ${selector}`);
+  if (!count || !(await matches[0].isDisplayed())) return null;
+  return (await matches[0].getText()).trim();
+}
+
+async function providerLabels() {
+  const messages = await readAppMessageCatalog();
+  return (key: string) => {
+    const text = messages[key];
+    assert.ok(typeof text === 'string' && text.length > 0, key);
+    return text;
+  };
+}
+
+async function waitForProxyDetail(count: number, failed = false) {
+  const label = await providerLabels();
+  const expected = label('providers_proxies_proxy_count_label').replace(
+    '{count}',
+    String(count),
+  );
+  const card = '[data-slot="providers-proxy-info-card"]';
+  let lastState: unknown;
+  await browser.waitUntil(
+    async () => {
+      const text = await visibleText(
+        `${card} ${cardSelector('proxy-count', proxyProviderName)}`,
+      );
+      const action = await $(`${card} [data-slot="providers-detail-update"]`);
+      const error = await action.getAttribute('data-error');
+      const loading = await action.getAttribute('data-loading');
+      lastState = { text, error, loading };
+      return (
+        text === expected && error === String(failed) && loading === 'false'
+      );
+    },
+    {
+      timeout: failed ? 10_000 : 15_000,
+      timeoutMsg: () =>
+        `Expected ${expected} with error=${failed}, observed ${JSON.stringify(lastState)}`,
+    },
+  );
+  assert.equal(
+    new URL(await browser.getUrl()).pathname,
+    `/main/providers/proxies/${proxyProviderName}`,
+  );
+}
+
+async function readProviderCard(name: string, countSlot: string) {
+  return {
+    status: await visibleText(cardSelector('update-result', name)),
+    count: await visibleText(cardSelector(countSlot, name)),
+    retry: await visibleText(cardSelector('item-retry', name)),
+  };
+}
+
+async function waitForBatchResult(
+  group: 'proxies' | 'rules',
+  counts: Record<string, number>,
+  failedProvider?: string,
+) {
+  const label = await providerLabels();
+  const names = Object.keys(counts);
+  const failed = failedProvider !== undefined;
+  const summarySelector = `[data-slot="providers-update-summary"][data-provider-kind="${group}"]`;
+  const countSlot = group === 'proxies' ? 'proxy-count' : 'rule-count';
+  const count = label(
+    group === 'proxies'
+      ? 'providers_proxies_proxy_count_label'
+      : 'providers_rules_rule_count_label',
+  );
+  const completed = label('activity_completed')
+    .replace('{done}', String(names.length - Number(failed)))
+    .replace('{total}', String(names.length));
+  const partial = label('activity_partial');
+  const expected = names.map((name) => ({
+    status: label(
+      name === failedProvider ? 'activity_failed' : 'activity_done',
+    ),
+    count: count.replace('{count}', String(counts[name])),
+    retry: name === failedProvider ? label('activity_retry') : null,
+  }));
+  let lastState: unknown;
+  await browser.waitUntil(
+    async () => {
+      const summary = await visibleText(summarySelector);
+      const actual = [];
+      for (const name of names) {
+        actual.push(await readProviderCard(name, countSlot));
+      }
+      const loading = await $(batchSelector(group)).getAttribute(
+        'data-loading',
+      );
+      lastState = { summary, names, actual, loading, requestCounts };
+      return (
+        loading === 'false' &&
+        summary?.includes(completed) &&
+        summary.includes(partial) === failed &&
+        isDeepStrictEqual(actual, expected)
+      );
+    },
+    {
+      timeout: 10_000,
+      timeoutMsg: () =>
+        `Expected ${JSON.stringify({ expected, completed, failed })}, observed ${JSON.stringify(lastState)}`,
+    },
+  );
+  assert.equal(
+    await $(batchSelector(group)).getAttribute('data-error'),
+    String(failed),
+  );
+  assert.equal(new URL(await browser.getUrl()).pathname, '/main/providers');
+}
+
+// Single-provider detail errors use a native dialog outside WebDriver. Only
 // Linux/X11 with an actual xdotool binary has a proven dialog driver here;
 // on other platforms success-path checks still run but this negative case
 // is explicitly skipped until its native dialog driver is implemented.
@@ -204,10 +348,16 @@ describe('main Providers update buttons download real isolated HTTP resources', 
     server = createServer((request, response) => {
       const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
       let body: string;
-      if (pathname === '/proxies.yaml') {
+      let status = 200;
+      if (pathname === `/${runId}/proxies.yaml`) {
         requestCounts.proxies++;
         body = proxyYaml(proxyVersion);
-      } else if (pathname === '/rules.yaml') {
+        status = proxyHttpStatus;
+      } else if (pathname === `/${runId}/retry.yaml`) {
+        requestCounts.retry++;
+        body = proxyYaml(retryVersion, 'E2E Retry SOCKS');
+        status = retryHttpStatus;
+      } else if (pathname === `/${runId}/rules.yaml`) {
         requestCounts.rules++;
         body = ruleYaml(ruleVersion);
       } else {
@@ -215,7 +365,7 @@ describe('main Providers update buttons download real isolated HTTP resources', 
         response.end('Unknown fixture URL');
         return;
       }
-      response.writeHead(pathname === '/proxies.yaml' ? proxyHttpStatus : 200, {
+      response.writeHead(status, {
         'content-type': 'application/yaml',
         'cache-control': 'no-store',
         'content-length': String(Buffer.byteLength(body)),
@@ -285,33 +435,42 @@ describe('main Providers update buttons download real isolated HTTP resources', 
       );
     }
 
-    // Core must really load both resources before any UI update, which
+    // Core must really load all resources before any UI update, which
     // prevents an unrelated Core failure from looking like a failed update.
     await browser.waitUntil(
-      async () => (await proxyCount()) === 1 && (await ruleCount()) === 1,
+      async () =>
+        (await proxyCount()) === 1 &&
+        (await proxyCount(retryProviderName)) === 3 &&
+        (await ruleCount()) === 1,
       {
         timeout: 30_000,
         timeoutMsg: 'The initial HTTP Providers did not load into live Core.',
       },
     );
     assert.ok(requestCounts.proxies >= 1);
+    assert.ok(requestCounts.retry >= 1);
     assert.ok(requestCounts.rules >= 1);
 
     await browser.refresh();
     await openMainRoute('/main/providers');
+    const initial = [
+      ['proxies', proxyProviderName],
+      ['proxies', retryProviderName],
+      ['rules', ruleProviderName],
+    ];
     await browser.waitUntil(
-      async () =>
-        browser.execute(
-          (names) =>
-            names.every((name) =>
-              Array.from(
-                document.querySelectorAll<HTMLAnchorElement>(
-                  'a[href^="/main/providers/"]',
-                ),
-              ).some((link) => link.textContent?.includes(name)),
-            ),
-          [proxyProviderName, ruleProviderName],
-        ),
+      async () => {
+        for (const [kind, name] of initial) {
+          const link = await $(`a[href="/main/providers/${kind}/${name}"]`);
+          if (
+            !(await link.isDisplayed()) ||
+            !(await link.getText()).includes(name)
+          ) {
+            return false;
+          }
+        }
+        return true;
+      },
       {
         timeout: 30_000,
         timeoutMsg: 'Loaded HTTP Providers were not visible in Main UI.',
@@ -347,6 +506,19 @@ describe('main Providers update buttons download real isolated HTTP resources', 
         },
       },
       {
+        label: 'verify restored selection and absence of the owned Profile',
+        run: async () => {
+          if (!selectionMayHaveChanged) return;
+          const profiles = await readProfiles();
+          assert.equal(profiles.current ?? null, previousCurrent);
+          assert.ok(
+            !profiles.items.some(
+              (p) => p.name === profileName || p.uid === profileUid,
+            ),
+          );
+        },
+      },
+      {
         label: 'close owned HTTP resource server',
         run: closeServer,
       },
@@ -355,6 +527,7 @@ describe('main Providers update buttons download real isolated HTTP resources', 
         run: async () => {
           if (process.env.CHIMERA_E2E_RUNTIME_DIR) {
             fs.rmSync(fixtureDir, { recursive: true, force: true });
+            assert.equal(fs.existsSync(fixtureDir), false);
           }
         },
       },
@@ -372,24 +545,7 @@ describe('main Providers update buttons download real isolated HTTP resources', 
     proxyVersion = 2;
     await action.click();
     await waitForRealRefresh('proxies', previous, proxyCount, 2);
-    await browser.waitUntil(
-      async () =>
-        browser.execute(() => {
-          const card = document.querySelector<HTMLElement>(
-            '[data-slot="providers-proxy-info-card"]',
-          );
-          return (
-            card?.textContent?.includes('2') &&
-            card
-              ?.querySelector('[data-slot="providers-detail-update"]')
-              ?.getAttribute('data-error') === 'false'
-          );
-        }),
-      {
-        timeout: 15_000,
-        timeoutMsg: 'The proxy provider detail did not show the new count.',
-      },
-    );
+    await waitForProxyDetail(2);
   });
 
   it('updates one rule provider from the listing without navigating into the detail', async () => {
@@ -417,35 +573,45 @@ describe('main Providers update buttons download real isolated HTTP resources', 
 
   it('updates each non-empty group through its visible bulk button', async () => {
     await openMainRoute('/main/providers');
-    const proxyAction = await $('[data-slot="providers-update-all-proxies"]');
-    const ruleAction = await $('[data-slot="providers-update-all-rules"]');
+    const proxyAction = await $(batchSelector('proxies'));
+    const ruleAction = await $(batchSelector('rules'));
     await proxyAction.waitForClickable({ timeout: 15_000 });
     await ruleAction.waitForClickable({ timeout: 15_000 });
 
     proxyVersion = 3;
-    const beforeProxy = requestCounts.proxies;
+    const before = { ...requestCounts };
     await proxyAction.click();
-    await waitForRealRefresh('proxies', beforeProxy, proxyCount, 3);
-    assert.equal(await proxyAction.getAttribute('data-error'), 'false');
+    await waitForRealRefresh('proxies', before.proxies, proxyCount, 3);
+    await waitForBatchResult('proxies', {
+      [proxyProviderName]: 3,
+      [retryProviderName]: 3,
+    });
+    assert.ok(
+      requestCounts.retry > before.retry,
+      'Bulk update skipped its second proxy provider.',
+    );
+    assert.equal(await proxyCount(retryProviderName), 3);
 
     ruleVersion = 3;
     const beforeRule = requestCounts.rules;
     await ruleAction.click();
     await waitForRealRefresh('rules', beforeRule, ruleCount, 3);
-    assert.equal(await ruleAction.getAttribute('data-error'), 'false');
-    assert.equal(new URL(await browser.getUrl()).pathname, '/main/providers');
+    await waitForBatchResult('rules', { [ruleProviderName]: 3 });
   });
 
-  it('keeps the last successful proxy count when an update receives HTTP 503', async function () {
+  it('keeps the last proxy count after HTTP 503 and recovers through a detail retry', async function () {
     if (!hasNativeDialogDriver) this.skip();
     await openMainRoute(
       `/main/providers/proxies/${encodeURIComponent(proxyProviderName)}`,
     );
     const action = await $('[data-slot="providers-detail-update"]');
     await action.waitForClickable({ timeout: 15_000 });
-    assert.equal(await proxyCount(), 3);
+    // The fixture starts at one node when this case runs in isolation.
+    const acceptedCount = proxyVersion;
+    assert.equal(await proxyCount(), acceptedCount);
     assert.equal(await action.getAttribute('data-error'), 'false');
     const before = requestCounts.proxies;
+    proxyVersion = 6;
     proxyHttpStatus = 503;
 
     try {
@@ -456,52 +622,65 @@ describe('main Providers update buttons download real isolated HTTP resources', 
       });
 
       await acknowledgeNativeProviderErrorDialog();
-      await browser.waitUntil(
-        async () => (await action.getAttribute('data-error')) === 'true',
-        {
-          timeout: 10_000,
-          timeoutMsg:
-            'The rejected HTTP provider update was marked successful.',
-        },
-      );
-      assert.equal(await proxyCount(), 3);
-      assert.equal(
-        new URL(await browser.getUrl()).pathname,
-        `/main/providers/proxies/${proxyProviderName}`,
-      );
+      await waitForProxyDetail(acceptedCount, true);
+      assert.equal(await proxyCount(), acceptedCount);
     } finally {
       proxyHttpStatus = 200;
     }
+
+    const beforeRetry = requestCounts.proxies;
+    await action.waitForClickable({ timeout: 10_000 });
+    await action.click();
+    await waitForRealRefresh('proxies', beforeRetry, proxyCount, 6);
+    await waitForProxyDetail(6);
   });
 
-  it('marks bulk update as failed while preserving the last accepted Core provider', async function () {
-    if (!hasNativeDialogDriver) this.skip();
-
+  it('shows partial success, keeps the last accepted nodes and retries only the failed proxy provider', async () => {
     await openMainRoute('/main/providers');
-    const action = await $('[data-slot="providers-update-all-proxies"]');
+    assert.equal(await browser.getWindowHandle(), 'main');
+    const action = await $(batchSelector('proxies'));
     await action.waitForClickable({ timeout: 15_000 });
     assert.equal(await action.getAttribute('data-error'), 'false');
-    assert.equal(await proxyCount(), 3);
-    const before = requestCounts.proxies;
-    proxyHttpStatus = 503;
+    assert.equal(await proxyCount(retryProviderName), 3);
+    const before = { ...requestCounts };
+    proxyVersion = 4;
+    retryVersion = 5;
+    retryHttpStatus = 503;
     try {
       await action.click();
-      await browser.waitUntil(async () => requestCounts.proxies > before, {
-        timeout: 20_000,
-        timeoutMsg: 'Bulk refresh did not fetch its HTTP resource.',
-      });
-      await acknowledgeNativeProviderErrorDialog();
-      await browser.waitUntil(
-        async () => (await action.getAttribute('data-error')) === 'true',
-        {
-          timeout: 10_000,
-          timeoutMsg: 'Bulk provider failure was marked successful.',
-        },
+      await waitForRealRefresh('proxies', before.proxies, proxyCount, 4);
+      await waitForBatchResult(
+        'proxies',
+        { [proxyProviderName]: 4, [retryProviderName]: 3 },
+        retryProviderName,
       );
-      assert.equal(await proxyCount(), 3);
-      assert.equal(new URL(await browser.getUrl()).pathname, '/main/providers');
+      assert.ok(
+        requestCounts.retry > before.retry,
+        'No request reached the 503 fixture.',
+      );
+      assert.equal(await proxyCount(retryProviderName), 3);
     } finally {
-      proxyHttpStatus = 200;
+      retryHttpStatus = 200;
     }
+
+    const retry = await $(cardSelector('item-retry', retryProviderName));
+    await retry.waitForClickable({ timeout: 10_000 });
+    const beforeRetry = { ...requestCounts };
+    await retry.click();
+    await waitForRealRefresh(
+      'retry',
+      beforeRetry.retry,
+      () => proxyCount(retryProviderName),
+      5,
+    );
+    await waitForBatchResult('proxies', {
+      [proxyProviderName]: 4,
+      [retryProviderName]: 5,
+    });
+    assert.equal(await proxyCount(), 4);
+    assert.deepEqual(requestCounts, {
+      ...beforeRetry,
+      retry: beforeRetry.retry + 1,
+    });
   });
 });

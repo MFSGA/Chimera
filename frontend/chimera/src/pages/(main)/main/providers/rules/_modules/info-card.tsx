@@ -6,16 +6,18 @@ import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
 import { getLocale } from '@/paraglide/runtime';
 import { formatRelativeTime } from '@/utils/date';
+import { useProviderGroup } from '../../_modules/provider-batch';
 import { useRulesProviderUpdate } from '../../_modules/use-rules-provider-update';
 
 export const InfoCard = ({ data }: { data: ClashRulesProviderQueryItem }) => {
+  const group = useProviderGroup('retryRule');
   const blockTask = useRulesProviderUpdate(data);
 
   const handleRefreshClick = useLockFn(async () => {
     try {
-      await blockTask.execute();
+      await group.updateMember(data.name, blockTask.execute);
     } catch {
-      // An update failure has already been reported by its task.
+      // Single-item errors use the native dialog. Sibling errors stay on the list.
     }
   });
 
@@ -45,6 +47,7 @@ export const InfoCard = ({ data }: { data: ClashRulesProviderQueryItem }) => {
           className="flex items-center gap-2"
           onClick={handleRefreshClick}
           loading={blockTask.isPending}
+          disabled={group.task.isPending}
           data-slot="providers-detail-update"
           data-error={String(blockTask.isError)}
         >
