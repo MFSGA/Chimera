@@ -126,6 +126,14 @@ jobs:
         if: ${{ inputs.nightly == true }}
         run: |
           pnpm prepare:nightly
+      - name: Check bundle resources
+        shell: bash
+        env:
+          BUNDLE_TARGET: ${{ inputs.aarch64 && 'aarch64' || 'x86_64' }}-apple-darwin
+        run: >-
+          pnpm check:bundle-resources "$BUNDLE_TARGET"
+          ${{ inputs.nightly && '--nightly' || '' }}
+
       - name: Build UI
         run: |
           pnpm -F ui build

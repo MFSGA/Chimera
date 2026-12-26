@@ -10,6 +10,7 @@
     "jsr:@std/path@*": "1.1.5",
     "jsr:@std/path@^1.1.2": "1.1.5",
     "jsr:@std/path@^1.1.5": "1.1.5",
+    "npm:@actions/expressions@0.3.62": "0.3.62",
     "npm:@actions/github@9.1.1": "9.1.1",
     "npm:@octokit/types@18.0.0": "18.0.0",
     "npm:@types/adm-zip@0.5.8": "0.5.8",
@@ -33,6 +34,7 @@
     "npm:spdx-license-list@6.12.0": "6.12.0",
     "npm:tar@7.5.20": "7.5.20",
     "npm:undici@8.11.2": "8.11.2",
+    "npm:yaml@2.9.1": "2.9.1",
     "npm:yargs@18.0.0": "18.0.0",
     "npm:zod@*": "4.6.7",
     "npm:zod@4.6.7": "4.6.7"
@@ -65,6 +67,9 @@
     }
   },
   "npm": {
+    "@actions/expressions@0.3.62": {
+      "integrity": "sha512-z3cIOc3phey4kAUZeVQaAlphewdR3UGp68wyC9KKypMGS4RYTi+jr/qxTzKGV+CI5HIb7WwJn/8yuORNyOuV2w=="
+    },
     "@actions/github@9.1.1": {
       "integrity": "sha512-tL5JbYOBZHc0ngEnCsaDcryUizIUIlQyIMwy1Wkx93H5HzbBJ7TbiPx2PnFjBwZW0Vh05JmfFZhecE6gglYegA==",
       "dependencies": [
@@ -635,6 +640,10 @@
     "yallist@5.0.0": {
       "integrity": "sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw=="
     },
+    "yaml@2.9.1": {
+      "integrity": "sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==",
+      "bin": true
+    },
     "yargs-parser@22.0.0": {
       "integrity": "sha512-rwu/ClNdSMpkSrUb+d6BRsSkLUq1fmfsY6TOpYzTwvwkg1/NRG85KBy3kq++A8LKQwX6lsu+aWad+2khvuXrqw=="
     },
@@ -659,6 +668,7 @@
     ],
     "packageJson": {
       "dependencies": [
+        "npm:@actions/expressions@0.3.62",
         "npm:@actions/github@9.1.1",
         "npm:@octokit/types@18.0.0",
         "npm:@types/adm-zip@0.5.8",
@@ -675,6 +685,7 @@
         "npm:spdx-license-list@6.12.0",
         "npm:tar@7.5.20",
         "npm:undici@8.11.2",
+        "npm:yaml@2.9.1",
         "npm:yargs@18.0.0",
         "npm:zod@4.6.7"
       ]
