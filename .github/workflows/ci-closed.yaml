@@ -1,0 +1,26 @@
+name: Cancel Closed Pull Request CI
+
+on:
+  pull_request:
+    types: [closed]
+    branches:
+      - main
+      - master
+      - dev
+      - release-*
+
+permissions: {}
+
+# Match ci.yaml only for this PR's first close event. A merged PR's ref can
+# point at master. Never use it as a fallback or replay a stale cancellation.
+concurrency:
+  group: >-
+    CI-${{ github.run_attempt == '1' && (github.event.pull_request.number || github.event.number) || format('closed-run-{0}', github.run_id) }}
+  cancel-in-progress: true
+
+jobs:
+  cancel:
+    name: Cancel Closed Pull Request CI
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'Pull request closed.'

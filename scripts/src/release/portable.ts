@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import AdmZip from 'adm-zip';
+import { BUNDLE_SIDECARS, CLI_RESOURCES } from '../prepare/bundle-resources.ts';
 import { runCommand } from '../shared/command.ts';
 import { consola } from '../shared/logger.ts';
 import { pathExists } from '../shared/path-exists.ts';
@@ -59,32 +60,13 @@ async function collectPortableContents(
   // Fail closed on missing inputs rather than publishing an incomplete archive.
   const binaries = [
     mainEntryPath,
-    ...[
-      'clash',
-      'mihomo',
-      'mihomo-alpha',
-      'clash-rs',
-      'clash-rs-alpha',
-      'chimera-client',
-      'chimera-client-alpha',
-      'chimera-service',
-      'chimera-cli',
-    ].map((name) => path.join(buildDir, name + '.exe')),
+    ...BUNDLE_SIDECARS.map((name) => path.join(buildDir, name + '.exe')),
   ];
   for (const binary of binaries) {
     if (!(await stat(binary)).isFile())
       throw new Error(`bundle binary missing: ${binary}`);
   }
-  const requiredResources = [
-    'skills/chimera-cli/SKILL.md',
-    'skills/chimera-cli/references/commands.md',
-    'skills/chimera-cli/references/troubleshooting.md',
-    'completions/chimera-cli.bash',
-    'completions/_chimera-cli',
-    'completions/chimera-cli.fish',
-    'completions/_chimera-cli.ps1',
-  ];
-  for (const file of requiredResources) {
+  for (const file of CLI_RESOURCES) {
     if (!(await stat(path.join(buildDir, file))).isFile())
       throw new Error(`bundle resource missing: ${file}`);
   }

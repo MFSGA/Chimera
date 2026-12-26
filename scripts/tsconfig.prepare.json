@@ -12,7 +12,10 @@
     "types": ["node"],
     "lib": ["ESNext", "DOM", "DOM.Iterable"]
   },
-  "files": ["src/prepare/node-prepare_test.ts"],
+  "files": [
+    "src/prepare/node-prepare_test.ts",
+    "src/prepare/bundle-resources_test.ts"
+  ],
   "include": [
     "src/prepare/*.ts",
     "src/shared/*.ts",
