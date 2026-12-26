@@ -5,8 +5,6 @@ on:
       - master
       - dev
       - release-*
-  pull_request_target:
-    types: [closed]
   merge_group:
   push:
     branches:
@@ -21,26 +19,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # The close workflow shares CI-<PR number> only.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.number || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
 jobs:
-  # Entering the same concurrency group cancels the PR's running or pending CI.
-  # This base-branch event also handles conflicted PRs; never run PR code here.
-  cancel:
-    name: Cancel Closed Pull Request CI
-    if: github.event_name == 'pull_request_target'
-    runs-on: ubuntu-latest
-    permissions: {}
-    steps:
-      - run: echo 'Pull request closed; previous CI cancelled by concurrency.'
-
   changes:
     name: Changes
-    if: github.event_name != 'pull_request_target'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -176,7 +164,7 @@ jobs:
   lint:
     name: Lint
     needs: [changes, build_frontend]
-    if: ${{ !cancelled() && github.event_name != 'pull_request_target' }}
+    if: ${{ !cancelled() }}
     strategy:
       matrix:
         targets:
@@ -466,6 +454,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Check native bundle resources
+        if: env.BACKEND == 'true'
+        run: pnpm check:bundle-resources "$(rustc --print host-tuple)"
+
       - name: Build backend
         if: env.BACKEND == 'true'
         run: cargo build --locked --profile ci-release --manifest-path backend/Cargo.toml
@@ -668,6 +660,10 @@ jobs:
       - name: Test CI change classification
         if: env.SCRIPTS == 'true'
         run: pnpm run test:changed-parts
+
+      - name: Test CI triggers and packaging workflows
+        if: env.SCRIPTS == 'true' || env.BACKEND == 'true'
+        run: pnpm run test:ci-workflows
 
       - name: Typecheck Git metadata generation
         if: env.SCRIPTS == 'true' || env.BACKEND == 'true'

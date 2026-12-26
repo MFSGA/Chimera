@@ -178,6 +178,15 @@ jobs:
             pnpm prepare:nightly --nsis
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check bundle resources
+        shell: bash
+        env:
+          BUNDLE_TARGET: ${{ inputs.arch }}-pc-windows-msvc
+        run: >-
+          pnpm check:bundle-resources "$BUNDLE_TARGET"
+          ${{ inputs.nightly && '--nightly' || '' }}
+          ${{ inputs.fixed-webview && '--fixed-webview' || '' }}
+
       - name: Tauri build
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

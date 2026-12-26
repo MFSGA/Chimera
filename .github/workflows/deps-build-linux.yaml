@@ -53,6 +53,8 @@ jobs:
       contents: read
     env:
       BUILD_ARCH: ${{ inputs.arch }}
+      # Both CLI preparation and Tauri packaging can run cross from backend/.
+      CHIMERA_SKILLS_DIR: ${{ github.workspace }}/skills
 
     steps:
       - name: Checkout repository
@@ -139,6 +141,14 @@ jobs:
         if: ${{ inputs.nightly == true }}
         run: |
           pnpm prepare:nightly --linux ${{ inputs.arch != 'x86_64' && '--disable-updater'}}
+
+      - name: Check bundle resources
+        shell: bash
+        env:
+          BUNDLE_TARGET: ${{ inputs.arch }}-unknown-linux-gnu
+        run: >-
+          pnpm check:bundle-resources "$BUNDLE_TARGET"
+          ${{ inputs.nightly && '--nightly' || '' }}
 
       - name: Build UI
         run: pnpm -F ui build

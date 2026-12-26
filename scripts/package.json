@@ -11,6 +11,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@actions/expressions": "0.3.62",
     "@octokit/types": "18.0.0",
     "@types/adm-zip": "0.5.8",
     "@types/fs-extra": "11.0.4",
@@ -22,6 +23,7 @@
     "octokit": "5.0.5",
     "picocolors": "1.1.1",
     "tar": "7.5.20",
-    "undici": "8.11.2"
+    "undici": "8.11.2",
+    "yaml": "2.9.1"
   }
 }

@@ -806,6 +806,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@actions/expressions':
+        specifier: 0.3.62
+        version: 0.3.62
       '@octokit/types':
         specifier: 18.0.0
         version: 18.0.0
@@ -842,6 +845,9 @@ importers:
       undici:
         specifier: 8.11.2
         version: 8.11.2
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
 
   tauri-e2e:
     devDependencies:
@@ -874,6 +880,10 @@ importers:
         version: 9.32.0(supports-color@8.1.1)
 
 packages:
+
+  '@actions/expressions@0.3.62':
+    resolution: {integrity: sha512-z3cIOc3phey4kAUZeVQaAlphewdR3UGp68wyC9KKypMGS4RYTi+jr/qxTzKGV+CI5HIb7WwJn/8yuORNyOuV2w==}
+    engines: {node: '>= 20'}
 
   '@actions/github@9.1.1':
     resolution: {integrity: sha512-tL5JbYOBZHc0ngEnCsaDcryUizIUIlQyIMwy1Wkx93H5HzbBJ7TbiPx2PnFjBwZW0Vh05JmfFZhecE6gglYegA==}
@@ -9835,6 +9845,8 @@ packages:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
 snapshots:
+
+  '@actions/expressions@0.3.62': {}
 
   '@actions/github@9.1.1':
     dependencies:
