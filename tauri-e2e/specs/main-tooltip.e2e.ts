@@ -2,39 +2,20 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readAppMessageCatalog } from './app-message-catalog.js';
-import { displayedElement } from './interaction.js';
-import { openMainRoute } from './main-window.js';
+import { clickableElement, displayedElement } from './interaction.js';
+import { useMainLayoutWindow } from './main-window.js';
 
 const targetPath = '/main/connections';
 
 describe('main tooltip reference surface', () => {
-  before(async () => {
-    await browser.setWindowSize(1240, 638);
-    await browser.execute(() => {
-      localStorage.setItem(btoa('paraglide-language-cache'), 'zh-cn');
-    });
-    await openMainRoute(targetPath);
-    await browser.setWindowSize(1240, 638);
+  const openLayout = useMainLayoutWindow();
 
-    // The preceding main-dropdown-menu spec deliberately leaves its menu
-    // open after measuring it. Dismiss that prior suite state before checking
-    // hit-testing or real pointer delivery to a Tooltip trigger.
-    await browser.keys('Escape');
-    await browser.waitUntil(
-      async () =>
-        browser.execute(
-          () =>
-            document.querySelector('[role="menu"][data-state="open"]') === null,
-        ),
-      {
-        timeout: 5_000,
-        timeoutMsg: 'A previous E2E dropdown menu remained open.',
-      },
-    );
+  before(async () => {
+    await openLayout(targetPath);
   });
 
   it('keeps ref padding on the animated inner surface', async () => {
-    const tooltipTrigger = await displayedElement(
+    const tooltipTrigger = await clickableElement(
       '[data-slot="connections-column-settings"]',
     );
     const target = await browser.execute((element) => {
@@ -45,18 +26,14 @@ describe('main tooltip reference surface', () => {
       element.dataset.e2ePointerMoves = '0';
       element.dataset.e2ePointerType = 'none';
       element.dataset.e2ePointerTrusted = 'none';
-      document.addEventListener(
+      element.addEventListener(
         'pointermove',
         (event) => {
-          if (event.target instanceof Node && element.contains(event.target)) {
-            element.dataset.e2ePointerMoves = String(
-              Number(element.dataset.e2ePointerMoves ?? 0) + 1,
-            );
-            element.dataset.e2ePointerType = event.pointerType;
-            element.dataset.e2ePointerTrusted = String(event.isTrusted);
-          }
+          element.dataset.e2ePointerMoves = '1';
+          element.dataset.e2ePointerType = event.pointerType;
+          element.dataset.e2ePointerTrusted = String(event.isTrusted);
         },
-        true,
+        { capture: true, once: true },
       );
       const hitElement = hit instanceof HTMLElement ? hit : null;
       return {
@@ -64,6 +41,13 @@ describe('main tooltip reference surface', () => {
         y,
         hitTarget: hit === element || element.contains(hit),
         hitTag: hit?.tagName ?? null,
+        modalState:
+          document
+            .querySelector('[data-slot="modal-content"]')
+            ?.getAttribute('data-state') ?? null,
+        overlayMounted: Boolean(
+          document.querySelector('[data-slot="modal-overlay"]'),
+        ),
         hitSlot: hitElement?.dataset.slot ?? null,
         hitClass: hitElement?.className ?? null,
         targetRect: {
@@ -140,6 +124,10 @@ describe('main tooltip reference surface', () => {
       );
     }
 
+    const tooltip = await displayedElement('[role="tooltip"]');
+    const label = (await readAppMessageCatalog()).connections_column_settings;
+    assert.equal((await tooltip.getText()).trim(), label);
+
     const state = await browser.execute(() => {
       const tooltip = document.querySelector<HTMLElement>('[role="tooltip"]');
       const surface = tooltip?.firstElementChild as HTMLElement | null;
@@ -181,10 +169,7 @@ describe('main tooltip reference surface', () => {
     assert.deepEqual(state.surfacePadding, ['6px', '12px', '6px', '12px']);
     assert.equal(state.surfaceOverflow, 'hidden');
     assert.equal(state.tooltipChildren, 1, JSON.stringify(state, null, 2));
-    assert.equal(
-      state.contentText,
-      (await readAppMessageCatalog()).connections_column_settings,
-    );
+    assert.equal(state.contentText, label);
     assert.notEqual(
       state.surfaceBorderRadius,
       '0px',

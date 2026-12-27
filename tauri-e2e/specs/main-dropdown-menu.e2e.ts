@@ -1,39 +1,25 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { openMainRoute } from './main-window.js';
+import { useLayoutPopup } from './main-layout-popup.js';
+import { useMainLayoutWindow } from './main-window.js';
 
 describe('main ref menubar', () => {
-  it('uses the ref menu geometry without changing the legacy primitive', async () => {
-    await browser.setWindowSize(1240, 638);
-    await openMainRoute('/main/dashboard');
-    await browser.setWindowSize(1240, 638);
+  const openLayout = useMainLayoutWindow();
+  const trigger = '[data-slot="header-settings-menu"]';
+  const prepareMenu = useLayoutPopup(trigger, '[data-slot="menubar-content"]');
 
-    const settingsButton = await $('[data-slot="header-settings-menu"]');
+  it('uses the ref menu geometry without changing the legacy primitive', async () => {
+    await openLayout('/main/dashboard');
+    const settingsButton = await $(trigger);
     await settingsButton.waitForDisplayed({ timeout: 15_000 });
     await browser.execute((button) => button.focus(), settingsButton);
+    await prepareMenu();
     await browser.keys('Enter');
-
-    const openState = await browser.execute(() => {
-      const trigger = document.querySelector<HTMLButtonElement>(
-        '[data-slot="header-settings-menu"]',
-      );
-      return {
-        triggerState: trigger?.getAttribute('data-state') ?? '',
-        roleMenuCount: document.querySelectorAll('[role="menu"]').length,
-        bodyText: document.body.innerText,
-      };
-    });
-    console.log('main dropdown open state', openState);
-
-    assert.equal(
-      openState.triggerState,
-      'open',
-      JSON.stringify(openState, null, 2),
-    );
 
     const content = await $('[data-slot="menubar-content"]');
     await content.waitForDisplayed({ timeout: 15_000 });
+    assert.equal(await settingsButton.getAttribute('data-state'), 'open');
     await browser.waitUntil(
       async () =>
         browser.execute(() => {
