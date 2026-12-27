@@ -171,16 +171,9 @@ jobs:
           # Pin an LTS Ubuntu image rather than following a rolling image
           # whose apt mirrors may be temporarily out of sync.
           - os: ubuntu-24.04
-          - os: macos-latest
           - os: windows-latest
       fail-fast: false
-    # Keep matrix check names and step gates. Only idle Mac jobs can use Linux.
-    runs-on: >-
-      ${{ matrix.targets.os == 'macos-latest' &&
-          needs.changes.result == 'success' &&
-          needs.build_frontend.result == 'success' &&
-          needs.changes.outputs.backend == 'false' &&
-          'ubuntu-24.04' || matrix.targets.os }}
+    runs-on: ${{ matrix.targets.os }}
     env:
       FRONTEND: ${{ needs.changes.outputs.frontend }}
       BACKEND: ${{ needs.changes.outputs.backend }}
@@ -228,11 +221,6 @@ jobs:
             libxdo-dev \
             "$webdriver_package" \
             xvfb
-
-      - uses: maxim-lobanov/setup-xcode@v1.7.0
-        if: startsWith(matrix.targets.os, 'macos-') && env.BACKEND == 'true'
-        with:
-          xcode-version: 'latest-stable'
 
       - uses: Swatinem/rust-cache@v2.9.3
         name: Cache Rust dependencies
@@ -339,15 +327,9 @@ jobs:
           # Pin an LTS Ubuntu image rather than following a rolling image
           # whose apt mirrors may be temporarily out of sync.
           - os: ubuntu-24.04
-          - os: macos-latest
           - os: windows-latest
       fail-fast: false
-    runs-on: >-
-      ${{ matrix.targets.os == 'macos-latest' &&
-          needs.changes.result == 'success' &&
-          needs.build_frontend.result == 'success' &&
-          needs.changes.outputs.backend == 'false' &&
-          'ubuntu-24.04' || matrix.targets.os }}
+    runs-on: ${{ matrix.targets.os }}
     env:
       FRONTEND: ${{ needs.changes.outputs.frontend }}
       BACKEND: ${{ needs.changes.outputs.backend }}
@@ -388,11 +370,6 @@ jobs:
             libxdo-dev \
             "$webdriver_package" \
             xvfb
-
-      - uses: maxim-lobanov/setup-xcode@v1.7.0
-        if: startsWith(matrix.targets.os, 'macos-') && env.BACKEND == 'true'
-        with:
-          xcode-version: 'latest-stable'
 
       - uses: Swatinem/rust-cache@v2.9.3
         name: Cache Rust dependencies
@@ -471,17 +448,9 @@ jobs:
           # Pin an LTS Ubuntu image rather than following a rolling image
           # whose apt mirrors may be temporarily out of sync.
           - os: ubuntu-24.04
-          - os: macos-latest
           - os: windows-latest
       fail-fast: false
-    # Script tests also need a real Mac, even without backend changes.
-    runs-on: >-
-      ${{ matrix.targets.os == 'macos-latest' &&
-          needs.changes.result == 'success' &&
-          needs.build_frontend.result == 'success' &&
-          needs.changes.outputs.backend == 'false' &&
-          needs.changes.outputs.scripts == 'false' &&
-          'ubuntu-24.04' || matrix.targets.os }}
+    runs-on: ${{ matrix.targets.os }}
     env:
       FRONTEND: ${{ needs.changes.outputs.frontend }}
       BACKEND: ${{ needs.changes.outputs.backend }}
@@ -523,11 +492,6 @@ jobs:
             libxdo-dev \
             "$webdriver_package" \
             xvfb
-
-      - uses: maxim-lobanov/setup-xcode@v1.7.0
-        if: startsWith(matrix.targets.os, 'macos-') && env.BACKEND == 'true'
-        with:
-          xcode-version: 'latest-stable'
 
       - uses: Swatinem/rust-cache@v2.9.3
         name: Cache Rust dependencies

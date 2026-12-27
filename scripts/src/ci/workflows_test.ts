@@ -81,6 +81,7 @@ test('closure shares only its own PR group, never a push, merge queue, or later 
 
 interface Step {
   name?: string;
+  uses?: string;
   run?: string;
   if?: string;
   env?: Record<string, string>;
@@ -153,4 +154,30 @@ test('the Linux check and cross build inherit the repository skills directory', 
       github.workspace + '/skills',
     );
   }
+});
+
+test('CI schedules lint, Tauri builds and unit tests on Ubuntu and Windows only', () => {
+  const targets = [{ os: 'ubuntu-24.04' }, { os: 'windows-latest' }];
+  for (const [key, name] of [
+    ['lint', 'Lint'],
+    ['build', 'Build Tauri'],
+    ['test_unit', 'Unit Test'],
+  ]) {
+    const job = ci.jobs[key];
+    assert.equal(job.name, name);
+    assert.deepEqual(job.strategy.matrix, { targets }, name);
+    assert.equal(job.strategy['fail-fast'], false, name);
+    for (const target of targets) {
+      const runner = render(job['runs-on'], { matrix: { targets: target } });
+      assert.equal(runner, target.os, name);
+    }
+    const steps: Step[] = job.steps;
+    assert.ok(
+      !steps.some((step) =>
+        step.uses?.startsWith('maxim-lobanov/setup-xcode@'),
+      ),
+      name,
+    );
+  }
+  assert.equal(workflow('e2e').jobs.desktop['runs-on'], 'windows-latest');
 });
