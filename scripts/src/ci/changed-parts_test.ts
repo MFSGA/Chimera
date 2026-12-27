@@ -33,6 +33,7 @@ test('files map to the parts that check them', () => {
     ['.github/workflows/renovate.yaml', ['scripts']],
     ['credits/components.toml', ['backend', 'frontend', 'scripts']],
     ['frontend/interface/src/ipc/bindings.ts', ['backend', 'frontend']],
+    ['.prettierrc.cjs', ['backend', 'frontend']],
     ['skills/chimera-cli/SKILL.md', ['backend']],
     ['backend/tauri/src/lib.rs', ['backend']],
     ['backend/chimera-runtime', ['backend']],
@@ -132,10 +133,14 @@ test('only JS dependency edits narrow the root package rule, preserving credits 
       JSON.stringify({ ...updated, version: '1.1.0' }),
       JSON.stringify({ ...updated, scripts: { build: 'changed' } }),
       JSON.stringify({ ...updated, packageManager: 'pnpm@12.0.0' }),
-      JSON.stringify({
-        ...updated,
-        devDependencies: { '@tauri-apps/cli': '2.0.0' },
-      }),
+      ...[
+        '@tauri-apps/cli',
+        'prettier',
+        '@ianvs/prettier-plugin-sort-imports',
+        'prettier-plugin-tailwindcss',
+      ].map((name) =>
+        JSON.stringify({ ...updated, devDependencies: { [name]: '1.1.0' } }),
+      ),
       '{',
     ]) {
       await commit(contents);
