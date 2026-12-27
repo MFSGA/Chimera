@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Key } from 'webdriverio';
-import { clickElement, displayedElement } from './interaction.js';
+import {
+  clickableElement,
+  clickElement,
+  displayedElement,
+} from './interaction.js';
 import { openMainRoute } from './main-window.js';
 
 const targetPath = '/main/settings/user-interface';
@@ -181,13 +185,13 @@ describe('main user interface settings reference layout', () => {
     );
 
     await openMainRoute('/main/settings/chimera/interface');
-    const presetsEntry = await displayedElement(
+    const presetsEntry = await clickableElement(
       'a[data-slot="custom-css-presets-entry"]',
     );
-    await presetsEntry.waitForClickable({ timeout: 15_000 });
     await presetsEntry.click();
-    const presets = await $('[data-slot="custom-css-presets-container"]');
-    await presets.waitForDisplayed({ timeout: 15_000 });
+    const presets = await displayedElement(
+      '[data-slot="custom-css-presets-container"]',
+    );
     assert.ok(
       (await presets.$$('[data-slot="custom-css-preset"]').length) >= 2,
     );

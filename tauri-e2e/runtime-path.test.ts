@@ -4,10 +4,82 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  allocateRuntimeDirectory,
   cleanupRuntimeDirectory,
   pruneRuntimeDirectories,
   resolveRuntimeDirectory,
 } from './runtime-path.ts';
+
+test(
+  'Unix launchers own short private paths and workers reuse them',
+  {
+    skip: process.platform === 'win32' && 'Windows uses named pipes',
+  },
+  (t) => {
+    const longRoot = path.join(os.tmpdir(), '嵌套'.repeat(30), '.tmp/runtime');
+    const first = allocateRuntimeDirectory(longRoot);
+    t.after(() => {
+      first.cleanup?.();
+    });
+    const next = allocateRuntimeDirectory(longRoot);
+    t.after(() => {
+      next.cleanup?.();
+    });
+    assert.notEqual(first.directory, next.directory);
+    assert.equal(fs.statSync(first.directory).mode & 0o077, 0);
+
+    const socket = (dir: string) =>
+      path.join(dir, 'config/runtime/control/core-18446744073709551615.sock');
+    assert.ok(Buffer.byteLength(socket(longRoot)) >= 104);
+    assert.ok(
+      Buffer.byteLength(socket(fs.realpathSync(first.directory))) < 104,
+    );
+
+    const worker = allocateRuntimeDirectory(longRoot, first.directory);
+    assert.equal(worker.directory, first.directory);
+    assert.equal(worker.cleanup, undefined);
+    assert.equal(first.cleanup?.(), true);
+    assert.equal(fs.existsSync(first.directory), false);
+    assert.equal(fs.existsSync(next.directory), true);
+  },
+);
+
+test('an explicitly selected E2E directory never grants cleanup ownership', () => {
+  const override = path.join(os.tmpdir(), 'explicit-runtime');
+  const run = allocateRuntimeDirectory(os.tmpdir(), override);
+  assert.equal(run.directory, path.resolve(override));
+  assert.equal(run.cleanup, undefined);
+});
+
+test(
+  'Unix cleanup refuses a symlink or a replacement directory',
+  {
+    skip: process.platform === 'win32' && 'Only Unix uses a shared temp root',
+  },
+  (t) => {
+    const run = allocateRuntimeDirectory(os.tmpdir());
+    const original = run.directory + '-moved';
+    fs.renameSync(run.directory, original);
+    t.after(() => {
+      fs.rmdirSync(original);
+    });
+    fs.symlinkSync(original, run.directory, 'dir');
+    try {
+      assert.equal(run.cleanup?.(), false);
+      assert.equal(fs.lstatSync(run.directory).isSymbolicLink(), true);
+      assert.equal(fs.existsSync(original), true);
+    } finally {
+      fs.unlinkSync(run.directory);
+    }
+    fs.mkdirSync(run.directory, { mode: 0o700 });
+    try {
+      assert.equal(run.cleanup?.(), false);
+      assert.equal(fs.existsSync(run.directory), true);
+    } finally {
+      fs.rmdirSync(run.directory);
+    }
+  },
+);
 
 test('consecutive E2E runs receive different runtime directories', () => {
   const root = path.join(os.tmpdir(), 'chimera-e2e-runtime-test');

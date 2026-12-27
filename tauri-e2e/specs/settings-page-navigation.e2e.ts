@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { clickableElement } from './interaction.js';
 import { ensureMainWindow, openMainRoute } from './main-window.js';
 
 const settingsHub = '/main/settings';
@@ -59,17 +60,10 @@ async function checkBackButton(pathname: string, visible: boolean) {
 }
 
 async function clickVisibleSettingsLink(href: string) {
-  const matches = await $$(
+  const link = await clickableElement(
     `[data-slot="settings-sidebar-scroll-area"] a[href="${href}"]`,
   );
-  for (const match of matches) {
-    if (await match.isDisplayed()) {
-      await match.waitForClickable({ timeout: 15_000 });
-      await match.click();
-      return;
-    }
-  }
-  throw new Error(`No visible settings navigation link: ${href}`);
+  await link.click();
 }
 
 describe('settings route crumbs and actual back navigation', () => {
@@ -151,8 +145,7 @@ describe('settings route crumbs and actual back navigation', () => {
       `Mobile breakpoint was not reached: ${JSON.stringify(observed)}`,
     );
 
-    const back = await $(backSelector);
-    await back.waitForClickable({ timeout: 15_000 });
+    const back = await clickableElement(backSelector);
     await back.click();
 
     await browser.waitUntil(
@@ -184,8 +177,7 @@ describe('settings route crumbs and actual back navigation', () => {
 
   it('keeps the legacy composite settings entry usable on mobile', async () => {
     await checkBackButton('/main/settings/clash', true);
-    const back = await $(backSelector);
-    await back.waitForClickable({ timeout: 15_000 });
+    const back = await clickableElement(backSelector);
     await back.click();
     await browser.waitUntil(
       async () =>

@@ -1,6 +1,8 @@
 import type { ChainablePromiseElement } from 'webdriverio';
 import { markE2eStep } from './step-diagnostics.js';
 
+export { clickableElement, displayedElement } from './current-element.js';
+
 type ElementTarget = ChainablePromiseElement | WebdriverIO.Element;
 
 /**
@@ -17,48 +19,6 @@ async function bringIntoViewport(target: WebdriverIO.Element) {
       inline: 'center',
     });
   }, target);
-}
-
-export async function displayedElement(selector: string, timeout = 15_000) {
-  let current: WebdriverIO.Element | undefined;
-  let matched = 0;
-  let displayed = 0;
-
-  try {
-    await browser.waitUntil(
-      async () => {
-        const elements = await $$(selector);
-        const visible: WebdriverIO.Element[] = [];
-        matched = await elements.length;
-
-        for (let index = 0; index < matched; index += 1) {
-          const element = await elements[index].getElement();
-          if (await element.isDisplayed().catch(() => false)) {
-            visible.push(element);
-          }
-        }
-
-        displayed = visible.length;
-        current = visible.length === 1 ? visible[0] : undefined;
-        return current !== undefined;
-      },
-      {
-        timeout,
-        timeoutMsg: `Expected exactly one displayed element for ${selector}.`,
-      },
-    );
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `${message} Last match count: ${matched}; displayed count: ${displayed}.`,
-    );
-  }
-
-  if (!current) {
-    throw new Error(`No current displayed element found for ${selector}.`);
-  }
-
-  return current;
 }
 
 export async function focusElement(element: ElementTarget, timeout = 15_000) {

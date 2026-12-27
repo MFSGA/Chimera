@@ -81,10 +81,7 @@ describe('Windows WebView visibility follows its native window', () => {
     );
 
     await openMainRoute('/main/dashboard');
-    const mainWindowControl = await displayedElement(
-      '[data-slot="window-control-minimize-button"]',
-    );
-    await mainWindowControl.waitForDisplayed({ timeout: 15_000 });
+    await displayedElement('[data-slot="window-control-minimize-button"]');
     await browser.waitUntil(
       async () => browser.execute(() => document.visibilityState === 'visible'),
       {

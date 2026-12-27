@@ -17,10 +17,7 @@ describe('main logs reference layout', () => {
   });
 
   it('shows the navigation rail, logs viewport and floating search actions', async () => {
-    const input = await displayedElement(
-      '[data-slot="logs-search-input-field"]',
-    );
-    await input.waitForDisplayed({ timeout: 15_000 });
+    await displayedElement('[data-slot="logs-search-input-field"]');
 
     const rail = await displayedElement('[data-slot="navigation-sidebar"]');
     const toolbar = await displayedElement('[data-slot="logs-toolbar"]');
@@ -153,7 +150,6 @@ describe('main logs reference layout', () => {
     const input = await displayedElement(
       '[data-slot="logs-search-input-field"]',
     );
-    await input.waitForDisplayed({ timeout: 15_000 });
     await input.setValue('test-logs-search');
     await browser.waitUntil(
       async () => (await input.getValue()) === 'test-logs-search',
