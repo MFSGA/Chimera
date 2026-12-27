@@ -1558,6 +1558,10 @@ The fixtures in `pnpm --filter @chimera/tauri-e2e test:unit` cover the guards. A
 - In `f210e4c95`, running proxy nodes → logs → settings → dashboard in an English macOS session exposed two setup errors. Logs resized the legacy window and wrote `zh-cn` to a shared cache. Settings then captured and restored that value. Dashboard rendered a Chinese menu during refresh and an English one by the time of the pre-cleanup screenshot. The pathname request timed out before resizing. The cache leak is confirmed. The captures do not establish precisely when a second navigation interrupted a driver request.
 - About, Connections and Logs use layout selectors independent of language. Select main before resizing, leave its cache untouched and check both values at teardown. In the same sequence with these setup changes, Settings read `en` and the dashboard completed its 400px → 1240px checks. See the [isolation contract](docs/testing/contracts/e2e-dynamic-targets.md).
 
+### 2026-12-27 — A green dependency scan left all ten Renovate branches blocked
+
+At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimera/actions/runs/52109724956) while all ten open dependency branches were conflicting and marked `PR Edited (Blocked)`. They shared 47 commits outside the current master history. PR #583 also carried ten test and driver changes after its dependency commit. After backup, a [targeted rebuild](https://github.com/MFSGA/Chimera/actions/runs/52137220558) reduced #584 and #587 to one dependency commit each. Inspect the branch inventory and preserve extra commits before requesting regeneration. The workflow summary test in `pnpm test:ci-workflows` covers blocked branches, missing reports and redaction.
+
 ### 2026-12-27 — A shared main window retained a dialog between layout specs
 
 - [Windows #649](https://github.com/MFSGA/Chimera/actions/runs/52114719366/job/161145559241) at `fef058d45` failed before Tooltip hover. At (1148, 599) the driver hit the full-screen ModalContent positioner. The later afterTest screenshot and HTML no longer showed the dialog. They cannot identify the original dialog on their own.

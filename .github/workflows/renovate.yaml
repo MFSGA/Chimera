@@ -2,7 +2,7 @@ name: Renovate
 
 on:
   schedule:
-    - cron: '0 */6 * * *' # Recheck green Renovate PRs every six hours for automerge
+    - cron: '17 */6 * * *' # Avoid the top of the hour.
   workflow_dispatch:
   push:
     branches:
@@ -11,20 +11,25 @@ on:
       - dev
     paths:
       - renovate.json
+      - .github/workflows/renovate.yaml
+      - scripts/src/ci/renovate-summary.mjs
 
+# Renovate uses its dedicated token. Checkout only needs read access.
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
+  contents: read
 
 concurrency:
   group: renovate
-  cancel-in-progress: true
+  # Let the running scan finish writing its PRs and dependency dashboard.
+  cancel-in-progress: false
 
 jobs:
   renovate:
     name: Run Renovate
     runs-on: ubuntu-latest
+    env:
+      # The GitHub Action mounts /tmp into the Renovate container.
+      RENOVATE_REPORT_PATH: /tmp/renovate-${{ github.run_id }}-${{ github.run_attempt }}.json
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -50,3 +55,8 @@ jobs:
         env:
           LOG_LEVEL: info
           RENOVATE_REPOSITORIES: ${{ github.repository }}
+          RENOVATE_REPORT_TYPE: file
+
+      - name: Summarize dependency updates
+        if: ${{ !cancelled() }}
+        run: node scripts/src/ci/renovate-summary.mjs

@@ -2,12 +2,12 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended",
-    "default:prHourlyLimitNone",
     "default:preserveSemverRanges",
-    "default:rebaseStalePrs",
     "group:monorepos"
   ],
+  "rebaseWhen": "auto",
   "automergeType": "pr",
+  "automergeStrategy": "rebase",
   "platformAutomerge": false,
   "ignoreTests": false,
   "cloneSubmodules": true,
@@ -19,7 +19,7 @@
   },
   "packageRules": [
     {
-      "description": "Match pnpm 11's 24-hour release-age safety window",
+      "description": "Keep npm releases behind the workspace's 24-hour minimum release age",
       "matchDatasources": ["npm"],
       "minimumReleaseAge": "1 day",
       "internalChecksFilter": "strict"
@@ -33,7 +33,7 @@
       "rangeStrategy": "update-lockfile"
     },
     {
-      "description": "Automerge patch and minor updates after all checks pass; keep majors for manual review",
+      "description": "Keep auto-merged patch and minor PRs current and tested. Manual updates normally rebase only on conflict.",
       "matchUpdateTypes": ["patch", "minor"],
       "automerge": true
     },

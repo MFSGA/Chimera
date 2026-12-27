@@ -1,4 +1,5 @@
 import { appendFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { runCommand } from '../shared/command.ts';
 import { WORKSPACE_ROOT } from '../shared/repo-paths.ts';
 
@@ -30,6 +31,7 @@ export const CHANGE_RULES: readonly ChangeRule[] = [
       '*.md',
       'LICENSE',
       '.editorconfig',
+      '.github/WORKFLOWS.md',
       '.husky/**',
       '.serena/**',
       '.vscode/**',
@@ -42,15 +44,14 @@ export const CHANGE_RULES: readonly ChangeRule[] = [
     parts: ['frontend', 'backend'],
   },
   {
-    // Root package metadata is consumed by frontend, backend builds and scripts.
-    patterns: [
-      'package.json',
-      'pnpm-lock.yaml',
-      'pnpm-workspace.yaml',
-      '.npmrc',
-      'credits/**',
-    ],
+    // The CLI and Tauri build scripts embed the root package version.
+    patterns: ['package.json', 'credits/**'],
     parts: ['frontend', 'backend', 'scripts'],
+  },
+  {
+    // These inputs affect both JS workspaces. Credits are checked independently.
+    patterns: ['pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc'],
+    parts: ['frontend', 'scripts'],
   },
   {
     patterns: [
@@ -76,7 +77,12 @@ export const CHANGE_RULES: readonly ChangeRule[] = [
     parts: ['backend'],
   },
   {
-    patterns: ['scripts/**', '.github/workflows/target-release-build.yaml'],
+    patterns: [
+      'scripts/**',
+      'renovate.json',
+      '.github/workflows/renovate.yaml',
+      '.github/workflows/target-release-build.yaml',
+    ],
     parts: ['scripts'],
   },
 ];
@@ -171,10 +177,51 @@ export async function resolveChangedFiles(
   return result.stdout.toString('utf8').split('\0').filter(Boolean);
 }
 
+// Only narrow the root rule for proven JS dependency edits. Read both committed
+// blobs so an uncommitted file cannot mask changes to scripts or build inputs.
+async function rootBuildInputs(cwd: string, ref: string) {
+  const result = await runCommand('git', {
+    cwd,
+    args: ['show', '--end-of-options', `${ref}:package.json`],
+  });
+  if (result.code !== 0) return null;
+  try {
+    const pkg = JSON.parse(result.stdout.toString('utf8'));
+    if (typeof pkg?.version !== 'string') return null;
+    const { dependencies, devDependencies, ...inputs } = pkg;
+    return {
+      inputs,
+      cli: dependencies?.['@tauri-apps/cli'],
+      devCli: devDependencies?.['@tauri-apps/cli'],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function classifyChanges(cwd: string, base: string | undefined) {
+  const files = await resolveChangedFiles(cwd, base);
+  if (!files || !base) return { parts: new Set(PARTS), credits: true };
+  const parts = changedParts(files.filter((file) => file !== 'package.json'));
+  if (files.includes('package.json')) {
+    const [before, after] = await Promise.all([
+      rootBuildInputs(cwd, base),
+      rootBuildInputs(cwd, 'HEAD'),
+    ]);
+    parts.add('frontend');
+    parts.add('scripts');
+    if (!before || !after || !isDeepStrictEqual(before, after)) {
+      parts.add('backend');
+    }
+  }
+  return { parts, credits: creditsChanged(files) };
+}
+
 if (import.meta.main) {
-  const files = await resolveChangedFiles(WORKSPACE_ROOT, process.argv[2]);
-  const parts = files === null ? new Set(PARTS) : changedParts(files);
-  const credits = files === null || creditsChanged(files);
+  const { parts, credits } = await classifyChanges(
+    WORKSPACE_ROOT,
+    process.argv[2],
+  );
   const lines = [
     ...PARTS.map((part) => `${part}=${parts.has(part)}`),
     `credits=${credits}`,
