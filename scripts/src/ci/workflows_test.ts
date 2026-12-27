@@ -126,6 +126,32 @@ test('the YAML digest override matches the pinned Specta fork and requires manua
   assert.equal(revisions.size, 1);
 });
 
+test('frozen Deno tests use their own lock without importing pnpm workspace versions', () => {
+  const { scripts } = JSON.parse(
+    readFileSync(path.join(WORKSPACE_ROOT, 'package.json'), 'utf8'),
+  );
+  for (const command of ['test:manifest', 'test:release-preflight']) {
+    const args = scripts[command].split(' ');
+    assert.ok(args.includes('--frozen'), command);
+    assert.equal(
+      args[args.indexOf('--config') + 1],
+      'scripts/src/ci/deno.jsonc',
+    );
+  }
+  const lock = JSON.parse(
+    readFileSync(new URL('./deno.lock', import.meta.url), 'utf8'),
+  );
+  assert.equal(lock.workspace.packageJson, undefined);
+  assert.ok(
+    lock.workspace.dependencies.some((dep: string) =>
+      dep.startsWith('jsr:@std/path@'),
+    ),
+  );
+  assert.ok(
+    Object.keys(lock.specifiers).every((dep) => !dep.startsWith('npm:')),
+  );
+});
+
 test('the job summary flags edited branches without publishing raw Renovate data or treating missing reports as zero', async () => {
   const job = renovate.jobs.renovate;
   const steps: Step[] = job.steps;
