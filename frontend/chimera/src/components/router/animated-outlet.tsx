@@ -139,8 +139,10 @@ export function AnimatedOutlet({
     frozenRouterRef.current = null;
   } else {
     if (!frozenRouterRef.current) {
-      // Keep the exact leaving matches and their IDs. Rewriting them to the
-      // incoming route IDs can render the old card under the new route state.
+      // The leaving page's matches and the router state it last rendered.
+      // The router sets the next location as it starts loading and commits
+      // the matches after, so the location they were resolved for is the
+      // page's.
       const frozenMatches = prevMatches.current;
       const { resolvedLocation, location } = prevState.current;
       const frozenState = {
@@ -150,82 +152,42 @@ export function AnimatedOutlet({
       };
 
       // Helper: create a static frozen store for the exit animation.
-      // useStore (@tanstack/react-store) needs .get() and .subscribe(); returning a
+      // useSelector (@tanstack/react-store) needs .get() and .subscribe(); a
       // no-op unsubscribe means the frozen store never triggers re-renders.
       // Use function syntax to avoid <T> being parsed as JSX in .tsx files.
       function frozenStore<T>(value: T) {
         return {
           state: value,
           get: () => value,
-          subscribe: (_: () => void) => ({ unsubscribe: () => {} }),
+          subscribe: () => ({ unsubscribe: () => {} }),
         };
       }
 
-      // router.stores is a v1.168+ internal API not yet reflected in all type declarations
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const routerStores = (router as any).stores;
-
-      // Adapt ref's frozen route-ID stores to the installed router's
-      // matchStores/matchesId API without changing the leaving route identity.
-      const fakeMatchStores = new Map(routerStores.matchStores);
-      const routeIdToFrozenStore = new Map<
-        string,
-        ReturnType<typeof frozenStore>
-      >();
-      frozenMatches.forEach((m) => {
-        const store = frozenStore(m);
-        // The real matchStores entries carry a `routeId` property alongside the
-        // store interface — mirror that so any code that reads it keeps working.
-        (store as typeof store & { routeId?: string }).routeId = m.routeId;
-        fakeMatchStores.set(m.id, store);
-        if (m.routeId) routeIdToFrozenStore.set(m.routeId, store);
+      // The router keys its match stores by route id: <Outlet> renders the
+      // route after its own in `ids`, and <Match> and useMatch read
+      // `getMatchStore(routeId)`. Each store the leaving page can read is
+      // replaced with its value from when the page started leaving.
+      const byRoute = new Map<string, ReturnType<typeof frozenStore>>(
+        frozenMatches.map((match) => [match.routeId, frozenStore(match)]),
+      );
+      const value = (store: unknown) => ({ value: store, configurable: true });
+      const fakeStores = Object.create(router.stores, {
+        ids: value(frozenStore(frozenMatches.map((match) => match.routeId))),
+        matches: value(frozenStore(frozenMatches)),
+        byRoute: value(byRoute),
+        getMatchStore: value(
+          (routeId: string) => byRoute.get(routeId) ?? frozenStore(undefined),
+        ),
+        status: value(frozenStore(frozenState.status)),
+        location: value(frozenStore(frozenState.location)),
+        resolvedLocation: value(frozenStore(frozenState.resolvedLocation)),
+        __store: value(frozenStore(frozenState)),
       });
 
-      // Freeze all route selectors together so the leaving Outlet cannot
-      // pick up the destination's matches during its exit animation.
-      const fakeStores = Object.create(routerStores);
-      Object.defineProperty(fakeStores, 'matches', {
-        value: frozenStore(frozenMatches),
-        configurable: true,
-      });
-      Object.defineProperty(fakeStores, 'matchesId', {
-        value: frozenStore(frozenMatches.map((m) => m.id)),
-        configurable: true,
-      });
-      // Match ref's snapshot of route navigation state as well as match data.
-      // Otherwise exiting Outlet descendants still observe the incoming URL.
-      Object.defineProperty(fakeStores, 'location', {
-        value: frozenStore(frozenState.location),
-        configurable: true,
-      });
-      Object.defineProperty(fakeStores, 'resolvedLocation', {
-        value: frozenStore(frozenState.resolvedLocation),
-        configurable: true,
-      });
-      Object.defineProperty(fakeStores, 'status', {
-        value: frozenStore(frozenState.status),
-        configurable: true,
-      });
-      Object.defineProperty(fakeStores, 'matchStores', {
-        value: fakeMatchStores,
-        configurable: true,
-      });
-      // getRouteMatchStore is called by useMatch({ from }) inside route components
-      Object.defineProperty(fakeStores, 'getRouteMatchStore', {
-        value: (routeId: string) =>
-          routeIdToFrozenStore.get(routeId) ?? frozenStore(undefined),
-        configurable: true,
-      });
-
-      // Create a fake router that delegates everything to the real router except stores/state
-      const fakeRouter = Object.create(router);
-      Object.defineProperty(fakeRouter, 'stores', {
-        value: fakeStores,
-        configurable: true,
-      });
-      Object.defineProperty(fakeRouter, 'state', {
-        get: () => frozenState,
-        configurable: true,
+      // A router that delegates everything to the real one but its stores and state
+      const fakeRouter = Object.create(router, {
+        stores: value(fakeStores),
+        state: { get: () => frozenState, configurable: true },
       });
 
       frozenRouterRef.current = fakeRouter;
