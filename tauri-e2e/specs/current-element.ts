@@ -3,6 +3,7 @@ import { captureFailure } from '../failure-evidence.ts';
 type WaitOptions = {
   timeout: number;
   clickable?: boolean;
+  stableCenter?: boolean;
   pathname?: string;
 };
 
@@ -14,16 +15,18 @@ function inspectTarget(node: Element | null, pathname: string | null) {
     focused: document.hasFocus(),
     routeMatches: pathname === null || location.pathname === pathname,
   };
-  if (!node) return { ...page, connected: null, exiting: null };
+  if (!node) return { ...page, connected: null, exiting: null, center: null };
   const { x, y, width, height } = node.getBoundingClientRect();
+  // Match the integer coordinates used by the embedded pointer driver.
+  const cx = Math.floor(x + width / 2);
+  const cy = Math.floor(y + height / 2);
   return {
     ...page,
     connected: node.isConnected,
     exiting: Boolean(node.closest('[data-route-present="false"]')),
     disabled: node.matches(':disabled'),
-    centerHit: node.contains(
-      document.elementFromPoint(x + width / 2, y + height / 2),
-    ),
+    center: { x: cx, y: cy },
+    centerHit: node.contains(document.elementFromPoint(cx, cy)),
   };
 }
 
@@ -58,6 +61,7 @@ async function currentElement(selector: string, options: WaitOptions) {
   const start = Date.now();
   const history: object[] = [];
   let polls = 0;
+  let lastCenter: { x: number; y: number } | null = null;
   const record = (state: object) => {
     history.push({ ms: Date.now() - start, ...state });
     if (history.length > 5) history.shift();
@@ -69,12 +73,28 @@ async function currentElement(selector: string, options: WaitOptions) {
         try {
           const { target, state } = await observe(selector, options);
           record(state);
+          if (options.stableCenter) {
+            const previous = lastCenter;
+            lastCenter =
+              target && state.center && state.centerHit && !state.disabled
+                ? state.center
+                : null;
+            if (
+              !previous ||
+              !lastCenter ||
+              previous.x !== lastCenter.x ||
+              previous.y !== lastCenter.y
+            ) {
+              return false;
+            }
+          }
           return target ? { target } : false;
         } catch (error) {
           if (
             error instanceof Error &&
             error.name === 'stale element reference'
           ) {
+            lastCenter = null;
             record({ stale: true });
             return false;
           }
@@ -117,6 +137,10 @@ export function displayedElement(
 
 export function clickableElement(selector: string, timeout = 15_000) {
   return currentElement(selector, { timeout, clickable: true });
+}
+
+export function stablePointerElement(selector: string, timeout = 15_000) {
+  return currentElement(selector, { timeout, stableCenter: true });
 }
 
 // waitUntil retries thrown errors. Return an unsafe observation to the caller

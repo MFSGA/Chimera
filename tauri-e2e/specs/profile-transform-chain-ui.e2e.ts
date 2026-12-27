@@ -20,6 +20,7 @@ import {
   scriptProfileRequest,
   setGlobalTransforms,
   setScopedTransforms,
+  waitForSingleScopedRevision,
   type CleanupAction,
 } from './profile-fixtures.js';
 
@@ -1014,12 +1015,8 @@ describe('main transform chain editor', () => {
     const originalFile = await invoke<string>('read_profile_file', {
       uid: transformUid,
     });
-    const before = await invoke<RuntimeTransformDiagnostics | null>(
-      'get_runtime_transform_diagnostics',
-    );
-    assert.ok(before);
-
     const editorLabel = await openProfileEditorWindow(transformUid);
+    const before = await waitForSingleScopedRevision(sourceUid, transformUid);
     const failingFile = [
       'export default function () {',
       '  throw new Error("profile editor intentional failure");',
@@ -1041,6 +1038,15 @@ describe('main transform chain editor', () => {
     const failure = await $('[data-slot="profile-editor-runtime-failure"]');
     await failure.waitForDisplayed({ timeout: 30_000 });
     assert.match(await failure.getText(), /profile editor intentional failure/);
+
+    const rejected = await invoke<RuntimeTransformDiagnostics | null>(
+      'get_runtime_transform_diagnostics',
+    );
+    assert.equal(
+      rejected?.revision,
+      before.revision,
+      'rejected save changed the applied revision before the editor refresh',
+    );
 
     await browser.refresh();
     await browser.waitUntil(
@@ -1080,6 +1086,11 @@ describe('main transform chain editor', () => {
       throw new Error('runtime failure diagnostics were not available');
     }
     assert.ok(runtimeFailure.attempt_revision > before.revision);
+    assert.equal(
+      runtimeFailure.attempt_revision,
+      rejected?.failure?.attempt_revision,
+      'the editor refresh must preserve the same failed attempt',
+    );
     assert.equal(
       failed?.revision,
       before.revision,

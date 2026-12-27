@@ -87,6 +87,8 @@
 
 ## Local execution record
 
+In [Windows run 52137908151](https://github.com/MFSGA/Chimera/actions/runs/52137908151/job/161219769416), the editor displayed the rejected-save diagnostic. Its applied revision was 50 after reload and 51 before opening the editor. The after-test image cannot establish when the revision changed. For this case, after opening the editor, require the active inspection and diagnostics to agree on the same applied revision with only the expected scoped script for this profile. Use a 30-second read-only wait. Record a failure if that revision changes immediately after rejection or after reload. The same failed attempt must remain visible. The fixture covers stale revisions, pending builds and the wrong chain. It does not submit a runtime change.
+
 On macOS, the focused spec was attempted with a dedicated E2E config directory
 and a free mixed port. WebKit did not display the transform-chain editor in six
 cases, so this was a failed local desktop run, not a pass. The Windows Edge run

@@ -262,6 +262,68 @@ export async function appliedValue<T>(
   return value;
 }
 
+// A selected root can be unchanged across a chain edit. Capture the rejection
+// baseline only when the active runtime and the diagnostic describe the same
+// build with exactly the requested transform on that profile.
+export async function waitForSingleScopedRevision(
+  source: string,
+  script: string,
+) {
+  let last: object | undefined;
+  try {
+    const result = await browser.waitUntil(
+      async () => {
+        try {
+          const build = await invoke<RuntimeInspection | null>(
+            'inspect_applied_runtime',
+          );
+          const diagnostics = await invoke<{
+            revision: number;
+            failure: unknown;
+          } | null>('get_runtime_transform_diagnostics');
+          const scoped = build?.nodes.flatMap(({ tag }) =>
+            tag.kind === 'scoped_transform' &&
+            tag.data.host_profile_id === source
+              ? [tag.data.transform_profile_id]
+              : [],
+          );
+          last = {
+            applied: build?.revision,
+            observed: diagnostics?.revision,
+            transforms: scoped?.length,
+            matched: scoped?.[0] === script,
+          };
+          if (
+            !build?.applied ||
+            build.effective_pending ||
+            !diagnostics ||
+            diagnostics.failure !== null ||
+            build.revision !== String(diagnostics.revision) ||
+            scoped?.length !== 1 ||
+            scoped[0] !== script
+          ) {
+            return false;
+          }
+          return { revision: diagnostics.revision };
+        } catch (error) {
+          return { error };
+        }
+      },
+      {
+        timeout: 30_000,
+        timeoutMsg: 'The applied transform did not match its diagnostics.',
+      },
+    );
+    if ('error' in result) throw result.error;
+    return result;
+  } catch (cause) {
+    throw new Error(
+      `Scoped transform baseline unavailable. Last observation: ${JSON.stringify(last)}`,
+      { cause },
+    );
+  }
+}
+
 export async function readProfiles(): Promise<ProfileDocument_Deserialize> {
   return invoke('get_profiles');
 }
