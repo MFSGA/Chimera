@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { captureFailure } from '../failure-evidence.js';
 
 async function invoke<T>(command: string, args?: Record<string, unknown>) {
@@ -177,6 +178,41 @@ export async function ensureMainWindow() {
 
   await browser.switchToWindow('main');
   await waitForMainApp();
+}
+
+// The harness may enter a suite in the legacy window. Size only the main
+// window and keep the application language intact across layout specs.
+export function useMainLayoutWindow() {
+  let previous: { width: number; height: number } | undefined;
+  const readLanguage = () =>
+    browser.execute(() =>
+      localStorage.getItem(btoa('paraglide-language-cache')),
+    );
+  let language: string | null;
+  before(async () => {
+    await ensureMainWindow();
+    language = await readLanguage();
+    previous = await browser.getWindowSize();
+    await browser.setWindowSize(1240, 638);
+  });
+  after(async () => {
+    if (!previous) return;
+    await browser.switchToWindow('main');
+    await browser.setWindowSize(previous.width, previous.height);
+    assert.deepEqual(await browser.getWindowSize(), previous);
+    assert.equal(
+      await readLanguage(),
+      language,
+      'Layout changed the cached language.',
+    );
+  });
+
+  return async (pathname: string) => {
+    await openMainRoute(pathname);
+    await browser.execute(async () => {
+      await document.fonts.ready;
+    });
+  };
 }
 
 export async function openMainRoute(

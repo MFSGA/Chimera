@@ -2,18 +2,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { displayedElement } from './interaction.js';
-import { openMainRoute } from './main-window.js';
+import { useMainLayoutWindow } from './main-window.js';
 
 const targetPath = '/main/logs';
 
 describe('main logs reference layout', () => {
+  const openLayout = useMainLayoutWindow();
+
   before(async () => {
-    await browser.setWindowSize(1240, 638);
-    await browser.execute(() => {
-      localStorage.setItem(btoa('paraglide-language-cache'), 'zh-cn');
-    });
-    await openMainRoute(targetPath);
-    await browser.setWindowSize(1240, 638);
+    await openLayout(targetPath);
   });
 
   it('shows the navigation rail, logs viewport and floating search actions', async () => {

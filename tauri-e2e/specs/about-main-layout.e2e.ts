@@ -2,16 +2,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { clickElement } from './interaction.js';
-import { openMainRoute } from './main-window.js';
+import { useMainLayoutWindow } from './main-window.js';
 
 describe('main about settings reference layout', () => {
+  const openLayout = useMainLayoutWindow();
+
   before(async () => {
-    await browser.setWindowSize(1240, 638);
-    await browser.execute(() => {
-      localStorage.setItem(btoa('paraglide-language-cache'), 'zh-cn');
-    });
-    await openMainRoute('/main/settings/about');
-    await browser.setWindowSize(1240, 638);
+    await openLayout('/main/settings/about');
   });
 
   it('matches the ref title, full-width version hero, and help links', async () => {
@@ -146,7 +143,7 @@ describe('main about settings reference layout', () => {
     }
   });
   it('opens the independent reference Updates page from About', async () => {
-    await openMainRoute('/main/settings/about');
+    await openLayout('/main/settings/about');
     const link = await $(
       '[data-slot="about-version-card"] a[href="/main/settings/chimera/updates"]',
     );
