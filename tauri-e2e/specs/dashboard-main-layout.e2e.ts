@@ -17,6 +17,7 @@ import {
   type FrontendErrorCapture,
 } from '../privacy-safe-error.js';
 import { waitForDisabledExit } from './current-element.js';
+import { refreshDashboardDocument } from './dashboard-refresh.js';
 import { displayedElement } from './interaction.js';
 import { ensureMainWindow, openMainRoute } from './main-window.js';
 import { runCleanupActions } from './profile-fixtures.js';
@@ -536,20 +537,7 @@ async function refreshDashboardRouteForCleanup(): Promise<void> {
       window.dispatchEvent(new PopStateEvent('popstate'));
     }
   }, targetPath);
-  await browser.refresh();
-  await browser.waitUntil(
-    async () =>
-      browser.execute(
-        (pathname) =>
-          window.location.pathname === pathname &&
-          document.querySelector('[data-slot="app-root"]') !== null,
-        targetPath,
-      ),
-    {
-      timeout: 5_000,
-      timeoutMsg: 'Dashboard route did not recover during test cleanup.',
-    },
-  );
+  await refreshDashboardDocument(targetPath);
 }
 
 let dashboardResizeAttempt = 0;
@@ -1024,7 +1012,9 @@ describe('main dashboard reference layout', () => {
         ),
       );
       phase = 'refresh and open the Dashboard route';
-      await withBoundedWebDriverRequest(() => browser.refresh());
+      await withBoundedWebDriverRequest(() =>
+        refreshDashboardDocument(targetPath),
+      );
       await withBoundedWebDriverRequest(() => openMainRoute(targetPath));
       phase = 'install frontend error capture';
       await withBoundedWebDriverRequest(installDashboardFrontendErrorCapture);
