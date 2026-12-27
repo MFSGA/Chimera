@@ -1549,3 +1549,8 @@ At `50364f93` the frontend CI commands selected 46 of 108 test files. The 37 Web
 
 - [Windows #649](https://github.com/MFSGA/Chimera/actions/runs/52114719366/job/161145559241) at `fef058d45` failed before Tooltip hover. At (1148, 599) the driver hit the full-screen ModalContent positioner. The later afterTest screenshot and HTML no longer showed the dialog. They cannot identify the original dialog on their own.
 - On macOS, running main-dropdown-menu → main-global-css → main-input on this commit left the external controller dialog and overlay open before the next navigation. The subsequent Tooltip passed locally. Each opener must close its own popup and wait for unmount. Checking only for an open menu misses an exiting dialog. Verify with `pnpm --filter @chimera/tauri-e2e test:main` and the [popup contract](docs/testing/contracts/e2e-dynamic-targets.md).
+
+### 2026-12-27 — A moving Traffic sidebar lost a WebDriver click
+
+- On macOS WebKit at `febb0b1f8`, the Traffic toggle passed the center hit check during a route slide. A read-only event trace showed pointerMove at x=347 over the toggle, followed 114 ms later by a click on the toolbar at x=347 while the toggle center was x=74. The label remained collapsed for 10 seconds. The afterTest screenshot alone did not show the missed click.
+- With the slide complete and the button stable across two observations, all four pointer events hit x=44 on the toggle. Both the standalone spec and the final Traffic case of `pnpm --filter @chimera/tauri-e2e test:main` passed. See the [Traffic contract](docs/testing/contracts/traffic-analysis-main.md) for the bounded waits and failure checks.
