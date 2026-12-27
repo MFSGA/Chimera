@@ -3,11 +3,15 @@
 // Only the old document carries this test marker. Native findElements counts
 // matches in one evaluation without polling a result on the old window.
 const marker = 'data-e2e-dashboard-reload';
-const nextRoot = `html:not([${marker}]) [data-slot="app-root"]`;
 
-export async function refreshDashboardDocument(pathname: string) {
+async function refreshDocument(
+  selector: string,
+  timeout: number,
+  observe: (previous: number) => Promise<{ ready: boolean; state: object }>,
+) {
+  const nextRoot = `html:not([${marker}]) ${selector}`;
   let roots = 0;
-  let state: { replaced: boolean; onDashboard: boolean } | undefined;
+  let state: object | undefined;
   try {
     const previous = await browser.execute((attribute) => {
       document.documentElement.setAttribute(attribute, '');
@@ -19,27 +23,19 @@ export async function refreshDashboardDocument(pathname: string) {
         try {
           roots = (await browser.findElements('css selector', nextRoot)).length;
           if (roots !== 1) return false;
-          state = await browser.execute(
-            (origin, path) => ({
-              replaced: performance.timeOrigin !== origin,
-              onDashboard:
-                location.pathname === path &&
-                document.querySelector('[data-slot="app-root"]') !== null,
-            }),
-            previous,
-            pathname,
-          );
-          return state.replaced && state.onDashboard;
+          const observation = await observe(previous);
+          state = observation.state;
+          return observation.ready;
         } catch (error) {
           return { error };
         }
       },
-      { timeout: 5_000, timeoutMsg: 'Dashboard did not load a new document.' },
+      { timeout, timeoutMsg: 'The replacement document did not load.' },
     );
     if (typeof result === 'object') throw result.error;
   } catch (cause) {
     const failure = new Error(
-      `Dashboard refresh failed. Last observation: ${JSON.stringify({ roots, state })}`,
+      `Document refresh failed. Last observation: ${JSON.stringify({ roots, state })}`,
       { cause },
     );
     if (
@@ -59,4 +55,33 @@ export async function refreshDashboardDocument(pathname: string) {
     }
     throw failure;
   }
+}
+
+export function refreshApplicationRoot(
+  read: () => Promise<{ readyState: DocumentReadyState; timeOrigin: number }>,
+) {
+  return refreshDocument('#root', 30_000, async (previous) => {
+    const current = await read();
+    const state = {
+      complete: current.readyState === 'complete',
+      replaced: current.timeOrigin !== previous,
+    };
+    return { state, ready: state.complete && state.replaced };
+  });
+}
+
+export function refreshDashboardDocument(pathname: string) {
+  return refreshDocument('[data-slot="app-root"]', 5_000, async (previous) => {
+    const state = await browser.execute(
+      (origin, path) => ({
+        replaced: performance.timeOrigin !== origin,
+        onDashboard:
+          location.pathname === path &&
+          document.querySelector('[data-slot="app-root"]') !== null,
+      }),
+      previous,
+      pathname,
+    );
+    return { state, ready: state.replaced && state.onDashboard };
+  });
 }

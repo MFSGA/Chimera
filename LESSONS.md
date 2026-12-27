@@ -1540,6 +1540,15 @@ At `50364f93` the frontend CI commands selected 46 of 108 test files. The 37 Web
 - The default directory in `fdb7b8a66` placed a UUID below the checkout. In a nested macOS worktree, even `config/runtime/control/core-1.sock` reached 153 bytes. The desktop log reported `path must be shorter than SUN_LEN` and the Dashboard showed a stopped core.
 - A private short directory brings the largest epoch path to 85 bytes on this Mac. The socket bound successfully and the same binary showed Mihomo 1.19.36 running with Unix IPC. Check length in bytes, worker inheritance and cleanup ownership in `tauri-e2e/runtime-path.test.ts`. A running core alone does not prove the UI passed.
 
+### 2026-12-27 — First checks on regenerated dependency branches exposed four desktop failures
+
+- [#551](https://github.com/MFSGA/Chimera/actions/runs/52138961196/job/161223125701) measured the floating label at 14.0229 px with the expected border already present. The after-test image showed the dialog. Wait for the exact 14 px endpoint before sampling it.
+- [#583](https://github.com/MFSGA/Chimera/actions/runs/52138901408/job/161222929158) stayed on the folder page after a pointer action. The failure screenshot shows the folder and details tooltip. The later image shows the restored list. The hit was measured after the timeout, so it cannot prove where the pointer landed. After scrolling, require a current visible link and two consecutive unobstructed hits at the same driver coordinates. Click once and retain the URL and visible detail checks.
+- [#584](https://github.com/MFSGA/Chimera/actions/runs/52137860708/job/161219626240) last observed an interactive document. The pre-cleanup screenshot shows the Dashboard. Gate reads on the replacement document and keep the load, render, IPC and persistence assertions in the [application contract](docs/testing/contracts/application-typed-state.md).
+- [#587](https://github.com/MFSGA/Chimera/actions/runs/52137908151/job/161219769416) reported an applied revision mismatch after a rejected save. Check the exact active chain before rejection and compare the applied revision on both sides of the refresh as specified in the [rejection contract](docs/testing/contracts/profile-transform-candidate-rejection.md).
+
+The fixtures in `pnpm --filter @chimera/tauri-e2e test:unit` cover the guards. A retry alone cannot show that the original failures were caused by the dependency updates or that the guards correct them.
+
 ### 2026-12-27 — Layout specs leaking a language preference
 
 - In `f210e4c95`, running proxy nodes → logs → settings → dashboard in an English macOS session exposed two setup errors. Logs resized the legacy window and wrote `zh-cn` to a shared cache. Settings then captured and restored that value. Dashboard rendered a Chinese menu during refresh and an English one by the time of the pre-cleanup screenshot. The pathname request timed out before resizing. The cache leak is confirmed. The captures do not establish precisely when a second navigation interrupted a driver request.

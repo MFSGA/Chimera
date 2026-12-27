@@ -3,6 +3,7 @@ import { test, type TestContext } from 'node:test';
 import {
   clickableElement,
   displayedElement,
+  stablePointerElement,
   waitForDisabledExit,
 } from './specs/current-element.ts';
 
@@ -18,6 +19,13 @@ function element(
     exiting: boolean;
     isDisplayed: () => Promise<boolean>;
     isClickable: () => Promise<boolean>;
+    contains: () => boolean;
+    getBoundingClientRect: () => {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    };
   }> = {},
 ) {
   return {
@@ -106,6 +114,36 @@ test('after an exiting route and duplicate visible targets, require exactly one 
   ]);
   assert.equal(await displayedElement(selector), current);
   assert.equal(driver.searches(), 3);
+});
+
+test('a moving or obscured card cannot supply a pointer target until the hit is stable again', async (t) => {
+  const moved = element({
+    getBoundingClientRect: () => ({ x: 11, y: 1, width: 2, height: 2 }),
+  });
+  const current = element();
+  const driver = fixture(t, [
+    [moved],
+    [element()],
+    [element({ contains: () => false })],
+    [element()],
+    [element({ exiting: true })],
+    [element()],
+    [current],
+  ]);
+  assert.equal(await stablePointerElement(selector), current);
+  assert.equal(driver.searches(), 7);
+});
+
+test('a stale read breaks the stable pointer sequence', async (t) => {
+  const stale = element({
+    isDisplayed: async () => {
+      throw Object.assign(new Error('detached'), {
+        name: 'stale element reference',
+      });
+    },
+  });
+  fixture(t, [[element()], [stale], [element()]]);
+  await assert.rejects(stablePointerElement(selector), { cause: timeoutError });
 });
 
 test('requery after a stale read or a blocked control without replaying actions', async (t) => {

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { refreshDashboardDocument } from './specs/dashboard-refresh.ts';
+import {
+  refreshApplicationRoot,
+  refreshDashboardDocument,
+} from './specs/dashboard-refresh.ts';
 
 const path = '/main/dashboard';
 
@@ -11,6 +14,7 @@ function fixture(
   t: TestContext,
   frames: ('old' | 'empty' | 'unmarked' | 'new' | 'wrong' | Error)[],
   markError?: Error,
+  legacy = false,
 ) {
   const calls: string[] = [];
   let frame = 'old';
@@ -52,7 +56,9 @@ function fixture(
       assert.equal(by, 'css selector');
       assert.equal(
         css,
-        'html:not([data-e2e-dashboard-reload]) [data-slot="app-root"]',
+        legacy
+          ? 'html:not([data-e2e-dashboard-reload]) #root'
+          : 'html:not([data-e2e-dashboard-reload]) [data-slot="app-root"]',
       );
       calls.push('find');
       const value = frames.shift();
@@ -64,7 +70,7 @@ function fixture(
       read: () => Promise<unknown>,
       options: { timeout: number },
     ) {
-      assert.equal(options.timeout, 5000);
+      assert.equal(options.timeout, legacy ? 30000 : 5000);
       while (frames.length) {
         const result = await read();
         if (result) return result;
@@ -88,6 +94,51 @@ test('a single refresh waits for a replacement root before executing script', as
   const calls = fixture(t, ['old', 'empty', 'new']);
   await refreshDashboardDocument(path);
   assert.deepEqual(calls, ['mark', 'refresh', 'find', 'find', 'find', 'read']);
+});
+
+test('legacy reload waits for the new root and keeps polling until navigation completes', async (t) => {
+  const calls = fixture(t, ['old', 'empty', 'new', 'new'], undefined, true);
+  let reads = 0;
+  await refreshApplicationRoot(async () => {
+    calls.push('observe');
+    return {
+      timeOrigin: 456,
+      readyState: ++reads === 2 ? 'complete' : 'interactive',
+    };
+  });
+  assert.deepEqual(calls, [
+    'mark',
+    'refresh',
+    'find',
+    'find',
+    'find',
+    'observe',
+    'find',
+    'observe',
+  ]);
+});
+
+test('the legacy root still fails when its marker disappears without a new time origin', async (t) => {
+  fixture(t, ['unmarked'], undefined, true);
+  await assert.rejects(
+    refreshApplicationRoot(async () => ({
+      timeOrigin: 123,
+      readyState: 'complete',
+    })),
+    /"replaced":false/,
+  );
+});
+
+test('a failed observation is not replaced by a later successful document', async (t) => {
+  const calls = fixture(t, ['new', 'new'], undefined, true);
+  const failure = new Error('read failed');
+  await assert.rejects(
+    refreshApplicationRoot(async () => {
+      throw failure;
+    }),
+    { cause: failure },
+  );
+  assert.deepEqual(calls, ['mark', 'refresh', 'find', 'cleanup']);
 });
 
 test('the old root cannot satisfy cleanup, even on the expected route', async (t) => {

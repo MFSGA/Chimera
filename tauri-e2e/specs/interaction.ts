@@ -1,4 +1,5 @@
 import type { ChainablePromiseElement } from 'webdriverio';
+import { stablePointerElement } from './current-element.js';
 import { markE2eStep } from './step-diagnostics.js';
 
 export { clickableElement, displayedElement } from './current-element.js';
@@ -37,12 +38,27 @@ export async function focusElement(element: ElementTarget, timeout = 15_000) {
   }
 }
 
+// Animated folder routes can replace a card between scrolling and pressing.
+// Re-query the link at its final position. Send the action only once.
+export async function clickStableElement(
+  element: WebdriverIO.Element,
+  selector: string,
+) {
+  await bringIntoViewport(element);
+  const target = await stablePointerElement(selector);
+  await performPointerClick(target);
+  return target;
+}
+
 export async function clickElement(element: ElementTarget, timeout = 15_000) {
   const target = await element.getElement();
   await target.waitForDisplayed({ timeout });
   markE2eStep('pointer', 'position target in viewport');
   await bringIntoViewport(target);
+  await performPointerClick(target);
+}
 
+async function performPointerClick(target: WebdriverIO.Element) {
   try {
     // WDIO's element.click() has repeatedly returned only after ~60 seconds
     // on Windows WebView2, even when the visible switch did change. Use the

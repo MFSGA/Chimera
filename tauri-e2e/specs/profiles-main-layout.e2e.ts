@@ -3,7 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { MutationOutcome } from '../../frontend/interface/src/ipc/bindings.js';
 import { readAppMessageCatalog, xpathLiteral } from './app-message-catalog.js';
-import { clickElement, displayedElement } from './interaction.js';
+import {
+  clickElement,
+  clickStableElement,
+  displayedElement,
+} from './interaction.js';
 import { openMainRoute } from './main-window.js';
 import {
   appliedValue,
@@ -491,8 +495,7 @@ describe('main profiles reference layout', () => {
         // This is a real mouse click on a visible action, followed below
         // by checking the destination page. `isClickable()` can report false
         // for an animated card even when a person can click its details icon.
-        // If WebDriver cannot click, clickElement reports the actual hit
-        // target/obstruction instead of silently weakening the acceptance.
+        // Recheck the actual pointer hit after positioning the moving card.
         // A user should be able to follow/copy this action's real destination.
         // Validate that navigation target before physically clicking it.
         detailsLink = await displayedElement(detailsSelector);
@@ -503,7 +506,7 @@ describe('main profiles reference layout', () => {
           `/main/profiles/profile/detail/${profileUid}`,
           'The folder card details link must target the Profile detail page.',
         );
-        await clickElement(detailsLink);
+        detailsLink = await clickStableElement(detailsLink, detailsSelector);
       } catch (cause) {
         // Capture the FAILED folder page before finally restores its layout;
         // afterTest screenshots otherwise show only the recovered main list.

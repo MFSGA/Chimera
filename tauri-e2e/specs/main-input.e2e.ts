@@ -124,6 +124,8 @@ describe('main ref input primitive', () => {
     const input = await modal.$('input');
     await input.waitForDisplayed({ timeout: 15_000 });
     await input.click();
+    // Focus changes the label position and font size independently. The
+    // position can cross the border while the glyphs are still shrinking.
     await browser.waitUntil(
       async () =>
         browser.execute((modalNode) => {
@@ -136,13 +138,15 @@ describe('main ref input primitive', () => {
             container &&
             label &&
             document.activeElement === input &&
+            getComputedStyle(label).fontSize === '14px' &&
             label.getBoundingClientRect().y <=
               container.getBoundingClientRect().y,
           );
         }, modal),
       {
         timeout: 5_000,
-        timeoutMsg: 'The focused input label did not reach its floating state.',
+        timeoutMsg:
+          'The focused input label did not settle at 14px above the border.',
       },
     );
     await browser.waitUntil(

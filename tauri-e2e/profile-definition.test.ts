@@ -8,7 +8,73 @@ import { remoteProfileDefinitionOf } from '../frontend/interface/src/ipc/profile
 import {
   appliedValue,
   checkedProfileReceipt,
+  waitForSingleScopedRevision,
 } from './specs/profile-fixtures.ts';
+
+// Exercise reads only. These observations model an older chain on the same
+// selected profile and do not stand in for a real runtime or rejected save.
+test('the editor baseline needs one matching applied transform and the same diagnostic revision', async (t) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'browser');
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'browser', previous);
+    else Reflect.deleteProperty(globalThis, 'browser');
+  });
+  const steps = [
+    { scoped: ['other', 'script'] },
+    { scoped: ['script'], applied: false },
+    { scoped: ['script'], host: 'unrelated' },
+    { scoped: ['script'], pending: true },
+    { scoped: ['script'], diagnostic: 50 },
+    { scoped: ['script'], failure: {} },
+    { scoped: ['script'] },
+  ];
+  let index = -1;
+  const driver = {
+    async waitUntil(
+      read: () => Promise<unknown>,
+      options: { timeout: number },
+    ) {
+      assert.equal(options.timeout, 30_000);
+      while (++index < steps.length) {
+        const result = await read();
+        if (result) return result;
+      }
+      throw new Error('fixture deadline');
+    },
+    async execute(_script: unknown, command: string) {
+      const step = steps[index];
+      if (command === 'get_runtime_transform_diagnostics') {
+        return {
+          revision: step.diagnostic ?? 51,
+          failure: step.failure ?? null,
+        };
+      }
+      assert.equal(command, 'inspect_applied_runtime');
+      return {
+        applied: step.applied ?? true,
+        effective_pending: step.pending ?? false,
+        revision: '51',
+        nodes: step.scoped.map((id) => ({
+          tag: {
+            kind: 'scoped_transform',
+            data: {
+              host_profile_id: step.host ?? 'source',
+              transform_profile_id: id,
+            },
+          },
+        })),
+      };
+    },
+  };
+  Object.defineProperty(globalThis, 'browser', {
+    value: driver,
+    configurable: true,
+  });
+  assert.deepEqual(await waitForSingleScopedRevision('source', 'script'), {
+    revision: 51,
+  });
+  assert.equal(index, steps.length - 1);
+});
 
 // Pure unit contract: map the committed typed Profile item into a remote
 // definition for editing, preserving source data and scoped transforms.
