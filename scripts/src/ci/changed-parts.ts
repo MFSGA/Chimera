@@ -39,8 +39,8 @@ export const CHANGE_RULES: readonly ChangeRule[] = [
     parts: [],
   },
   {
-    // Tauri's Rust tests check the generated TypeScript contract for drift.
-    patterns: ['frontend/interface/src/ipc/bindings.ts'],
+    // Tauri's Rust tests format the generated TypeScript before comparing it.
+    patterns: ['frontend/interface/src/ipc/bindings.ts', '.prettierrc.cjs'],
     parts: ['frontend', 'backend'],
   },
   {
@@ -177,6 +177,16 @@ export async function resolveChangedFiles(
   return result.stdout.toString('utf8').split('\0').filter(Boolean);
 }
 
+// specta_export::typescript_bindings_are_fresh uses the workspace formatter
+// and its plugins. A formatter upgrade can invalidate the checked-in bindings.
+function backendTools(dependencies: Record<string, string> = {}) {
+  return Object.fromEntries(
+    Object.entries(dependencies).filter(
+      ([name]) => name === '@tauri-apps/cli' || name.includes('prettier'),
+    ),
+  );
+}
+
 // Only narrow the root rule for proven JS dependency edits. Read both committed
 // blobs so an uncommitted file cannot mask changes to scripts or build inputs.
 async function rootBuildInputs(cwd: string, ref: string) {
@@ -191,8 +201,8 @@ async function rootBuildInputs(cwd: string, ref: string) {
     const { dependencies, devDependencies, ...inputs } = pkg;
     return {
       inputs,
-      cli: dependencies?.['@tauri-apps/cli'],
-      devCli: devDependencies?.['@tauri-apps/cli'],
+      dependencies: backendTools(dependencies),
+      devDependencies: backendTools(devDependencies),
     };
   } catch {
     return null;
