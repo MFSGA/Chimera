@@ -7,12 +7,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import {
+  captureFailure,
+  withBoundedWebDriverRequest,
+} from '../failure-evidence.js';
+import {
   FRONTEND_ERROR_REDACTION_RULES,
   sanitizeFrontendErrorCapture,
   sanitizeFrontendErrorMessage,
   type FrontendErrorCapture,
 } from '../privacy-safe-error.js';
-import { openMainRoute } from './main-window.js';
+import { waitForDisabledExit } from './current-element.js';
+import { displayedElement } from './interaction.js';
+import { ensureMainWindow, openMainRoute } from './main-window.js';
+import { runCleanupActions } from './profile-fixtures.js';
 
 const targetPath = '/main/dashboard';
 // Four 64px cells with 16px gaps fit in this half-open grid-width interval.
@@ -75,11 +82,6 @@ function formatSafeErrorDetails(error: unknown): string {
 function toSafeError(error: unknown): Error {
   return new Error(formatSafeErrorDetails(error));
 }
-
-type MutableWebDriverOptions = {
-  connectionRetryCount?: number;
-  connectionRetryTimeout?: number;
-};
 
 type CaptureResult<T> =
   | { ok: true; value: T }
@@ -187,30 +189,6 @@ async function readDashboardFrontendErrorCapture(): Promise<FrontendErrorCapture
       ? { status: 'captured' as const, events: [...capture.events] }
       : { status: 'not-installed' as const, events: [] };
   });
-}
-
-async function withBoundedWebDriverRequest<T>(
-  operation: () => Promise<T>,
-): Promise<T> {
-  const options = browser.options as MutableWebDriverOptions;
-  const previousTimeout = options.connectionRetryTimeout;
-  const previousRetryCount = options.connectionRetryCount;
-  options.connectionRetryTimeout = 5_000;
-  options.connectionRetryCount = 0;
-  try {
-    return await operation();
-  } finally {
-    if (previousTimeout === undefined) {
-      delete options.connectionRetryTimeout;
-    } else {
-      options.connectionRetryTimeout = previousTimeout;
-    }
-    if (previousRetryCount === undefined) {
-      delete options.connectionRetryCount;
-    } else {
-      options.connectionRetryCount = previousRetryCount;
-    }
-  }
 }
 
 async function captureWebDriverValue<T>(
@@ -577,7 +555,10 @@ async function refreshDashboardRouteForCleanup(): Promise<void> {
 let dashboardResizeAttempt = 0;
 
 describe('main dashboard reference layout', () => {
+  let originalSize: { width: number; height: number } | undefined;
   before(async () => {
+    await ensureMainWindow();
+    originalSize = await browser.getWindowSize();
     await browser.setWindowSize(1240, 638);
     const currentAppearance = await invoke<AppAppearance>('get_verge_config');
     originalThemeMode = currentAppearance.theme_mode ?? null;
@@ -606,17 +587,40 @@ describe('main dashboard reference layout', () => {
   });
 
   after(async () => {
-    if (originalThemeMode === undefined) return;
-    await invoke('patch_verge_config', {
-      payload: { theme_mode: originalThemeMode },
-    });
-    const restoredAppearance = await invoke<AppAppearance>('get_verge_config');
-    assert.equal(restoredAppearance.theme_mode ?? null, originalThemeMode);
+    await runCleanupActions('dashboard layout', [
+      { label: 'focus main window', run: ensureMainWindow },
+      {
+        label: 'restore theme',
+        run: async () => {
+          if (originalThemeMode === undefined) return;
+          await invoke('patch_verge_config', {
+            payload: { theme_mode: originalThemeMode },
+          });
+          const restored = await invoke<AppAppearance>('get_verge_config');
+          assert.equal(restored.theme_mode ?? null, originalThemeMode);
+        },
+      },
+      {
+        label: 'restore main window size',
+        run: async () => {
+          if (originalSize) {
+            await browser.setWindowSize(
+              originalSize.width,
+              originalSize.height,
+            );
+            assert.deepEqual(await browser.getWindowSize(), originalSize);
+          }
+        },
+      },
+    ]);
   });
 
   it('uses ref cards, real core artwork, and main settings links', async () => {
-    const container = await $('[data-slot="dashboard-widget-container"]');
-    await container.waitForDisplayed({ timeout: 15_000 });
+    await displayedElement(
+      '[data-slot="dashboard-widget-container"]',
+      15_000,
+      targetPath,
+    );
 
     await browser.waitUntil(
       async () =>
@@ -1301,12 +1305,7 @@ describe('main dashboard reference layout', () => {
         const dashboard = await $('[data-slot="dashboard-container"]');
         await dashboard.click({ button: 'right' });
       }
-      const editItem = await $(editMenuItemSelector);
-      await waitForObservedValue(
-        'Dashboard edit menu',
-        () => editItem.isDisplayed(),
-        Boolean,
-      );
+      const editItem = await displayedElement(editMenuItemSelector, 10_000);
       await editItem.click();
       await waitForObservedValue('Dashboard edit mode', isEditMode, Boolean);
     };
@@ -1409,10 +1408,10 @@ describe('main dashboard reference layout', () => {
 
     const ensureTrafficConfigOpen = async () => {
       if (!(await isTrafficConfigOpen())) {
-        const trigger = await $(
+        const trigger = await displayedElement(
           '[data-slot="widget-config-trigger"][data-widget-id="traffic-down"]',
+          5_000,
         );
-        await trigger.waitForDisplayed({ timeout: 5_000 });
         const beforeClick = await readTrafficTriggerHitTest();
         await trigger.click();
         try {
@@ -1502,56 +1501,6 @@ describe('main dashboard reference layout', () => {
           });
         }
       }, value);
-
-    const captureFailureBeforeCleanup = async (error: unknown) => {
-      if (!browser.sessionId) return;
-      const artifactDirectory =
-        process.env.CHIMERA_E2E_ARTIFACT_DIR ??
-        path.join(tmpdir(), 'chimera-e2e-artifacts');
-      const runId = path.basename(
-        process.env.CHIMERA_E2E_RUNTIME_DIR ?? `local-${process.pid}`,
-      );
-      const artifactBase = path.join(
-        artifactDirectory,
-        `dashboard-widget-config-${runId}-${process.pid}-${Date.now()}`,
-      );
-      const captureErrors: string[] = [];
-      try {
-        fs.mkdirSync(artifactDirectory, { recursive: true });
-      } catch (captureError) {
-        process.stderr.write(
-          `Could not create dashboard failure evidence: ${formatSafeErrorDetails(captureError)}\n`,
-        );
-        return;
-      }
-
-      await browser
-        .saveScreenshot(`${artifactBase}.before-cleanup.png`)
-        .catch((captureError) =>
-          captureErrors.push(formatSafeErrorDetails(captureError)),
-        );
-      await browser
-        .getPageSource()
-        .then((source) =>
-          fs.writeFileSync(`${artifactBase}.before-cleanup.html`, source),
-        )
-        .catch((captureError) =>
-          captureErrors.push(formatSafeErrorDetails(captureError)),
-        );
-      try {
-        fs.writeFileSync(
-          `${artifactBase}.before-cleanup.error.txt`,
-          formatSafeErrorDetails(error),
-        );
-      } catch (captureError) {
-        captureErrors.push(formatSafeErrorDetails(captureError));
-      }
-      if (captureErrors.length > 0) {
-        process.stderr.write(
-          `Dashboard failure evidence was incomplete: ${captureErrors.join('; ')}\n`,
-        );
-      }
-    };
 
     const restoreOriginalWidgetConfig = async (
       originalValue: string | null,
@@ -1821,9 +1770,17 @@ describe('main dashboard reference layout', () => {
       // A read error replaces widget controls with status cards. No
       // config/reset action may write over a newer storage format.
       const assertUnsupportedConfigBlocked = async () => {
-        const save = await $('[data-slot="dashboard-edit-save"]');
-        await save.waitForDisplayed({ timeout: 5000 });
+        const save = await displayedElement(
+          '[data-slot="dashboard-edit-save"]',
+          5000,
+        );
         assert.equal(await save.isEnabled(), false);
+        // Motion retains outgoing buttons for 200ms. They must already be
+        // disabled and inert, and must then disappear entirely.
+        await waitForDisabledExit(
+          '[data-slot="widget-config-trigger"], [data-slot="widget-config-reset"]',
+          5000,
+        );
         assert.equal(
           await $('[data-slot="widget-config-trigger"]').isExisting(),
           false,
@@ -1832,9 +1789,10 @@ describe('main dashboard reference layout', () => {
           await $('[data-slot="widget-config-reset"]').isExisting(),
           false,
         );
-        await $(
+        await displayedElement(
           '[data-slot="dashboard-edit-header"] [data-slot="widget-config-save-status"] button',
-        ).waitForDisplayed({ timeout: 5000 });
+          5000,
+        );
       };
       await assertUnsupportedConfigBlocked();
       assert.equal(
@@ -1920,7 +1878,12 @@ describe('main dashboard reference layout', () => {
     } catch (error) {
       testFailed = true;
       testError = error;
-      await captureFailureBeforeCleanup(error);
+      await captureFailure(
+        process.env.CHIMERA_E2E_ARTIFACT_DIR ??
+          path.join(tmpdir(), 'chimera-e2e-artifacts'),
+        'dashboard-widget-config-before-cleanup',
+        error,
+      );
     }
 
     try {

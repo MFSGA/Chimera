@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { clickElement, displayedElement } from './interaction.js';
+import {
+  clickableElement,
+  clickElement,
+  displayedElement,
+} from './interaction.js';
 import { ensureMainWindow, openMainRoute } from './main-window.js';
 
 // See docs/testing/contracts/profile-remote-validation.md.
@@ -39,11 +43,9 @@ async function openRemoteProfileForm() {
     await displayedElement('[data-slot="profile-import-remote-action"]'),
   );
 
-  const urlInput = await displayedElement(
+  return displayedElement(
     '[data-slot="create-profile-modal"] input[name="url"]',
   );
-  await urlInput.waitForDisplayed({ timeout: 15_000 });
-  return urlInput;
 }
 
 async function expectProfileIds(expected: string[]) {
@@ -73,10 +75,9 @@ describe('Chimera remote profile validation', () => {
     const initialProfileIds = await readProfileIds();
     await urlInput.setValue('');
 
-    const okButton = await displayedElement(
+    const okButton = await clickableElement(
       '[data-slot="create-profile-submit"]',
     );
-    await okButton.waitForClickable({ timeout: 15_000 });
     await okButton.click();
 
     await browser.waitUntil(

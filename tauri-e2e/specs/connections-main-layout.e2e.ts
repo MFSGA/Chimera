@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { displayedElement, focusElement } from './interaction.js';
+import {
+  clickableElement,
+  displayedElement,
+  focusElement,
+} from './interaction.js';
 import { openMainRoute } from './main-window.js';
 
 const targetPath = '/main/connections';
@@ -227,10 +231,10 @@ describe('main connections reference layout', () => {
     await focusElement(search);
     await browser.keys('__chimera_ref_search_clear__');
 
-    const clearButton = await displayedElement(
+    const clearButton = await clickableElement(
       '[data-slot="data-page-dock"] [data-slot="search-field-clear"]',
+      10_000,
     );
-    await clearButton.waitForClickable({ timeout: 10_000 });
     await browser.waitUntil(
       async () => new URL(await browser.getUrl()).searchParams.has('q'),
       {
@@ -296,10 +300,9 @@ describe('main connections reference layout', () => {
   });
 
   it('opens the reference column-settings dialog from the floating actions', async () => {
-    const button = await displayedElement(
+    const button = await clickableElement(
       '[data-slot="data-page-dock"] [data-slot="connections-column-settings"]',
     );
-    await button.waitForClickable({ timeout: 15_000 });
     await button.click();
     const first = await displayedElement(
       '[data-slot="connections-column-settings-item"]:first-child',

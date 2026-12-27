@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { displayedElement } from './interaction.js';
 import { ensureMainWindow, openMainRoute } from './main-window.js';
 
 // See docs/testing/contracts/settings-navigation.md.
@@ -71,16 +72,14 @@ async function writeThemeMode(themeMode: ThemeMode) {
   }, themeMode);
 }
 
-async function clickVisibleSettingsLink(href: string) {
-  for (const link of await $$(
+async function openSettingsSection(href: string) {
+  const link = await displayedElement(
     `[data-slot="settings-sidebar-scroll-area"] a[href="${href}"]`,
-  )) {
-    if (await link.isDisplayed()) {
-      await link.click();
-      return;
-    }
-  }
-  throw new Error(`No visible settings link: ${href}`);
+  );
+  await link.click();
+  await waitForActiveSettingsLink(href);
+  return (slot: string) =>
+    displayedElement(`[data-slot="${slot}"]`, 15_000, href);
 }
 
 async function waitForActiveSettingsLink(href: string) {
@@ -124,26 +123,6 @@ async function waitForActiveSettingsLink(href: string) {
       { cause: error },
     );
   }
-}
-
-async function visibleElement(selector: string) {
-  let visible: WebdriverIO.Element | undefined;
-  await browser.waitUntil(
-    async () => {
-      for (const element of await $$(selector)) {
-        if (await element.isDisplayed()) {
-          visible = element;
-          return true;
-        }
-      }
-      return false;
-    },
-    {
-      timeout: 15_000,
-      timeoutMsg: `No visible element matches: ${selector}`,
-    },
-  );
-  return visible!;
 }
 
 describe('main settings reference layout', () => {
@@ -228,6 +207,7 @@ describe('main settings reference layout', () => {
     if (windowSize) {
       await attemptCleanup('restore the original window size', async () => {
         await browser.setWindowSize(windowSize.width, windowSize.height);
+        assert.deepEqual(await browser.getWindowSize(), windowSize);
       });
     }
     if (cleanupErrors.length) {
@@ -343,34 +323,23 @@ describe('main settings reference layout', () => {
   });
 
   it('navigates from proxy settings to service settings and back through visible links', async () => {
-    await clickVisibleSettingsLink('/main/settings/system/service');
+    const service = await openSettingsSection('/main/settings/system/service');
+    await service('system-launch-container');
 
-    const startup = await visibleElement(
-      '[data-slot="system-launch-container"]',
-    );
-    await startup.waitForDisplayed({ timeout: 15_000 });
-    await waitForActiveSettingsLink('/main/settings/system/service');
-
-    await clickVisibleSettingsLink('/main/settings/system/proxy');
-
-    const mode = await visibleElement('[data-slot="proxy-mode-container"]');
-    await mode.waitForDisplayed({ timeout: 15_000 });
-    await waitForActiveSettingsLink('/main/settings/system/proxy');
+    const proxy = await openSettingsSection('/main/settings/system/proxy');
+    await proxy('proxy-mode-container');
   });
 
   it('opens the reference control-channel settings through the sidebar', async () => {
-    await clickVisibleSettingsLink('/main/settings/clash/control');
+    const section = await openSettingsSection('/main/settings/clash/control');
 
-    await waitForActiveSettingsLink('/main/settings/clash/control');
     for (const slot of [
       'control-channel-settings-container',
       'control-channel-selector-card',
       'disable-http-controller-card',
       'external-controller-settings-container',
     ]) {
-      await (
-        await visibleElement(`[data-slot="${slot}"]`)
-      ).waitForDisplayed({ timeout: 15_000 });
+      await section(slot);
     }
 
     assert.equal(
@@ -380,24 +349,17 @@ describe('main settings reference layout', () => {
   });
 
   it('opens network settings and displays the existing port controls', async () => {
-    await clickVisibleSettingsLink('/main/settings/clash/network');
+    const section = await openSettingsSection('/main/settings/clash/network');
 
-    const portSettings = await visibleElement(
-      '[data-slot="port-settings-container"]',
-    );
-    await portSettings.waitForDisplayed({ timeout: 15_000 });
+    await section('port-settings-container');
     for (const slot of [
       'mixed-port-config-card',
       'socks_port-config-card',
       'http_port-config-card',
       'tun-settings-container',
     ]) {
-      await (
-        await visibleElement(`[data-slot="${slot}"]`)
-      ).waitForDisplayed({ timeout: 15_000 });
+      await section(slot);
     }
-
-    await waitForActiveSettingsLink('/main/settings/clash/network');
 
     assert.equal(
       new URL(await browser.getUrl()).pathname,
@@ -406,18 +368,11 @@ describe('main settings reference layout', () => {
   });
 
   it('opens the tray and window settings from the new reference navigation', async () => {
-    await clickVisibleSettingsLink('/main/settings/chimera/tray');
+    const section = await openSettingsSection('/main/settings/chimera/tray');
 
-    const traySettings = await visibleElement(
-      '[data-slot="tray-settings-container"]',
-    );
-    const windowSettings = await visibleElement(
-      '[data-slot="window-settings-container"]',
-    );
-    await traySettings.waitForDisplayed({ timeout: 15_000 });
-    await windowSettings.waitForDisplayed({ timeout: 15_000 });
+    await section('tray-settings-container');
+    await section('window-settings-container');
 
-    await waitForActiveSettingsLink('/main/settings/chimera/tray');
     assert.equal(
       new URL(await browser.getUrl()).pathname,
       '/main/settings/chimera/tray',
@@ -425,23 +380,17 @@ describe('main settings reference layout', () => {
   });
 
   it('opens the reference log settings and exposes labeled storage sliders', async () => {
-    await clickVisibleSettingsLink('/main/settings/chimera/logs');
-    await waitForActiveSettingsLink('/main/settings/chimera/logs');
+    const section = await openSettingsSection('/main/settings/chimera/logs');
     for (const slot of [
       'app-log-settings-container',
       'core-log-settings-container',
       'traffic-settings-container',
       'log-file-config-card',
-      'core-log-storage-config-card',
       'core-log-compression-selector',
     ]) {
-      await (
-        await visibleElement(`[data-slot="${slot}"]`)
-      ).waitForDisplayed({ timeout: 15_000 });
+      await section(slot);
     }
-    const storage = await visibleElement(
-      '[data-slot="core-log-storage-config-card"]',
-    );
+    const storage = await section('core-log-storage-config-card');
     const sliders = await storage.$$('input[type="range"]');
     assert.equal(await sliders.length, 2);
     for (const slider of sliders) {
@@ -456,9 +405,8 @@ describe('main settings reference layout', () => {
     it(`opens desktop ${route} settings from the sidebar`, async () => {
       const href = `/main/settings/chimera/${route}`;
       assert.notEqual(new URL(await browser.getUrl()).pathname, href);
-      await clickVisibleSettingsLink(href);
-      await waitForActiveSettingsLink(href);
-      await visibleElement(`[data-slot="${slot}"]`);
+      const section = await openSettingsSection(href);
+      await section(slot);
       await browser.waitUntil(
         async () => {
           for (const heading of await $$(
@@ -482,12 +430,12 @@ describe('main settings reference layout', () => {
   }
 
   it('opens public IP settings while retaining the original controls', async () => {
-    await clickVisibleSettingsLink('/main/settings/chimera/public-ip');
+    const section = await openSettingsSection(
+      '/main/settings/chimera/public-ip',
+    );
 
-    const settings = await visibleElement('[data-slot="public-ip-settings"]');
-    await settings.waitForDisplayed({ timeout: 15_000 });
+    await section('public-ip-settings');
 
-    await waitForActiveSettingsLink('/main/settings/chimera/public-ip');
     assert.equal(
       new URL(await browser.getUrl()).pathname,
       '/main/settings/chimera/public-ip',
