@@ -3,7 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Key } from 'webdriverio';
 import type { MutationOutcome } from '../../frontend/interface/src/ipc/bindings.js';
-import { displayedElement, focusElement } from './interaction.js';
+import {
+  clickableElement,
+  displayedElement,
+  focusElement,
+} from './interaction.js';
 import { openMainRoute } from './main-window.js';
 import { committedValue } from './profile-fixtures.js';
 
@@ -219,10 +223,9 @@ describe('Mihomo MIPS controller settings', () => {
       await patch('patch_clash_config', { tun_stack: 'gvisor' });
       await openMainRoute(targetPath);
 
-      const stackTrigger = await displayedElement(
+      const stackTrigger = await clickableElement(
         '[data-slot="tun-stack-selector-trigger"]',
       );
-      await stackTrigger.waitForClickable({ timeout: 15_000 });
       await focusElement(stackTrigger);
       await browser.keys(Key.Enter);
       await browser.waitUntil(

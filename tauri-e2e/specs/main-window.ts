@@ -1,3 +1,5 @@
+import { captureFailure } from '../failure-evidence.js';
+
 async function invoke<T>(command: string, args?: Record<string, unknown>) {
   return browser.execute(
     async (name, parameters) => {
@@ -115,6 +117,8 @@ async function readMainRouteSettledState(selectors: readonly string[]) {
           opacity >= 0.99 &&
           nestedSettled,
         pathname: location.pathname,
+        visibility: document.visibilityState,
+        focused: document.hasFocus(),
         routeHosts: groups.map((hosts) =>
           hosts.map((host) => ({
             slot: host.getAttribute('data-slot'),
@@ -152,10 +156,16 @@ async function waitForMainRouteSettled(
       },
     );
   } catch (cause) {
-    throw new Error(
-      `The Chimera main route animation did not settle. Last state: ${JSON.stringify(lastState)}`,
+    const error = new Error(
+      `The Chimera main route animation did not settle. Last observation: ${JSON.stringify(lastState)}`,
       { cause },
     );
+    await captureFailure(
+      process.env.CHIMERA_E2E_ARTIFACT_DIR,
+      'wait-main-route',
+      error,
+    );
+    throw error;
   }
 }
 

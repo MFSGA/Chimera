@@ -5,17 +5,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createControllerPortReservation } from './controller-port-reservation.js';
 import { seedE2eDisabledAutoUpdate } from './e2e-update-preference.js';
+import { captureFailedTest, recordFailedSpecs } from './failure-evidence.js';
 import { mergeWdioLogMaskingPatterns } from './privacy-safe-error.js';
 import {
   captureWindowsProxySettings,
   cleanupE2eProcesses,
   restoreWindowsProxySettings,
 } from './process-cleanup.js';
-import {
-  cleanupRuntimeDirectory,
-  pruneRuntimeDirectories,
-  resolveRuntimeDirectory,
-} from './runtime-path.js';
+import { allocateRuntimeDirectory } from './runtime-path.js';
 import { e2eSuites } from './spec-suites.js';
 import { assertSystemLifecyclePreflight } from './system-lifecycle-preflight.js';
 
@@ -127,17 +124,11 @@ const occupiedControllerPort = process.env.CHIMERA_E2E_OCCUPY_CONTROLLER_PORT
   : null;
 let controllerPortReservation: Server | null = null;
 let initialEntryUrl: string | null = null;
-const ownsRuntimeDirectory = !process.env.CHIMERA_E2E_RUNTIME_DIR;
-const runtimeDirectory = resolveRuntimeDirectory(
-  runtimeRootDirectory,
-  process.env.CHIMERA_E2E_RUNTIME_DIR,
-);
-
-pruneRuntimeDirectories(runtimeRootDirectory, { exclude: [runtimeDirectory] });
-
-if (ownsRuntimeDirectory) {
-  process.env.CHIMERA_E2E_RUNTIME_DIR = runtimeDirectory;
-}
+const { directory: runtimeDirectory, cleanup: cleanupRuntime } =
+  allocateRuntimeDirectory(
+    runtimeRootDirectory,
+    process.env.CHIMERA_E2E_RUNTIME_DIR,
+  );
 
 const configDirectoryOverride = path.join(runtimeDirectory, 'config');
 const dataDirectoryOverride = path.join(runtimeDirectory, 'data');
@@ -145,48 +136,76 @@ const artifactDirectory = process.env.CHIMERA_E2E_ARTIFACT_DIR
   ? path.resolve(process.env.CHIMERA_E2E_ARTIFACT_DIR)
   : null;
 
-fs.mkdirSync(configDirectoryOverride, { recursive: true });
-fs.mkdirSync(dataDirectoryOverride, { recursive: true });
-
-const configFixtureDirectory = process.env.CHIMERA_E2E_CONFIG_FIXTURE
-  ? path.resolve(process.env.CHIMERA_E2E_CONFIG_FIXTURE)
-  : mainWindowProfileAutoUpdate
-    ? path.join(configDirectory, 'fixtures/profile-auto-update-main')
-    : null;
-const configFixtureMarker = path.join(
-  runtimeDirectory,
-  '.config-fixture-seeded',
-);
-
-if (configFixtureDirectory && !fs.existsSync(configFixtureMarker)) {
-  const fixture = fs.statSync(configFixtureDirectory);
-  if (!fixture.isDirectory()) {
-    throw new Error(
-      `CHIMERA_E2E_CONFIG_FIXTURE is not a directory: ${configFixtureDirectory}`,
-    );
+function releaseRuntimeDirectory() {
+  if (!cleanupRuntime) return;
+  if (
+    !cleanupRuntime() &&
+    fs.lstatSync(runtimeDirectory, { throwIfNoEntry: false })
+  ) {
+    throw new Error('Refusing to remove a replaced E2E runtime directory.');
   }
-
-  const existing = fs.readdirSync(configDirectoryOverride);
-  if (existing.length > 0) {
-    throw new Error(
-      `Refusing to seed a non-empty E2E config directory: ${configDirectoryOverride}`,
-    );
-  }
-
-  for (const entry of fs.readdirSync(configFixtureDirectory)) {
-    fs.cpSync(
-      path.join(configFixtureDirectory, entry),
-      path.join(configDirectoryOverride, entry),
-      { recursive: true },
-    );
-  }
-  fs.writeFileSync(configFixtureMarker, configFixtureDirectory);
+  delete process.env.CHIMERA_E2E_RUNTIME_DIR;
 }
 
-// Only seed test-owned runtime config; the shipped application's default stays on.
-// Upgrade phases must retain their source-version configuration unchanged.
-if (!process.env.CHIMERA_E2E_UPGRADE_PHASE) {
-  seedE2eDisabledAutoUpdate(configDirectoryOverride);
+// WDIO has no onComplete hook if loading this config fails.
+try {
+  fs.mkdirSync(configDirectoryOverride, { recursive: true });
+  fs.mkdirSync(dataDirectoryOverride, { recursive: true });
+
+  const configFixtureDirectory = process.env.CHIMERA_E2E_CONFIG_FIXTURE
+    ? path.resolve(process.env.CHIMERA_E2E_CONFIG_FIXTURE)
+    : mainWindowProfileAutoUpdate
+      ? path.join(configDirectory, 'fixtures/profile-auto-update-main')
+      : null;
+  const configFixtureMarker = path.join(
+    runtimeDirectory,
+    '.config-fixture-seeded',
+  );
+
+  if (configFixtureDirectory && !fs.existsSync(configFixtureMarker)) {
+    const fixture = fs.statSync(configFixtureDirectory);
+    if (!fixture.isDirectory()) {
+      throw new Error(
+        `CHIMERA_E2E_CONFIG_FIXTURE is not a directory: ${configFixtureDirectory}`,
+      );
+    }
+
+    const existing = fs.readdirSync(configDirectoryOverride);
+    if (existing.length > 0) {
+      throw new Error(
+        `Refusing to seed a non-empty E2E config directory: ${configDirectoryOverride}`,
+      );
+    }
+
+    for (const entry of fs.readdirSync(configFixtureDirectory)) {
+      fs.cpSync(
+        path.join(configFixtureDirectory, entry),
+        path.join(configDirectoryOverride, entry),
+        { recursive: true },
+      );
+    }
+    fs.writeFileSync(configFixtureMarker, configFixtureDirectory);
+  }
+
+  // Only seed test-owned runtime config; the shipped application's default stays on.
+  // Upgrade phases must retain their source-version configuration unchanged.
+  if (!process.env.CHIMERA_E2E_UPGRADE_PHASE) {
+    seedE2eDisabledAutoUpdate(configDirectoryOverride);
+  }
+
+  if (cleanupRuntime) {
+    process.env.CHIMERA_E2E_RUNTIME_DIR = runtimeDirectory;
+  }
+} catch (error) {
+  try {
+    releaseRuntimeDirectory();
+  } catch (cleanupError) {
+    throw new AggregateError(
+      [error, cleanupError],
+      'E2E runtime setup and cleanup both failed.',
+    );
+  }
+  throw error;
 }
 
 type TauriBrowser = WebdriverIO.Browser & {
@@ -316,40 +335,6 @@ async function prepareTauriServiceTeardown(): Promise<void> {
   );
 }
 
-function sanitizeArtifactPart(value: string): string {
-  return value.replace(/[^a-z0-9._-]+/gi, '-').replace(/^-+|-+$/g, '');
-}
-
-async function captureFailedTest(
-  test: { parent?: string; title?: string },
-  _context: unknown,
-  result: { passed: boolean; error?: unknown },
-): Promise<void> {
-  if (!artifactDirectory || !result || result.passed || !browser.sessionId) {
-    return;
-  }
-
-  const name = [test.parent, test.title]
-    .filter((part): part is string => Boolean(part))
-    .map(sanitizeArtifactPart)
-    .filter(Boolean)
-    .join('-');
-  const artifactBase = path.join(
-    artifactDirectory,
-    name || `failed-test-${process.pid}`,
-  );
-
-  fs.mkdirSync(artifactDirectory, { recursive: true });
-  await browser.saveScreenshot(`${artifactBase}.png`).catch(() => undefined);
-  await browser
-    .getPageSource()
-    .then((source) => fs.writeFileSync(`${artifactBase}.html`, source))
-    .catch(() => undefined);
-  if (result.error) {
-    fs.writeFileSync(`${artifactBase}.error.txt`, String(result.error));
-  }
-}
-
 export const config: WebdriverIO.Config = {
   runner: 'local',
   specs: [...e2eSuites.smoke],
@@ -396,11 +381,15 @@ export const config: WebdriverIO.Config = {
     timeout: 120_000,
   },
   onPrepare: reserveControllerPort,
+  onWorkerEnd: (_cid, exitCode, specs, _retries, signal) => {
+    if (exitCode !== 0 || signal) recordFailedSpecs(artifactDirectory, specs);
+  },
   before: captureInitialEntryUrl,
   beforeSuite: async (suite) => {
     if (!suite.parent) await resetE2eWindowState();
   },
   afterTest: captureFailedTest,
+  afterHook: captureFailedTest,
   afterSuite: async (suite) => {
     if (!suite.parent) await resetE2eWindowState();
   },
@@ -414,9 +403,7 @@ export const config: WebdriverIO.Config = {
         );
       } finally {
         try {
-          if (ownsRuntimeDirectory) {
-            cleanupRuntimeDirectory(runtimeRootDirectory, runtimeDirectory);
-          }
+          releaseRuntimeDirectory();
         } finally {
           restoreWindowsProxySettings(hostProxySnapshot);
         }

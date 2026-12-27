@@ -1534,3 +1534,8 @@ At `50364f93` the frontend CI commands selected 46 of 108 test files. The 37 Web
 
 - In `fdb7b8a66`, the leaving AnimatedOutlet froze `matchesId` and `getRouteMatchStore`. TanStack Router 1.170.46 reads `ids` and `getMatchStore(routeId)`. The outgoing tree could mount the incoming child, and a settings link could keep reading the previous location. Chromium reproduced five failures in the six upstream cases and a missing active link after a Dashboard → Settings click.
 - The frozen stores from `ref@beddab478` passed all seven cases in `frontend/chimera/tests/animated-outlet.browser.test.tsx`. Exercise both the leaving page and the live link after router upgrades. This reproduction does not identify the cause of every historical Windows timeout.
+
+### 2026-12-27 — Unix E2E runtime path length
+
+- The default directory in `fdb7b8a66` placed a UUID below the checkout. In a nested macOS worktree, even `config/runtime/control/core-1.sock` reached 153 bytes. The desktop log reported `path must be shorter than SUN_LEN` and the Dashboard showed a stopped core.
+- A private short directory brings the largest epoch path to 85 bytes on this Mac. The socket bound successfully and the same binary showed Mihomo 1.19.36 running with Unix IPC. Check length in bytes, worker inheritance and cleanup ownership in `tauri-e2e/runtime-path.test.ts`. A running core alone does not prove the UI passed.

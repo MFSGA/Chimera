@@ -4,6 +4,47 @@ import path from 'node:path';
 
 export const DEFAULT_RUNTIME_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
+/** Only the launcher allocates a run. Workers inherit its path as an override. */
+export function allocateRuntimeDirectory(
+  runtimeRootDirectory: string,
+  override?: string,
+): { directory: string; cleanup?: () => boolean } {
+  if (override) return { directory: path.resolve(override) };
+
+  if (process.platform === 'win32') {
+    const directory = resolveRuntimeDirectory(runtimeRootDirectory);
+    pruneRuntimeDirectories(runtimeRootDirectory, { exclude: [directory] });
+    return {
+      directory,
+      cleanup: () => cleanupRuntimeDirectory(runtimeRootDirectory, directory),
+    };
+  }
+
+  // The canonical config/runtime/control/core-<epoch>.sock path must fit
+  // sockaddr_un. Both the checkout and macOS TMPDIR can exceed that limit.
+  const root = fs.realpathSync('/tmp');
+  const directory = fs.mkdtempSync(path.join(root, 'chimera-e2e-'));
+  const owned = fs.lstatSync(directory, { bigint: true });
+  return {
+    directory,
+    cleanup() {
+      // Never prune the shared temp root or remove a substituted entry.
+      const current = fs.lstatSync(directory, {
+        bigint: true,
+        throwIfNoEntry: false,
+      });
+      if (
+        current?.dev !== owned.dev ||
+        current.ino !== owned.ino ||
+        current.birthtimeNs !== owned.birthtimeNs
+      ) {
+        return false;
+      }
+      return cleanupRuntimeDirectory(root, directory);
+    },
+  };
+}
+
 /** Resolve one isolated runtime directory for a complete E2E run. */
 export function resolveRuntimeDirectory(
   runtimeRootDirectory: string,

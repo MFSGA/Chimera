@@ -855,15 +855,14 @@ describe('main proxy node reference layout', () => {
       const open = await displayedElement(
         '[data-slot="proxies-node-search-button"]',
       );
-      await open.waitForDisplayed({ timeout: 15_000 });
       await clickElement(open);
 
       const overlay = await displayedElement(
         '[data-slot="proxies-node-search-overlay"]',
       );
-      await overlay.waitForDisplayed({ timeout: 15_000 });
-      const field = await $('[data-slot="proxies-node-search-field"]');
-      await field.waitForDisplayed({ timeout: 15_000 });
+      const field = await displayedElement(
+        '[data-slot="proxies-node-search-field"]',
+      );
       await field.setValue('nonexistent-proxy-for-small-screen');
       await $('[data-slot="proxies-node-no-match"]').waitForDisplayed({
         timeout: 15_000,

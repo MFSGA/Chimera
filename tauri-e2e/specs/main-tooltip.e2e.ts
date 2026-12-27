@@ -37,7 +37,6 @@ describe('main tooltip reference surface', () => {
     const tooltipTrigger = await displayedElement(
       '[data-slot="connections-column-settings"]',
     );
-    await tooltipTrigger.waitForDisplayed({ timeout: 15_000 });
     const target = await browser.execute((element) => {
       const rect = element.getBoundingClientRect();
       const x = Math.round(rect.left + rect.width / 2);
