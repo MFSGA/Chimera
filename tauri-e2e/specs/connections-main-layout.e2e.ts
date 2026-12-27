@@ -6,21 +6,16 @@ import {
   displayedElement,
   focusElement,
 } from './interaction.js';
-import { openMainRoute } from './main-window.js';
+import { useMainLayoutWindow } from './main-window.js';
 
 const targetPath = '/main/connections';
 
 describe('main connections reference layout', () => {
-  before(async () => {
-    await browser.setWindowSize(1240, 638);
-    await browser.execute(() => {
-      localStorage.setItem(btoa('paraglide-language-cache'), 'zh-cn');
-    });
-  });
+  const openLayout = useMainLayoutWindow();
 
   beforeEach(async () => {
     try {
-      await openMainRoute(targetPath);
+      await openLayout(targetPath);
     } catch (error) {
       const state = await browser.execute(() => {
         const root = document.getElementById('root');
@@ -55,7 +50,6 @@ describe('main connections reference layout', () => {
         ),
       { timeout: 10_000, timeoutMsg: 'Connections did not reset to Active.' },
     );
-    await browser.setWindowSize(1240, 638);
   });
 
   it('keeps the ref empty-state, toolbar, and context-menu structure', async () => {

@@ -1539,3 +1539,8 @@ At `50364f93` the frontend CI commands selected 46 of 108 test files. The 37 Web
 
 - The default directory in `fdb7b8a66` placed a UUID below the checkout. In a nested macOS worktree, even `config/runtime/control/core-1.sock` reached 153 bytes. The desktop log reported `path must be shorter than SUN_LEN` and the Dashboard showed a stopped core.
 - A private short directory brings the largest epoch path to 85 bytes on this Mac. The socket bound successfully and the same binary showed Mihomo 1.19.36 running with Unix IPC. Check length in bytes, worker inheritance and cleanup ownership in `tauri-e2e/runtime-path.test.ts`. A running core alone does not prove the UI passed.
+
+### 2026-12-27 — Layout specs leaking a language preference
+
+- In `f210e4c95`, running proxy nodes → logs → settings → dashboard in an English macOS session exposed two setup errors. Logs resized the legacy window and wrote `zh-cn` to a shared cache. Settings then captured and restored that value. Dashboard rendered a Chinese menu during refresh and an English one by the time of the pre-cleanup screenshot. The pathname request timed out before resizing. The cache leak is confirmed. The captures do not establish precisely when a second navigation interrupted a driver request.
+- About, Connections and Logs use layout selectors independent of language. Select main before resizing, leave its cache untouched and check both values at teardown. In the same sequence with these setup changes, Settings read `en` and the dashboard completed its 400px → 1240px checks. See the [isolation contract](docs/testing/contracts/e2e-dynamic-targets.md).
