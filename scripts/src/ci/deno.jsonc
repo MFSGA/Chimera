@@ -1,8 +1,8 @@
 {
   "imports": {
-    "@std/path": "jsr:@std/path@^1.1.5",
+    "@std/path": "jsr:@std/path@1.1.5",
   },
-  "nodeModulesDir": "auto",
+  "nodeModulesDir": "none",
   "compilerOptions": {
     "lib": ["deno.ns", "dom", "dom.iterable", "esnext"],
   },
