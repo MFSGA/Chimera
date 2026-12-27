@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { refreshApplicationRoot } from './dashboard-refresh.js';
 
 interface VergeConfig {
   enable_auto_check_update?: boolean;
@@ -28,9 +29,11 @@ interface FrontendObservation {
 }
 
 async function readFrontendState(): Promise<FrontendState> {
-  return browser.execute(() => {
+  // On WebView2 the callback returns through the driver's message channel.
+  // A script result stored on window can disappear while the page loads.
+  return browser.executeAsync((done: (value: FrontendState) => void) => {
     const root = document.getElementById('root');
-    return {
+    done({
       href: window.location.href,
       title: document.title,
       readyState: document.readyState,
@@ -38,7 +41,7 @@ async function readFrontendState(): Promise<FrontendState> {
       rootChildCount: root?.childElementCount ?? 0,
       hasTauriInternals: '__TAURI_INTERNALS__' in window,
       visibilityState: document.visibilityState,
-    };
+    });
   });
 }
 
@@ -109,35 +112,28 @@ async function waitForApp(
   });
 }
 
-async function waitForDocumentComplete(
+async function refreshApplicationDocument(
   phase: string,
   observations: FrontendObservation[],
-  previousTimeOrigin: number,
 ): Promise<void> {
   let lastState: FrontendState | null = null;
   let observedAt: string | null = null;
   try {
-    await browser.waitUntil(
-      async () => {
-        lastState = await readFrontendState();
-        observedAt = new Date().toISOString();
-        return (
-          lastState.readyState === 'complete' &&
-          lastState.timeOrigin !== previousTimeOrigin
-        );
-      },
-      {
-        timeout: 30_000,
-        interval: 500,
-        timeoutMsg: `A new Chimera document did not finish navigation during ${phase}.`,
-      },
-    );
+    await refreshApplicationRoot(async () => {
+      lastState = await readFrontendState();
+      observedAt = new Date().toISOString();
+      return lastState;
+    });
   } catch (cause) {
     observations.push({
       phase,
       observedAt: observedAt ?? new Date().toISOString(),
       state: lastState,
       error: cause instanceof Error ? cause.message : String(cause),
+      webDriverError:
+        /invalid session id|no such session|session is not active/i.test(
+          errorDetails(cause),
+        ),
     });
     throw new Error(
       `The Chimera document did not finish navigation during ${phase}. Last observed state: ${JSON.stringify(lastState)}.`,
@@ -472,26 +468,8 @@ describe('typed application state ownership', () => {
 
       phase = 'before refresh';
       await observeFrontend(phase, observations);
-      const previousTimeOrigin = await browser.execute(
-        () => performance.timeOrigin,
-      );
-      phase = 'refresh';
-      try {
-        await browser.refresh();
-      } catch (error) {
-        observations.push({
-          phase,
-          observedAt: new Date().toISOString(),
-          state: null,
-          error: error instanceof Error ? error.message : String(error),
-          webDriverError: true,
-        });
-        throw error;
-      }
-      phase = 'refresh returned';
-      await observeFrontend(phase, observations);
       phase = 'document load after refresh';
-      await waitForDocumentComplete(phase, observations, previousTimeOrigin);
+      await refreshApplicationDocument(phase, observations);
       phase = 'render after refresh';
       await waitForApp(phase, observations, 60_000);
 
