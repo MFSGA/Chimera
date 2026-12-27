@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { WORKSPACE_ROOT } from '../shared/repo-paths.ts';
 import {
   changedParts,
+  classifyChanges,
   creditsChanged,
   partsOf,
   ZERO_SHA,
@@ -19,12 +20,17 @@ const sorted = (parts: Iterable<Part>) => [...parts].sort();
 test('files map to the parts that check them', () => {
   const cases: [string, Part[]][] = [
     ['README.md', []],
+    ['.github/WORKFLOWS.md', []],
     ['docs/testing/README.md', []],
     ['frontend/chimera/src/main.tsx', ['frontend']],
     ['tauri-e2e/specs/smoke.e2e.ts', ['frontend']],
     ['frontend/chimera/README.md', ['frontend']],
     ['package.json', ['backend', 'frontend', 'scripts']],
-    ['pnpm-lock.yaml', ['backend', 'frontend', 'scripts']],
+    ['pnpm-lock.yaml', ['frontend', 'scripts']],
+    ['pnpm-workspace.yaml', ['frontend', 'scripts']],
+    ['.npmrc', ['frontend', 'scripts']],
+    ['renovate.json', ['scripts']],
+    ['.github/workflows/renovate.yaml', ['scripts']],
     ['credits/components.toml', ['backend', 'frontend', 'scripts']],
     ['frontend/interface/src/ipc/bindings.ts', ['backend', 'frontend']],
     ['skills/chimera-cli/SKILL.md', ['backend']],
@@ -88,6 +94,71 @@ test('credits cover dependency inputs in every workspace', () => {
 });
 
 const execFileAsync = promisify(execFile);
+
+// Dependency routing contract: real Git blobs, no packages installed and no
+// assumptions about runner availability. A stale working copy must not narrow CI.
+test('only JS dependency edits narrow the root package rule, preserving credits and mixed changes', async () => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'chimera-ci-'));
+  const file = path.join(cwd, 'package.json');
+  const git = async (...args: string[]) =>
+    (await execFileAsync('git', args, { cwd })).stdout.trim();
+  async function commit(contents: string) {
+    await writeFile(file, contents);
+    await git('add', '-A');
+    await git(
+      '-c',
+      'user.name=CI fixture',
+      '-c',
+      'user.email=test@example.invalid',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-qm',
+      'fixture',
+    );
+    return git('rev-parse', 'HEAD');
+  }
+  const original = { version: '1.0.0', devDependencies: { vite: '8.0.0' } };
+  const updated = { ...original, devDependencies: { vite: '8.0.1' } };
+  try {
+    await git('init', '-q');
+    const base = await commit(JSON.stringify(original));
+    await writeFile(path.join(cwd, 'pnpm-lock.yaml'), 'fixture');
+    await commit(JSON.stringify(updated));
+    const js = await classifyChanges(cwd, base);
+    assert.deepEqual(sorted(js.parts), ['frontend', 'scripts']);
+    assert.equal(js.credits, true);
+    for (const contents of [
+      JSON.stringify({ ...updated, version: '1.1.0' }),
+      JSON.stringify({ ...updated, scripts: { build: 'changed' } }),
+      JSON.stringify({ ...updated, packageManager: 'pnpm@12.0.0' }),
+      JSON.stringify({
+        ...updated,
+        devDependencies: { '@tauri-apps/cli': '2.0.0' },
+      }),
+      '{',
+    ]) {
+      await commit(contents);
+      await writeFile(file, JSON.stringify(original));
+      const result = await classifyChanges(cwd, base);
+      assert.deepEqual(
+        sorted(result.parts),
+        ['backend', 'frontend', 'scripts'],
+        contents,
+      );
+      assert.equal(result.credits, true);
+    }
+    await writeFile(path.join(cwd, 'rust-toolchain.toml'), 'fixture');
+    await commit(JSON.stringify(updated));
+    assert.deepEqual(sorted((await classifyChanges(cwd, base)).parts), [
+      'backend',
+      'frontend',
+      'scripts',
+    ]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
 
 test('Node CLI reports changes and appends GITHUB_OUTPUT with every output', async () => {
   const temp = await mkdtemp(path.join(tmpdir(), 'chimera-changed-parts-'));

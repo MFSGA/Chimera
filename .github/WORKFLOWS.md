@@ -11,7 +11,7 @@
 | `ci.yaml`（CI）                         | PR、合并队列、推送至 main、master、dev、release-*，不含 PR 关闭 | 默认只读，Changes 额外读取 Actions 历史。推送以同分支上一次成功的 CI 为基线，基线不可用时全量检查，保留运行中的推送检查。                                                                                                       |
 | `ci-closed.yaml`                        | 上述目标分支的 PR 关闭                                          | 无权限且不检出代码。仅首次运行且拿到 PR 编号时，与对应 CI 共用并发组以取消旧任务。合并冲突、事件缺失或 fork 审批可能使取消无法执行。                                                                                            |
 | `e2e.yaml`（Tauri E2E）                 | PR 至上述分支、相关路径 push、定时每日及 workflow_dispatch      | `contents: read`；Windows PR/定时先运行 `hermetic`，E2E 二进制成功构建后再以独立 app 会话运行 `subscription-onboarding` 和 `profile-auto-update-main`；相关 push 为 `smoke`；手动运行可选独立套件；额外执行 controller-fallback |
-| `renovate.yaml`（Renovate）             | 每 6 小时、手动或配置变更推送                                   | 使用 RENOVATE_TOKEN 管理更新。普通 patch/minor 通过检查后可自动合并，Actions 依赖需要人工审查及更新锁文件。                                                                                                                     |
+| `renovate.yaml`（Renovate）             | 每 6 小时、手动或配置、工作流和摘要脚本变更推送                 | 默认工作流令牌只读，Renovate 使用独立令牌。扫描串行完成，摘要列出被人工编辑阻塞、限流和出错的分支数。                                                                                                                           |
 | `daily.yml`（Daily）                    | 定时每日或手动                                                  | master 用 Node、dev 用 Deno 生成清单。两者只暂存 `manifest/version.json`，有变化时提交并普通推送到对应分支。                                                                                                                    |
 | `target-dev-build.yaml`（开发版构建）   | 定时每日/手动                                                   | 为各平台构建 `pre-release` 资产，串联 tag、上传、updater 等**写状态**作业                                                                                                                                                       |
 | `publish.yaml`（稳定发布入口）          | **手动 workflow_dispatch**，versionType 为 major/minor/patch    | `contents/actions: write`，更新版本/变更日志、提交/tag，生成 draft Release 并 dispatch `target-release-build.yaml`                                                                                                              |
@@ -34,6 +34,8 @@
 - `build_frontend` 在前端或后端变化时生成一次共享 CI 产物。只在此作业设置 `CHIMERA_CI_SHARED_FRONTEND=1`，应用由 WebView 识别系统。正式包仍按目标平台构建。
 - 前端变更在 Ubuntu 的 `test_unit` 中单独运行 Tauri E2E 框架单元测试，安装 Playwright Chromium，并通过 `pnpm test:frontend` 执行 [Vitest 两个项目](../docs/frontend-testing.md)。前端步骤失败时收集 Vitest 浏览器失败截图，保留一天。
 - 三平台 lint、`test_unit`、Build Tauri 分开运行。后端变化时校验 Service 固定版本、执行 `pnpm prepare:check --cli-profile dev`，以 `ci-release` 检查优化构建。脚本单独变化时只运行相应检查和资源准备测试，不下载真实内核。依赖变化时用 cargo-about 检查开源声明。
+- Renovate 每小时最多新建 2 个普通 PR，同时最多开放 10 个。npm 包保留 24 小时冷却。普通 patch/minor PR 由 Renovate 等检查通过后按 rebase 合并。主版本和 Actions 更新人工审查。`rebaseWhen=auto` 让自动合并的分支跟上基线，人工审查分支通常仅在冲突时重建，仍服从平台要求。
+- 扫描成功时仍可能存在 `PR Edited (Blocked)`。从 [Dependency Dashboard](https://github.com/MFSGA/Chimera/issues/30) 核对分支，先备份并分离人工提交，获授权后逐个通过 Renovate 的 `rebase` 标签恢复。核验新提交的实际差异和 CI，不复用旧结果。原始报告仅留在本次 runner，报告缺失时工作流发出警告。
 - 更改工作流的外部 Action 后，运行 `gh actions-lock` 更新 `.github/workflows/actions.lock`，审查版本和 SHA 差异，再执行 `gh actions-lock --no-fix` 与 `actionlint`。
 - PR/push 执行权限不等于有发布授权；Release/Dev 发布流程可能修改 Git tag、draft Release、资产、manifest 或签名，不能把预发布说成纯只读构建。
 

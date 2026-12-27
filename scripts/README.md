@@ -6,11 +6,9 @@ The other available verification tasks are `pnpm run typecheck:prepare`, `pnpm r
 
 ## CI changed-path classification: Node.js upstream alignment
 
-**Reference:** local `ref/scripts/src/ci/changed-parts.ts` at `ref@a01c6e3e8`. **Risk:** L3 (CI routing); no change to CI triggers, permissions, branch protection, or release jobs.
+The Changes job runs `pnpm run check:changed-parts "$BASE"`. As in `ref/scripts/src/ci/changed-parts.ts` at `beddab478`, the pnpm lockfile and workspace configuration select frontend and script checks. Dependency manifests and the lockfile also select the independent credits check. A change to the root package selects all parts by default because both Tauri and the CLI embed its version. The classifier compares committed Git blobs and narrows this rule only for JS dependency edits that leave the Tauri CLI, scripts, version and package metadata unchanged. Missing or invalid inputs retain backend coverage. Changes to bindings, Rust, runtime pins or other backend inputs still select the backend, including in a mixed diff.
 
-The `changes` job now invokes `pnpm run check:changed-parts "$BASE"` on Node.js 24. Its implementation uses the upstream `shared/command.ts` and `shared/repo-paths.ts` while **preserving Chimera's ordered `CHANGE_RULES`**, including root `package.json` and lockfile triggering all three parts, `tauri-e2e/**` triggering frontend, and `backend/**` triggering backend. No new dependencies or `pnpm-lock.yaml` changes are required.
-
-Run `pnpm run test:changed-parts` (`node:test`) and `pnpm run typecheck:ci` for this specific module. The unit tests cover path classification, selection union, Git base handling, exact multiline `GITHUB_OUTPUT` appending, and failure on an invalid Git base. The existing three-platform `test_prepare` matrix also runs these tests on script changes; real resource downloads remain gated by backend changes.
+Chimera keeps `tauri-e2e/**` in the frontend and checks the self-hosted Renovate configuration with the scripts suite. Run `pnpm test:changed-parts`, `pnpm test:ci-workflows`, and `pnpm typecheck:ci`. The tests cover real temporary Git histories, fallback to all parts, exact `GITHUB_OUTPUT`, workflow expressions and a local Renovate report fixture. The scripts matrix runs on three platforms. Windows desktop E2E is independent of path classification.
 
 **Non-goals:** do not modify product runtime, regenerate manifests, retag, publish, run actual sidecar downloads, or change Deno-backed release and nightly tools. **Rollback:** restore `changed-parts.ts`, `changed-parts_test.ts`, the root task entries, `scripts/tsconfig.ci.json` and the corresponding `ci.yaml` steps. Preserve unrelated `pnpm-lock.yaml` and `ref/` edits.
 
