@@ -1554,3 +1554,8 @@ At `50364f93` the frontend CI commands selected 46 of 108 test files. The 37 Web
 
 - On macOS WebKit at `febb0b1f8`, the Traffic toggle passed the center hit check during a route slide. A read-only event trace showed pointerMove at x=347 over the toggle, followed 114 ms later by a click on the toolbar at x=347 while the toggle center was x=74. The label remained collapsed for 10 seconds. The afterTest screenshot alone did not show the missed click.
 - With the slide complete and the button stable across two observations, all four pointer events hit x=44 on the toggle. Both the standalone spec and the final Traffic case of `pnpm --filter @chimera/tauri-e2e test:main` passed. See the [Traffic contract](docs/testing/contracts/traffic-analysis-main.md) for the bounded waits and failure checks.
+
+### 2026-12-27 — A Dashboard cleanup read raced a refresh
+
+- At `febb0b1f8` on macOS the resize assertions completed. The cleanup refresh returned at 14:29:38.297 UTC and the first script read at .298 timed out five seconds later. Screenshots taken after the timeout showed the Dashboard. The separate diagnostic read returned the original null storage value, but the required post-refresh readback did not run.
+- The embedded driver can return before the new document is ready. Use a native element lookup during reload, verify a new time origin and the correct route, then perform the existing storage check. A subsequent stand-alone pass on the old test did not establish recovery. See the [Dashboard contract](docs/testing/contracts/dashboard-layout-resize.md) for the failure cases and rerun scope.
