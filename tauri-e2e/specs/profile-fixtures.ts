@@ -268,6 +268,7 @@ export async function appliedValue<T>(
 export async function waitForSingleScopedRevision(
   source: string,
   script: string,
+  after?: number,
 ) {
   let last: object | undefined;
   try {
@@ -281,6 +282,10 @@ export async function waitForSingleScopedRevision(
             revision: number;
             failure: unknown;
           } | null>('get_runtime_transform_diagnostics');
+          const root = build?.nodes.find(({ id }) => id === build.root_id)?.tag;
+          const selected =
+            root?.kind === 'file_config_root' &&
+            root.data.profile_id === source;
           const scoped = build?.nodes.flatMap(({ tag }) =>
             tag.kind === 'scoped_transform' &&
             tag.data.host_profile_id === source
@@ -288,16 +293,21 @@ export async function waitForSingleScopedRevision(
               : [],
           );
           last = {
+            selected,
+            after,
             applied: build?.revision,
             observed: diagnostics?.revision,
+            failure: diagnostics?.failure !== null,
             transforms: scoped?.length,
             matched: scoped?.[0] === script,
           };
           if (
             !build?.applied ||
+            !selected ||
             build.effective_pending ||
             !diagnostics ||
             diagnostics.failure !== null ||
+            (after !== undefined && !(diagnostics.revision > after)) ||
             build.revision !== String(diagnostics.revision) ||
             scoped?.length !== 1 ||
             scoped[0] !== script

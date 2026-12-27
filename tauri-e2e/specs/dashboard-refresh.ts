@@ -59,14 +59,18 @@ async function refreshDocument(
 
 export function refreshApplicationRoot(
   read: () => Promise<{ readyState: DocumentReadyState; timeOrigin: number }>,
+  selector = '#root',
+  visible?: () => Promise<boolean>,
 ) {
-  return refreshDocument('#root', 30_000, async (previous) => {
+  return refreshDocument(selector, 30_000, async (previous) => {
     const current = await read();
     const state = {
       complete: current.readyState === 'complete',
       replaced: current.timeOrigin !== previous,
     };
-    return { state, ready: state.complete && state.replaced };
+    if (!state.complete || !state.replaced) return { state, ready: false };
+    const ready = visible ? await visible() : true;
+    return { state: { ...state, visible: ready }, ready };
   });
 }
 

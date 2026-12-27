@@ -23,10 +23,15 @@ test('the editor baseline needs one matching applied transform and the same diag
     { scoped: ['other', 'script'] },
     { scoped: ['script'], applied: false },
     { scoped: ['script'], host: 'unrelated' },
+    { scoped: ['script'], root: 'unrelated' },
+    { scoped: ['script'], kind: 'composition_root' },
     { scoped: ['script'], pending: true },
     { scoped: ['script'], diagnostic: 50 },
     { scoped: ['script'], failure: {} },
     { scoped: ['script'] },
+    { scoped: ['script'] },
+    { scoped: ['script'], revision: 52, failure: {} },
+    { scoped: ['script'], revision: 52 },
   ];
   let index = -1;
   const driver = {
@@ -45,7 +50,7 @@ test('the editor baseline needs one matching applied transform and the same diag
       const step = steps[index];
       if (command === 'get_runtime_transform_diagnostics') {
         return {
-          revision: step.diagnostic ?? 51,
+          revision: step.diagnostic ?? step.revision ?? 51,
           failure: step.failure ?? null,
         };
       }
@@ -53,16 +58,26 @@ test('the editor baseline needs one matching applied transform and the same diag
       return {
         applied: step.applied ?? true,
         effective_pending: step.pending ?? false,
-        revision: '51',
-        nodes: step.scoped.map((id) => ({
-          tag: {
-            kind: 'scoped_transform',
-            data: {
-              host_profile_id: step.host ?? 'source',
-              transform_profile_id: id,
+        revision: String(step.revision ?? 51),
+        root_id: 1,
+        nodes: [
+          {
+            id: 1,
+            tag: {
+              kind: step.kind ?? 'file_config_root',
+              data: { profile_id: step.root ?? 'source' },
             },
           },
-        })),
+          ...step.scoped.map((id) => ({
+            tag: {
+              kind: 'scoped_transform',
+              data: {
+                host_profile_id: step.host ?? 'source',
+                transform_profile_id: id,
+              },
+            },
+          })),
+        ],
       };
     },
   };
@@ -70,9 +85,15 @@ test('the editor baseline needs one matching applied transform and the same diag
     value: driver,
     configurable: true,
   });
-  assert.deepEqual(await waitForSingleScopedRevision('source', 'script'), {
+  const baseline = await waitForSingleScopedRevision('source', 'script');
+  assert.deepEqual(baseline, {
     revision: 51,
   });
+  assert.equal(index, steps.length - 4);
+  assert.deepEqual(
+    await waitForSingleScopedRevision('source', 'script', baseline.revision),
+    { revision: 52 },
+  );
   assert.equal(index, steps.length - 1);
 });
 

@@ -6,6 +6,7 @@ import type {
   MutationOutcome,
   ProfileDocument_Deserialize,
 } from '../../frontend/interface/src/ipc/bindings.js';
+import { refreshApplicationRoot } from './dashboard-refresh.js';
 import {
   appliedValue,
   committedValue,
@@ -137,6 +138,27 @@ async function openRoute(pathname: string) {
       timeout: 15_000,
       timeoutMsg: `Route ${pathname} did not render.`,
     },
+  );
+}
+
+async function refreshProfileEditor() {
+  const save = '#root [data-slot="profile-editor-save"]';
+  await refreshApplicationRoot(
+    () =>
+      browser.executeAsync(
+        (
+          done: (state: {
+            readyState: DocumentReadyState;
+            timeOrigin: number;
+          }) => void,
+        ) =>
+          done({
+            readyState: document.readyState,
+            timeOrigin: performance.timeOrigin,
+          }),
+      ),
+    save,
+    async () => $(save).isDisplayed(),
   );
 }
 
@@ -1015,6 +1037,7 @@ describe('main transform chain editor', () => {
     const originalFile = await invoke<string>('read_profile_file', {
       uid: transformUid,
     });
+    assert.match(originalFile, /chain ui javascript log/);
     const editorLabel = await openProfileEditorWindow(transformUid);
     const before = await waitForSingleScopedRevision(sourceUid, transformUid);
     const failingFile = [
@@ -1048,20 +1071,11 @@ describe('main transform chain editor', () => {
       'rejected save changed the applied revision before the editor refresh',
     );
 
-    await browser.refresh();
-    await browser.waitUntil(
-      async () =>
-        browser.execute(() =>
-          Boolean(document.querySelector('[data-slot="profile-editor-save"]')),
-        ),
-      {
-        timeout: 30_000,
-        timeoutMsg: 'Profile editor did not reload after the rejected save.',
-      },
-    );
-    assert.match(
+    await refreshProfileEditor();
+    assert.equal(
       await invoke<string>('read_profile_file', { uid: transformUid }),
-      /chain ui javascript log/,
+      originalFile,
+      'editor refresh must retain the exact previous script',
     );
 
     const refreshedFailure = await $(
@@ -1113,7 +1127,13 @@ describe('main transform chain editor', () => {
       }),
       'profile editor script repair',
     );
-    await browser.refresh();
+    await refreshProfileEditor();
+    assert.equal(
+      await invoke<string>('read_profile_file', { uid: transformUid }),
+      repairedFile,
+      'the reloaded editor must use the saved repair',
+    );
+    await waitForSingleScopedRevision(sourceUid, transformUid, before.revision);
     await browser.waitUntil(
       async () => {
         const currentFailure = await $(
