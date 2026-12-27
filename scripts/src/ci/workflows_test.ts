@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions';
@@ -24,6 +27,127 @@ function render(template: string, context: Record<string, unknown>) {
 
 const ci = workflow('ci');
 const close = workflow('ci-closed');
+const renovate = workflow('renovate');
+
+// Read actual workflow inputs, then exercise the summary command with a local
+// report. These fixtures do not replace checks on the hosted runner.
+test('Renovate serializes scans, isolates its write token and preserves the review policy', () => {
+  const config = JSON.parse(
+    readFileSync(path.join(WORKSPACE_ROOT, 'renovate.json'), 'utf8'),
+  );
+  assert.equal(renovate.concurrency['cancel-in-progress'], false);
+  assert.deepEqual(renovate.permissions, { contents: 'read' });
+  assert.deepEqual(Object.keys(renovate.on).sort(), [
+    'push',
+    'schedule',
+    'workflow_dispatch',
+  ]);
+  assert.equal(config.rebaseWhen, 'auto');
+  assert.equal(config.automergeStrategy, 'rebase');
+  assert.equal(config.platformAutomerge, false);
+  assert.equal(config.ignoreTests, false);
+  assert.ok(!config.extends.includes('default:rebaseStalePrs'));
+  assert.ok(!config.extends.includes('default:prHourlyLimitNone'));
+  assert.equal(config.prConcurrentLimit, 10);
+  assert.equal(config.prHourlyLimit, 2);
+  assert.deepEqual(config.ignorePaths, [
+    'ref/**',
+    'backend/chimera-runtime/**',
+  ]);
+  assert.deepEqual(
+    config.packageRules
+      .filter((rule: { automerge?: boolean }) => rule.automerge)
+      .map((rule: { matchUpdateTypes?: string[] }) => rule.matchUpdateTypes),
+    [['patch', 'minor']],
+  );
+  assert.ok(
+    config.packageRules.some(
+      (rule: { matchManagers?: string[]; automerge?: boolean }) =>
+        rule.matchManagers?.includes('github-actions') &&
+        rule.automerge === false,
+    ),
+  );
+  assert.ok(
+    config.packageRules.some(
+      (rule: {
+        matchDatasources?: string[];
+        minimumReleaseAge?: string;
+        internalChecksFilter?: string;
+      }) =>
+        rule.matchDatasources?.includes('npm') &&
+        rule.minimumReleaseAge === '1 day' &&
+        rule.internalChecksFilter === 'strict',
+    ),
+  );
+});
+
+test('the job summary flags edited branches without publishing raw Renovate data or treating missing reports as zero', async () => {
+  const job = renovate.jobs.renovate;
+  const steps: Step[] = job.steps;
+  assert.equal(
+    steps.find((step) => step.name === 'Self-hosted Renovate')?.env
+      ?.RENOVATE_REPORT_TYPE,
+    'file',
+  );
+  const step = steps.find(
+    (step) => step.name === 'Summarize dependency updates',
+  );
+  assert.ok(step?.run);
+  assert.equal(step.env, undefined);
+  assert.equal(
+    render(job.env.RENOVATE_REPORT_PATH, {
+      github: { run_id: '45', run_attempt: '2' },
+    }),
+    '/tmp/renovate-45-2.json',
+  );
+  const [command, script] = step.run.split(' ');
+  assert.equal(command, 'node');
+  const cwd = await mkdtemp(path.join(tmpdir(), 'chimera-renovate-'));
+  const report = path.join(cwd, 'report.json');
+  const summary = path.join(cwd, 'summary.md');
+  const run = () =>
+    execFileSync(process.execPath, [path.join(WORKSPACE_ROOT, script)], {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GITHUB_REPOSITORY: 'fixture/app',
+        RENOVATE_REPORT_PATH: report,
+        GITHUB_STEP_SUMMARY: summary,
+      },
+    });
+  try {
+    assert.match(run(), /::warning::Renovate report unavailable/);
+    await writeFile(report, '{');
+    assert.match(run(), /::warning::Renovate report unavailable/);
+    const branches = [
+      'pr-edited',
+      'pr-limit-reached',
+      'branch-limit-reached',
+      'error',
+      'pr-created',
+    ].map((result) => ({ result, branchName: 'untrusted-text' }));
+    await writeFile(
+      report,
+      JSON.stringify({ repositories: { 'fixture/app': { branches } } }),
+    );
+    const warning = run();
+    assert.match(
+      warning,
+      /::warning::Edited branches blocked = 1, update errors = 1/,
+    );
+    const output = await readFile(summary, 'utf8');
+    assert.match(output, /\| 5 \| 1 \| 2 \| 1 \|/);
+    assert.doesNotMatch(warning + output, /untrusted-text/);
+    await writeFile(
+      report,
+      JSON.stringify({ repositories: { 'fixture/app': { branches: [] } } }),
+    );
+    assert.equal(run(), '');
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
 
 test('PR closure uses an unprivileged, checkout-free workflow without starting normal checks', () => {
   assert.deepEqual(Object.keys(ci.on).sort(), [
