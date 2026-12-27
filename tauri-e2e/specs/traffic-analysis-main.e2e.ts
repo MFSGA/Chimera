@@ -2,55 +2,10 @@ import assert from 'node:assert/strict';
 import { clickElement, displayedElement, focusElement } from './interaction.js';
 import { ensureMainWindow } from './main-window.js';
 import { markE2eStep } from './step-diagnostics.js';
-
-const sidebarToggleSelector =
-  '[data-slot="traffic-page"] [data-slot="navigation-sidebar-toggle"]';
-
-async function readSidebarToggleState() {
-  return browser.execute((selector) => {
-    const toggle = document.querySelector(selector);
-    return toggle
-      ? {
-          expanded: toggle.getAttribute('aria-expanded'),
-          label: toggle.getAttribute('aria-label'),
-        }
-      : null;
-  }, sidebarToggleSelector);
-}
-
-type SidebarToggleState = Awaited<ReturnType<typeof readSidebarToggleState>>;
-
-async function waitForSidebarToggleState(
-  matches: (state: SidebarToggleState) => boolean,
-  timeoutMessage: string,
-) {
-  let lastState: SidebarToggleState = null;
-
-  try {
-    await browser.waitUntil(
-      async () => {
-        lastState = await readSidebarToggleState();
-        return matches(lastState);
-      },
-      { timeout: 10_000, timeoutMsg: timeoutMessage },
-    );
-  } catch (error) {
-    try {
-      lastState = await readSidebarToggleState();
-    } catch (diagnosticError) {
-      throw new AggregateError(
-        [error, diagnosticError],
-        `${timeoutMessage} The final sidebar state could not be read. Last observed state: ${JSON.stringify(lastState)}.`,
-        { cause: error },
-      );
-    }
-
-    throw new Error(
-      `${timeoutMessage} Last observed state: ${JSON.stringify(lastState)}.`,
-      { cause: error },
-    );
-  }
-}
+import {
+  sidebarToggleSelector,
+  waitForTrafficSidebar,
+} from './traffic-sidebar.js';
 
 describe('main traffic analysis', () => {
   beforeEach(async () => {
@@ -94,41 +49,35 @@ describe('main traffic analysis', () => {
     await trafficLink.waitForDisplayed({ timeout: 10_000 });
     await trafficLink.click();
 
-    await browser.waitUntil(
-      async () =>
-        browser.execute(
-          () =>
-            location.pathname === '/main/topology' &&
-            document.querySelectorAll('[data-slot="traffic-page"]').length ===
-              1,
-        ),
-      {
-        timeout: 15_000,
-        timeoutMsg: 'The traffic overview did not open from main navigation.',
-      },
+    const collapsed = await waitForTrafficSidebar(
+      () => true,
+      'The traffic overview did not settle after main navigation.',
+      15_000,
     );
 
     markE2eStep('traffic', 'expand and collapse traffic sidebar');
-    const sidebarToggle = await displayedElement(sidebarToggleSelector);
-    const collapsedState = await readSidebarToggleState();
-    const collapsedLabel = collapsedState?.label;
+    const collapsedLabel = collapsed.label;
     assert.ok(collapsedLabel);
-    assert.equal(collapsedState?.expanded, 'false');
+    assert.equal(collapsed.expanded, 'false');
+    const sidebarToggle = await displayedElement(sidebarToggleSelector);
     await clickElement(sidebarToggle);
-    await waitForSidebarToggleState(
+    const expanded = await waitForTrafficSidebar(
       (state) =>
-        state?.expanded === 'true' &&
+        state.expanded === 'true' &&
         Boolean(state.label) &&
-        state.label !== collapsedLabel,
-      'Expanding the traffic sidebar did not update its label.',
+        state.label !== collapsedLabel &&
+        (state.width ?? 0) > (collapsed.width ?? 0),
+      'Expanding the traffic sidebar did not update its label and width.',
     );
-    const expandedLabel = (await readSidebarToggleState())?.label;
-    assert.ok(expandedLabel);
-    assert.notEqual(expandedLabel, collapsedLabel);
+    assert.ok(expanded.label);
+    assert.notEqual(expanded.label, collapsedLabel);
     await clickElement(await displayedElement(sidebarToggleSelector));
-    await waitForSidebarToggleState(
-      (state) => state?.expanded === 'false' && state.label === collapsedLabel,
-      'Collapsing the traffic sidebar did not restore its label.',
+    await waitForTrafficSidebar(
+      (state) =>
+        state.expanded === 'false' &&
+        state.label === collapsedLabel &&
+        state.width === collapsed.width,
+      'Collapsing the traffic sidebar did not restore its label and width.',
     );
 
     const allScopeSelector =
