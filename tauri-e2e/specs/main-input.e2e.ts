@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { displayedElement } from './interaction.js';
+import { useLayoutPopup } from './main-layout-popup.js';
 import { openMainRoute } from './main-window.js';
 
 const targetPath = '/main/settings/web-ui';
@@ -47,6 +48,13 @@ async function writeThemeMode(themeMode: ThemeMode) {
 }
 
 describe('main ref input primitive', () => {
+  const cardSelector = '[data-slot="external-controller-config-card"]';
+  const triggerSelector = `${cardSelector} [data-slot="modal-trigger"]`;
+  const prepareDialog = useLayoutPopup(
+    triggerSelector,
+    '[data-slot="modal-content"], [data-slot="modal-overlay"]',
+  );
+
   before(async () => {
     await browser.setWindowSize(1240, 638);
     await browser.execute(() => {
@@ -88,8 +96,6 @@ describe('main ref input primitive', () => {
   // fonts, focusing the controller floats its label and shows the ref field.
   // Windows WebView can report a scaled 53px rect while `h-14` remains 56px CSS.
   it('uses the ref outlined fieldset, floating label, and hidden filled line', async () => {
-    const cardSelector = '[data-slot="external-controller-config-card"]';
-    const triggerSelector = `${cardSelector} [data-slot="modal-trigger"]`;
     await browser.waitUntil(
       async () => {
         const card = await $(cardSelector);
@@ -111,6 +117,7 @@ describe('main ref input primitive', () => {
     );
     assert.equal(await placeholderContainer.isExisting(), true);
     assert.equal(await placeholder.isExisting(), true);
+    await prepareDialog();
     await trigger.click();
 
     const modal = await displayedElement('[data-slot="modal-content"]');
