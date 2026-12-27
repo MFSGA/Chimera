@@ -13,6 +13,14 @@
   "cloneSubmodules": true,
   "cloneSubmodulesFilter": ["backend/chimera-runtime"],
   "ignorePaths": ["ref/**", "backend/chimera-runtime/**"],
+  "customDatasources": {
+    "serde-yaml-specta": {
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/libnyanpasu/serde-yaml-ng/git/ref/heads/feat/specta-update",
+      "transformTemplates": [
+        "ref = 'refs/heads/feat/specta-update' and object.type = 'commit' and $match(object.sha, /^[0-9a-f]{40}$/) ? {\"releases\":[{\"version\":\"0.10\",\"digest\":object.sha}],\"sourceUrl\":\"https://github.com/libnyanpasu/serde-yaml-ng\"} : null"
+      ]
+    }
+  },
   "statusCheckWhen": {
     "artifactError": "always",
     "minimumReleaseAge": "never"
@@ -31,6 +39,19 @@
     {
       "matchManagers": ["cargo"],
       "rangeStrategy": "update-lockfile"
+    },
+    {
+      "description": "Use the Specta branch for this fork's revision. The Cargo constraint 0.10 is not a Git ref.",
+      "matchManagers": ["cargo"],
+      "matchDatasources": ["git-refs"],
+      "matchDepNames": ["serde_yaml_ng"],
+      "matchPackageNames": ["https://github.com/libnyanpasu/serde-yaml-ng.git"],
+      "matchCurrentValue": "0.10",
+      "overrideDatasource": "custom.serde-yaml-specta",
+      "automerge": false,
+      "prBodyNotes": [
+        "Review the pinned chimera-runtime revision and Specta compatibility before merging this YAML update."
+      ]
     },
     {
       "description": "Keep auto-merged patch and minor PRs current and tested. Manual updates normally rebase only on conflict.",

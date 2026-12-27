@@ -36,6 +36,8 @@
 - 三平台 lint、`test_unit`、Build Tauri 分开运行。后端变化时校验 Service 固定版本、执行 `pnpm prepare:check --cli-profile dev`，以 `ci-release` 检查优化构建。脚本单独变化时只运行相应检查和资源准备测试，不下载真实内核。依赖变化时用 cargo-about 检查开源声明。
 - Renovate 每小时最多新建 2 个普通 PR，同时最多开放 10 个。npm 包保留 24 小时冷却。普通 patch/minor PR 由 Renovate 等检查通过后优先使用 rebase 合并。主版本和 Actions 更新人工审查。`rebaseWhen=auto` 让自动合并的分支跟上基线，人工审查分支通常仅在冲突时重建，仍服从平台要求。
 - 扫描成功时仍可能存在 `PR Edited (Blocked)`。从 [Dependency Dashboard](https://github.com/MFSGA/Chimera/issues/30) 核对分支，先备份并分离人工提交，获授权后逐个通过 Renovate 的 `rebase` 标签恢复。核验新提交的实际差异和 CI，不复用旧结果。原始报告仅留在本次 runner，报告缺失时工作流发出警告。
+- 如果 PR 由 Mend App 创建，检查 PR 作者、最新提交和 App 日志。自托管实例可能把另一实例的提交标为人工编辑。不要全局忽略作者或对已恢复的分支反复请求重建。
+- `serde_yaml_ng` 的 Cargo 版本条件 `0.10` 并非 Git 引用。仅对这个 fork 查询 `feat/specta-update` 的提交，保留版本条件、固定 SHA 和人工审查。更新时核对 runtime 的依赖与 Specta 类型。迁移解析器或 Renovate 原生支持指定引用后移除专用规则。
 - 更改工作流的外部 Action 后，运行 `gh actions-lock` 更新 `.github/workflows/actions.lock`，审查版本和 SHA 差异，再执行 `gh actions-lock --no-fix` 与 `actionlint`。
 - PR/push 执行权限不等于有发布授权；Release/Dev 发布流程可能修改 Git tag、draft Release、资产、manifest 或签名，不能把预发布说成纯只读构建。
 

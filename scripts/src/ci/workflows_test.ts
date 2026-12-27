@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { data, Evaluator, Lexer, Parser } from '@actions/expressions';
+import { parse as parseToml } from 'smol-toml';
 import { parse } from 'yaml';
 import { WORKSPACE_ROOT } from '../shared/repo-paths.ts';
 
@@ -79,6 +80,50 @@ test('Renovate serializes scans, isolates its write token and preserves the revi
         rule.internalChecksFilter === 'strict',
     ),
   );
+});
+
+// Network-free guard for the fork and its three pin sites. A Renovate lookup
+// is still needed to exercise the GitHub response and JSONata transformation.
+test('the YAML digest override matches the pinned Specta fork and requires manual review', () => {
+  const config = JSON.parse(
+    readFileSync(path.join(WORKSPACE_ROOT, 'renovate.json'), 'utf8'),
+  );
+  const source = 'serde-yaml-specta';
+  const rules = config.packageRules.filter(
+    (rule: { overrideDatasource?: string }) =>
+      rule.overrideDatasource === `custom.${source}`,
+  );
+  assert.equal(rules.length, 1);
+  const [rule] = rules;
+  assert.deepEqual(rule.matchManagers, ['cargo']);
+  assert.deepEqual(rule.matchDatasources, ['git-refs']);
+  assert.deepEqual(rule.matchDepNames, ['serde_yaml_ng']);
+  assert.equal(rule.automerge, false);
+  const repo = 'libnyanpasu/serde-yaml-ng';
+  assert.equal(
+    config.customDatasources[source].defaultRegistryUrlTemplate,
+    `https://api.github.com/repos/${repo}/git/ref/heads/feat/specta-update`,
+  );
+  const revisions = new Set<string>();
+  for (const dir of ['.', 'chimera-config', 'tauri']) {
+    const file = path.join(WORKSPACE_ROOT, 'backend', dir, 'Cargo.toml');
+    const cargo = parseToml(readFileSync(file, 'utf8'));
+    const table = dir === '.' ? cargo.workspace : cargo;
+    const { dependencies } = table as {
+      dependencies: Record<
+        string,
+        { git: string; version: string; rev: string; features: string[] }
+      >;
+    };
+    const pin = dependencies.serde_yaml_ng;
+    assert.equal(pin.git, `https://github.com/${repo}.git`);
+    assert.deepEqual(rule.matchPackageNames, [pin.git]);
+    assert.equal(rule.matchCurrentValue, pin.version);
+    assert.ok(pin.features.includes('specta'));
+    assert.match(pin.rev, /^[0-9a-f]{40}$/);
+    revisions.add(pin.rev);
+  }
+  assert.equal(revisions.size, 1);
 });
 
 test('the job summary flags edited branches without publishing raw Renovate data or treating missing reports as zero', async () => {
