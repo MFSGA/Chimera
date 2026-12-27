@@ -10,7 +10,7 @@ The Changes job runs `pnpm run check:changed-parts "$BASE"`. As in `ref/scripts/
 
 Chimera keeps `tauri-e2e/**` in the frontend and checks the self-hosted Renovate configuration with the scripts suite. Run `pnpm test:changed-parts`, `pnpm test:ci-workflows`, and `pnpm typecheck:ci`. The tests cover real temporary Git histories, fallback to all parts, exact `GITHUB_OUTPUT`, workflow expressions and a local Renovate report fixture. The scripts matrix runs on three platforms. Windows desktop E2E is independent of path classification.
 
-**Non-goals:** do not modify product runtime, regenerate manifests, retag, publish, run actual sidecar downloads, or change Deno-backed release and nightly tools. **Rollback:** restore `changed-parts.ts`, `changed-parts_test.ts`, the root task entries, `scripts/tsconfig.ci.json` and the corresponding `ci.yaml` steps. Preserve unrelated `pnpm-lock.yaml` and `ref/` edits.
+The Rust bindings check invokes Prettier. Changing its configuration, formatter or plugins retains the backend checks. Reverting the CI and Renovate changes restores the previous classification and scheduling policy. Recover any manually edited dependency branch separately from its backup.
 
 ## Data-slot generator: Node.js upstream migration
 
