@@ -14,7 +14,7 @@ function fixture(
   t: TestContext,
   frames: ('old' | 'empty' | 'unmarked' | 'new' | 'wrong' | Error)[],
   markError?: Error,
-  legacy = false,
+  legacy: boolean | string = false,
 ) {
   const calls: string[] = [];
   let frame = 'old';
@@ -56,9 +56,11 @@ function fixture(
       assert.equal(by, 'css selector');
       assert.equal(
         css,
-        legacy
-          ? 'html:not([data-e2e-dashboard-reload]) #root'
-          : 'html:not([data-e2e-dashboard-reload]) [data-slot="app-root"]',
+        typeof legacy === 'string'
+          ? `html:not([data-e2e-dashboard-reload]) ${legacy}`
+          : legacy
+            ? 'html:not([data-e2e-dashboard-reload]) #root'
+            : 'html:not([data-e2e-dashboard-reload]) [data-slot="app-root"]',
       );
       calls.push('find');
       const value = frames.shift();
@@ -89,6 +91,37 @@ function fixture(
   });
   return calls;
 }
+
+test('the old editor, a blank page and a hidden Save button cannot satisfy the reload', async (t) => {
+  const save = '#root [data-slot="profile-editor-save"]';
+  const calls = fixture(
+    t,
+    ['old', 'empty', 'unmarked', 'new', 'new'],
+    undefined,
+    save,
+  );
+  let reads = 0;
+  let shown = 0;
+  await refreshApplicationRoot(
+    async () => ({
+      readyState: 'complete',
+      timeOrigin: ++reads === 1 ? 123 : 456,
+    }),
+    save,
+    async () => ++shown === 2,
+  );
+  assert.equal(reads, 3);
+  assert.equal(shown, 2);
+  assert.deepEqual(calls, [
+    'mark',
+    'refresh',
+    'find',
+    'find',
+    'find',
+    'find',
+    'find',
+  ]);
+});
 
 test('a single refresh waits for a replacement root before executing script', async (t) => {
   const calls = fixture(t, ['old', 'empty', 'new']);
