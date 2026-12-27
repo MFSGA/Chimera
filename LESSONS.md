@@ -1558,6 +1558,10 @@ The fixtures in `pnpm --filter @chimera/tauri-e2e test:unit` cover the guards. A
 - In `f210e4c95`, running proxy nodes → logs → settings → dashboard in an English macOS session exposed two setup errors. Logs resized the legacy window and wrote `zh-cn` to a shared cache. Settings then captured and restored that value. Dashboard rendered a Chinese menu during refresh and an English one by the time of the pre-cleanup screenshot. The pathname request timed out before resizing. The cache leak is confirmed. The captures do not establish precisely when a second navigation interrupted a driver request.
 - About, Connections and Logs use layout selectors independent of language. Select main before resizing, leave its cache untouched and check both values at teardown. In the same sequence with these setup changes, Settings read `en` and the dashboard completed its 400px → 1240px checks. See the [isolation contract](docs/testing/contracts/e2e-dynamic-targets.md).
 
+### 2026-12-27 — The Deno test lock duplicated pnpm dependencies
+
+[PR #552](https://github.com/MFSGA/Chimera/actions/runs/52138981559/job/161225253354) updated Undici and the pnpm lock. The frozen Deno test failed before its assertions because the adjacent `scripts/package.json` had been included in the Deno lock. Keep the test config and generated lock in `scripts/src/ci/`. Replay both Undici versions with `--frozen` and run `pnpm test:ci-workflows` to catch reintroduced npm entries.
+
 ### 2026-12-27 — A Cargo version was used as a Git reference
 
 [Renovate 44.264.1](https://github.com/MFSGA/Chimera/actions/runs/52139134879) reported a lookup failure for the YAML fork. A local lookup reproduced the request for Git ref `0.10`. Removing the Cargo constraint selected the default branch instead of `feat/specta-update`. Keep the rule scoped to this fork and version. The workflow test checks the manifests and manual review policy. An isolated lookup and Cargo replay from `583fbd18` restored all three manifests at `363da138` and the exact workspace lockfile.

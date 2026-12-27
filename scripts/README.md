@@ -4,6 +4,8 @@ The `prepare:check` command verifies and prepares the binaries required for the 
 
 The other available verification tasks are `pnpm run typecheck:prepare`, `pnpm run test:prepare:node`, and `pnpm run test:manifest`. The existing Deno test catalog is retained during the remaining scripts migration.
 
+`pnpm test:manifest` and `pnpm test:release-preflight` use the frozen Deno lock in `scripts/src/ci/`. Keep the config away from `scripts/package.json` so pnpm owns the npm dependencies. After a deliberate JSR import change, regenerate the test lock with `deno install --lockfile-only --frozen=false --config scripts/src/ci/deno.jsonc --entrypoint scripts/src/ci/release-preflight_test.ts scripts/github-api_test.ts` and run both commands. The packaging tools in `scripts/deno/` keep their separate configuration.
+
 ## CI changed-path classification: Node.js upstream alignment
 
 The Changes job runs `pnpm run check:changed-parts "$BASE"`. As in `ref/scripts/src/ci/changed-parts.ts` at `beddab478`, the pnpm lockfile and workspace configuration select frontend and script checks. Dependency manifests and the lockfile also select the independent credits check. A change to the root package selects all parts by default because both Tauri and the CLI embed its version. The classifier compares committed Git blobs and narrows this rule only for JS dependency edits that leave the Tauri CLI, scripts, version and package metadata unchanged. Missing or invalid inputs retain backend coverage. Changes to bindings, Rust, runtime pins or other backend inputs still select the backend, including in a mixed diff.
