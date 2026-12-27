@@ -79,36 +79,44 @@ jobs:
           run_install: false
 
       - name: Install Node.js
+        id: node
         uses: actions/setup-node@v7.2.0
         with:
           node-version-file: package.json
           cache: 'pnpm'
 
       - name: Install Deno
+        id: deno
         uses: denoland/setup-deno@v2.0.5
         with:
           deno-version: v2.x
 
       - uses: Swatinem/rust-cache@v2.9.3
         name: Cache Rust dependencies
+        id: rust-cache
         with:
           workspaces: |
             backend -> target
           cache-on-failure: true
 
       - name: Install dependencies
+        id: dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Verify service runtime pin
+        id: runtime
         run: pnpm check:service-runtime
 
       - name: Validate E2E harness
+        id: unit
         run: pnpm --filter @chimera/tauri-e2e test:unit
 
       - name: Typecheck E2E harness
+        id: typecheck
         run: pnpm --filter @chimera/tauri-e2e typecheck
 
       - name: Prepare sidecars and resources
+        id: resources
         run: pnpm prepare:check
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -120,29 +128,53 @@ jobs:
           NODE_OPTIONS: '--max_old_space_size=4096'
 
       - name: Run ${{ env.E2E_SUITE }} suite
+        id: primary
         shell: pwsh
         run: pnpm --filter @chimera/tauri-e2e exec wdio run ./wdio.conf.ts --suite $env:E2E_SUITE
 
       - name: Run subscription onboarding in an isolated app session
+        id: onboarding
         if: ${{ !cancelled() && steps.build-e2e.outcome == 'success' && (github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'critical' || inputs.suite == 'profiles' || inputs.suite == 'hermetic' || inputs.suite == 'all'))) }}
         shell: pwsh
         run: pnpm --filter @chimera/tauri-e2e exec wdio run ./wdio.conf.ts --suite subscription-onboarding
 
       - name: Run Profile auto-update main-first regression
+        id: auto-update
         if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule') && steps.build-e2e.outcome == 'success' }}
         shell: pwsh
         run: pnpm --filter @chimera/tauri-e2e exec wdio run ./wdio.conf.ts --suite profile-auto-update-main
 
       - name: Run controller fallback regression
+        id: fallback
         shell: pwsh
         env:
           CHIMERA_E2E_OCCUPY_CONTROLLER_PORT: '9872'
         run: pnpm --filter @chimera/tauri-e2e exec wdio run ./wdio.conf.ts --suite controller-fallback
 
       - name: Upload E2E diagnostics
+        id: diagnostics
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: tauri-e2e-diagnostics-${{ github.run_id }}
           path: ${{ github.workspace }}/artifacts/e2e
           if-no-files-found: ignore
+
+      - name: Summarize E2E results
+        if: ${{ always() && steps.node.outcome == 'success' }}
+        env:
+          E2E_DENO: ${{ steps.deno.outcome }}
+          E2E_CACHE: ${{ steps.rust-cache.outcome }}
+          E2E_DEPENDENCIES: ${{ steps.dependencies.outcome }}
+          E2E_RUNTIME: ${{ steps.runtime.outcome }}
+          E2E_UNIT: ${{ steps.unit.outcome }}
+          E2E_TYPECHECK: ${{ steps.typecheck.outcome }}
+          E2E_RESOURCES: ${{ steps.resources.outcome }}
+          E2E_BUILD: ${{ steps.build-e2e.outcome }}
+          E2E_PRIMARY: ${{ steps.primary.outcome }}
+          E2E_ONBOARDING: ${{ steps.onboarding.outcome }}
+          E2E_AUTO_UPDATE: ${{ steps.auto-update.outcome }}
+          E2E_FALLBACK: ${{ steps.fallback.outcome }}
+          E2E_UPLOAD: ${{ steps.diagnostics.outcome }}
+          E2E_ARTIFACT_URL: ${{ steps.diagnostics.outputs.artifact-url }}
+        run: node tauri-e2e/ci-summary.ts

@@ -87,6 +87,8 @@ These tests exercise the real desktop UI and parts of proposal orchestration. Th
 
 ## Artifacts and further details
 
+The Windows job summary lists the primary suite, isolated runs, controller fallback and upload separately. A failed worker can add a registered spec filename. A setup failure can leave that list empty. Check the first failed step and its diagnostics. A `wait-` capture precedes error propagation, a `before-cleanup` capture precedes test cleanup, and `hook-` or `after-test` captures may show a later page.
+
 `CHIMERA_E2E_ARTIFACT_DIR` enables harness failure screenshots, page source, and error files. Some specs also write local evidence under `.tmp`. Artifacts can contain application content and are not automatically redacted; use synthetic data and review evidence before sharing. Keep private configurations, credentials, subscription URLs, and raw logs out of commits.
 
 See the [E2E architecture notes](../docs/tauri-e2e-minimal-architecture.md) for the implementation map and remaining coverage boundaries.
