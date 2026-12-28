@@ -492,8 +492,8 @@ importers:
         specifier: 11.14.0
         version: 11.14.0(@types/react@19.3.0)(react@19.3.0)(supports-color@10.2.2)
       '@iconify/json':
-        specifier: 2.2.555
-        version: 2.2.555
+        specifier: 2.2.573
+        version: 2.2.573
       '@monaco-editor/react':
         specifier: 4.7.0
         version: 4.7.0(monaco-editor@0.57.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -2037,8 +2037,8 @@ packages:
       prettier-plugin-ember-template-tag:
         optional: true
 
-  '@iconify/json@2.2.555':
-    resolution: {integrity: sha512-ZUDnGWRayaBwXW8YuzxWFrvbBy620zjWqMAp4aPwb3mwsjO9gyWiTX0knK3spKZCFOpOfuWc8KXlCmU27LogNw==}
+  '@iconify/json@2.2.573':
+    resolution: {integrity: sha512-ELbvau0je7bIlPFLFju0khtt4QE37cukgLsDD47khZ4vui+o/xE83Lmly7GzGvilew1quPfyr+j9+spkM5JRSw==}
 
   '@iconify/types@2.0.0':
     resolution: {integrity: sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg==}
@@ -11115,7 +11115,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@iconify/json@2.2.555':
+  '@iconify/json@2.2.573':
     dependencies:
       '@iconify/types': 2.0.0
       pathe: 2.0.3
