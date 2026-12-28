@@ -1,5 +1,16 @@
 # Clash API crate ref-alignment record
 
+## 2026-12-28 代理提供者详情、订阅用量和所属节点
+
+承接规则源详情 `586ccf610`，仍对照干净的 `ref@beddab47874580f81b70664d37dd92d0a626d428`。本次 L2 变更限桌面提供者详情和节点组件复用。在既有详情查看本来源内被代理组使用的节点、延迟历史、上传、下载及到期时间。节点名称本身不能切换路由。用户显式点击节点测速时才提交该节点和提供者，整组健康检查与更新保留各自的入口和失败反馈。
+
+- `frontend/nyanpasu/src/pages/(main)/main/providers/proxies` 的路由、`InfoCard`、`SubscriptionCard`、`ProviderNodes` 及共享 `InfoItem` 和 `useProxiesSubscription` 迁到 `frontend/chimera` 同路径。五种语言沿用上游键。保留批量任务的单项恢复、互斥及 E2E 定位。日期按现有 dayjs 格式化结果取年月日。上游 `ItemValue` 的 45% 宽度在 1180 像素窗口会截断到期说明，夹具读到内容宽 160、可用宽 135。仅对提供者事实项调整宽度并允许换行。
+- 共享 `ProxyNodeButton` 从 `proxies/group/_modules` 移到 ref 的 `main/_modules`。主界面的代理组和提供者复用同一个组件，保留已有延迟芯片、分组选择与原生错误反馈。仅展示的节点用非交互容器包裹可用的测速按钮。上游水波动画和组卡的全套动效仍依赖尚未迁入的共享组件接口，留待统一组件迁移时对齐。
+- ref 的 `useClashProxies`、`memberState` 在当前主界面分别对应 `useNativeProxies`、`useNativeProxyActions` 及 `nativeMemberState`。从 `get_proxies` 的同一份规范化快照过滤所属叶子，按默认延迟键读取。旧版仍使用它原有的兼容投影。桌面提供者测速走既有的 `clash_api_get_proxy_delay(name, null, provider, null)` 到 `ChimeraClient::proxy_delay`，由后端读取默认测速地址。分组测速仍由后端验证组成员关系。未新增远程命令、Agent 工具或权限。待两类查询及写端统一后，移除本地钩子名称差异。
+- 上游按节点名标识进行中的测速。复现实验中，旧请求未返回时新配置的同名节点被旧进度遮住。提供者详情现在按当前配置、来源和节点区分任务，完成时核对当前配置与节点引用再写入默认延迟样本。固定 ref 更新后重验同名替换和日期展现。删除本次提交可恢复原页面及原组内组件位置，无数据迁移。
+
+[回归契约](testing/contracts/rule-provider-content.md#proxy-provider-detail) 覆盖组件交互、任务隔离、原有代理组行为和真实桌面检查的边界。
+
 ## 2026-12-28 规则提供者内容、检索与分页
 
 本次 L2 迁移从 Chimera `a9345c667` 继续。对照只读、干净的 `ref@beddab47874580f81b70664d37dd92d0a626d428`，保留 `chimera-runtime@9267c866d3a02ea9e5942941a866b861b55db5ac`。目标是从主界面打开单个规则源，按规则类型、内容和参数搜索，逐页显示，查看引用并复制规则。更新或切换配置后，已打开的同名规则源应重新读取。WebUI 只在会话允许并展开时读取。没有增加下载、改写配置、修改角色、改变内核生命周期或修改旧版路由。
