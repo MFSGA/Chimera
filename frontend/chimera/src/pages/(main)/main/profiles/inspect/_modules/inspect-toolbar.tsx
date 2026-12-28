@@ -116,7 +116,11 @@ export default function InspectToolbar({
       }
       actions={
         <>
-          <span aria-hidden className="order-4 h-0 basis-full @3xl:hidden" />
+          {/* A candidate has a title bar and no snapshot switch. Its controls
+              fit one row even at the window's minimum width. */}
+          {!titleHidden && (
+            <span aria-hidden className="order-4 h-0 basis-full @3xl:hidden" />
+          )}
 
           <RowAction
             label={m.inspect_show_steps()}

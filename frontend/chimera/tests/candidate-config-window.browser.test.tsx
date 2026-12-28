@@ -126,6 +126,8 @@ async function open(
   mode: 'ready' | 'stale' | 'node-stale' | 'halted' | 'composition',
   onTestFinished: (cleanup: () => Promise<void>) => void,
   width = 1100,
+  height = 720,
+  reason = 'the member file could not be read',
 ) {
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   mockIPC(
@@ -144,7 +146,7 @@ async function open(
             mode === 'halted' || mode === 'composition'
               ? {
                   step: { kind: 'profile', profile_id: member.uid },
-                  reason: 'the member file could not be read',
+                  reason,
                 }
               : null,
           stage: 'built',
@@ -161,6 +163,10 @@ async function open(
             diff: null,
             logs: [],
           };
+        }
+        if (mode === 'halted' && call.params.nodeId === 0) {
+          expect(call.params.snapshotId).toBe(id);
+          return { yaml: 'mode: direct', diff: null, logs: [] };
         }
         expect(call.params).toEqual({ snapshotId: id, nodeId: 1 });
         if (mode === 'node-stale') return Promise.reject(staleEnvelope);
@@ -190,7 +196,7 @@ async function open(
     await import('@/pages/(inspector)/candidate-config/index');
   const { Route: WindowLayout } =
     await import('@/pages/(inspector)/candidate-config/route');
-  await page.viewport(width, 720);
+  await page.viewport(width, height);
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -344,3 +350,56 @@ test('a halted composition starts with the last completed mainline output even w
     )
     .toBeVisible();
 });
+
+// CandidateConfigWindow permits 400 by 500. Parser messages may include
+// the rejected scalar, so the reason must scroll without hiding the result.
+test.for(['zh-cn', 'ru'] as const)(
+  'a long failure leaves the steps and their output usable at minimum size in %s',
+  async (locale, { onTestFinished }) => {
+    const previousGetLocale = getLocale;
+    overwriteGetLocale(() => locale);
+    onTestFinished(() => overwriteGetLocale(previousGetLocale));
+    const reason =
+      'parse profile member as config: invalid type: string "' +
+      'not a mapping '.repeat(35) +
+      '", expected a mapping at line 1 column 1';
+    await open('halted', onTestFinished, 400, 500, reason);
+    const notice = page.getByRole('note');
+    await expect.element(notice).toBeVisible();
+    expect(notice.element().textContent).toContain(reason);
+    const change = page.getByText('mode: direct', { exact: true });
+    await expect.element(change).toBeVisible();
+    expect(change.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      window.innerHeight,
+    );
+    await notice.click();
+    await userEvent.keyboard('{End}');
+    await expect
+      .poll(() => {
+        const { scrollHeight, scrollTop, clientHeight } = notice.element();
+        return (
+          scrollTop > 0 && Math.ceil(scrollTop + clientHeight) >= scrollHeight
+        );
+      })
+      .toBe(true);
+    await page.getByRole('tab', { name: m.inspect_tab_output() }).click();
+    await expect
+      .element(page.getByText('mode: rule', { exact: true }))
+      .toBeVisible();
+    await page
+      .getByRole('tab', {
+        name: m.inspect_tab_logs_count({ count: 1 }),
+        exact: true,
+      })
+      .click();
+    await expect.element(page.getByText('opaque build log')).toBeVisible();
+
+    await page.getByRole('radio', { name: m.inspect_view_graph() }).click();
+    const graph = page.getByRole('group', { name: m.inspect_steps() });
+    await graph.getByRole('button', { name: m.inspect_tag_bare() }).click();
+    await page.getByRole('tab', { name: m.inspect_tab_output() }).click();
+    await expect
+      .element(page.getByText('mode: direct', { exact: true }))
+      .toBeVisible();
+  },
+);

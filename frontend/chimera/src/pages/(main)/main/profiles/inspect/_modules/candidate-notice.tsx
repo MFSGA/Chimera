@@ -47,12 +47,13 @@ export default function CandidateNotice({
     <div
       data-slot="inspect-candidate-notice"
       role="note"
-      className="border-outline-variant flex shrink-0 flex-col gap-1 border-b px-4 py-2 text-sm"
+      tabIndex={0}
+      className="border-outline-variant focus-visible:outline-primary flex max-h-[20dvh] shrink-0 flex-col gap-1 overflow-y-auto overscroll-contain border-b px-4 py-2 text-sm wrap-anywhere select-text focus-visible:outline-2 focus-visible:-outline-offset-2"
     >
       {stage && <p className="text-on-surface-variant">{stage}</p>}
 
       {halted != null && (
-        <p data-slot="inspect-candidate-halted" className="break-words">
+        <p data-slot="inspect-candidate-halted">
           <span className="text-error font-medium">
             {halted.step == null
               ? m.inspect_candidate_halted()

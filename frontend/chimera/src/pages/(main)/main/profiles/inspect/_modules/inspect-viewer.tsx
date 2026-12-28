@@ -236,9 +236,13 @@ export default function InspectViewer({
           className={cn(
             'grid min-h-0 flex-1',
             'grid-rows-[minmax(0,1fr)] @3xl:grid-cols-[20rem_minmax(0,1fr)]',
-            // Stacked, the graph gets the smaller share.
+            // The narrow candidate window may only have 500px of height.
+            // Keep space for a node above the legend and the active tab
+            // below its header. Let the stack scroll if both cannot fit.
             layout === 'graph' &&
-              'grid-rows-[minmax(0,2fr)_minmax(0,3fr)] @3xl:grid-rows-[minmax(0,1fr)]',
+              (candidate
+                ? 'grid-rows-[minmax(13rem,2fr)_minmax(19rem,3fr)] overflow-y-auto @3xl:grid-rows-[minmax(0,1fr)] @3xl:overflow-visible'
+                : 'grid-rows-[minmax(0,2fr)_minmax(0,3fr)] @3xl:grid-rows-[minmax(0,1fr)]'),
           )}
         >
           {layout === 'graph' ? graph() : rail('hidden @3xl:flex')}
