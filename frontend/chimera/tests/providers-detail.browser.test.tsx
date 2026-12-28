@@ -40,6 +40,7 @@ import { InfoCard as ProxyInfoCard } from '@/pages/(main)/main/providers/proxies
 import { ProviderNodes } from '@/pages/(main)/main/providers/proxies/_modules/provider-nodes';
 import { SubscriptionCard } from '@/pages/(main)/main/providers/proxies/_modules/subscription-card';
 import { Route as ProxyProviderDetailRoute } from '@/pages/(main)/main/providers/proxies/$key';
+import { InfoCard as RuleInfoCard } from '@/pages/(main)/main/providers/rules/_modules/info-card';
 import {
   ProviderRules,
   ProviderRulesList,
@@ -322,6 +323,7 @@ async function open(
     (command, args) => {
       if (
         command === 'plugin:clipboard-manager|write_text' ||
+        command === 'update_proxy_provider' ||
         command === 'clash_api_update_providers_rules'
       ) {
         onRpcCall?.(command, args as Record<string, unknown>);
@@ -437,6 +439,119 @@ async function open(
       vi.unstubAllGlobals();
     },
   };
+}
+
+// Use the same root mode markers as desktop-entry before mounting. This only
+// exercises the two static palettes, not changing a user's theme preference.
+function applyStaticTheme(mode: 'light' | 'dark') {
+  const root = document.documentElement;
+  const before = root.className;
+  root.classList.add('chimera-main');
+  root.classList.toggle('dark', mode === 'dark');
+  return () => {
+    root.className = before;
+  };
+}
+
+for (const mode of ['light', 'dark'] as const) {
+  test(
+    'the ' +
+      mode +
+      ' provider list and proxy use the raised surface, with a separate footer',
+    async ({ onTestFinished }) => {
+      onTestFinished(applyStaticTheme(mode));
+      const { screen, cleanup } = await open(null);
+      onTestFinished(cleanup);
+      const proxy = screen.getByRole('link', { name: /\bsub\b/ });
+      const rule = screen.getByRole('link', { name: /classical-set/ });
+      const checkCard = (element: Element) => {
+        const style = getComputedStyle(element);
+        expect(style.backgroundColor).toBe(
+          mode === 'light' ? 'rgb(231, 232, 241)' : 'rgb(29, 32, 38)',
+        );
+        expect(style.borderTopLeftRadius).toBe('28px');
+        expect(style.boxShadow).toBe('none');
+      };
+      for (const link of [proxy, rule]) {
+        await expect.element(link).toBeVisible();
+        checkCard(link.element().closest('[data-slot="providers-card"]')!);
+      }
+      const action = screen.getByRole('button', {
+        name: m.providers_update_provider() + ' sub',
+        exact: true,
+      });
+      await expect.element(action).toBeVisible();
+      expect(
+        action.element().getBoundingClientRect().top -
+          proxy.element().getBoundingClientRect().bottom,
+      ).toBeGreaterThanOrEqual(8);
+      await proxy.click();
+      await expect.element(screen.getByText('in-a')).toBeVisible();
+      checkCard(
+        screen.container.querySelector(
+          '[data-slot="providers-proxy-info-card"]',
+        )!,
+      );
+      checkCard(
+        screen.container.querySelector(
+          '[data-slot="providers-subscription-card"]',
+        )!,
+      );
+    },
+  );
+
+  test(
+    'rule provider facts keep the ' + mode + ' inspection colors and shape',
+    async ({ onTestFinished }) => {
+      onTestFinished(applyStaticTheme(mode));
+      const { screen, cleanup } = await open(
+        <RuleInfoCard
+          data={{
+            name: 'classical-set',
+            type: 'Rule',
+            vehicleType: 'HTTP',
+            updatedAt: null,
+            ruleCount: 1234,
+            behavior: 'Classical',
+            format: 'YamlRule',
+          }}
+        />,
+      );
+      onTestFinished(cleanup);
+      await expect.element(screen.getByText('1,234')).toBeVisible();
+      const count = screen.container.querySelector(
+        '[data-slot="providers-info-rule-count"]',
+      )!;
+      const groups = [
+        ['HTTP/Rule', 'rgb(219, 225, 255)', 'rgb(0, 61, 169)'],
+        ['Classical', 'rgb(238, 220, 255)', 'rgb(93, 40, 156)'],
+        ['YamlRule', 'rgb(148, 248, 171)', 'rgb(0, 82, 38)'],
+      ];
+      for (const [label, light, dark] of groups) {
+        const value = screen.getByText(label);
+        await expect.element(value).toBeVisible();
+        const row = value.element().closest('dl > div')!;
+        const icon = row.querySelector('span')!;
+        const style = getComputedStyle(row);
+        expect(style.backgroundColor).toBe(
+          mode === 'light' ? 'rgb(237, 237, 246)' : 'rgb(29, 32, 38)',
+        );
+        expect(style.borderTopLeftRadius).toBe('16px');
+        expect(getComputedStyle(icon).backgroundColor).toBe(
+          mode === 'light' ? light : dark,
+        );
+        expect(getComputedStyle(icon).borderTopLeftRadius).toBe('12px');
+      }
+      expect(getComputedStyle(count).borderTopLeftRadius).toBe('20px');
+      const card = getComputedStyle(
+        count.closest('[data-slot="providers-info-card"]')!,
+      );
+      expect(card.borderTopLeftRadius).toBe('28px');
+      expect(card.backgroundColor).toBe(
+        mode === 'light' ? 'rgb(255, 255, 255)' : 'rgb(23, 26, 31)',
+      );
+    },
+  );
 }
 
 test('a rule provider lists the rule sets that read it and their policy', async ({
@@ -828,6 +943,13 @@ test('a successful toolbar update replaces visible content and keeps the current
   await expect
     .element(screen.getByText('198.51.100.0/24'))
     .not.toBeInTheDocument();
+  const compact = screen.getByRole('button', {
+    name: m.providers_update_provider(),
+  });
+  await expect.element(compact).toBeVisible();
+  const iconButton = compact.element().getBoundingClientRect();
+  expect(iconButton.width).toBe(40);
+  expect(iconButton.height).toBe(40);
 });
 
 test('same-name rule providers refresh in place on profile and Clash configuration changes', async ({
@@ -1028,6 +1150,121 @@ test('a proxy provider no group uses says so instead of listing nodes', async ({
   expect(
     screen.container.querySelector('[data-slot="providers-node"]'),
   ).toBeNull();
+});
+
+test('the provider list keeps both rule links usable in one narrow column and expands when wide', async ({
+  onTestFinished,
+}) => {
+  const viewport = [window.innerWidth, window.innerHeight] as const;
+  onTestFinished(async () => {
+    await page.viewport(...viewport);
+  });
+  await page.viewport(412, 840);
+  const { screen, cleanup } = await open(null);
+  onTestFinished(cleanup);
+  const first = screen.getByRole('link', { name: /classical-set/ });
+  const next = screen.getByRole('link', { name: /paged-mrs/ });
+  await expect.element(first).toBeVisible();
+  await expect.element(next).toBeVisible();
+  await document.fonts.ready;
+  const boxes = () =>
+    [first, next].map((link) => link.element().getBoundingClientRect());
+  const [narrowFirst, narrowNext] = boxes();
+  expect(narrowNext.top).toBeGreaterThanOrEqual(narrowFirst.bottom);
+  expect(narrowFirst.left).toBeGreaterThanOrEqual(0);
+  expect(narrowNext.right).toBeLessThanOrEqual(window.innerWidth);
+  await page.viewport(1180, 840);
+  await expect
+    .poll(() => {
+      const [a, b] = boxes();
+      return a.top === b.top && a.right <= b.left;
+    })
+    .toBe(true);
+  await first.click();
+  await expect.element(screen.getByText('ads.example.com')).toBeVisible();
+});
+
+test('keyboard focus moves from a card link to its own action and back without refreshing', async ({
+  onTestFinished,
+}) => {
+  const writes: string[] = [];
+  const { screen, cleanup } = await open(null, (method) => {
+    if (
+      method === 'update_proxy_provider' ||
+      method === 'clash_api_update_providers_rules'
+    ) {
+      writes.push(method);
+    }
+  });
+  onTestFinished(cleanup);
+  const link = screen.getByRole('link', { name: /\bsub\b/ });
+  const action = screen.getByRole('button', {
+    name: m.providers_update_provider() + ' sub',
+    exact: true,
+  });
+  await expect.element(link).toBeVisible();
+  await userEvent.keyboard('{Tab}{Tab}');
+  await expect.element(link).toHaveFocus();
+  await userEvent.keyboard('{Tab}');
+  await expect.element(action).toHaveFocus();
+  await userEvent.keyboard('{Shift>}{Tab}{/Shift}');
+  await expect.element(link).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
+  await expect.element(screen.getByText('in-a')).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
+test('named card updates are separate from opening details and refresh the formatted count', async ({
+  onTestFinished,
+}) => {
+  const requests: unknown[] = [];
+  let item = proxyProvider;
+  const { screen, cleanup } = await open(
+    null,
+    (method, params) => {
+      if (
+        method !== 'update_proxy_provider' &&
+        method !== 'clash_api_update_providers_rules'
+      ) {
+        return;
+      }
+      requests.push([method, params.name]);
+      if (method === 'update_proxy_provider') {
+        item = { ...proxyProvider, proxyCount: 1234 };
+      }
+    },
+    ownerSnapshot,
+    undefined,
+    { getProvider: () => item },
+  );
+  onTestFinished(cleanup);
+  const proxy = screen.getByRole('link', { name: /\bsub\b/ });
+  const rule = screen.getByRole('link', { name: /classical-set/ });
+  const update = (name: string) =>
+    screen.getByRole('button', {
+      name: m.providers_update_provider() + ' ' + name,
+      exact: true,
+    });
+  await expect.element(proxy).toBeVisible();
+  await expect.element(rule).toBeVisible();
+  await expect.element(proxy.getByText('2 Proxies')).toBeVisible();
+  await expect.element(proxy.getByText('30.00%')).toBeVisible();
+  await expect.element(update('sub')).toBeEnabled();
+  await update('sub').click();
+  await expect.element(proxy.getByText('1,234 Proxies')).toBeVisible();
+  expect(requests).toEqual([['update_proxy_provider', 'sub']]);
+  await update('classical-set').click();
+  await expect
+    .poll(() => requests.slice())
+    .toEqual([
+      ['update_proxy_provider', 'sub'],
+      ['clash_api_update_providers_rules', 'classical-set'],
+    ]);
+  await expect.element(update('classical-set')).toBeEnabled();
+  await expect.element(rule).toBeVisible();
+  await rule.click();
+  await expect.element(screen.getByText('ads.example.com')).toBeVisible();
+  expect(requests).toHaveLength(2);
 });
 
 test('desktop provider nodes show default history, use provider delay and never change selection', async ({

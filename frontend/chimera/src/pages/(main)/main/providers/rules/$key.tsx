@@ -78,7 +78,7 @@ function RuleProviderDetailContent({
       disabled={group.task.isPending}
       aria-label={m.providers_update_provider()}
       data-slot="providers-rules-update-button"
-      className="max-sm:size-10 max-sm:px-0"
+      className="inline-flex items-center justify-center gap-2 whitespace-nowrap max-sm:size-10 max-sm:min-w-0 max-sm:px-0"
     >
       <RefreshRounded className="size-4" aria-hidden />
       <span className="max-sm:sr-only">{m.providers_update_provider()}</span>

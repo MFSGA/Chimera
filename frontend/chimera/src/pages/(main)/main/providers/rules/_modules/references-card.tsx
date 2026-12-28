@@ -20,12 +20,16 @@ export const ReferencesCard = ({ provider }: { provider: string }) => {
   );
 
   return (
-    <Card variant="basic" data-slot="providers-references-card">
-      <CardHeader className="text-on-surface-variant text-sm font-semibold">
+    <Card
+      variant="basic"
+      className="bg-surface-container-lowest dark:bg-surface-container rounded-extra-large [box-shadow:none]"
+      data-slot="providers-references-card"
+    >
+      <CardHeader className="text-on-surface-variant pb-2 text-sm font-semibold">
         {m.providers_rules_references_title()}
       </CardHeader>
 
-      <CardContent className="gap-2">
+      <CardContent className="gap-2 py-2">
         {references.length > 0 ? (
           <ul className="flex flex-col gap-1.5">
             {references.map((rule, index) => (
@@ -57,8 +61,12 @@ export const ReferencesCard = ({ provider }: { provider: string }) => {
         )}
       </CardContent>
 
-      <CardFooter>
-        <Button variant="tonal" asChild>
+      <CardFooter className="gap-2 pt-2">
+        <Button
+          variant="tonal"
+          className="inline-flex items-center justify-center whitespace-nowrap"
+          asChild
+        >
           <Link to="/main/rules" search={{ q: provider }}>
             {m.providers_rules_view_in_list()}
           </Link>

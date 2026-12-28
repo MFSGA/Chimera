@@ -1,5 +1,16 @@
 # Clash API crate ref-alignment record
 
+## 2026-12-28 提供者列表与主题样式
+
+从 `dfb0e6565` 接续，仍以干净的 `ref@beddab47874580f81b70664d37dd92d0a626d428` 为对照。此批为 L1 展示变更，整个分支仍为 L2。只替换主界面的列表卡片并补足它与规则详情使用的样式，不改变数据接口、既有桌面/浏览器授权、代理选择、订阅或配置。回滚这一笔可恢复旧列表和主题定义。
+
+- 按 `frontend/nyanpasu/src/pages/(main)/main/providers/index.tsx` 迁入 `ProviderCard`、`ProviderCardHeader`、`ProviderCardCount`、`ProviderCardFooter`、`Proxies`、`Rules` 及自适应列宽。映射 `@nyanpasu/query` 到 `@chimera/interface`，共享包改用 `@chimera` 前缀。数量与详情一样按当前语言格式化。卡片正文是有焦点样式的链接，更新时间与单项操作进入卡片底部。原批量互斥、进度、单项失败重试和仅显示 HTTP 状态码的策略保留。更新按钮读出操作与目标，分组更新有可见文字。
+- 上游 `Button` 默认 `size="sm"`。当前 Button 没有尺寸参数，默认已对应相同的 40 像素高度，图标按钮宽 40 像素。当前没有 `/main/more`，继续使用原侧栏与详情的 `PageTitle`，移除已无调用者的旧 `ProvidersTitle`。保留现有吸顶标题与 8 像素卡片间距。最小列宽沿用上游 16rem，在不足一列的内容区限制为可用宽度。旧版入口不变。WebUI 的 `ProxyProviderSummary` 和 `RuleProviderSummary` 保留紧凑布局，订阅计算复用同一钩子。待导航、按钮及分组布局整体迁移时再收敛间距与入口。
+- 上游 `frontend/theme/src/styles/{theme,tokens}.css` 中的分层表面色、固定图标色和命名圆角映射到主界面 `src/assets/styles/{main,tailwind}.css`。原工程缺少对应定义，导致规则详情的事实行在浅色与深色下都呈透明。保留 `chimera-main` 根选择器、用户主题算法和已有 Tailwind 圆角缩写。共享的导航图标、徽标及现有通知也可以使用这组颜色。此处未引入独立 theme 包，等全量主题包迁入时去掉局部定义。
+- 对照 `frontend/ui/src/card.tsx`，在提供者页限定卡片样式，保留 28 像素圆角和无投影表面。列表及代理详情使用 `surface-container-high`，规则详情浅色为 `surface-container-lowest`、深色为 `surface-container`。页脚补足 8 像素内边距。图标和文案保持同排，窄屏的纯图标按钮不继承文字按钮的最小宽度。待共享 Card、Button 整体对齐后移除局部覆盖，当前不改其他页面的通用组件。
+
+[提供者列表验收](testing/contracts/rule-provider-content.md#provider-list) 覆盖宽窄屏、键盘、两类更新、批量恢复及主题回归。
+
 ## 2026-12-28 代理提供者详情、订阅用量和所属节点
 
 承接规则源详情 `586ccf610`，仍对照干净的 `ref@beddab47874580f81b70664d37dd92d0a626d428`。本次 L2 变更限桌面提供者详情和节点组件复用。在既有详情查看本来源内被代理组使用的节点、延迟历史、上传、下载及到期时间。节点名称本身不能切换路由。用户显式点击节点测速时才提交该节点和提供者，整组健康检查与更新保留各自的入口和失败反馈。

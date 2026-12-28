@@ -550,6 +550,7 @@ function ProviderRulesBody({ layout }: { layout: 'pane' | 'inline' }) {
             {onUpdateProvider && (
               <Button
                 variant="flat"
+                className="inline-flex items-center justify-center gap-2 whitespace-nowrap"
                 onClick={onUpdateProvider}
                 loading={isUpdatingProvider}
               >
@@ -658,6 +659,7 @@ export const ProviderRulesList = ({
       data-layout={layout}
       className={cn(
         'flex min-w-0 flex-col',
+        'bg-surface-container-lowest dark:bg-surface-container rounded-extra-large [box-shadow:none]',
         layout === 'pane' ? 'min-h-0 flex-1' : 'mx-4 mb-4',
       )}
     >
