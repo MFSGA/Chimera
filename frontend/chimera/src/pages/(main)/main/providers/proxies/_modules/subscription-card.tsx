@@ -32,10 +32,16 @@ export const SubscriptionCard = ({
   const expiry = subscriptionExpiryTimestamp(expire);
 
   return (
-    <Card variant="raised" data-slot="providers-subscription-card">
-      <CardHeader>{m.providers_subscription_title()}</CardHeader>
+    <Card
+      variant="raised"
+      className="bg-surface-container-high dark:bg-surface-container-high rounded-extra-large [box-shadow:none]"
+      data-slot="providers-subscription-card"
+    >
+      <CardHeader className="pb-2">
+        {m.providers_subscription_title()}
+      </CardHeader>
 
-      <CardContent>
+      <CardContent className="py-2 last:pb-4">
         <div className="text-4xl font-bold tracking-tight">
           {progress.toFixed(2)}%
         </div>

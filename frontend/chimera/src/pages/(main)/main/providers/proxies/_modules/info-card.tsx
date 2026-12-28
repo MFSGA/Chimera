@@ -32,10 +32,14 @@ export const InfoCard = ({ data }: { data: ClashProxiesProviderQueryItem }) => {
   });
 
   return (
-    <Card variant="raised" data-slot="providers-proxy-info-card">
-      <CardHeader>{m.providers_info_title()}</CardHeader>
+    <Card
+      variant="raised"
+      className="bg-surface-container-high dark:bg-surface-container-high rounded-extra-large [box-shadow:none]"
+      data-slot="providers-proxy-info-card"
+    >
+      <CardHeader className="pb-2">{m.providers_info_title()}</CardHeader>
 
-      <CardContent>
+      <CardContent className="py-2 last:pb-4">
         <div
           className="text-4xl font-bold tracking-tight"
           data-slot="providers-proxy-count"
@@ -77,7 +81,7 @@ export const InfoCard = ({ data }: { data: ClashProxiesProviderQueryItem }) => {
       </CardContent>
 
       {/* The footer lays its children out in reverse, so the main action is first. */}
-      <CardFooter>
+      <CardFooter className="gap-2 pt-2">
         <Button
           variant="flat"
           onClick={handleRefreshClick}

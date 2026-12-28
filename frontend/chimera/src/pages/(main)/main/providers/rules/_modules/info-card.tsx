@@ -44,7 +44,11 @@ function FactRow({
 
 export const InfoCard = ({ data }: { data: ClashRulesProviderQueryItem }) => {
   return (
-    <Card variant="basic" data-slot="providers-info-card">
+    <Card
+      variant="basic"
+      className="bg-surface-container-lowest dark:bg-surface-container rounded-extra-large [box-shadow:none]"
+      data-slot="providers-info-card"
+    >
       <CardContent className="gap-2 p-3">
         <div
           data-slot="providers-info-rule-count"

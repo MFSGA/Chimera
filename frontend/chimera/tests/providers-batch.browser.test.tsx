@@ -198,7 +198,11 @@ async function mount(
     group === 'proxies'
       ? m.providers_proxies_title()
       : m.providers_rules_title();
-  const all = view.getByRole('button', { name: title, exact: true });
+  const all = view.getByRole('button', {
+    name: m.providers_update_provider() + ' ' + title,
+    exact: true,
+  });
+  await expect.element(all).toHaveTextContent(m.providers_update_provider());
   const status = view.getByTestId('group-task');
   await expect
     .element(view.getByRole('button', { name: 'Profile active' }))
