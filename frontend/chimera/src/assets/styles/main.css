@@ -1,3 +1,22 @@
+/* The profile editor and legacy window also host Material dialogs. Their
+   runtime palette supplies the surface color but lacks these container roles.
+   Share only the fallbacks, keeping the main shell's layout scoped below. */
+:where(:root) {
+  --color-md-surface-container-lowest: #fff;
+  --color-md-surface-container-low: #f3f3fa;
+  --color-md-surface-container: #ededf6;
+  --color-md-surface-container-high: #e7e8f1;
+  --color-md-surface-container-highest: #e0e2ed;
+}
+
+:where(:root.dark) {
+  --color-md-surface-container-lowest: #000;
+  --color-md-surface-container-low: #111318;
+  --color-md-surface-container: #171a1f;
+  --color-md-surface-container-high: #1d2026;
+  --color-md-surface-container-highest: #23262d;
+}
+
 /* Main UI-only global baseline. The chimera-main class is applied synchronously per WebView. */
 :root.chimera-main {
   --chimera-main-css-contract: 1;
@@ -30,11 +49,6 @@
   --color-md-on-background: #1a1b1e;
   --color-md-surface: #fdfbff;
   --color-md-on-surface: #1a1b1e;
-  --color-md-surface-container-lowest: #fff;
-  --color-md-surface-container-low: #f3f3fa;
-  --color-md-surface-container: #ededf6;
-  --color-md-surface-container-high: #e7e8f1;
-  --color-md-surface-container-highest: #e0e2ed;
   --color-md-surface-variant: #e0e2ec;
   --color-md-on-surface-variant: #43474e;
   --color-md-outline: #74777f;
@@ -88,11 +102,6 @@
   --color-md-on-background: #e3e2e6;
   --color-md-surface: #1a1b1e;
   --color-md-on-surface: #e3e2e6;
-  --color-md-surface-container-lowest: #000;
-  --color-md-surface-container-low: #111318;
-  --color-md-surface-container: #171a1f;
-  --color-md-surface-container-high: #1d2026;
-  --color-md-surface-container-highest: #23262d;
   --color-md-surface-variant: #43474e;
   --color-md-on-surface-variant: #c4c6cf;
   --color-md-outline: #8e9099;

@@ -313,6 +313,9 @@ export const ProfileItem = memo(function ProfileItem({
             'flex-col items-center justify-center gap-4',
             'text-shadow-xl rounded-3xl font-bold backdrop-blur',
           )}
+          // A fast refusal can finish before Motion hides the loading layer.
+          // Release clicks as soon as the actual request has settled.
+          inert={!loading.card}
           initial={{ opacity: 0, display: 'none' }}
           animate={loading.card ? 'show' : 'hidden'}
           variants={{

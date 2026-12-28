@@ -16,6 +16,7 @@ import { render } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import * as m from '@/paraglide/messages';
 import { getLocale, overwriteGetLocale } from '@/paraglide/runtime';
+import { installDiagnosticWindowTheme } from './diagnostic-window-theme';
 
 vi.hoisted(() => vi.stubGlobal('isTauri', true));
 beforeEach(() => vi.stubGlobal('isTauri', true));
@@ -192,6 +193,7 @@ async function open(
     { shouldMockEvents: true },
   );
   mockWindows('candidate-config-' + id);
+  onTestFinished(installDiagnosticWindowTheme('candidate'));
   const { Route: WindowPage } =
     await import('@/pages/(inspector)/candidate-config/index');
   const { Route: WindowLayout } =
@@ -242,6 +244,10 @@ test('the candidate window loads its summary, output, diff and logs without runt
   await expect
     .element(page.getByText('mode: rule', { exact: true }))
     .toBeVisible();
+  const output = page.getByRole('region', { name: m.inspect_yaml() });
+  expect
+    .soft(getComputedStyle(output.element()).backgroundColor)
+    .toBe('rgb(255, 255, 255)');
   expect(ui.calls.map((call) => call.method)).toEqual([
     'inspect_candidate_runtime',
     'inspect_candidate_node',
@@ -264,6 +270,18 @@ test('the candidate window loads its summary, output, diff and logs without runt
   await expect
     .element(page.getByText('mode: direct', { exact: true }))
     .toBeVisible();
+  const diff = page.getByRole('region', { name: m.inspect_diff() });
+  expect
+    .soft(getComputedStyle(diff.element()).backgroundColor)
+    .toBe('rgb(255, 255, 255)');
+  const added = diff.getByRole('row').filter({ hasText: 'mode: rule' });
+  const plus = added.getByRole('cell', { name: '+', exact: true });
+  await expect.element(plus).toBeVisible();
+  // Keep the addition marker and row tint from the reference palette.
+  expect.soft(getComputedStyle(plus.element()).color).toBe('rgb(27, 109, 59)');
+  expect(getComputedStyle(added.element()).backgroundColor).not.toBe(
+    'rgba(0, 0, 0, 0)',
+  );
   await userEvent.click(
     page.getByRole('tab', { name: new RegExp(`^${m.inspect_tab_logs()}`) }),
   );

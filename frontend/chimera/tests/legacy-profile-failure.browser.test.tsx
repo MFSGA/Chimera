@@ -14,6 +14,7 @@ import { render } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import { ActivityEntry } from '@/components/activity/activity-entry';
 import * as m from '@/paraglide/messages';
+import { installDiagnosticWindowTheme } from './diagnostic-window-theme';
 
 vi.hoisted(() => vi.stubGlobal('isTauri', true));
 beforeEach(() => vi.stubGlobal('isTauri', true));
@@ -93,6 +94,7 @@ async function open(onTestFinished: (cleanup: () => Promise<void>) => void) {
   const close = vi.fn();
   closeConnections.mockReset();
   mockWindows('legacy');
+  onTestFinished(installDiagnosticWindowTheme('legacy'));
   mockIPC(
     (command, params) => {
       switch (command) {
@@ -205,11 +207,19 @@ test('legacy activation remains unchanged after two rejections and history opens
   await entry.click();
   const activity = page.getByRole('dialog', { name: m.activity_title() });
   await expect.element(activity).toBeVisible();
+  const panel = activity
+    .getByRole('heading', { name: m.activity_title() })
+    .element()
+    .closest('section')!;
+  expect(getComputedStyle(panel).backgroundColor).toBe('rgb(243, 243, 250)');
   for (const n of [1, 2]) {
     if (n === 2 && !activity.query()) await entry.click();
     const row = activity
       .getByRole('article')
       .filter({ hasText: 'refusal ' + n });
+    expect(getComputedStyle(row.element()).backgroundColor).toBe(
+      'rgb(237, 237, 246)',
+    );
     await row.getByRole('button', { name: m.common_details() }).click();
     await page
       .getByRole('button', { name: m.inspect_candidate_view() })
@@ -235,6 +245,11 @@ test('the legacy full-screen editor opens failure details above its draft and ca
   await expect.element(draft).toHaveValue('mode: rule');
   await userEvent.fill(draft, 'mode: refused');
   await page.getByRole('button', { name: 'OK', exact: true }).click();
+  const details = page.getByRole('alertdialog');
+  await expect.element(details).toBeVisible();
+  expect(getComputedStyle(details.element()).backgroundColor).toBe(
+    'rgb(231, 232, 241)',
+  );
   const view = page.getByRole('button', { name: m.inspect_candidate_view() });
   await view.click();
   await expect.poll(() => opened).toEqual([{ snapshotId: candidate }]);

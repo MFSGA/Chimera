@@ -10,6 +10,7 @@ import {
   AlertDialogTitle,
 } from '@chimera/ui/alert-dialog';
 import { ScrollArea } from '@chimera/ui/scroll-area';
+import { cn } from '@chimera/utils';
 import ContentCopyRounded from '~icons/material-symbols/content-copy-rounded';
 import { useState } from 'react';
 import * as m from '@/paraglide/messages';
@@ -59,13 +60,19 @@ export function ErrorDetailsDialog({
       }}
     >
       <AlertDialogContent tone="destructive" data-slot="error-details-dialog">
-        <AlertDialogHeader>
-          <AlertDialogTitle>{m.common_details()}</AlertDialogTitle>
-          <AlertDialogDescription className="whitespace-pre-wrap select-text">
+        <AlertDialogHeader className="min-h-0 shrink">
+          <AlertDialogTitle className="shrink-0">
+            {m.common_details()}
+          </AlertDialogTitle>
+          <AlertDialogDescription
+            tabIndex={0}
+            className="focus-visible:outline-primary min-h-0 overflow-y-auto overscroll-contain wrap-anywhere whitespace-pre-wrap select-text focus-visible:outline-2 focus-visible:-outline-offset-2"
+          >
             {feedback?.message}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {feedback?.details && (
+        {/* Desktop messages can already include the complete copyable detail. */}
+        {feedback?.details && !feedback.message.includes(feedback.details) && (
           <ScrollArea className="max-h-[40dvh] min-h-0">
             <pre className="px-4 py-2 text-sm wrap-anywhere whitespace-pre-wrap select-text">
               {feedback.details}
@@ -77,11 +84,11 @@ export function ErrorDetailsDialog({
           result.feedback.candidate === feedback?.candidate && (
             <p
               role="status"
-              className={
-                result.failed
-                  ? 'text-error px-4 py-2 wrap-anywhere'
-                  : 'text-primary px-4 py-2'
-              }
+              tabIndex={result.failed ? 0 : undefined}
+              className={cn(
+                'max-h-[20dvh] shrink-0 overflow-y-auto overscroll-contain px-4 py-2 wrap-anywhere',
+                result.failed ? 'text-error' : 'text-primary',
+              )}
             >
               {result.text}
             </p>

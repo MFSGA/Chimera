@@ -166,6 +166,13 @@
     cubic-bezier(0.165, 0.84, 0.44, 1) 1.15s infinite;
 }
 
+/* Status palette colors that stay fixed across the tonal surface ladder. */
+@theme {
+  --color-tc: #74777f;
+  --color-ok: #1b6d3b;
+  --color-warn: #8a5100;
+}
+
 /* Custom Mixed Colors (light) */
 @theme {
   --color-mixed-background: color-mix(
@@ -175,8 +182,11 @@
   );
 }
 
-/* Custom Mixed Colors (dark) */
+/* Status palette and custom mixed colors (dark) */
 .dark {
+  --color-tc: #8e9099;
+  --color-ok: #7bdc95;
+  --color-warn: #ffb870;
   --color-mixed-background: color-mix(
     in srgb,
     var(--color-background) 50%,
