@@ -56,6 +56,7 @@ import { Notice } from '@/components/base';
 import { DelayHistoryTooltip } from '@/components/proxies/delay-history';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
+import ProxyNodeButton from '../../_modules/proxy-node-button';
 import { useSearchTerm } from '../../_modules/use-search-term';
 import DelayTestButton from './_modules/delay-test-button';
 import GroupHeader from './_modules/group-header';
@@ -79,7 +80,6 @@ import {
   SearchNodesButton,
   SortNodesButton,
 } from './_modules/node-list-toolbar';
-import ProxyNodeButton from './_modules/proxy-node-button';
 
 /**
  * 注册 TanStack Router 文件路由

@@ -249,8 +249,35 @@ describe('main provider details with isolated native file providers', () => {
     assert.notEqual(label, (await update.getText()).trim());
     const updated = await card.$('[data-slot="providers-detail-updated-at"]');
     await updated.waitForDisplayed({ timeout: 10_000 });
-    assert.ok((await updated.getText()).length > 0);
-    assert.match(await card.getText(), /1/);
+    const time = (await updated.getText()).trim();
+    assert.ok(time.length > 0 && time !== 'Invalid Date');
+    const count = await card.$('[data-slot="providers-proxy-count"]');
+    await count.waitForDisplayed({ timeout: 10_000 });
+    assert.ok(typeof catalog.providers_proxies_proxy_count_label === 'string');
+    assert.equal(
+      (await count.getText()).trim(),
+      catalog.providers_proxies_proxy_count_label.replace('{count}', '1'),
+    );
+
+    const row =
+      '[data-slot="providers-nodes-list"] [data-slot="proxy-node-card"]';
+    const node = row + ' [data-slot="proxy-node-name"]';
+    const name = await displayedElement(node);
+    assert.equal((await name.getText()).trim(), proxyNodeName);
+    // A provider node is informational. Exercise the label without starting a
+    // network test, and check that the user is still on the provider page.
+    await clickStableElement(name, node);
+    const visibleNode = await displayedElement(node);
+    assert.ok(await visibleNode.isDisplayed({ withinViewport: true }));
+    const delay = await displayedElement(
+      row + ' [data-slot="proxy-node-delay-test-trigger"]',
+    );
+    assert.ok(await delay.isEnabled());
+    assert.equal(
+      new URL(await browser.getUrl()).pathname,
+      `/main/providers/proxies/${proxyProviderName}`,
+    );
+    assert.ok(await healthcheck.isDisplayed());
   });
 
   it('opens a rule provider, reads both rules, filters and clears without reloading', async () => {

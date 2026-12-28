@@ -36,6 +36,9 @@ test('provider without a subscription reports no usage', () => {
     progress: 0,
     total: 0,
     used: 0,
+    upload: 0,
+    download: 0,
+    expire: 0,
     hasSubscriptionInfo: false,
   });
 });
@@ -45,6 +48,9 @@ test('subscription usage follows ref Upload/Download/Total semantics', () => {
     progress: 25,
     total: 120,
     used: 30,
+    upload: 10,
+    download: 20,
+    expire: 0,
     hasSubscriptionInfo: true,
   });
 });
@@ -56,6 +62,9 @@ test('negative counters are clamped and over-quota percentage is limited to 100'
       progress: 100,
       total: 100,
       used: 170,
+      upload: 0,
+      download: 170,
+      expire: 0,
       hasSubscriptionInfo: true,
     },
   );
@@ -66,6 +75,9 @@ test('zero quota does not divide by zero while subscription remains visible', ()
     progress: 0,
     total: 0,
     used: 9,
+    upload: 4,
+    download: 5,
+    expire: 0,
     hasSubscriptionInfo: true,
   });
 });

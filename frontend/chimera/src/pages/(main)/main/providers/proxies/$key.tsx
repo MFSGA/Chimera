@@ -1,20 +1,16 @@
-/**
- * Proxies Provider 详情页面
- *
- * 迁移自 ref: `ref/frontend/nyanpasu/src/pages/(main)/main/providers/proxies/$key.tsx`
- *
- * 显示单个 proxy provider 的详细信息，
- * 包含订阅使用量卡片和信息卡片
- */
-
 import { useClashProxiesProvider } from '@chimera/interface';
 import { createFileRoute } from '@tanstack/react-router';
-import { ProvidersTitle } from '../_modules/providers-title';
+import { RequireCapability } from '@/components/auth/capabilities';
+import { RestrictedContent } from '@/components/auth/restricted-content';
+import { PageTitle } from '@/components/page-title';
+import { ProviderCapabilities } from '../_modules/provider-capabilities';
 import { InfoCard } from './_modules/info-card';
+import { ProviderNodes } from './_modules/provider-nodes';
 import { SubscriptionCard } from './_modules/subscription-card';
 
 export const Route = createFileRoute('/(main)/main/providers/proxies/$key')({
   component: RouteComponent,
+  staticData: { crumb: { title: ({ params }) => params.key } },
 });
 
 function RouteComponent() {
@@ -30,12 +26,23 @@ function RouteComponent() {
 
   return (
     <>
-      <ProvidersTitle>{key}</ProvidersTitle>
+      <PageTitle title={key} />
 
-      <div className="grid grid-cols-2 gap-4 p-4 md:grid-cols-4">
-        <SubscriptionCard data={currentProxy} />
+      <div className="flex flex-col gap-6 p-4 pt-0">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] items-start gap-4">
+          <InfoCard data={currentProxy} />
 
-        <InfoCard data={currentProxy} />
+          <SubscriptionCard data={currentProxy} />
+        </div>
+
+        <ProviderCapabilities>
+          <RequireCapability
+            command="get_proxies"
+            fallback={<RestrictedContent />}
+          >
+            <ProviderNodes provider={key} />
+          </RequireCapability>
+        </ProviderCapabilities>
       </div>
     </>
   );
