@@ -1584,3 +1584,13 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - At `febb0b1f8` on macOS the resize assertions completed. The cleanup refresh returned at 14:29:38.297 UTC and the first script read at .298 timed out five seconds later. Screenshots taken after the timeout showed the Dashboard. The separate diagnostic read returned the original null storage value, but the required post-refresh readback did not run.
 - The embedded driver can return before the new document is ready. Use a native element lookup during reload, verify a new time origin and the correct route, then perform the existing storage check. A subsequent stand-alone pass on the old test did not establish recovery. See the [Dashboard contract](docs/testing/contracts/dashboard-layout-resize.md) for the failure cases and rerun scope.
+
+### 2026-12-28 — Reading an icon immediately after a cache miss
+
+- On macOS arm64 at `2453f6530`, an independent reader could see a truncated postcard after `get_cached_icon` returned. The asynchronous file handle could still have a pending write. In the [#656](https://github.com/MFSGA/Chimera/pull/656) comparison both implementations passed 110 serial runs. With four concurrent processes using separate temporary directories, 342 of 400 runs of the old implementation reported `DeserializeUnexpectedEnd`. None of the 400 runs that awaited `tokio::fs::write` did. This measures the test workload only.
+- Run `cargo test --locked --manifest-path backend/Cargo.toml -p chimera-core --lib service::icon::tests::`. [The readback test](docs/testing/contracts/icon-cache-readback.md) checks 16 independent 64 KiB payloads without a delay or retry. Check cache hits and recovery from an incomplete entry separately. The test does not establish durability after power loss.
+
+### 2026-12-28 — Service mode could report fallback during handoff
+
+- On macOS arm64 with Chromium at `2453f6530`, enabling service mode in either settings view could display a restart prompt while the host was still switching. The preference was already saved and the last observed owner was local. The view treated that combination as a finished fallback without checking the active mutation or the core's `handing_off` state.
+- In [#656](https://github.com/MFSGA/Chimera/pull/656), one projection test and four click tests failed before the fix and passed after it. Run `pnpm test:frontend`. [The service tests](docs/testing/contracts/service-status-recovery.md) hold the host reply, deliver the handoff event, then check both outcomes without refreshing. Only a stable local fallback offers restart. These fixtures simulate IPC and events without changing the real service.
