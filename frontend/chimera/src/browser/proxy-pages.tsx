@@ -14,6 +14,11 @@ import {
   ProxyProviderSummary,
   RuleProviderSummary,
 } from '@/pages/(main)/main/providers/_modules/provider-summary';
+import {
+  ProviderRules,
+  ProviderRulesList,
+  ProviderRulesSearch,
+} from '@/pages/(main)/main/providers/rules/_modules/provider-rules-section';
 import { ruleEntries } from '@/pages/(main)/main/rules/_modules/rule-entries';
 import {
   RULE_ROW_HEIGHT,
@@ -109,6 +114,8 @@ export function RulesPage() {
 }
 export function ProvidersPage() {
   const { canCall } = useCapabilities();
+  const [expandedProvider, setExpandedProvider] = useState<string | null>(null);
+  const canReadContent = canCall('clash_api_get_rule_provider_content');
   const proxies = useClashProxiesProvider({
     enabled: canCall('clash_api_get_providers_proxies'),
   });
@@ -175,7 +182,14 @@ export function ProvidersPage() {
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {Object.entries(data).map(([key, provider]) => (
-                    <Card key={key}>
+                    <Card
+                      key={key}
+                      className={
+                        canReadContent && expandedProvider === key
+                          ? 'col-span-full'
+                          : undefined
+                      }
+                    >
                       <CardContent className="flex flex-col gap-2">
                         <RuleProviderSummary data={provider} />
                         <span className="bg-surface-variant self-start rounded-full px-2 py-1 text-xs">
@@ -185,6 +199,28 @@ export function ProvidersPage() {
                                 count: provider.ruleCount,
                               })}
                         </span>
+                        {canReadContent && (
+                          <Button
+                            variant="tonal"
+                            aria-label={`${m.providers_rules_contents_title()} · ${key}`}
+                            aria-expanded={expandedProvider === key}
+                            onClick={() =>
+                              setExpandedProvider(
+                                expandedProvider === key ? null : key,
+                              )
+                            }
+                          >
+                            {m.providers_rules_contents_title()}
+                          </Button>
+                        )}
+                        {canReadContent && expandedProvider === key && (
+                          <ProviderRules provider={key}>
+                            <div className="flex h-[min(60dvh,36rem)] min-w-0 flex-col gap-2">
+                              <ProviderRulesSearch />
+                              <ProviderRulesList layout="pane" />
+                            </div>
+                          </ProviderRules>
+                        )}
                       </CardContent>
                     </Card>
                   ))}

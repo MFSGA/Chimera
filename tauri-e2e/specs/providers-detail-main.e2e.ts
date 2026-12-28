@@ -1,8 +1,11 @@
+// Test contract: docs/testing/contracts/rule-provider-content.md
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readAppMessageCatalog } from './app-message-catalog.js';
-import { openMainRoute } from './main-window.js';
+import { displayedElement } from './current-element.js';
+import { clickStableElement } from './interaction.js';
+import { useMainLayoutWindow } from './main-window.js';
 import {
   appliedValue,
   committedValue,
@@ -17,6 +20,8 @@ const profileName = `TDD Provider Details ${Date.now()}`;
 const proxyProviderName = 'e2e-proxy-provider';
 const ruleProviderName = 'e2e-rule-provider';
 const proxyNodeName = 'E2E Provider SOCKS';
+const providerLink = (kind: 'proxies' | 'rules', name: string) =>
+  `[data-slot="providers-sections"] a[href="/main/providers/${kind}/${encodeURIComponent(name)}"]`;
 const providerDir = path.join(
   process.env.CHIMERA_E2E_RUNTIME_DIR ?? '',
   'data',
@@ -57,12 +62,12 @@ rules:
 `;
 
 describe('main provider details with isolated native file providers', () => {
+  const openMainRoute = useMainLayoutWindow();
   let profileUid: string | undefined;
   let previousCurrent: string | null = null;
   let selectionMayHaveChanged = false;
 
   before(async () => {
-    await browser.setWindowSize(1270, 700);
     await openMainRoute('/main/providers');
 
     assert.ok(
@@ -86,7 +91,7 @@ describe('main provider details with isolated native file providers', () => {
     );
     fs.writeFileSync(
       ruleFile,
-      'payload:\n  - DOMAIN-SUFFIX,isolated.example.invalid\n',
+      'payload:\n  - DOMAIN-SUFFIX,isolated.example.invalid\n  - IP-CIDR,198.51.100.0/24,no-resolve\n',
     );
 
     const initial = await readProfiles();
@@ -152,25 +157,16 @@ describe('main provider details with isolated native file providers', () => {
     await browser.refresh();
     await openMainRoute('/main/providers');
 
-    await browser.waitUntil(
-      async () =>
-        browser.execute(
-          (names) =>
-            names.every((name) =>
-              Array.from(
-                document.querySelectorAll<HTMLAnchorElement>(
-                  'a[href^="/main/providers/"]',
-                ),
-              ).some((link) => link.textContent?.includes(name)),
-            ),
-          [proxyProviderName, ruleProviderName],
-        ),
-      {
-        timeout: 30_000,
-        timeoutMsg:
-          'Both real native file providers were not visible in Providers.',
-      },
-    );
+    for (const [kind, name] of [
+      ['proxies', proxyProviderName],
+      ['rules', ruleProviderName],
+    ] as const) {
+      const link = await displayedElement(providerLink(kind, name), 30_000);
+      assert.ok(
+        (await link.getText()).includes(name),
+        `Expected the file provider ${name} in the list.`,
+      );
+    }
   });
 
   after(async () => {
@@ -206,7 +202,21 @@ describe('main provider details with isolated native file providers', () => {
         run: async () => {
           if (process.env.CHIMERA_E2E_RUNTIME_DIR) {
             fs.rmSync(providerDir, { recursive: true, force: true });
+            assert.equal(fs.existsSync(providerDir), false);
           }
+        },
+      },
+      {
+        label: 'verify Profile selection and fixture cleanup',
+        run: async () => {
+          if (!selectionMayHaveChanged) return;
+          const restored = await readProfiles();
+          assert.equal(restored.current ?? null, previousCurrent);
+          assert.ok(
+            !restored.items.some(
+              (item) => item.uid === profileUid || item.name === profileName,
+            ),
+          );
         },
       },
     ];
@@ -214,9 +224,9 @@ describe('main provider details with isolated native file providers', () => {
   });
 
   it('opens a populated proxy provider detail showing the ref health-check action', async () => {
-    await openMainRoute(
-      `/main/providers/proxies/${encodeURIComponent(proxyProviderName)}`,
-    );
+    await openMainRoute('/main/providers');
+    const link = providerLink('proxies', proxyProviderName);
+    await clickStableElement(await displayedElement(link), link);
     const card = await $('[data-slot="providers-proxy-info-card"]');
     await card.waitForDisplayed({ timeout: 15_000 });
     const update = await card.$('[data-slot="providers-detail-update"]');
@@ -243,21 +253,94 @@ describe('main provider details with isolated native file providers', () => {
     assert.match(await card.getText(), /1/);
   });
 
-  it('opens a populated rule provider detail with a localized update timestamp', async () => {
-    await openMainRoute(
-      `/main/providers/rules/${encodeURIComponent(ruleProviderName)}`,
+  it('opens a rule provider, reads both rules, filters and clears without reloading', async () => {
+    await openMainRoute('/main/providers');
+    const link = providerLink('rules', ruleProviderName);
+    await clickStableElement(await displayedElement(link), link);
+
+    const detail = await displayedElement(
+      '[data-slot="providers-rules-detail"]',
     );
-    const card = await $('[data-slot="providers-rule-info-card"]');
+    const card = await detail.$('[data-slot="providers-info-card"]');
     await card.waitForDisplayed({ timeout: 15_000 });
-    const update = await card.$('[data-slot="providers-detail-update"]');
+    const update = await detail.$(
+      '[data-slot="providers-rules-update-button"]',
+    );
     await update.waitForDisplayed({ timeout: 10_000 });
     assert.equal(await update.isEnabled(), true);
     const updated = await card.$('[data-slot="providers-detail-updated-at"]');
     await updated.waitForDisplayed({ timeout: 10_000 });
-    assert.ok((await updated.getText()).trim().length > 0);
+    const time = (await updated.getText()).trim();
+    assert.ok(
+      time.length > 0 && time !== 'Invalid Date',
+      'Expected a relative update time or the missing-time placeholder.',
+    );
     assert.equal(
-      (await card.$$('[data-slot="providers-detail-healthcheck"]')).length,
+      (await detail.$$('[data-slot="providers-detail-healthcheck"]')).length,
       0,
     );
+
+    const search = '[data-slot="providers-rules-search"]';
+    const input = await displayedElement(
+      search + ' [data-slot="search-field-input"]',
+    );
+    await waitForRulePayloads(false);
+    await input.setValue('198.51.100');
+    await waitForRulePayloads(true);
+    assert.equal(await input.getValue(), '198.51.100');
+
+    const clear = search + ' [data-slot="search-field-clear"]';
+    await clickStableElement(await displayedElement(clear), clear);
+    await waitForRulePayloads(false);
+    assert.equal(await input.getValue(), '');
   });
 });
+
+// This driver can include hidden text in getText. Check each field's
+// visibility and its own text, including virtualized rows, before accepting it.
+async function showsRule(
+  row: WebdriverIO.Element,
+  expected: readonly string[],
+) {
+  if (!(await row.isDisplayed({ withinViewport: true }))) return false;
+  const fields = await row
+    .$$(
+      '[data-slot="providers-rule-index"], [data-slot="badge"], [data-slot="providers-rule-payload"]',
+    )
+    .getElements();
+  if (fields.length !== expected.length) return false;
+  for (const [index, text] of expected.entries()) {
+    const field = fields[index];
+    if (!(await field.isDisplayed({ withinViewport: true }))) return false;
+    if ((await field.getText()).trim() !== text) return false;
+  }
+  return true;
+}
+
+async function waitForRulePayloads(filtered: boolean) {
+  const domain = ['#1', 'DOMAIN-SUFFIX', 'isolated.example.invalid'];
+  const cidr = ['#2', 'IP-CIDR', '198.51.100.0/24', 'no-resolve'];
+  const expected = filtered ? [cidr] : [domain, cidr];
+  let last = { rows: 0, matching: 0 };
+  await browser.waitUntil(
+    async () => {
+      const list = await $('[data-slot="providers-rules-list"]');
+      if (!(await list.isDisplayed())) return false;
+      const rows = await list
+        .$$('[data-slot="providers-rule-entry"]')
+        .getElements();
+      last = { rows: rows.length, matching: 0 };
+      if (rows.length !== expected.length) return false;
+      for (const [i, rule] of expected.entries()) {
+        if (!(await showsRule(rows[i], rule))) return false;
+        last.matching++;
+      }
+      return true;
+    },
+    {
+      timeout: 10_000,
+      timeoutMsg: () =>
+        `Unexpected visible rule set (filtered=${filtered}): ${JSON.stringify(last)}`,
+    },
+  );
+}

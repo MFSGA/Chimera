@@ -59,6 +59,8 @@ import type {
   RemoteProfileOptionsPatch_Deserialize,
   ReportRequest,
   RpcDescribeResponse,
+  RuleProviderContentPage,
+  RuleProviderContentQuery,
   RulesRes,
   RunCursorDto,
   ServiceStatusSummary,
@@ -259,6 +261,10 @@ export function createRpcClient(transport: RpcTransport) {
     clashApiGetRules: () => invoke<RulesRes>('clash_api_get_rules'),
     clashApiGetProvidersRules: () =>
       invoke<ProvidersRulesRes>('clash_api_get_providers_rules'),
+    clashApiGetRuleProviderContent: (query: RuleProviderContentQuery) =>
+      invoke<RuleProviderContentPage>('clash_api_get_rule_provider_content', {
+        query,
+      }),
     clashApiGetProvidersProxies: () =>
       invoke<Record<string, ProxyProviderSummary_Serialize>>(
         'clash_api_get_providers_proxies',

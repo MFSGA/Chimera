@@ -58,6 +58,7 @@ pub struct ClientParts {
     pub app_updater: Option<AppUpdateClient>,
     pub changelog_http: Option<Arc<dyn ChangelogHttp>>,
     pub network_diagnostics: Arc<dyn NetworkDiagnostics>,
+    pub rule_provider_files: Arc<dyn chimera_contracts::rule_providers::RuleProviderFilePort>,
     pub icons: crate::service::icon::IconService,
     pub bundle_metadata: Option<BundleMetadata>,
     pub core_api: Option<CoreClientV2>,
@@ -110,6 +111,8 @@ struct ChimeraClientInner {
     app_updater: Option<AppUpdateClient>,
     changelog_http: Option<Arc<dyn ChangelogHttp>>,
     network_diagnostics: Arc<dyn NetworkDiagnostics>,
+    rule_provider_files: Arc<dyn chimera_contracts::rule_providers::RuleProviderFilePort>,
+    rule_provider_cache: Arc<super::rule_provider_content::RuleProviderContentCache>,
     icons: crate::service::icon::IconService,
     bundle_metadata: Option<BundleMetadata>,
     core_api: Option<CoreClientV2>,
@@ -160,6 +163,18 @@ impl ChimeraClient {
             .collect()
     }
 
+    pub(super) fn rule_provider_files(
+        &self,
+    ) -> &Arc<dyn chimera_contracts::rule_providers::RuleProviderFilePort> {
+        &self.inner.rule_provider_files
+    }
+
+    pub(super) fn rule_provider_cache(
+        &self,
+    ) -> &Arc<super::rule_provider_content::RuleProviderContentCache> {
+        &self.inner.rule_provider_cache
+    }
+
     pub(super) fn activity_log(&self) -> &super::activity::ActivityLogClient {
         &self.inner.activity
     }
@@ -194,6 +209,10 @@ impl ChimeraClient {
                 app_updater: parts.app_updater,
                 changelog_http: parts.changelog_http,
                 network_diagnostics: parts.network_diagnostics,
+                rule_provider_files: parts.rule_provider_files,
+                rule_provider_cache: Arc::new(
+                    super::rule_provider_content::RuleProviderContentCache::default(),
+                ),
                 icons: parts.icons,
                 bundle_metadata: parts.bundle_metadata,
                 core_api: parts.core_api,
@@ -1180,6 +1199,9 @@ mod tests {
             app_updater: None,
             changelog_http: None,
             network_diagnostics: Arc::new(network),
+            rule_provider_files: Arc::new(
+                chimera_profile_io::rule_provider_fs::FsRuleProviderFileReader::new(paths.clone()),
+            ),
             icons: crate::service::icon::IconService::new(paths, Arc::new(MockIconFetcher::new())),
             bundle_metadata: None,
             core_api: Some(core.clone()),

@@ -28,6 +28,7 @@ pub type ChangelogHttpFactory =
 /// The runtime build port is constructed with the committed profile reader
 /// and runtime paths; the host supplies only the binary and script factories.
 pub struct ClientHostAdapters {
+    pub rule_provider_files: Arc<dyn chimera_contracts::rule_providers::RuleProviderFilePort>,
     pub icon_fetcher: Arc<dyn IconFetcher>,
     pub network_diagnostics: Arc<dyn NetworkDiagnostics>,
     pub core_specs: Arc<CoreSpecResolver>,

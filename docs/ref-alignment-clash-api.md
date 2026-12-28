@@ -1,5 +1,32 @@
 # Clash API crate ref-alignment record
 
+## 2026-12-28 规则提供者内容、检索与分页
+
+本次 L2 迁移从 Chimera `a9345c667` 继续。对照只读、干净的 `ref@beddab47874580f81b70664d37dd92d0a626d428`，保留 `chimera-runtime@9267c866d3a02ea9e5942941a866b861b55db5ac`。目标是从主界面打开单个规则源，按规则类型、内容和参数搜索，逐页显示，查看引用并复制规则。更新或切换配置后，已打开的同名规则源应重新读取。WebUI 只在会话允许并展开时读取。没有增加下载、改写配置、修改角色、改变内核生命周期或修改旧版路由。
+
+| 固定 ref 的实现                                                                                                           | Chimera 的实现及保留差异                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `backend/nyanpasu-core/src/{clash/api.rs,client/rule_provider_content/}`                                                  | 对应 `chimera-core` 的 `RuleProviderContentQuery`、`RuleProviderContentPage`、`ChimeraClient::clash_rule_provider_content`，含 YAML、文本、内联和 MRS v1 解析、搜索、缓存及上游样本。使用工作区 `serde_yaml_ng`，沿用 `md-5` 计算缓存文件名及 `seahash` 识别文件变化。已有的有效配置、applied 和 promoted 快照仍由 Core 管理。                                                   |
+| `nyanpasu-contracts/src/rule_providers.rs`、`nyanpasu-paths/src/layout.rs`、`nyanpasu-profile-io/src/rule_provider_fs.rs` | 对应 `chimera-*` 的 `RuleProviderFilePort`、路径清单及 `FsRuleProviderFileReader`。应用数据目录和各内核工作目录分开限制。清单用于排除受保护的应用文件，保留旧品牌路径保护，未引入同步引擎。Chimera Client 使用独立目录，按 Clash-RS 默认规则缓存名兼容。Premium 仅接受明确的缓存路径。实际内核种类可由与当前运行实例匹配的回执补充，缺失时回到快照。                             |
+| `nyanpasu-rpc/src/commands/proxy/rules.rs` 和桌面导出                                                                     | `chimera-rpc` 同路径的 `clash_api_get_rule_provider_content` 为敏感查询，复用 `proxy.read` 及既有 desktop / HTTP / local 准入。参数只有提供者名称、分页和检索条件。桌面 `ipc.rs` 复用 `call_shared_rpc`，通过 Specta 导出 TS。没有新增 Agent 写工具或变更角色。                                                                                                                  |
+| `frontend/query/src/ipc/use-clash-rules-provider.ts`、`nyanpasu/src/pages/(main)/main/providers/rules/`                   | 对应 `frontend/interface` 的 `useClashRuleProviderContent` 及 `frontend/chimera` 的页面、`ProviderRules`、`ReferencesCard`、`InfoCard`。保留提供者侧栏、批量更新和失败恢复，引用通过现有 `/main/rules?q=…` 打开。更新成功、`profiles` 或 `clash_config` 事件使内容查询失效。宽屏和窄屏共用筛选状态，WebUI 折叠视图复用同一组件。旧版原来没有单独的规则源内容详情，原有入口保留。 |
+
+**桌面会话。** ref 通过根路由的 `AuthBootstrapGate` 提供快照。Chimera 的同名组件目前负责浏览器登录及存储清理，桌面只在详情边界使用 `ProviderCapabilities` 和既有的 `rpc_describe` 查询。查询失败可以显式重试，未获准时不加载正文。敏感查询的声明是 `proxy:read`，完整响应仍须通过当前脱敏层的 `proxy:write` 判定，普通 viewer 只能看到摘要。更新另受 `profile:write` 和对应命令准入约束。桌面根路由统一提供快照后可移除局部装配。
+
+**两处上游实现例外。** 首次请求尚未返回时点更新，只使查询失效会复用旧 promise，实测直到原读取结束仍没有新请求。按当前 `@tanstack/query-core@5.104.1` 的 `Query.fetch` 行为，复用 `MutationProvider` 的先取消、再失效顺序。筛选只命中第 2 条时，原始 `aria-posinset` 为 2 而 `aria-setsize` 为 1。保留可见编号 `#2`，使用匹配列表中的位置作为辅助技术序号。对照用例见下方契约。更新 ref 或查询库时重验两项，待上游修复后收敛。
+
+**仍有差异。** 原生与共享命令的命名空间迁移尚未完成。全表导出会拒绝缺少命名空间的既有声明。过渡导出器使用原有生产声明与渲染器，只补充已有命名空间中一个无条件的共享命令，拒绝覆盖现有行和不唯一的声明。两端声明均可由全表生成后，移除此入口。保留原有全表检查、注册表检查、敏感命令与本地传输清单测试。原生更新仍由既有批量操作管理，待写端与 ref 统一后再收敛。新分支可整体撤回，无磁盘数据迁移。
+
+生成命令如下，工作目录为仓库根目录。
+
+```sh
+CHIMERA_RPC_COMMAND=clash_api_get_rule_provider_content cargo test --locked --manifest-path backend/Cargo.toml -p chimera-rpc-macro --lib export_new_shared_rpc_command -- --ignored
+cargo test --locked --manifest-path backend/Cargo.toml -p chimera --lib update_typescript_bindings -- --ignored
+pnpm generate:data-slots
+```
+
+[测试契约](testing/contracts/rule-provider-content.md) 覆盖权限、真实临时文件、两种布局和用户操作。浏览器模拟不能证明真实内核、远程授权、系统剪贴板或用户服务行为。跨内核及跨平台的实际验证结果单独记录在 PR。
+
 ## 2026-11-08 连接中断进行中的 ProxiesActor owner 取消
 
 - `backend/chimera-core/src/proxies_actor.rs::State::change_route` 在异步连接中断完成后、缓存刷新与成功返回前重新验证 shutdown；退休 owner 不再继续刷新或报告成功。控制器可能已经执行部分或全部连接关闭，不能声称回滚或自动重放。

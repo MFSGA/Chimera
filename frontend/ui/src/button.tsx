@@ -56,6 +56,13 @@ export const buttonVariants = cva(
           'bg-transparent-fallback-surface dark:bg-transparent-fallback-surface-variant',
           'hover:bg-primary-container dark:hover:bg-surface-variant',
         ],
+        tonal: [
+          'px-6',
+          'text-on-secondary-container',
+          'bg-secondary-container',
+          'hover:brightness-95 dark:hover:brightness-105',
+        ],
+
         flat: [
           'px-6',
           'text-surface dark:text-on-surface',

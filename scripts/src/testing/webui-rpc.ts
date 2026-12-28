@@ -11,6 +11,8 @@ import type {
   ProfilesListing_Serialize,
   Resource,
   RpcDescribeResponse,
+  RuleProviderContentPage_Serialize,
+  RuleProviderItem,
 } from '../../../frontend/interface/src/ipc/bindings';
 import type { SharedUnitMutationOutcome } from '../../../frontend/interface/src/ipc/rpc-transport/client';
 
@@ -21,6 +23,8 @@ export type Session =
   | 'writer'
   | 'rejected'
   | 'profiles'
+  | 'providers-summary'
+  | 'providers-content'
   | 'core-summary'
   | 'file-summary'
   | 'file-raw';
@@ -73,6 +77,17 @@ function describe(session: Session): RpcDescribeResponse {
     grant('logs', 'get_core_log_status_summary');
     grant('logs', 'query_core_logs_summary');
     grant('logs', 'query_core_logs', { allowed: false, sensitive: true });
+  } else if (
+    session === 'providers-summary' ||
+    session === 'providers-content'
+  ) {
+    snapshot.permissions.proxy =
+      session === 'providers-content' ? 'write' : 'read';
+    grant('proxy', 'clash_api_get_providers_rules');
+    grant('proxy', 'clash_api_get_rule_provider_content', {
+      sensitive: true,
+      allowed: session === 'providers-content',
+    });
   } else if (session === 'profiles') {
     snapshot.permissions.profile = 'read';
     grant('profile', 'get_profiles_listing');
@@ -88,6 +103,53 @@ function describe(session: Session): RpcDescribeResponse {
     grant('proxy', 'get_proxies', { allowed: false });
   }
   return snapshot;
+}
+
+const ruleProvider: RuleProviderItem = {
+  name: 'sample-rule-set',
+  type: 'Rule',
+  updatedAt: null,
+  vehicleType: 'File',
+  ruleCount: 2,
+  behavior: 'Classical',
+  format: 'YamlRule',
+};
+
+function ruleContents(
+  params: Record<string, unknown>,
+): RuleProviderContentPage_Serialize {
+  const search = (params.query as { search: unknown }).search;
+  assert(search === null || search === '198.51.100');
+  assert.deepEqual(params, {
+    query: { name: ruleProvider.name, offset: 0, limit: 200, search },
+  });
+  const entries = [
+    {
+      index: 1,
+      ruleType: 'DOMAIN-SUFFIX',
+      payload: 'sample.example.invalid',
+      truncated: false,
+    },
+    {
+      index: 2,
+      ruleType: 'IP-CIDR',
+      payload: '198.51.100.0/24',
+      params: ['no-resolve'],
+      truncated: false,
+    },
+  ];
+  const matches = search ? entries.slice(1) : entries;
+  return {
+    status: 'ready',
+    source: 'file',
+    behavior: 'Classical',
+    format: 'YamlRule',
+    totalRules: 2,
+    matchedRules: matches.length,
+    offset: 0,
+    limit: 200,
+    entries: matches,
+  };
 }
 
 const first = { generation: 'test-generation', sequence: 1 };
@@ -217,6 +279,10 @@ export function createRpc(session: Session) {
           notifications_pending: false,
         } satisfies SharedUnitMutationOutcome;
       }
+      case 'clash_api_get_providers_rules':
+        return { providers: { [ruleProvider.name]: ruleProvider } };
+      case 'clash_api_get_rule_provider_content':
+        return ruleContents(params);
       case 'get_profiles_listing':
         return profiles;
       case 'get_core_log_status_summary':

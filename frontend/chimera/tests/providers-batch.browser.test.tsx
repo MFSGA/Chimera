@@ -8,7 +8,14 @@ import {
   RpcProvider,
   useProfile,
 } from '@chimera/interface';
+import { TooltipProvider } from '@chimera/ui/tooltip';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { useState, type PropsWithChildren } from 'react';
 import { expect, test, vi, type TestContext } from 'vitest';
@@ -20,8 +27,9 @@ import {
 import { Route } from '@/pages/(main)/main/providers';
 import { ProviderActivity } from '@/pages/(main)/main/providers/_modules/provider-batch';
 import { InfoCard as ProxyInfo } from '@/pages/(main)/main/providers/proxies/_modules/info-card';
-import { InfoCard as RuleInfo } from '@/pages/(main)/main/providers/rules/_modules/info-card';
+import { RuleProviderDetail } from '@/pages/(main)/main/providers/rules/$key';
 import * as m from '@/paraglide/messages';
+import { ownerSnapshot } from './providers-capabilities';
 
 vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<typeof import('@tanstack/react-router')>()),
@@ -89,6 +97,9 @@ async function mount(
 
   mockIPC(async (command, args) => {
     const params = args as Record<string, unknown>;
+    if (command === 'call_rpc' && params.method === 'rpc_describe') {
+      return ownerSnapshot;
+    }
     if (command === 'get_profiles') return { current, items: [], valid: [] };
     if (
       command === 'call_rpc' &&
@@ -101,6 +112,25 @@ async function mount(
       params.method === 'clash_api_get_providers_rules'
     ) {
       return { providers };
+    }
+    if (command === 'call_rpc' && params.method === 'clash_api_get_rules') {
+      return { rules: [] };
+    }
+    if (
+      command === 'call_rpc' &&
+      params.method === 'clash_api_get_rule_provider_content'
+    ) {
+      return {
+        status: 'ready',
+        source: 'file',
+        behavior: 'classical',
+        format: 'yaml',
+        offset: 0,
+        limit: 200,
+        totalRules: 0,
+        matchedRules: 0,
+        entries: [],
+      };
     }
     if (command === method) {
       const name = String(params.name);
@@ -115,7 +145,16 @@ async function mount(
     throw new Error('unexpected IPC');
   });
   const Page = Route.options.component!;
-  const Detail = group === 'proxies' ? ProxyInfo : RuleInfo;
+  const router = createRouter({
+    routeTree: createRootRoute({
+      component: () => (
+        <TooltipProvider>
+          <RuleProviderDetail data={providers.West} provider="West" />
+        </TooltipProvider>
+      ),
+    }),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  });
   function Pages() {
     const { query } = useProfile();
     const [detail, setDetail] = useState(false);
@@ -132,7 +171,13 @@ async function mount(
         <button onClick={() => setDetail(!detail)}>
           {detail ? 'Back' : 'Open West'}
         </button>
-        {detail ? <Detail data={providers.West} /> : <Page />}
+        {!detail ? (
+          <Page />
+        ) : group === 'proxies' ? (
+          <ProxyInfo data={providers.West} />
+        ) : (
+          <RouterProvider router={router} />
+        )}
       </>
     );
   }

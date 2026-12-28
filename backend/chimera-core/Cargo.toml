@@ -25,6 +25,8 @@ chimera-paths = { path = "../chimera-paths" }
 chimera-runtime-values = { path = "../chimera-runtime-values" }
 chimera-observers = { path = "../chimera-observers" }
 zstd = "0.14.0"
+md-5 = "0.11"
+seahash = { version = "4.1", features = ["use_std"] }
 nanoid = "0.5.0"
 chimera-profile-transform = { path = "../chimera-profile-transform" }
 chimera-profile-io = { path = "../chimera-profile-io" }

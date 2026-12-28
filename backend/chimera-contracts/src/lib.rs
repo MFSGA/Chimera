@@ -14,6 +14,7 @@ pub mod network_environment;
 pub mod ports;
 pub mod profiles;
 pub mod publish;
+pub mod rule_providers;
 pub mod runtime;
 pub mod runtime_error;
 pub mod service;
