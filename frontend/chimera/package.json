@@ -40,6 +40,7 @@
     "test:transform-chain-model": "pnpm -w exec vitest run frontend/chimera/tests/transform-chain-model.test.ts"
   },
   "dependencies": {
+    "@chimera/hooks": "workspace:^",
     "@chimera/interface": "workspace:^",
     "@chimera/ui": "workspace:^",
     "@chimera/utils": "workspace:^",
@@ -64,6 +65,7 @@
     "@tauri-apps/plugin-notification": "2.8.0",
     "@tauri-apps/plugin-process": "2.4.0",
     "@tauri-apps/plugin-updater": "2.14.1",
+    "@uidotdev/usehooks": "2.4.1",
     "ahooks": "3.10.0",
     "change-case": "5.4.4",
     "class-variance-authority": "0.7.1",

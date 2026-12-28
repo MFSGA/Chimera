@@ -498,6 +498,10 @@ export const commands = {
     typedError<ProvidersRulesRes, string>(
       __TAURI_INVOKE('clash_api_get_providers_rules'),
     ),
+  clashApiGetRuleProviderContent: (query: RuleProviderContentQuery) =>
+    typedError<RuleProviderContentPage_Serialize, string>(
+      __TAURI_INVOKE('clash_api_get_rule_provider_content', { query }),
+    ),
   clashApiUpdateProvidersRules: (name: string) =>
     typedError<null, string>(
       __TAURI_INVOKE('clash_api_update_providers_rules', { name }),
@@ -5722,6 +5726,88 @@ export type RuleKey = {
   payload: string;
 };
 
+/**  Paginated slice of a rule provider's parsed contents. */
+export type RuleProviderContentPage =
+  RuleProviderContentPage_Serialize | RuleProviderContentPage_Deserialize;
+
+/**  Paginated slice of a rule provider's parsed contents. */
+export type RuleProviderContentPage_Deserialize = {
+  /**  Outcome status of loading the rule set. */
+  status: RuleProviderContentStatus;
+  /**  Whether rules came from a file or an inline configuration payload. */
+  source: RuleProviderContentSource;
+  /**  Canonical rule behavior (`Domain`, `IPCIDR`, `Classical`, or raw value). */
+  behavior: string;
+  /**  Canonical rule format (`YamlRule`, `TextRule`, `MrsRule`, `Inline`, or raw value). */
+  format: string;
+  /**  Total number of rules in the provider before search filtering. */
+  totalRules: number;
+  /**  Number of rules matching `search` (equals `total_rules` when `search` is empty). */
+  matchedRules: number;
+  /**  Echoed zero-based offset applied to this page. */
+  offset: number;
+  /**  Effective page size limit (`1..=500`). */
+  limit: number;
+  /**  Matched rule entries in `[offset .. offset + limit)`. */
+  entries: RuleProviderRuleEntry_Deserialize[];
+};
+
+/**  Paginated slice of a rule provider's parsed contents. */
+export type RuleProviderContentPage_Serialize = {
+  /**  Outcome status of loading the rule set. */
+  status: RuleProviderContentStatus;
+  /**  Whether rules came from a file or an inline configuration payload. */
+  source: RuleProviderContentSource;
+  /**  Canonical rule behavior (`Domain`, `IPCIDR`, `Classical`, or raw value). */
+  behavior: string;
+  /**  Canonical rule format (`YamlRule`, `TextRule`, `MrsRule`, `Inline`, or raw value). */
+  format: string;
+  /**  Total number of rules in the provider before search filtering. */
+  totalRules: number;
+  /**  Number of rules matching `search` (equals `total_rules` when `search` is empty). */
+  matchedRules: number;
+  /**  Echoed zero-based offset applied to this page. */
+  offset: number;
+  /**  Effective page size limit (`1..=500`). */
+  limit: number;
+  /**  Matched rule entries in `[offset .. offset + limit)`. */
+  entries: RuleProviderRuleEntry_Serialize[];
+};
+
+/**  Request parameters for reading a paginated slice of a rule provider's contents. */
+export type RuleProviderContentQuery = {
+  /**  Registered rule-provider key. */
+  name: string;
+  /**  Zero-based offset into the matched rules list. */
+  offset?: number | null;
+  /**  Maximum number of rules to return in this page (clamped to `1..=500`). */
+  limit?: number | null;
+  /**  Case-insensitive substring filter applied across rule type, payload, and parameters. */
+  search?: string | null;
+};
+
+/**  Where a rule provider's entries came from. */
+export type RuleProviderContentSource =
+  /**  Read from a contained rule-provider file on disk. */
+  | 'file'
+  /**  Read from inline `payload` / `inline-rules` in the runtime configuration. */
+  | 'inline';
+
+/**  Resolution outcome of loading a rule provider's underlying rule set. */
+export type RuleProviderContentStatus =
+  /**  Rules were loaded and parsed successfully. */
+  | 'ready'
+  /**  No rule provider with `name` exists in the active core configuration. */
+  | 'not_found'
+  /**  The provider's local or cached remote file has not been fetched yet. */
+  | 'missing_file'
+  /**  The rule format or binary version is not supported for inspection. */
+  | 'unsupported_format'
+  /**  The rule file exists but failed UTF-8, YAML, text, or MRS decoding. */
+  | 'invalid_format'
+  /**  The rule file or decompressed binary payload exceeds safety size bounds. */
+  | 'file_too_large';
+
 export type RuleProviderItem = {
   behavior: string | null;
   format: string | null;
@@ -5730,6 +5816,38 @@ export type RuleProviderItem = {
   type: string | null;
   updatedAt: string | null;
   vehicleType: string | null;
+};
+
+/**  One parsed rule inside a rule provider. */
+export type RuleProviderRuleEntry =
+  RuleProviderRuleEntry_Serialize | RuleProviderRuleEntry_Deserialize;
+
+/**  One parsed rule inside a rule provider. */
+export type RuleProviderRuleEntry_Deserialize = {
+  /**  One-based index of this rule in the full (unfiltered) rule set. */
+  index: number;
+  /**  Classical rule type (e.g. `DOMAIN-SUFFIX`, `IP-CIDR`, `AND`), when applicable. */
+  ruleType?: string | null;
+  /**  Rule target payload (domain pattern, CIDR, port, or compound expression). */
+  payload: string;
+  /**  Optional trailing rule modifiers (e.g. `no-resolve`, `src`). */
+  params?: string[];
+  /**  Whether any field in this entry was truncated at the 4 KiB UTF-8 safety bound. */
+  truncated?: boolean;
+};
+
+/**  One parsed rule inside a rule provider. */
+export type RuleProviderRuleEntry_Serialize = {
+  /**  One-based index of this rule in the full (unfiltered) rule set. */
+  index: number;
+  /**  Classical rule type (e.g. `DOMAIN-SUFFIX`, `IP-CIDR`, `AND`), when applicable. */
+  ruleType?: string | null;
+  /**  Rule target payload (domain pattern, CIDR, port, or compound expression). */
+  payload: string;
+  /**  Optional trailing rule modifiers (e.g. `no-resolve`, `src`). */
+  params?: string[];
+  /**  Whether any field in this entry was truncated at the 4 KiB UTF-8 safety bound. */
+  truncated: boolean;
 };
 
 export type RulesRes = {

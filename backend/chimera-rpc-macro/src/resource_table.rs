@@ -1083,6 +1083,53 @@ fn export_rpc_resource_table() {
     }
 }
 
+/// Add one shared command during the desktop namespace migration. Use the same
+/// renderer as the full export, retaining every existing native/guarded row.
+/// Remove this entry point when both roots can be exported together.
+#[test]
+#[ignore = "explicit additive export; requires CHIMERA_RPC_COMMAND"]
+fn export_new_shared_rpc_command() {
+    let name = std::env::var("CHIMERA_RPC_COMMAND").expect("set CHIMERA_RPC_COMMAND");
+    let declarations = production_declarations();
+    let mut matches = declarations
+        .iter()
+        .filter(|d| matches!(&d.item, Declared::Command(f) if f.sig.ident == name.as_str()));
+    let declaration = matches.next().expect("unknown shared command");
+    assert!(matches.next().is_none(), "ambiguous shared command");
+    assert!(
+        guards(declaration.attrs()).next().is_none(),
+        "guarded command requires a full export"
+    );
+
+    let rendered = valid(render(&declarations));
+    let marker = format!("ResourceMetadata {{ name : {name:?} ,");
+    let generated = rendered
+        .lines()
+        .find(|line| line.contains(&marker))
+        .unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(TABLE);
+    let mut catalog = fs::read_to_string(&path).unwrap();
+    if let Some(existing) = catalog.lines().find(|line| line.contains(&marker)) {
+        assert_eq!(
+            existing, generated,
+            "existing resources require a full export"
+        );
+        return;
+    }
+    let namespace = format!("namespace : {:?} ,", declaration.namespace.join("."));
+    let anchor = catalog
+        .rfind(&namespace)
+        .expect("new namespaces require a full export");
+    let end = anchor + catalog[anchor..].find('\n').unwrap() + 1;
+    let newline = if catalog[..end].ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    catalog.insert_str(end, &format!("{generated}{newline}"));
+    fs::write(path, catalog).unwrap();
+}
+
 #[test]
 fn shared_resource_rows_match_existing_catalog() {
     let actual = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(TABLE)).unwrap();

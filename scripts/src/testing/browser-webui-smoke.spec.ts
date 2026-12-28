@@ -304,3 +304,51 @@ test('file-revoked attempts lease cleanup even when the server rejects it', asyn
   ]);
   expectAppClose(bridge, 401);
 });
+
+// Contract: docs/testing/contracts/rule-provider-content.md
+for (const session of ['providers-summary', 'providers-content'] as const) {
+  test(
+    session + ' reads only the permitted data when opening a rule set',
+    async ({ page, open }) => {
+      const bridge = await open(session, '/main/providers');
+      const contents = () =>
+        bridge.byMethod('clash_api_get_rule_provider_content');
+      const toggle = page.getByRole('button', {
+        name: 'Rule set contents · sample-rule-set',
+      });
+      await expect(
+        page.getByText('sample-rule-set', { exact: true }),
+      ).toBeVisible();
+      expect(
+        bridge.byMethod('clash_api_get_providers_rules').length,
+      ).toBeGreaterThan(0);
+      expect(contents()).toHaveLength(0);
+      if (session === 'providers-summary') {
+        await expect(toggle).toHaveCount(0);
+        await expect(page.getByRole('searchbox')).toHaveCount(0);
+        expect(contents()).toHaveLength(0);
+        return;
+      }
+
+      await toggle.click();
+      const domain = page.getByText('sample.example.invalid', { exact: true });
+      const cidr = page.getByText('198.51.100.0/24', { exact: true });
+      await expect(domain).toBeVisible();
+      await expect(cidr).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: 'Update', exact: true }),
+      ).toHaveCount(0);
+      expect(contents()).toHaveLength(1);
+      const search = page.getByRole('searchbox', { name: 'Search rules...' });
+      await search.fill('198.51.100');
+      await expect(domain).toHaveCount(0);
+      await expect(cidr).toBeVisible();
+      await expect(page.getByText('no-resolve', { exact: true })).toBeVisible();
+      expect(contents()).toHaveLength(2);
+      await toggle.click();
+      await expect(search).toHaveCount(0);
+      await expect(cidr).toHaveCount(0);
+      expect(contents()).toHaveLength(2);
+    },
+  );
+}

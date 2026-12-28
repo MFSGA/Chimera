@@ -3,6 +3,7 @@ pub mod agent_skills;
 pub mod clash_api;
 pub mod clash_info;
 pub mod convergence;
+pub mod rule_provider_content;
 
 pub mod app_update;
 

@@ -508,6 +508,7 @@ impl ChimeraClient {
             Some(app_updater),
             Some(changelog_http),
             host_adapters.network_diagnostics,
+            host_adapters.rule_provider_files,
             icons,
             Some(bundle_metadata),
             shutdown.clone(),
@@ -678,6 +679,14 @@ impl ChimeraClient {
             None,
             None,
             Arc::new(chimera_contracts::net::MockNetworkDiagnostics::new()),
+            Arc::new(
+                chimera_profile_io::rule_provider_fs::FsRuleProviderFileReader::new(
+                    chimera_paths::PathResolver::with_base_dirs(
+                        utf8_path(paths.app_config_dir().to_path_buf()).unwrap(),
+                        utf8_path(paths.app_data_dir().to_path_buf()).unwrap(),
+                    ),
+                ),
+            ),
             chimera_core::service::icon::IconService::new(
                 chimera_paths::PathResolver::with_base_dirs(
                     utf8_path(paths.app_config_dir().to_path_buf()).unwrap(),
@@ -722,6 +731,7 @@ impl ChimeraClient {
         app_updater: Option<AppUpdateClient>,
         changelog_http: Option<Arc<dyn ChangelogHttp>>,
         network_diagnostics: Arc<dyn NetworkDiagnostics>,
+        rule_provider_files: Arc<dyn chimera_contracts::rule_providers::RuleProviderFilePort>,
         icons: chimera_core::service::icon::IconService,
         bundle_metadata: Option<BundleMetadata>,
         shutdown: tokio_util::sync::CancellationToken,
@@ -768,6 +778,7 @@ impl ChimeraClient {
                     app_updater,
                     changelog_http,
                     network_diagnostics,
+                    rule_provider_files,
                     icons,
                     bundle_metadata,
                     core_api,
@@ -2537,6 +2548,60 @@ pub(crate) mod tests {
                 serde_json::json!([]),
             );
         }
+    }
+
+    #[tokio::test]
+    async fn rule_provider_content_discovery_and_dispatch_require_full_proxy_visibility() {
+        use chimera_contracts::auth::{Access, Grant, Permissions, Principal, Resource};
+        use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
+        use chimera_rpc_protocol::{AuthContext, RpcOwner, RpcTarget};
+
+        let (client, events) = recording_client(false).await;
+        let rpc = client.rpc().unwrap();
+        let method = "clash_api_get_rule_provider_content";
+        let before = events.lock().unwrap().clone();
+
+        for (transport, target) in [
+            (RpcTransport::TauriIpc, RpcTarget::Desktop),
+            (RpcTransport::Http, RpcTarget::Http),
+            (RpcTransport::Local, RpcTarget::Local),
+        ] {
+            for (access, allowed) in [(Access::Read, false), (Access::Write, true)] {
+                let caller = RpcCaller::new(
+                    AuthContext::new(
+                        Principal::Token {
+                            id: "fixture".into(),
+                            name: "fixture".into(),
+                        },
+                        Grant::Custom(Permissions::NONE.with(Resource::Proxy, access)),
+                    ),
+                    RpcOwner::new("test-provider".into()),
+                );
+                let described = rpc.describe(target, caller.auth());
+                let row = described
+                    .commands
+                    .iter()
+                    .find(|c| c.name == method)
+                    .unwrap();
+                assert!(row.sensitive);
+                assert_eq!(row.allowed, allowed);
+                // Intentionally omit the required query to stop at parameter decoding.
+                // A reader must be denied before decoding, without touching the core.
+                let error = rpc
+                    .call(transport, method, caller, serde_json::json!({}))
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    error.kind,
+                    if allowed {
+                        "invalid_params"
+                    } else {
+                        "forbidden"
+                    }
+                );
+            }
+        }
+        assert_eq!(*events.lock().unwrap(), before);
     }
 
     #[tokio::test]

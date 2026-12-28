@@ -178,6 +178,7 @@ mod tests {
             names(|command| command.sensitive),
             [
                 "clash_api_get_configs",
+                "clash_api_get_rule_provider_content",
                 "get_all_storage_items",
                 "get_app_config",
                 "get_app_update_state",
@@ -373,7 +374,7 @@ mod tests {
             .map(|command| command.name)
             .collect();
         local.sort_unstable();
-        assert_eq!(local.len(), 47);
+        assert_eq!(local.len(), 48);
         assert_eq!(
             local,
             [
@@ -382,6 +383,7 @@ mod tests {
                 "clash_api_delete_connections",
                 "clash_api_get_group_delay",
                 "clash_api_get_proxy_delay",
+                "clash_api_get_rule_provider_content",
                 "clash_api_get_version",
                 "close_log_session",
                 "create_profile",

@@ -194,7 +194,7 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         .filter(|c| c.handler.is_some())
         .map(|c| c.metadata.name)
         .collect();
-    assert_eq!(linked.len(), 122);
+    assert_eq!(linked.len(), 123);
     for name in [
         "activate_profile",
         "clash_api_delete_connections",
@@ -204,6 +204,7 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         "clash_api_get_group_delay",
         "clash_api_get_providers_proxies",
         "clash_api_get_providers_rules",
+        "clash_api_get_rule_provider_content",
         "clash_api_get_rules",
         "clash_api_get_settings",
         "clash_api_get_version",

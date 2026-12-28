@@ -1,9 +1,13 @@
 import { mutationOptions, queryOptions } from '@tanstack/react-query';
+import { RULE_PROVIDER_CONTENT_QUERY_KEY } from './consts';
 import type { RpcClient } from './rpc-transport/client';
 
 /** Ref-style per-client bindings; isolated from legacy native result and query-key semantics. */
 export function createQueryBindings(rpc: RpcClient) {
   const commands = rpc;
+  const queryKeys = {
+    clashApiGetRuleProviderContent: () => RULE_PROVIDER_CONTENT_QUERY_KEY,
+  };
   const queries = {
     getProfilesListing: () =>
       queryOptions({
@@ -42,6 +46,13 @@ export function createQueryBindings(rpc: RpcClient) {
       queryOptions({
         queryKey: ['rpc', 'clashApiGetProvidersRules'],
         queryFn: commands.clashApiGetProvidersRules,
+      }),
+    clashApiGetRuleProviderContent: (
+      query: Parameters<typeof commands.clashApiGetRuleProviderContent>[0],
+    ) =>
+      queryOptions({
+        queryKey: [...queryKeys.clashApiGetRuleProviderContent(), query],
+        queryFn: () => commands.clashApiGetRuleProviderContent(query),
       }),
     clashApiGetProvidersProxies: () =>
       queryOptions({
@@ -435,5 +446,5 @@ export function createQueryBindings(rpc: RpcClient) {
         retry: false,
       }),
   };
-  return { queries, mutations };
+  return { queries, mutations, queryKeys };
 }
