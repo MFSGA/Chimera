@@ -87,6 +87,22 @@ export const queries = {
       queryKey: ['inspectRuntimeNode', ...args],
       queryFn: () => commands.inspectRuntimeNode(...args),
     }),
+  inspectCandidateRuntime: (
+    ...args: Parameters<typeof commands.inspectCandidateRuntime>
+  ) =>
+    queryOptions({
+      queryKey: ['inspectCandidateRuntime', ...args],
+      queryFn: async () =>
+        unwrapResult(await commands.inspectCandidateRuntime(...args)),
+    }),
+  inspectCandidateNode: (
+    ...args: Parameters<typeof commands.inspectCandidateNode>
+  ) =>
+    queryOptions({
+      queryKey: ['inspectCandidateNode', ...args],
+      queryFn: async () =>
+        unwrapResult(await commands.inspectCandidateNode(...args)),
+    }),
   clashApiGetConfigs: (
     ...args: Parameters<typeof commands.clashApiGetConfigs>
   ) =>

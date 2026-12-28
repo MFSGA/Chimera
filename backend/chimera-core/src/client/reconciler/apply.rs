@@ -1,4 +1,5 @@
 //! Shared ref S4 execution and post-apply effects.
+use super::workflow::{WaitEvidence, naming};
 use super::{
     attempt::OwnershipTransitionPending,
     authority::RuntimeSourceAuthority,
@@ -9,11 +10,17 @@ use super::{
     preparation::RuntimePreparation,
 };
 use crate::client::runtime_error::core_failure;
+use crate::client::{
+    candidate_inspection::{CandidateEvidence, Retention},
+    runtime::RuntimeSnapshotStore,
+    runtime_inspection::CandidateStage,
+};
 use crate::{
     actor_v2::facade::{ReconcileReport, ReconcileResult},
     client::{
         core_lifecycle::ports::{
-            CoreLifecyclePort, PreparedCoreSettlement, PreparedRuntime, RuntimePreparationPort,
+            CoreLifecyclePort, PreparedCoreSettlement, PreparedRuntime, PreparedSubmission,
+            RuntimePreparationPort,
         },
         runtime::RuntimeSnapshot,
     },
@@ -21,6 +28,7 @@ use crate::{
 use chimera_contracts::runtime_error::RuntimeError;
 use chimera_core_manager::{CoreError, CoreErrorKind};
 use chimera_ipc::api::core::v2::{OperationOutputInfo, ReconcileOutcomeKind};
+use chimera_runtime_values::candidate::CandidateSnapshotId;
 use std::{future::Future, sync::Arc};
 
 /// Pinned ref's `PreparedCandidate` preserves the selected profile/mode and
@@ -70,9 +78,18 @@ pub async fn prepare_candidate(
         Some(prepared) => prepared,
         None => preparation.prepare_inputs(inputs).await?,
     };
-    let spec = preparation
-        .core_spec(&runtime.snapshot.target_core)
-        .map_err(|source| RuntimeError::ResolveCoreBinary { source })?;
+    let spec = match preparation.core_spec(&runtime.snapshot.target_core) {
+        Ok(spec) => spec,
+        Err(source) => {
+            let error = RuntimeError::ResolveCoreBinary {
+                candidate_snapshot_id: None,
+                source,
+            };
+            return Err(preparation
+                .keep_snapshot(error, &runtime.snapshot, None)
+                .await);
+        }
+    };
     Ok((
         PreparedCandidate {
             runtime,
@@ -264,26 +281,302 @@ pub async fn submit_prepared(
     Option<ApplyOutcome>,
     anyhow::Result<crate::client::core_lifecycle::ports::PreparedCoreSettlement>,
 ) {
-    match core.reconcile_prepared_submission(prepared, spec).await {
+    let session = core
+        .runtime_preparation_session()
+        .map(|session| session.snapshot_store());
+    let target = prepared
+        .target
+        .clone()
+        .unwrap_or_else(|| format!("revision:{}", prepared.snapshot.revision.get()));
+    let candidate = CandidateEvidence::of_snapshot(&prepared.snapshot);
+    let submission = core.reconcile_prepared_submission(prepared, spec).await;
+    finish_submission(
+        session.as_deref(),
+        &target,
+        candidate,
+        submission,
+        core.outcome_uncertain(),
+    )
+    .await
+}
+
+/// Bind the actual terminal and the compatibility error to the same
+/// evidence. The original Core error remains downcastable by retry policy.
+async fn finish_submission(
+    session: Option<&RuntimeSnapshotStore>,
+    target: &str,
+    candidate: CandidateEvidence,
+    submission: anyhow::Result<PreparedSubmission>,
+    uncertain: bool,
+) -> (Option<ApplyOutcome>, anyhow::Result<PreparedCoreSettlement>) {
+    let session = session.filter(|session| session.candidates().is_some());
+    let (outcome, result) = match submission {
         Ok(verdict) => settle_prepared_submission(verdict),
-        Err(error) => {
-            let outcome = if let Some(cause) = error.downcast_ref::<Arc<RuntimeError>>() {
+        Err(error) if error.is::<Arc<RuntimeError>>() => {
+            // Move the cause into naming before sharing it with the caller.
+            let cause = error.downcast::<Arc<RuntimeError>>().expect("checked type");
+            let cause = if let Some(session) = session {
+                let kept = session.keep_attempt(&cause, Some(candidate)).await;
+                session.waiting_candidate.lock().take();
+                naming(cause, kept)
+            } else {
+                cause
+            };
+            return (
                 Some(ApplyOutcome::Refused {
                     cause: cause.clone(),
-                })
-            } else if let Some(cause) = error.downcast_ref::<CoreError>() {
-                Some(if core.outcome_uncertain() {
+                }),
+                Err(anyhow::Error::new(cause)),
+            );
+        }
+        Err(error) => {
+            let outcome = if let Some(cause) = error.downcast_ref::<CoreError>() {
+                Some(if uncertain {
                     ApplyOutcome::Unknown(Arc::new(RuntimeError::SubmissionUnobserved {
+                        candidate_snapshot_id: None,
                         failure: core_failure(cause.clone()),
                     }))
                 } else {
                     not_submitted_outcome(cause.clone())
+                })
+            } else if session.is_some() && !error.is::<super::attempt::CommittedTargetAdvanced>() {
+                let cause = Arc::new(super::plan::runtime_apply_error(&error, uncertain));
+                Some(if uncertain {
+                    ApplyOutcome::Unknown(cause)
+                } else if super::attempt::waiting_dependency(&error) {
+                    ApplyOutcome::Waiting(cause)
+                } else {
+                    ApplyOutcome::Refused { cause }
                 })
             } else {
                 None
             };
             (outcome, Err(error))
         }
+    };
+    let Some(session) = session else {
+        return (outcome, result);
+    };
+    let Some(outcome) = outcome else {
+        return (None, result);
+    };
+    let outcome = session.name_attempt(target, outcome, Some(candidate)).await;
+    let result = result.map_err(|error| match &outcome {
+        ApplyOutcome::Refused { cause }
+        | ApplyOutcome::Waiting(cause)
+        | ApplyOutcome::Unknown(cause)
+            if cause.candidate_snapshot_id().is_some() =>
+        {
+            error.context(cause.clone())
+        }
+        _ => error,
+    });
+    (Some(outcome), result)
+}
+
+/// The candidate is already built, but no Core command has been sent.
+/// Preserve both the owner-transition marker and typed dependency errors.
+pub(super) async fn before_submission_error(
+    core: &(impl CoreLifecyclePort + ?Sized),
+    prepared: &PreparedRuntime,
+    error: anyhow::Error,
+) -> anyhow::Error {
+    let (Some(session), Some(target)) = (
+        core.runtime_preparation_session(),
+        prepared.target.as_deref(),
+    ) else {
+        return error;
+    };
+    session
+        .snapshot_store()
+        .name_preparation_error(target, &prepared.snapshot, error)
+        .await
+}
+
+// Chimera's checked and startup submissions already share this session.
+// The mailbox serializes attempts. No index lock is held over an archive write.
+impl RuntimeSnapshotStore {
+    async fn name_preparation_error(
+        &self,
+        target: &str,
+        snapshot: &RuntimeSnapshot,
+        error: anyhow::Error,
+    ) -> anyhow::Error {
+        if self.candidates().is_none() || error.is::<super::attempt::CommittedTargetAdvanced>() {
+            return error;
+        }
+        let cause = Arc::new(super::plan::runtime_apply_error(&error, false));
+        let outcome = if super::attempt::waiting_dependency(&error) {
+            ApplyOutcome::Waiting(cause)
+        } else {
+            ApplyOutcome::Refused { cause }
+        };
+        match self
+            .name_attempt(
+                target,
+                outcome,
+                Some(CandidateEvidence::of_snapshot(snapshot)),
+            )
+            .await
+        {
+            ApplyOutcome::Waiting(cause) | ApplyOutcome::Refused { cause }
+                if cause.candidate_snapshot_id().is_some() =>
+            {
+                error.context(cause)
+            }
+            _ => error,
+        }
+    }
+
+    /// Names the candidate of a failed attempt in its cause, pinned while
+    /// later rounds report the attempt. A target that waits for the core
+    /// keeps its candidate the first time only; its retries name that one.
+    pub(super) async fn name_attempt(
+        &self,
+        target: &str,
+        outcome: ApplyOutcome,
+        candidate: Option<CandidateEvidence>,
+    ) -> ApplyOutcome {
+        match outcome {
+            ApplyOutcome::Applied(_) => {
+                self.waiting_candidate.lock().take();
+                outcome
+            }
+            ApplyOutcome::Refused { cause } => {
+                self.waiting_candidate.lock().take();
+                let kept = self.keep_attempt(&cause, candidate).await;
+                ApplyOutcome::Refused {
+                    cause: naming(cause, kept),
+                }
+            }
+            ApplyOutcome::Unknown(cause) => {
+                self.waiting_candidate.lock().take();
+                let kept = self.keep_attempt(&cause, candidate).await;
+                ApplyOutcome::Unknown(naming(cause, kept))
+            }
+            ApplyOutcome::Waiting(cause) => {
+                ApplyOutcome::Waiting(self.name_wait(target, cause, candidate).await)
+            }
+        }
+    }
+
+    /// Names the candidate `target` kept when it first waited, while the
+    /// store still has it, or keeps `candidate`. A build that could not be
+    /// kept is not tried again on every wait.
+    pub(super) async fn name_wait(
+        &self,
+        target: &str,
+        cause: Arc<RuntimeError>,
+        candidate: Option<CandidateEvidence>,
+    ) -> Arc<RuntimeError> {
+        let previous = self
+            .waiting_candidate
+            .lock()
+            .take()
+            .filter(|(waiting, _)| waiting == target)
+            .map(|(_, evidence)| evidence);
+        let evidence = match previous {
+            Some(WaitEvidence::Kept(id))
+                if self.candidates().is_some_and(|store| store.holds(&id)) =>
+            {
+                WaitEvidence::Kept(id)
+            }
+            Some(WaitEvidence::Unkept) => WaitEvidence::Unkept,
+            _ => match candidate.filter(|_| cause.carries_candidate_snapshot_id()) {
+                None => WaitEvidence::Nothing,
+                Some(candidate) => match self.keep_attempt(&cause, Some(candidate)).await {
+                    Some(id) => WaitEvidence::Kept(id),
+                    None => WaitEvidence::Unkept,
+                },
+            },
+        };
+        let kept = match &evidence {
+            WaitEvidence::Kept(id) => Some(id.clone()),
+            WaitEvidence::Nothing | WaitEvidence::Unkept => None,
+        };
+        *self.waiting_candidate.lock() = Some((target.to_owned(), evidence));
+        naming(cause, kept)
+    }
+
+    async fn keep_attempt(
+        &self,
+        cause: &RuntimeError,
+        candidate: Option<CandidateEvidence>,
+    ) -> Option<chimera_runtime_values::candidate::CandidateSnapshotId> {
+        if let Some(id) = cause.candidate_snapshot_id() {
+            return self.candidates()?.holds(id).then(|| id.clone());
+        }
+        let candidate = candidate.filter(|_| cause.carries_candidate_snapshot_id())?;
+        self.candidates()?.keep(candidate, Retention::Pinned).await
+    }
+
+    pub(super) async fn maintenance_candidate(
+        &self,
+        target: Option<&str>,
+        previous: Option<(
+            crate::client::runtime::RuntimeRevision,
+            Option<CandidateSnapshotId>,
+        )>,
+    ) -> Option<(
+        crate::client::runtime::RuntimeRevision,
+        Option<CandidateSnapshotId>,
+    )> {
+        let target = target?;
+        let candidates = self.candidates()?;
+        let (receipt, product) = self.pending_confirmed_product()?;
+        if receipt.target.as_deref() != Some(target) {
+            return None;
+        }
+        if let Some((revision, id)) = previous
+            && revision == receipt.revision
+            && id.as_ref().is_none_or(|id| candidates.holds(id))
+        {
+            return Some((revision, id));
+        }
+        let evidence =
+            CandidateEvidence::of_snapshot(&product).at(CandidateStage::AppliedUnpublished);
+        let id = candidates.keep(evidence, Retention::Pinned).await;
+        // A late write must not be associated with a newer confirmation.
+        self.pending_confirmed_product()
+            .filter(|(current, _)| Arc::ptr_eq(&receipt, current))
+            .map(|_| (receipt.revision, id))
+    }
+
+    pub(super) fn hold_reportable(
+        &self,
+        status: &super::status::ReconcilerStatus,
+        attempt: Option<super::plan::Attempt>,
+    ) {
+        use super::plan::{AttemptOutcome, Conclusion};
+        let Some(candidates) = self.candidates() else {
+            return;
+        };
+        let reported = match &status.conclusion {
+            Conclusion::Waiting { cause }
+            | Conclusion::NotInEffect { cause }
+            | Conclusion::Unknown { cause } => cause.candidate_snapshot_id(),
+            Conclusion::Converged | Conclusion::Inactive | Conclusion::Closed => None,
+        };
+        let attempted = attempt.as_ref().and_then(|attempt| match &attempt.outcome {
+            AttemptOutcome::Applied => None,
+            AttemptOutcome::Refused(cause) | AttemptOutcome::Unknown(cause) => {
+                cause.candidate_snapshot_id()
+            }
+        });
+        // A superseded or settled wait can no longer pin its old product.
+        let mut waiting = self.waiting_candidate.lock();
+        if !matches!(&status.conclusion, Conclusion::Waiting { .. })
+            || matches!(waiting.as_ref(), Some((_, WaitEvidence::Kept(id))) if Some(id) != reported)
+        {
+            waiting.take();
+        }
+        drop(waiting);
+        let reportable = [reported, attempted, status.maintenance_candidate.as_ref()]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect::<Vec<_>>();
+        candidates.hold(&reportable);
     }
 }
 
@@ -330,6 +623,7 @@ pub fn not_submitted_outcome(error: CoreError) -> ApplyOutcome {
         )
     );
     let error = Arc::new(RuntimeError::ApplyRuntime {
+        candidate_snapshot_id: None,
         failure: core_failure(error),
     });
     if waiting {
@@ -378,17 +672,20 @@ pub fn prepared_submission_outcome(
         }
         PreparedSubmission::RolledBack(outcome) => Some(ApplyOutcome::Refused {
             cause: Arc::new(RuntimeError::CoreRolledBack {
+                candidate_snapshot_id: None,
                 reason: outcome.failed_apply.clone(),
             }),
         }),
         PreparedSubmission::NotSubmitted(error) => Some(not_submitted_outcome(error.clone())),
         PreparedSubmission::Unchanged(error) => Some(ApplyOutcome::Refused {
             cause: Arc::new(RuntimeError::ApplyRuntime {
+                candidate_snapshot_id: None,
                 failure: core_failure(error.clone()),
             }),
         }),
         PreparedSubmission::Unknown(error) => Some(ApplyOutcome::Unknown(Arc::new(
             RuntimeError::SubmissionUnobserved {
+                candidate_snapshot_id: None,
                 failure: core_failure(error.clone()),
             },
         ))),
@@ -404,17 +701,20 @@ pub fn submission_outcome(result: ReconcileResult, product: Arc<RuntimeSnapshot>
         }),
         ReconcileResult::RolledBack(report) => ApplyOutcome::Refused {
             cause: Arc::new(RuntimeError::CoreRolledBack {
+                candidate_snapshot_id: None,
                 reason: report.failed_apply,
             }),
         },
         ReconcileResult::Unknown(uncertain) => {
             ApplyOutcome::Unknown(Arc::new(RuntimeError::SubmissionUnobserved {
+                candidate_snapshot_id: None,
                 failure: core_failure(uncertain.error),
             }))
         }
         ReconcileResult::NotSubmitted(error) => not_submitted_outcome(error),
         ReconcileResult::Unchanged(error) => ApplyOutcome::Refused {
             cause: Arc::new(RuntimeError::ApplyRuntime {
+                candidate_snapshot_id: None,
                 failure: core_failure(error),
             }),
         },
@@ -471,10 +771,15 @@ pub async fn apply_checked(
         .await;
         authority.verify(domain, version, &checked_target).await?;
         if core.outcome_uncertain() {
-            return Err(OwnershipTransitionPending::waiting(
-                "the Core outcome became uncertain before checked S4 submission",
+            return Err(before_submission_error(
+                core,
+                &prepared,
+                OwnershipTransitionPending::waiting(
+                    "the Core outcome became uncertain before checked S4 submission",
+                )
+                .into(),
             )
-            .into());
+            .await);
         }
         let (mapped, result) = submit_prepared(core, prepared, core_spec).await;
         observe(mapped);
@@ -563,6 +868,294 @@ mod desktop_regression_tests {
             b"mode: rule\n".to_vec(),
             serde_yaml::Mapping::new(),
         ))
+    }
+
+    fn candidate_session() -> RuntimeLifecycle {
+        let session = RuntimeLifecycle::default();
+        session
+            .install_candidates(crate::client::candidate_inspection::CandidateStore::for_tests());
+        session
+    }
+
+    #[tokio::test]
+    async fn the_submission_named_by_the_status_is_the_one_named_by_the_commit() {
+        use super::super::{
+            attempt::{LegacyApplyVerdict, observed_apply_verdict},
+            committed::apply_committed,
+        };
+        let session = candidate_session();
+        let operation = OperationId::generate();
+        let core = CoreError::new(CoreErrorKind::QueueFull, "busy", true)
+            .with_operation(operation.clone());
+        let (outcome, result) = finish_submission(
+            Some(&session),
+            "current",
+            CandidateEvidence::of_snapshot(&product()),
+            Ok(PreparedSubmission::NotSubmitted(core)),
+            false,
+        )
+        .await;
+        let result = result.map(|_| ());
+        let error = result.as_ref().unwrap_err();
+        assert!(error.is::<CoreError>(), "retry policy lost the Core source");
+        let id = crate::client::candidate_snapshot_id(error).unwrap().clone();
+        let LegacyApplyVerdict::Waiting(cause) =
+            observed_apply_verdict(&result, false, false, outcome.as_ref())
+        else {
+            panic!("queue pressure must remain Waiting");
+        };
+        assert_eq!(cause.candidate_snapshot_id(), Some(&id));
+        let LegacyApplyVerdict::Waiting(stale) =
+            observed_apply_verdict(&result, false, true, outcome.as_ref())
+        else {
+            panic!("a source that advanced must not settle a stale submission");
+        };
+        assert_eq!(stale.candidate_snapshot_id(), None);
+        let deferred = apply_committed("clash", 7, || async { Ok(7) }, || async { result })
+            .await
+            .unwrap();
+        assert_eq!(deferred.candidate_snapshot_id.as_ref(), Some(&id));
+        let waiting = session
+            .name_preparation_error(
+                "current",
+                &product(),
+                OwnershipTransitionPending::waiting("ownership changed").into(),
+            )
+            .await;
+        assert!(waiting.is::<OwnershipTransitionPending>());
+        assert_eq!(crate::client::candidate_snapshot_id(&waiting), Some(&id));
+        let LegacyApplyVerdict::Waiting(cause) =
+            observed_apply_verdict(&Err(waiting), false, false, None)
+        else {
+            panic!("a pre-submission transition must remain Waiting");
+        };
+        assert_eq!(cause.candidate_snapshot_id(), Some(&id));
+        let next = session
+            .name_preparation_error(
+                "other",
+                &product(),
+                OwnershipTransitionPending::waiting("ownership changed").into(),
+            )
+            .await;
+        assert_ne!(crate::client::candidate_snapshot_id(&next).unwrap(), &id);
+    }
+
+    #[tokio::test]
+    async fn direct_runtime_and_io_failures_keep_the_exact_failed_build() {
+        for (failure, uncertain) in [
+            (
+                anyhow::Error::new(Arc::new(RuntimeError::CoreRejectedConfig {
+                    candidate_snapshot_id: None,
+                    core_kind: None,
+                    message: "rejected".into(),
+                })),
+                false,
+            ),
+            (
+                anyhow::Error::new(std::io::Error::other("cannot stage bytes")),
+                false,
+            ),
+            (
+                anyhow::Error::new(std::io::Error::other("cannot verify receipt")),
+                true,
+            ),
+        ] {
+            let session = candidate_session();
+            let snapshot = product();
+            let (outcome, result) = finish_submission(
+                Some(&session),
+                "target",
+                CandidateEvidence::of_snapshot(&snapshot),
+                Err(failure),
+                uncertain,
+            )
+            .await;
+            let cause = match outcome.unwrap() {
+                ApplyOutcome::Refused { cause } if !uncertain => cause,
+                ApplyOutcome::Unknown(cause) if uncertain => cause,
+                _ => panic!("wrong settlement"),
+            };
+            let error = result.err().unwrap();
+            let id = cause.candidate_snapshot_id().unwrap();
+            assert_eq!(crate::client::candidate_snapshot_id(&error), Some(id));
+            assert!(Arc::ptr_eq(
+                error.downcast_ref::<Arc<RuntimeError>>().unwrap(),
+                &cause
+            ));
+            let revision = session
+                .candidates()
+                .unwrap()
+                .inspect(id, |archive, _| Ok(archive.revision))
+                .await
+                .unwrap();
+            assert_eq!(revision, snapshot.revision.get());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_target_waiting_for_the_core_keeps_its_candidate_the_first_time_only() {
+        use crate::client::reconciler::{plan::Conclusion, status::ReconcilerStatus};
+        let session = candidate_session();
+        let store = session.candidates().unwrap();
+        let wait = || Arc::new(RuntimeError::new("endpoint unavailable"));
+        let idless = session.name_wait("source-1", wait(), None).await;
+        assert!(idless.candidate_snapshot_id().is_none());
+        let first = session
+            .name_wait(
+                "source-1",
+                wait(),
+                Some(CandidateEvidence::of_snapshot(&product())),
+            )
+            .await;
+        let kept = first.candidate_snapshot_id().unwrap().clone();
+        let retry = session
+            .name_wait(
+                "source-1",
+                wait(),
+                Some(CandidateEvidence::of_snapshot(&product())),
+            )
+            .await;
+        assert_eq!(retry.candidate_snapshot_id(), Some(&kept));
+        assert!(store.kept().is_empty());
+        let mut status = ReconcilerStatus::default();
+        status.conclusion = Conclusion::Waiting { cause: retry };
+        session.hold_reportable(&status, None);
+        assert_eq!(store.pinned(), [kept.clone()]);
+        for _ in 0..12 {
+            store
+                .save(CandidateEvidence::of_snapshot(&product()))
+                .await
+                .unwrap();
+        }
+        assert!(store.holds(&kept));
+        let other = session.name_wait("source-2", wait(), None).await;
+        assert!(other.candidate_snapshot_id().is_none());
+        status.conclusion = Conclusion::Waiting { cause: other };
+        session.hold_reportable(&status, None);
+        assert!(store.pinned().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_replayed_refusal_remains_open_only_while_the_attempt_is_reportable() {
+        use crate::client::reconciler::{
+            plan::{Attempt, AttemptOutcome, Conclusion},
+            status::ReconcilerStatus,
+        };
+        let session = candidate_session();
+        let store = session.candidates().unwrap();
+        let refusal = ApplyOutcome::Refused {
+            cause: Arc::new(RuntimeError::new("refused fixture")),
+        };
+        let ApplyOutcome::Refused { cause } = session
+            .name_attempt(
+                "first",
+                refusal,
+                Some(CandidateEvidence::of_snapshot(&product())),
+            )
+            .await
+        else {
+            panic!("expected refusal")
+        };
+        let kept = cause.candidate_snapshot_id().unwrap().clone();
+        let attempt = Attempt {
+            target: "first".into(),
+            host: crate::actor_v2::endpoint::ExecutionHost::Local,
+            outcome: AttemptOutcome::Refused(cause),
+        };
+        let mut status = ReconcilerStatus::default();
+        status.conclusion = Conclusion::Waiting {
+            cause: Arc::new(RuntimeError::new("waiting for owner")),
+        };
+        session.hold_reportable(&status, Some(attempt));
+        for _ in 0..10 {
+            store
+                .save(CandidateEvidence::of_snapshot(&product()))
+                .await
+                .unwrap();
+        }
+        assert_eq!(store.pinned(), [kept.clone()]);
+        status.conclusion = Conclusion::Converged;
+        session.hold_reportable(&status, None);
+        assert!(store.pinned().is_empty());
+        for _ in 0..8 {
+            store
+                .save(CandidateEvidence::of_snapshot(&product()))
+                .await
+                .unwrap();
+        }
+        assert!(!store.holds(&kept));
+    }
+
+    #[tokio::test]
+    async fn a_converged_runtime_names_its_unpublished_product_until_it_is_published() {
+        use crate::client::reconciler::{plan::Conclusion, status::ReconcilerStatus};
+        let session = candidate_session();
+        let store = session.candidates().unwrap();
+        let product = product();
+        let mut receipt = crate::client::ports::test_runtime_receipt(Default::default());
+        let target = "exact-target";
+        receipt.target = Some(target.into());
+        receipt.revision = product.revision;
+        receipt.config_digest = chimera_core_manager::payload_digest(product.product_bytes());
+        receipt.artifact = Some(product.clone());
+        let receipt = Arc::new(receipt);
+        session.publish_promoted(product.clone());
+        session.publish_confirmed(receipt.clone());
+        assert!(
+            session
+                .maintenance_candidate(Some("other"), None)
+                .await
+                .is_none()
+        );
+        let pending = session
+            .maintenance_candidate(Some(target), None)
+            .await
+            .unwrap();
+        let id = pending.1.as_ref().unwrap();
+        assert_eq!(pending.0, product.revision);
+        let stage = store.inspect(id, |_, stage| Ok(stage)).await.unwrap();
+        assert_eq!(stage, CandidateStage::AppliedUnpublished);
+        let retry = session
+            .maintenance_candidate(Some(target), Some(pending.clone()))
+            .await
+            .unwrap();
+        assert_eq!(pending, retry);
+        let mut status = ReconcilerStatus::default();
+        status.conclusion = Conclusion::Converged;
+        status.observe_product_candidate(Some(target), Some(retry));
+        session.hold_reportable(&status, None);
+        assert_eq!(store.pinned(), [id.clone()]);
+        assert_eq!(
+            status.degradations[0].reason.candidate_snapshot_id(),
+            Some(id)
+        );
+        assert_eq!(
+            crate::client::configuration_status::runtime_convergence(&status)
+                .candidate_snapshot_id
+                .as_ref(),
+            Some(id)
+        );
+        assert!(
+            session
+                .republish_confirmed_product(&receipt)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            session
+                .maintenance_candidate(Some(target), Some(pending))
+                .await
+                .is_none()
+        );
+        status.observe_product_candidate(None, None);
+        session.hold_reportable(&status, None);
+        assert!(store.pinned().is_empty());
+        assert!(status.degradations.is_empty());
+        assert!(
+            crate::client::configuration_status::runtime_convergence(&status)
+                .candidate_snapshot_id
+                .is_none()
+        );
     }
 
     fn status() -> CoreStatusProjection {
@@ -718,7 +1311,7 @@ mod desktop_regression_tests {
         assert!(matches!(
             prepared_submission_outcome(&rollback),
             Some(ApplyOutcome::Refused {cause})
-            if matches!(cause.as_ref(), RuntimeError::CoreRolledBack {reason: Some(reason)}
+            if matches!(cause.as_ref(), RuntimeError::CoreRolledBack {reason: Some(reason), .. }
                 if reason == "old Core config was restored")
         ));
 
@@ -734,7 +1327,7 @@ mod desktop_regression_tests {
         assert!(matches!(
             prepared_submission_outcome(&unknown),
             Some(ApplyOutcome::Unknown(cause))
-            if matches!(cause.as_ref(), RuntimeError::SubmissionUnobserved {failure}
+            if matches!(cause.as_ref(), RuntimeError::SubmissionUnobserved {failure, .. }
                 if failure.kind == Some(CoreErrorKind::BackendUnavailable)
                     && failure.retryable
                     && failure.operation_id.as_deref() == Some(operation_id.to_string().as_str()))
@@ -770,7 +1363,7 @@ mod desktop_regression_tests {
         assert!(matches!(
             outcome,
             Some(ApplyOutcome::Refused {cause})
-                if matches!(cause.as_ref(), RuntimeError::CoreRolledBack {reason: Some(reason)}
+                if matches!(cause.as_ref(), RuntimeError::CoreRolledBack {reason: Some(reason), .. }
                     if reason == "rolled back to previous runtime")
         ));
         assert!(
@@ -788,7 +1381,7 @@ mod desktop_regression_tests {
         assert!(matches!(
             outcome,
             Some(ApplyOutcome::Unknown(cause))
-                if matches!(cause.as_ref(), RuntimeError::SubmissionUnobserved {failure}
+                if matches!(cause.as_ref(), RuntimeError::SubmissionUnobserved {failure, .. }
                     if failure.operation_id.as_deref() == Some(operation.to_string().as_str()))
         ));
         assert_eq!(
@@ -1052,7 +1645,7 @@ mod desktop_regression_tests {
         };
         assert!(
             matches!(submission_outcome(ReconcileResult::RolledBack(report), product()),
-            ApplyOutcome::Refused {cause} if matches!(cause.as_ref(), RuntimeError::CoreRolledBack {reason: Some(reason)} if reason == "invalid candidate"))
+            ApplyOutcome::Refused {cause} if matches!(cause.as_ref(), RuntimeError::CoreRolledBack {reason: Some(reason), .. } if reason == "invalid candidate"))
         );
         let uncertainty = UncertainReconcile {
             error: CoreError::new(CoreErrorKind::BackendUnavailable, "lost reply", true)
@@ -1061,11 +1654,11 @@ mod desktop_regression_tests {
         };
         assert!(
             matches!(submission_outcome(ReconcileResult::Unknown(uncertainty), product()),
-            ApplyOutcome::Unknown(cause) if matches!(cause.as_ref(), RuntimeError::SubmissionUnobserved {failure} if failure.kind == Some(CoreErrorKind::BackendUnavailable) && failure.retryable && failure.operation_id.is_some()))
+            ApplyOutcome::Unknown(cause) if matches!(cause.as_ref(), RuntimeError::SubmissionUnobserved {failure, .. } if failure.kind == Some(CoreErrorKind::BackendUnavailable) && failure.retryable && failure.operation_id.is_some()))
         );
         assert!(
             matches!(submission_outcome(ReconcileResult::Unchanged(CoreError::new(CoreErrorKind::ApplyFailed, "unchanged", false)), product()),
-            ApplyOutcome::Refused {cause} if matches!(cause.as_ref(), RuntimeError::ApplyRuntime {failure} if failure.kind == Some(CoreErrorKind::ApplyFailed)))
+            ApplyOutcome::Refused {cause} if matches!(cause.as_ref(), RuntimeError::ApplyRuntime {failure, .. } if failure.kind == Some(CoreErrorKind::ApplyFailed)))
         );
     }
 
@@ -1095,7 +1688,8 @@ mod desktop_regression_tests {
             inputs: RuntimeInputs,
             _: chimera_config::runtime::executor::ResolvedPortBindings,
             _: bool,
-        ) -> Result<Arc<RuntimeSnapshot>, crate::client::runtime_build::RuntimeBuildError> {
+        ) -> Result<Arc<RuntimeSnapshot>, crate::client::reconciler::ports::RuntimeBuildFailure>
+        {
             self.0.fetch_add(1, Ordering::Relaxed);
             Ok(Arc::new(RuntimeSnapshot::new(
                 revision,

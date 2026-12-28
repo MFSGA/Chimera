@@ -39,6 +39,7 @@ impl CheckedRuntimeInbox {
         use chimera_contracts::runtime_error::{RuntimeCheckUnavailable, RuntimeError};
         if checked.interrupt_mode && checked.domain != SourceDomain::Clash {
             return Err(Arc::new(RuntimeError::CheckUnavailable {
+                candidate_snapshot_id: None,
                 reason: RuntimeCheckUnavailable::CandidateUnavailable {
                     reason: "checked mode interruption requires a Clash source receipt".into(),
                 },
@@ -46,6 +47,7 @@ impl CheckedRuntimeInbox {
         }
         if checked.prepared.target.is_none() {
             return Err(Arc::new(RuntimeError::CheckUnavailable {
+                candidate_snapshot_id: None,
                 reason: RuntimeCheckUnavailable::CandidateUnavailable {
                     reason: "checked candidate has no source target identity".into(),
                 },
@@ -53,6 +55,7 @@ impl CheckedRuntimeInbox {
         }
         if self.pending.len() >= MAX_CHECKED_PENDING {
             return Err(Arc::new(RuntimeError::CheckUnavailable {
+                candidate_snapshot_id: None,
                 reason: RuntimeCheckUnavailable::CandidateUnavailable {
                     reason: "checked candidate inbox is full; source commit must not be authorized"
                         .into(),
@@ -65,6 +68,7 @@ impl CheckedRuntimeInbox {
             })
         {
             return Err(Arc::new(RuntimeError::CheckUnavailable {
+                candidate_snapshot_id: None,
                 reason: RuntimeCheckUnavailable::CandidateUnavailable {
                     reason: "duplicate checked request identity for one source domain".into(),
                 },

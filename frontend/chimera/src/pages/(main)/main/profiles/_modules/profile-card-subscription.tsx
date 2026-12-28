@@ -46,6 +46,7 @@ export function ProfileCardUpdate({
       await showSubscriptionError(
         formatError(error),
         m.profile_card_update_failed(),
+        error,
       );
     }
   });

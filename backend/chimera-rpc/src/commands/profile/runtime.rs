@@ -2,6 +2,7 @@
 
 use chimera_core::client::ChimeraClient;
 use chimera_profile_transform::PostProcessingOutput;
+use chimera_runtime_values::candidate::CandidateSnapshotId;
 
 use crate::registry::RpcState;
 use anyhow::Result;
@@ -62,4 +63,62 @@ pub async fn inspect_runtime_node(
     node_id: u32,
 ) -> Result<chimera_core::client::runtime_inspection::RuntimeInspectionContent> {
     Ok(client.inspect_runtime_node(&snapshot_id, node_id).await?)
+}
+
+/// A candidate kept after a failed configuration change in this session. It
+/// holds content that was never committed and unredacted step logs, so only
+/// the desktop reaches it.
+#[chimera_rpc::rpc(query, expose = [], sensitive)]
+pub async fn inspect_candidate_runtime(
+    client: RpcState<'_, ChimeraClient>,
+    snapshot_id: CandidateSnapshotId,
+) -> Result<chimera_core::client::runtime_inspection::CandidateInspection> {
+    Ok(client.inspect_candidate_runtime(&snapshot_id).await?)
+}
+
+/// One node of a kept candidate; desktop only, like the candidate itself.
+#[chimera_rpc::rpc(query, expose = [], sensitive)]
+pub async fn inspect_candidate_node(
+    client: RpcState<'_, ChimeraClient>,
+    snapshot_id: CandidateSnapshotId,
+    node_id: u32,
+) -> Result<chimera_core::client::runtime_inspection::RuntimeInspectionContent> {
+    Ok(client.inspect_candidate_node(&snapshot_id, node_id).await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::permission::Authority;
+    use chimera_config::application::{Access, Permission, Permissions, Resource};
+    use chimera_rpc_protocol::{CommandEffect, RpcTarget, permission::RESOURCES};
+
+    #[test]
+    fn a_kept_candidate_is_sensitive_and_only_admitted_on_desktop() {
+        let authority = Authority::new(&[]);
+        let read = Permissions::NONE.with(Resource::Profile, Access::Read);
+        for name in ["inspect_candidate_node", "inspect_candidate_runtime"] {
+            let resource = RESOURCES.iter().find(|item| item.name == name).unwrap();
+            assert_eq!(resource.namespace, "profile.runtime");
+            assert_eq!(resource.effect, CommandEffect::Query);
+            assert_eq!(
+                resource.permission,
+                Permission::new(Resource::Profile, Access::Read)
+            );
+            assert!(resource.sensitive);
+            assert_eq!(resource.targets, &[RpcTarget::Desktop]);
+            authority
+                .admit(resource, RpcTarget::Desktop, Some(&read))
+                .unwrap();
+            assert!(
+                authority
+                    .admit(resource, RpcTarget::Desktop, Some(&Permissions::NONE))
+                    .is_err()
+            );
+            assert!(authority.admit(resource, RpcTarget::Desktop, None).is_err());
+            for target in [RpcTarget::Http, RpcTarget::Local] {
+                assert!(!authority.visible(resource, target, &read));
+                assert!(authority.admit(resource, target, Some(&read)).is_err());
+            }
+        }
+    }
 }

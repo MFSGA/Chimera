@@ -9,6 +9,7 @@ import { Notice } from '@/components/base';
 import { useBlockTask } from '@/components/providers/block-task-provider';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
+import { candidateSnapshotId } from '@/utils/ipc-error';
 import { message } from '@/utils/notification';
 import {
   changesOf,
@@ -131,6 +132,7 @@ export function useTransformChainDraft({
         const refreshed = await diagnostics.refetch();
         const failure = refreshed.data?.failure;
         if (
+          !candidateSnapshotId(error) &&
           failure &&
           failure.scope_uid === scopeUid &&
           failure.attempt_revision > previousAttemptRevision
@@ -142,6 +144,7 @@ export function useTransformChainDraft({
           m.profile_chain_editor_update_failed({ error: formatError(error) }),
           {
             title: m.profile_chain_editor_update_failed_title(),
+            error,
             kind: 'error',
           },
         );

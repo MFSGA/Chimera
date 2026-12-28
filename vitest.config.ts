@@ -73,6 +73,8 @@ export default defineConfig({
             'frontend/chimera/src/**/profiles/**/_modules/{subscription-url,update-option}-editor.tsx',
             // Vitest fetches the mocked manual dialog's dependencies as well.
             'frontend/chimera/src/components/setting/modules/service-manual-prompt-dialog.tsx',
+            // The save-failure fixture mocks the editor, but Vite still fetches its imports.
+            'frontend/chimera/src/components/profiles/{profile-monaco-viewer,read-profile}.tsx',
             // The widget registry loads D3 during the config control test.
             'frontend/chimera/src/components/widgets/subscription-quota-wave.tsx',
             'frontend/ui/src/index.ts',

@@ -60,6 +60,8 @@ export default function ChainProfileImport() {
       close();
     } catch (cause) {
       await message(formatError(cause), {
+        error: cause,
+        modal: true,
         title: m.common_error(),
         kind: 'error',
       });

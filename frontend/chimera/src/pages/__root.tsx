@@ -9,6 +9,7 @@ import {
   type DegradationPhase,
 } from '@chimera/interface';
 import { cn } from '@chimera/ui';
+import { ToastProvider } from '@chimera/ui/toast';
 import { TooltipProvider } from '@chimera/ui/tooltip';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -18,7 +19,13 @@ import {
 } from '@tanstack/react-router';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { lazy, useEffect, useRef, useState } from 'react';
+import { ActivityProvider } from '@/components/activity/activity-provider';
+import {
+  FeedbackProvider,
+  requestFeedback,
+} from '@/components/providers/feedback-provider';
 import { useChimeraStorageSubscribers } from '@/hooks/use-store';
+import { degradationCandidateId } from '@/utils/ipc-error';
 import 'dayjs/locale/ja';
 import 'dayjs/locale/ru';
 import 'dayjs/locale/zh-cn';
@@ -180,19 +187,23 @@ function MutationDegradationNotifier() {
       setMutationDegradationHandler((degradations) => {
         if (degradations.length === 0) return;
 
-        for (const degradation of degradations) {
-          console.warn('[mutation-degradation]', {
-            phase: degradation.phase,
-            code: degradation.code,
-            retryable: degradation.retryable,
-            message: degradation.message,
-          });
-        }
-
         const items = degradations.map(formatDegradationItem).join('; ');
+        const message =
+          m.mutation_degraded_title() +
+          ' ' +
+          m.mutation_degraded_summary({ items });
+        const candidate = degradations
+          .map(degradationCandidateId)
+          .find(Boolean);
+        if (
+          candidate &&
+          requestFeedback({ message, kind: 'warning', candidate })
+        ) {
+          return;
+        }
         Notice({
           type: 'warning',
-          message: `${m.mutation_degraded_title()}: ${m.mutation_degraded_summary({ items })}`,
+          message,
           duration: 5000,
         });
       }),
@@ -257,24 +268,30 @@ export default function App() {
 
   return (
     <RootProvider>
-      <WindowReadyReporter />
-      <MutationDegradationNotifier />
-      <StartupStatusNotifier />
-      <BlockTaskProvider>
-        <LanguageProvider>
-          <ExperimentalThemeProvider>
-            <CustomCssProvider>
-              <TooltipProvider>
-                <ImportUrlProvider>
-                  <SchemeProvider />
-                  <Outlet />
-                </ImportUrlProvider>
-              </TooltipProvider>
-            </CustomCssProvider>
-          </ExperimentalThemeProvider>
-          <TanStackRouterDevtools />
-        </LanguageProvider>
-      </BlockTaskProvider>
+      <ToastProvider>
+        <ActivityProvider>
+          <FeedbackProvider>
+            <WindowReadyReporter />
+            <MutationDegradationNotifier />
+            <StartupStatusNotifier />
+            <BlockTaskProvider>
+              <LanguageProvider>
+                <ExperimentalThemeProvider>
+                  <CustomCssProvider>
+                    <TooltipProvider>
+                      <ImportUrlProvider>
+                        <SchemeProvider />
+                        <Outlet />
+                      </ImportUrlProvider>
+                    </TooltipProvider>
+                  </CustomCssProvider>
+                </ExperimentalThemeProvider>
+                <TanStackRouterDevtools />
+              </LanguageProvider>
+            </BlockTaskProvider>
+          </FeedbackProvider>
+        </ActivityProvider>
+      </ToastProvider>
     </RootProvider>
   );
 }

@@ -426,14 +426,16 @@ mod tests {
             validator.clone(),
             inbox.clone(),
         );
-        gate.check(RuntimeCandidate {
-            change: DomainChange::Application {
-                candidate: Arc::new(app),
-            },
-            staged: BTreeMap::new(),
-        })
-        .await
-        .unwrap();
+        let _pass = gate
+            .check(RuntimeCandidate {
+                background: None,
+                change: DomainChange::Application {
+                    candidate: Arc::new(app),
+                },
+                staged: BTreeMap::new(),
+            })
+            .await
+            .unwrap();
         let sent = inbox.checked.lock().unwrap();
         assert_eq!(sent.len(), 1);
         assert!(sent[0].0 > 0);

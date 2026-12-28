@@ -15,11 +15,63 @@ use crate::client::core_lifecycle::ports::{PreparedRuntime, RuntimePreparationPo
 use crate::client::core_spec::CoreSpecError;
 use chimera_contracts::{
     publish::PublishRuntimeError,
-    runtime_error::{
-        AllocateRuntimeRevisionSnafu, BuildRuntimeSnafu, ResolvePortSnafu, RuntimeError,
-    },
+    runtime_error::{AllocateRuntimeRevisionSnafu, ResolvePortSnafu, RuntimeError},
 };
 use snafu::ResultExt as _;
+
+use crate::client::candidate_inspection::{CandidateEvidence, CandidateSource, CandidateStore};
+/// A preparation that failed, with the candidate its build had produced.
+#[derive(Debug)]
+pub(in crate::client) struct PrepareFailure {
+    pub error: RuntimeError,
+    pub candidate: Option<Box<CandidateEvidence>>,
+}
+
+impl From<RuntimeError> for PrepareFailure {
+    fn from(error: RuntimeError) -> Self {
+        Self {
+            error,
+            candidate: None,
+        }
+    }
+}
+
+impl RuntimePreparation {
+    pub(in crate::client) fn candidates(&self) -> Option<&Arc<CandidateStore>> {
+        self.ports.lifecycle().candidates()
+    }
+
+    pub(in crate::client) async fn keep(
+        &self,
+        failure: PrepareFailure,
+        source: Option<CandidateSource>,
+    ) -> RuntimeError {
+        let PrepareFailure { error, candidate } = failure;
+        let (Some(store), Some(candidate)) = (self.candidates(), candidate) else {
+            return error;
+        };
+        match store.save((*candidate).from_source(source)).await {
+            Some(id) => error.with_candidate_snapshot_id(id),
+            None => error,
+        }
+    }
+
+    pub(in crate::client) async fn keep_snapshot(
+        &self,
+        error: RuntimeError,
+        snapshot: &runtime::RuntimeSnapshot,
+        source: Option<CandidateSource>,
+    ) -> RuntimeError {
+        self.keep(
+            PrepareFailure {
+                error,
+                candidate: Some(Box::new(CandidateEvidence::of_snapshot(snapshot))),
+            },
+            source,
+        )
+        .await
+    }
+}
 
 /// Builds runtime candidates from committed source config. It holds read-only
 /// state handles, never a domain client: build capture must not write the source
@@ -55,7 +107,9 @@ impl RuntimePreparation {
         app: ChimeraAppConfig,
     ) -> Result<PreparedRuntime> {
         let inputs = self.capture_inputs(app, clash, profiles).await;
-        Ok(self.prepare_inputs(inputs).await?)
+        self.prepare_inputs(inputs)
+            .await
+            .map_err(anyhow::Error::from)
     }
 
     pub async fn capture_inputs(
@@ -101,21 +155,27 @@ impl RuntimePreparation {
         &self,
         inputs: super::inputs::RuntimeInputs,
     ) -> Result<PreparedRuntime, RuntimeError> {
-        self.prepare_inputs_with_policy(inputs, false).await
+        match self.prepare_inputs_with_policy(inputs, false).await {
+            Ok(prepared) => Ok(prepared),
+            Err(failure) => Err(self.keep(failure, None).await),
+        }
     }
 
     pub async fn prepare_candidate_inputs(
         &self,
         inputs: super::inputs::RuntimeInputs,
     ) -> Result<PreparedRuntime, RuntimeError> {
-        self.prepare_inputs_with_policy(inputs, true).await
+        match self.prepare_inputs_with_policy(inputs, true).await {
+            Ok(prepared) => Ok(prepared),
+            Err(failure) => Err(self.keep(failure, None).await),
+        }
     }
 
-    async fn prepare_inputs_with_policy(
+    pub(super) async fn prepare_inputs_with_policy(
         &self,
         inputs: super::inputs::RuntimeInputs,
         strict_transforms: bool,
-    ) -> Result<PreparedRuntime, RuntimeError> {
+    ) -> Result<PreparedRuntime, PrepareFailure> {
         let revision = self
             .revisions
             .allocate()
@@ -139,18 +199,24 @@ impl RuntimePreparation {
                 strict_transforms,
             )
             .await
-            .inspect_err(|error| {
+            .inspect_err(|failure| {
                 if strict_transforms {
                     crate::client::runtime_build::publish_transform_failure(
                         self.ports.lifecycle(),
-                        error,
+                        &failure.error,
                         &profiles,
                         revision,
                     );
                 }
             })
-            .context(BuildRuntimeSnafu)?;
-        prepared_runtime_from_snapshot(snapshot, ports, target, local_ipc)
+            .map_err(|failure| PrepareFailure {
+                error: RuntimeError::BuildRuntime {
+                    source: failure.error,
+                    candidate_snapshot_id: None,
+                },
+                candidate: failure.candidate,
+            })?;
+        prepared_runtime_from_snapshot(snapshot, ports, target, local_ipc).map_err(Into::into)
     }
 }
 
@@ -243,11 +309,11 @@ mod tests {
             strict_transforms: bool,
         ) -> std::result::Result<
             Arc<RuntimeSnapshot>,
-            crate::client::runtime_build::RuntimeBuildError,
+            crate::client::reconciler::ports::RuntimeBuildFailure,
         > {
             self.strict.lock().unwrap().push(strict_transforms);
             if let Some(error) = self.reject.lock().unwrap().take() {
-                return Err(error);
+                return Err(error.into());
             }
             Ok(Arc::new(RuntimeSnapshot::new(
                 revision,

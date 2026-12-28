@@ -4,6 +4,7 @@ use super::{
     agent_skills,
     app_update::AppUpdateClient,
     application::ApplicationClient,
+    candidate_inspection::{CandidateStore, TempCandidateFiles},
     clash_config::ClashConfigClient,
     clash_info::ClashInfo,
     core_lifecycle::ports::CoreLifecyclePort,
@@ -92,6 +93,8 @@ impl WeakChimeraClient {
 }
 
 struct ChimeraClientInner {
+    candidates: Arc<CandidateStore>,
+    refused_changes: Arc<super::refused_changes::RefusedChanges>,
     paths: chimera_paths::PathResolver,
     activity: super::activity::ActivityLogClient,
     remote_access: std::sync::OnceLock<super::remote_access::RemoteAccessClient>,
@@ -137,6 +140,7 @@ struct ChimeraClientInner {
 
 impl Drop for ChimeraClientInner {
     fn drop(&mut self) {
+        self.candidates.release();
         self.streams_shutdown.cancel();
     }
 }
@@ -191,8 +195,30 @@ impl ChimeraClient {
             parts.application.clone(),
             parts.clash_config.clone(),
         ));
+        let refused_changes = Arc::new(super::refused_changes::RefusedChanges::new());
+        parts
+            .application
+            .mutations
+            .record_outcomes(refused_changes.clone());
+        parts
+            .clash_config
+            .mutations
+            .record_outcomes(refused_changes.clone());
+        let candidates = Arc::new(CandidateStore::new(Arc::new(TempCandidateFiles::new(
+            &parts.paths,
+        ))));
+        let candidates = match parts
+            .reconciler
+            .as_ref()
+            .and_then(|owner| owner.snapshot_store())
+        {
+            Some(session) => session.install_candidates(candidates),
+            None => candidates,
+        };
         Self {
             inner: Arc::new(ChimeraClientInner {
+                candidates,
+                refused_changes,
                 paths: parts.paths,
                 remote_access: std::sync::OnceLock::new(),
                 remote_auth: std::sync::OnceLock::new(),
@@ -236,6 +262,30 @@ impl ChimeraClient {
                 geo_index: parking_lot::RwLock::new(None),
             }),
         }
+    }
+
+    pub(super) fn refused_changes(&self) -> &super::refused_changes::RefusedChanges {
+        &self.inner.refused_changes
+    }
+
+    pub fn subscribe_refused_changes(
+        &self,
+    ) -> watch::Receiver<super::refused_changes::RefusedChangesSnapshot> {
+        self.refused_changes().subscribe()
+    }
+
+    pub(super) fn candidates(&self) -> &Arc<CandidateStore> {
+        &self.inner.candidates
+    }
+
+    /// Refuse new saves when the desktop stops admitting work.
+    pub fn close_candidates(&self) {
+        self.inner.candidates.close();
+    }
+
+    /// Drop the session's anonymous files even when draining the core failed.
+    pub fn release_candidates(&self) {
+        self.inner.candidates.release();
     }
 
     pub(super) fn configuration_mutations(
@@ -380,6 +430,16 @@ impl ChimeraClient {
             .ref_facade = value;
     }
     #[cfg(feature = "test-support")]
+    pub fn test_set_configuration_mutations(
+        &mut self,
+        value: Arc<dyn super::configuration_mutations::ConfigurationMutations>,
+    ) {
+        Arc::get_mut(&mut self.inner)
+            .expect("one shared fixture owner")
+            .configuration_mutations = Some(value);
+    }
+
+    #[cfg(feature = "test-support")]
     pub fn test_set_typed_profiles(&mut self, value: profiles::ProfilesClient) {
         Arc::get_mut(&mut self.inner)
             .expect("one shared fixture owner")
@@ -472,7 +532,7 @@ impl ChimeraClient {
             session: self.session_state().snapshot().version,
             profiles: profiles.snapshot().revision(),
         };
-        Ok(super::configuration_status::configuration_status(
+        Ok(self.configuration_status_with_candidates(
             &status,
             &effects,
             profiles.sources(),
@@ -1036,6 +1096,7 @@ mod tests {
                     vec![Degradation {
                         phase: DegradationPhase::SystemEffect,
                         reason: DegradationReason::LegacyConfigurationFailure {
+                            candidate_snapshot_id: None,
                             legacy_code: "test_degraded".into(),
                         },
                         message: "recorded degradation".into(),
@@ -1232,6 +1293,7 @@ mod tests {
         );
         assert!(client.traffic_summary().await.is_err());
         assert_hotkey_dispatch_uses_composed_ports(&client, &mutations).await;
+        crate::client::runtime_inspection::reader_tests::a_kept_candidate_projects_like_a_live_build_until_it_is_dropped(&client).await;
         let weak = client.downgrade();
         let clone = weak.upgrade().unwrap();
         drop(client);

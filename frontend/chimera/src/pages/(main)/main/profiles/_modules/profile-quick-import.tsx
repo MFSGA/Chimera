@@ -65,6 +65,7 @@ export default function ProfileQuickImport({
         void message(formatError(error), {
           title: m.common_error(),
           kind: 'error',
+          error,
         });
       } finally {
         setLoading(false);

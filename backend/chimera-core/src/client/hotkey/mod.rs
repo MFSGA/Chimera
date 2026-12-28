@@ -15,6 +15,7 @@ use super::{
         status::{EffectHealth, EffectRevision, EffectStatus},
     },
 };
+use crate::state::mutation::ports::{OutcomeRecord, TraySetting};
 use chimera_config::{
     application::ChimeraAppConfigPatch,
     clash::config::{
@@ -24,6 +25,7 @@ use chimera_config::{
     },
 };
 use chimera_contracts::runtime::MutationOutcome;
+use chimera_runtime_values::configuration::BackgroundChangeOrigin;
 use ractor::{Actor, ActorRef, rpc::CallResult};
 use std::{collections::BTreeMap, time::Duration};
 
@@ -130,6 +132,29 @@ impl ChimeraClient {
     /// transactions as settings edits. The shell supplies only its native ports.
     pub async fn dispatch_hotkey_action(&self, action: HotkeyAction) -> anyhow::Result<()> {
         anyhow::ensure!(!self.shutdown().is_cancelled(), "client is shutting down");
+        let request = action_origin(action).and_then(|origin| {
+            let version = match TraySetting::of(origin)? {
+                TraySetting::Application(_) => self.application().snapshot().version,
+                TraySetting::Clash(_) => self.clash_config_owner().snapshot().version,
+            };
+            Some((origin, version, self.refused_changes().next_refusal()))
+        });
+        let result = self.run_hotkey_action(action).await;
+        if let (Some((origin, version, refusal)), Err(error)) = (request, &result)
+            && let Some(id) = super::candidate_snapshot_id(error)
+        {
+            self.refused_changes().refused(
+                origin,
+                version,
+                refusal,
+                "configuration change refused".into(),
+                id.clone(),
+            );
+        }
+        result
+    }
+
+    async fn run_hotkey_action(&self, action: HotkeyAction) -> anyhow::Result<()> {
         match action {
             HotkeyAction::OpenOrCloseDashboard => {
                 self.window_control()
@@ -216,6 +241,25 @@ impl ChimeraClient {
         log_degradations(&outcome);
         Ok(())
     }
+}
+
+fn action_origin(action: HotkeyAction) -> Option<BackgroundChangeOrigin> {
+    Some(match action {
+        HotkeyAction::OpenOrCloseDashboard => return None,
+        HotkeyAction::ClashModeRule
+        | HotkeyAction::ClashModeGlobal
+        | HotkeyAction::ClashModeScript
+        | HotkeyAction::ClashModeDirect => BackgroundChangeOrigin::ActionClashMode,
+        HotkeyAction::ToggleSystemProxy
+        | HotkeyAction::EnableSystemProxy
+        | HotkeyAction::DisableSystemProxy => BackgroundChangeOrigin::ActionSystemProxy,
+        HotkeyAction::ToggleTunMode
+        | HotkeyAction::EnableTunMode
+        | HotkeyAction::DisableTunMode => BackgroundChangeOrigin::ActionTunMode,
+        HotkeyAction::ToggleTransparentProxy
+        | HotkeyAction::EnableTransparentProxy
+        | HotkeyAction::DisableTransparentProxy => BackgroundChangeOrigin::ActionTransparentProxy,
+    })
 }
 
 /// The patch that switches transparent capture on, keeping a mode the user

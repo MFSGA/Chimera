@@ -55,6 +55,23 @@ impl SourceLedger {
         self.publish();
     }
 
+    /// Every deferred profile file was completed: the rows that waited on
+    /// one are healthy again.
+    pub(super) fn complete_deferred(&mut self) {
+        let mut changed = false;
+        for status in self.entries.values_mut() {
+            if let SourceOutcome::Committed { deferred, .. } = &mut status.outcome
+                && deferred.take().is_some()
+            {
+                status.health = status.outcome.health();
+                changed = true;
+            }
+        }
+        if changed {
+            self.publish();
+        }
+    }
+
     /// Drops the entries of deleted profiles and follows renames.
     pub(super) fn reconcile(&mut self, profiles: &Profiles) {
         let mut changed = false;
@@ -102,6 +119,7 @@ mod tests {
 
     fn failed() -> SourceOutcome {
         SourceOutcome::Failed {
+            candidate_snapshot_id: None,
             message: "download failed".into(),
         }
     }
@@ -109,7 +127,11 @@ mod tests {
     #[test]
     fn health_marks_failed_and_rejected_as_blocked() {
         assert_eq!(
-            SourceOutcome::Committed { operation_id: None }.health(),
+            SourceOutcome::Committed {
+                deferred: None,
+                operation_id: None
+            }
+            .health(),
             ConvergenceHealth::Healthy
         );
         assert_eq!(
@@ -122,6 +144,7 @@ mod tests {
         assert_eq!(failed().health(), ConvergenceHealth::Blocked);
         assert_eq!(
             SourceOutcome::Rejected {
+                candidate_snapshot_id: None,
                 code: SourceOutcome::SUBSCRIPTION_REJECTED.into(),
                 message: "refused".into()
             }
@@ -149,6 +172,7 @@ mod tests {
             &r1,
             SourceOrigin::ManualRefresh,
             SourceOutcome::Committed {
+                deferred: None,
                 operation_id: Some("op".into()),
             },
         );
@@ -160,6 +184,54 @@ mod tests {
         assert_eq!(snapshot.entries[0].origin, SourceOrigin::ManualRefresh);
         assert_eq!(snapshot.entries[0].health, ConvergenceHealth::Healthy);
         assert_eq!(snapshot.entries[0].name, "r1");
+    }
+
+    #[test]
+    fn completing_files_heals_only_deferred_commits_and_publishes_once() {
+        use chimera_runtime_values::configuration::DeferredCompletion;
+        let (tx, rx) = watch::channel(SourcesSnapshot::default());
+        let mut ledger = SourceLedger::new(tx);
+        let profiles = profiles(&["r1", "r2"]);
+        ledger.record(
+            &profiles,
+            &ProfileId("r1".into()),
+            SourceOrigin::ManualRefresh,
+            SourceOutcome::Committed {
+                operation_id: Some("committed".into()),
+                deferred: Some(DeferredCompletion {
+                    candidate_snapshot_id: Some(
+                        chimera_contracts::candidate::CandidateSnapshotId::parse("d".repeat(21))
+                            .unwrap(),
+                    ),
+                    message: "incomplete".into(),
+                }),
+            },
+        );
+        ledger.record(
+            &profiles,
+            &ProfileId("r2".into()),
+            SourceOrigin::ScheduledRefresh,
+            failed(),
+        );
+        ledger.reconcile(&profiles);
+        assert_eq!(
+            rx.borrow().entries[0].health,
+            ConvergenceHealth::RetryScheduled
+        );
+        assert_eq!(rx.borrow().event_seq, 2);
+        ledger.complete_deferred();
+        ledger.complete_deferred();
+        let snapshot = rx.borrow();
+        assert_eq!(snapshot.event_seq, 3);
+        assert_eq!(snapshot.entries[0].health, ConvergenceHealth::Healthy);
+        assert_eq!(
+            snapshot.entries[0].outcome,
+            SourceOutcome::Committed {
+                operation_id: Some("committed".into()),
+                deferred: None
+            }
+        );
+        assert_eq!(snapshot.entries[1].outcome, failed());
     }
 
     #[test]

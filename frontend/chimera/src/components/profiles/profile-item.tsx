@@ -92,18 +92,17 @@ export const ProfileItem = memo(function ProfileItem({
       // This FetchError was triggered by the `DELETE /connections` API
       const isFetchError = err instanceof Error && err.name === 'FetchError';
       message(
-        isFetchError
-          ? m.profile_error_delete_connections() +
-              ' \n ' +
-              (err instanceof Error ? err.message : String(err))
-          : m.profile_error_set_profile() +
-              ' \n ' +
-              (err instanceof Error ? err.message : String(err)),
+        (isFetchError
+          ? m.profile_error_delete_connections()
+          : m.profile_error_set_profile()) +
+          ' \n ' +
+          formatError(err),
         {
           title: isFetchError
             ? m.profile_error_delete_connections_title()
             : m.common_error(),
           kind: isFetchError ? 'warning' : 'error',
+          error: err,
         },
       );
     } finally {
@@ -119,6 +118,7 @@ export const ProfileItem = memo(function ProfileItem({
       await item.update?.(null);
     } catch (e) {
       message(m.profile_update_failed() + ' \n ' + formatError(e), {
+        error: e,
         title: m.common_error(),
         kind: 'error',
       });
@@ -131,7 +131,8 @@ export const ProfileItem = memo(function ProfileItem({
     try {
       await item.drop?.();
     } catch (err) {
-      message(m.profile_delete_failed() + ' \n ' + JSON.stringify(err), {
+      message(m.profile_delete_failed() + ' \n ' + formatError(err), {
+        error: err,
         title: m.common_error(),
         kind: 'error',
       });

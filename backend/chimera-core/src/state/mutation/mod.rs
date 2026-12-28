@@ -4,7 +4,7 @@ pub mod impact;
 pub mod ports;
 pub mod profile_content;
 pub use change::DomainChange;
-pub use ports::{RuntimeCandidate, RuntimeGate};
+pub use ports::{CheckPass, RuntimeCandidate, RuntimeGate};
 pub use profile_content::{ProfileContentLock, ProfileContentReader};
 /// The source owner is independent of the host's runtime orchestration.
 pub trait ProfileMutationPort: Send + Sync + 'static {
@@ -18,7 +18,7 @@ pub trait ProfileMutationPort: Send + Sync + 'static {
     fn source_committed(
         &self,
         version: u64,
-        reaches_runtime: bool,
+        checked: Option<ports::CheckedReceipt>,
         operation: Option<chimera_core_manager::OperationId>,
         files: Vec<chimera_config::profile::ProfileId>,
     ) -> chimera_contracts::runtime::CommitReceipt;
@@ -49,11 +49,30 @@ enum Connection {
 /// the effects owner are connected. The channel carries startup wiring, not
 /// shared mutable actor state.
 #[derive(Clone)]
-pub struct MutationCoordinator(watch::Sender<Connection>);
+pub struct MutationCoordinator(
+    watch::Sender<Connection>,
+    Arc<std::sync::OnceLock<Arc<dyn ports::OutcomeRecord>>>,
+);
 
 impl MutationCoordinator {
+    pub(crate) fn record_outcomes(&self, outcomes: Arc<dyn ports::OutcomeRecord>) {
+        self.1.get_or_init(|| outcomes);
+    }
+
+    pub(crate) fn committed(
+        &self,
+        changed: &[chimera_runtime_values::configuration::BackgroundChangeOrigin],
+        version: u64,
+    ) {
+        if !changed.is_empty()
+            && let Some(outcomes) = self.1.get()
+        {
+            outcomes.committed(changed, version);
+        }
+    }
+
     pub fn pending() -> Self {
-        Self(watch::channel(Connection::Pending).0)
+        Self(watch::channel(Connection::Pending).0, Default::default())
     }
 
     pub fn connect(
@@ -67,7 +86,7 @@ impl MutationCoordinator {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn isolated() -> Self {
-        Self(watch::channel(Connection::Isolated).0)
+        Self(watch::channel(Connection::Isolated).0, Default::default())
     }
 
     /// The effects owner a source hands its own slice to once it committed.
@@ -94,6 +113,7 @@ impl MutationCoordinator {
             Connection::Isolated => Ok(Arc::new(IsolatedRuntimeGate)),
             Connection::Pending => Err(Arc::new(
                 chimera_contracts::runtime_error::RuntimeError::CheckUnavailable {
+                    candidate_snapshot_id: None,
                     reason: chimera_contracts::runtime_error::RuntimeCheckUnavailable::NotChecked {
                         reason: "the runtime reconciler is not ready".into(),
                     },
@@ -120,8 +140,8 @@ impl ports::RuntimeGate for IsolatedRuntimeGate {
     async fn check(
         &self,
         _: ports::RuntimeCandidate,
-    ) -> Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>> {
-        Ok(())
+    ) -> Result<CheckPass, Arc<chimera_contracts::runtime_error::RuntimeError>> {
+        Ok(CheckPass::default())
     }
     fn committed(&self, _: chimera_contracts::mutation::ConfigDomain, _: crate::state::Version) {}
 }
@@ -138,7 +158,7 @@ impl ProfileMutationPort for MutationCoordinator {
     fn source_committed(
         &self,
         version: u64,
-        reaches_runtime: bool,
+        checked: Option<ports::CheckedReceipt>,
         operation: Option<chimera_core_manager::OperationId>,
         files: Vec<chimera_config::profile::ProfileId>,
     ) -> chimera_contracts::runtime::CommitReceipt {
@@ -147,15 +167,10 @@ impl ProfileMutationPort for MutationCoordinator {
             runtime::{CommitReceipt, RuntimeCommitStatus},
         };
         self.effects().profiles_committed(files);
-        if let Ok(gate) = self.runtime_gate() {
-            if reaches_runtime {
-                gate.committed(ConfigDomain::Profiles, crate::state::Version::new(version));
-            } else {
-                gate.source_only_committed(
-                    ConfigDomain::Profiles,
-                    crate::state::Version::new(version),
-                );
-            }
+        if let Some(receipt) = checked {
+            receipt.committed(crate::state::Version::new(version));
+        } else if let Ok(gate) = self.runtime_gate() {
+            gate.source_only_committed(ConfigDomain::Profiles, crate::state::Version::new(version));
         }
         CommitReceipt {
             operation_id: operation.map(|id| id.to_string()),

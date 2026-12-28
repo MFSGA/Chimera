@@ -45,6 +45,7 @@ mod tests {
     fn configuration() -> ConfigurationStatus {
         let profile: ProfileId = serde_json::from_value(json!("pAbc1234")).unwrap();
         ConfigurationStatus {
+            refused_changes: vec![],
             event_seq: 9,
             maintenance: Some(hostile()),
             source_versions: SourceVersions {
@@ -54,6 +55,7 @@ mod tests {
                 profiles: 4,
             },
             runtime: RuntimeConvergence {
+                candidate_snapshot_id: None,
                 health: ConvergenceHealth::RetryScheduled,
                 operation_id: Some("op-1".into()),
                 message: Some(hostile()),
@@ -73,7 +75,10 @@ mod tests {
                     profile: profile.clone(),
                     name: hostile(),
                     origin: SourceOrigin::ScheduledRefresh,
-                    outcome: SourceOutcome::Failed { message: hostile() },
+                    outcome: SourceOutcome::Failed {
+                        candidate_snapshot_id: None,
+                        message: hostile(),
+                    },
                     health: ConvergenceHealth::Blocked,
                     at: 7,
                 },
@@ -101,6 +106,7 @@ mod tests {
                     name: hostile(),
                     origin: SourceOrigin::ExternalFile,
                     outcome: SourceOutcome::Rejected {
+                        candidate_snapshot_id: None,
                         code: hostile(),
                         message: hostile(),
                     },

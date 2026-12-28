@@ -14,13 +14,14 @@ use chimera_contracts::{
     runtime_error::{RuntimeCheckUnavailable, RuntimeError},
 };
 use chimera_profile_transform::RuntimeBuildError;
-use chimera_rpc_protocol::{ResponseVisibility, RpcError, types::*};
+use chimera_rpc_protocol::{ResponseVisibility, RpcError, RpcTarget, types::*};
 
 pub trait RpcResponseProjection: Sized {
     fn summarize_completion(&self) -> CompletionSummary;
     fn encode_for_visibility(
         self,
         visibility: ResponseVisibility,
+        target: RpcTarget,
     ) -> Result<serde_json::Value, RpcError>;
 }
 
@@ -34,24 +35,40 @@ impl<T: serde::Serialize> RpcResponseProjection for RpcMutationOutcome<T> {
     fn encode_for_visibility(
         self,
         visibility: ResponseVisibility,
+        target: RpcTarget,
     ) -> Result<serde_json::Value, RpcError> {
         let encoded = match (visibility, self) {
-            (ResponseVisibility::Full, Self::Full(outcome)) => serde_json::to_value(outcome),
-            (_, Self::Public(outcome)) => serde_json::to_value(outcome),
-            (ResponseVisibility::Public, Self::Full(outcome)) => {
-                serde_json::to_value(project_mutation_outcome(outcome))
+            (ResponseVisibility::Full, Self::Full(outcome))
+                if target == RpcTarget::Desktop || !has_private_diagnostic(&outcome) =>
+            {
+                serde_json::to_value(outcome)
             }
+            (_, Self::Public(outcome)) => serde_json::to_value(outcome),
+            (_, Self::Full(outcome)) => serde_json::to_value(project_mutation_outcome(outcome)),
         };
         encoded.map_err(|error| crate::error::application_error_for(visibility, error))
     }
+}
+
+// A write grant can lift ordinary resource redaction. It does not grant
+// access to session-local inspection handles or transform logs.
+fn has_private_diagnostic<T>(outcome: &MutationOutcome<T>) -> bool {
+    let MutationOutcome::CommittedDegraded { degradations, .. } = outcome else {
+        return false;
+    };
+    degradations.iter().any(|degradation| {
+        degradation.reason.candidate_snapshot_id().is_some()
+            || matches!(&degradation.reason, DegradationReason::RuntimeDeferred { cause }
+                if matches!(cause.as_ref(), RuntimeError::BuildRuntime { .. }))
+    })
 }
 
 macro_rules! project_wrapper {
     ($($ty:ty),+ $(,)?) => {$(
         impl RpcResponseProjection for $ty {
             fn summarize_completion(&self) -> CompletionSummary { self.0.summarize_completion() }
-            fn encode_for_visibility(self, visibility: ResponseVisibility) -> Result<serde_json::Value, RpcError> {
-                self.0.encode_for_visibility(visibility)
+            fn encode_for_visibility(self, visibility: ResponseVisibility, target: RpcTarget) -> Result<serde_json::Value, RpcError> {
+                self.0.encode_for_visibility(visibility, target)
             }
         }
     )+};
@@ -128,7 +145,7 @@ fn project_degradation_reason(reason: &DegradationReason) -> PublicDegradationRe
         DegradationReason::JobsJournalUnavailable => {
             PublicDegradationReason::JobsJournalUnavailable
         }
-        DegradationReason::MaterializationDeferred => {
+        DegradationReason::MaterializationDeferred { .. } => {
             PublicDegradationReason::MaterializationDeferred
         }
         DegradationReason::CleanupDeferred => PublicDegradationReason::CleanupDeferred,
@@ -157,7 +174,7 @@ pub(crate) fn project_profile_failure(error: &ProfileFailure) -> PublicProfilesE
         F::ValidationFailed { .. } => P::ValidationFailed,
         F::VersionConflict { .. } => P::VersionConflict,
         F::RevisionOverflow => P::RevisionOverflow,
-        F::Commit { reason } => P::Commit {
+        F::Commit { reason, .. } => P::Commit {
             source: PublicCommitAborted {
                 kind: match reason {
                     CommitFailureReason::WriteConfig => PublicCommitAbortedKind::WriteConfig,
@@ -189,8 +206,8 @@ pub(crate) fn project_profile_failure(error: &ProfileFailure) -> PublicProfilesE
         F::ImportFailed => P::ImportFailed,
         F::Persist => P::Persist,
         F::RuntimeCheck => P::RuntimeCheck,
-        F::SourceTransaction => P::SourceTransaction,
-        F::MaterializationFailed => P::MaterializationFailed,
+        F::SourceTransaction { .. } => P::SourceTransaction,
+        F::MaterializationFailed { .. } => P::MaterializationFailed,
         F::FetchSubscriptionFailed => P::FetchSubscriptionFailed,
         F::ProfileContentRejected => P::ContentRejectedWithoutDetails,
         F::Rpc => P::Rpc,
@@ -347,7 +364,7 @@ pub(crate) fn project_runtime_error(error: &RuntimeError) -> PublicRuntimeError 
     match error {
         RuntimeError::ShuttingDown => PublicRuntimeError::ShuttingDown,
         RuntimeError::OwnerUnresponsive { .. } => PublicRuntimeError::OwnerUnresponsive,
-        RuntimeError::ApplyRuntime { failure } => PublicRuntimeError::ApplyRuntime {
+        RuntimeError::ApplyRuntime { failure, .. } => PublicRuntimeError::ApplyRuntime {
             core_kind: failure.kind,
         },
         RuntimeError::StopCore { failure } => PublicRuntimeError::StopCore {
@@ -387,7 +404,7 @@ pub(crate) fn project_runtime_error(error: &RuntimeError) -> PublicRuntimeError 
         RuntimeError::ConfigurationNotInEffect { .. } => {
             PublicRuntimeError::ConfigurationNotInEffect
         }
-        RuntimeError::BuildRuntime { source } => PublicRuntimeError::BuildRuntime {
+        RuntimeError::BuildRuntime { source, .. } => PublicRuntimeError::BuildRuntime {
             source: project_runtime_build_error(source),
         },
         RuntimeError::AllocateRuntimeRevision { .. } => PublicRuntimeError::AllocateRuntimeRevision,
@@ -395,7 +412,7 @@ pub(crate) fn project_runtime_error(error: &RuntimeError) -> PublicRuntimeError 
         RuntimeError::ResolvePort { source } => PublicRuntimeError::ResolvePort {
             source: project_port_resolve_error(source),
         },
-        RuntimeError::ResolveCoreBinary { source } => {
+        RuntimeError::ResolveCoreBinary { source, .. } => {
             let core = match source {
                 chimera_contracts::core_spec::CoreSpecError::FindCoreBinary { core, .. } => *core,
                 chimera_contracts::core_spec::CoreSpecError::InvalidPath { .. } => {
@@ -429,11 +446,11 @@ pub(crate) fn project_runtime_error(error: &RuntimeError) -> PublicRuntimeError 
                 core_kind: *core_kind,
             }
         }
-        RuntimeError::CheckUnavailable { reason } => PublicRuntimeError::CheckUnavailable {
+        RuntimeError::CheckUnavailable { reason, .. } => PublicRuntimeError::CheckUnavailable {
             reason: project_check_unavailable(reason),
         },
         RuntimeError::CoreRolledBack { .. } => PublicRuntimeError::CoreRolledBack,
-        RuntimeError::SubmissionUnobserved { failure } => {
+        RuntimeError::SubmissionUnobserved { failure, .. } => {
             PublicRuntimeError::SubmissionUnobserved {
                 core_kind: failure.kind,
             }
@@ -452,6 +469,46 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
+    fn write_grants_do_not_share_candidate_degradations_outside_the_desktop() {
+        let id = chimera_contracts::candidate::CandidateSnapshotId::parse("c".repeat(21)).unwrap();
+        let receipt = |candidate_snapshot_id| {
+            RpcUnitMutationOutcome::from(MutationOutcome::from_parts(
+                (),
+                vec![Degradation {
+                    phase: DegradationPhase::RuntimeApply,
+                    reason: DegradationReason::MaterializationDeferred {
+                        candidate_snapshot_id,
+                    },
+                    message: "private materialization failure".into(),
+                    retryable: true,
+                }],
+            ))
+        };
+        for target in [RpcTarget::Http, RpcTarget::Local, RpcTarget::Desktop] {
+            let full = receipt(Some(id.clone()))
+                .encode_for_visibility(ResponseVisibility::Full, target)
+                .unwrap();
+            assert_eq!(full["status"], "committed_degraded");
+            assert_eq!(full["degradations"][0]["retryable"], true);
+            assert_eq!(
+                full.to_string().contains(id.as_str()),
+                target == RpcTarget::Desktop
+            );
+            assert_eq!(
+                full.to_string().contains("private"),
+                target == RpcTarget::Desktop
+            );
+            assert!(
+                receipt(None)
+                    .encode_for_visibility(ResponseVisibility::Full, target)
+                    .unwrap()
+                    .to_string()
+                    .contains("private")
+            );
+        }
+    }
+
+    #[test]
     fn public_mutation_preserves_receipts_and_projects_actual_degradations() {
         let outcome = MutationOutcome::from_parts(
             (),
@@ -460,6 +517,7 @@ mod tests {
                     phase: DegradationPhase::RuntimeApply,
                     reason: DegradationReason::RuntimeDeferred {
                         cause: Arc::new(RuntimeError::ApplyRuntime {
+                            candidate_snapshot_id: None,
                             failure: CoreFailure {
                                 kind: None,
                                 message: "private-token".into(),
@@ -474,6 +532,7 @@ mod tests {
                 Degradation {
                     phase: DegradationPhase::RuntimePublish,
                     reason: DegradationReason::RuntimeProductPublicationPending {
+                        candidate_snapshot_id: None,
                         target: "private-target".into(),
                     },
                     message: "private-target".into(),
@@ -484,6 +543,7 @@ mod tests {
                     reason: DegradationReason::ProfileAutoActivationFailed {
                         profile: chimera_config::profile::ProfileId("private-profile".into()),
                         cause: Box::new(ProfileFailure::VersionConflict {
+                            candidate_snapshot_id: None,
                             expected: 1,
                             actual: 2,
                             cleanup: Some("private-cleanup".into()),
@@ -504,10 +564,10 @@ mod tests {
         let summary = rpc.summarize_completion();
         let full = rpc
             .clone()
-            .encode_for_visibility(ResponseVisibility::Full)
+            .encode_for_visibility(ResponseVisibility::Full, RpcTarget::Desktop)
             .unwrap();
         let public = rpc
-            .encode_for_visibility(ResponseVisibility::Public)
+            .encode_for_visibility(ResponseVisibility::Public, RpcTarget::Desktop)
             .unwrap();
         assert_eq!(public["status"], "committed_degraded");
         assert_eq!(public["commits"], full["commits"]);
@@ -546,6 +606,7 @@ mod tests {
             vec![Degradation {
                 phase: DegradationPhase::LegacyMirror,
                 reason: DegradationReason::LegacyConfigurationFailure {
+                    candidate_snapshot_id: None,
                     legacy_code: "private-code".into(),
                 },
                 message: "private-diagnostic".into(),
@@ -561,10 +622,10 @@ mod tests {
         let result = RpcUnitMutationOutcome::from(outcome);
         let full = result
             .clone()
-            .encode_for_visibility(ResponseVisibility::Full)
+            .encode_for_visibility(ResponseVisibility::Full, RpcTarget::Desktop)
             .unwrap();
         let public = result
-            .encode_for_visibility(ResponseVisibility::Public)
+            .encode_for_visibility(ResponseVisibility::Public, RpcTarget::Desktop)
             .unwrap();
         assert_eq!(public["commits"], full["commits"]);
         assert_eq!(
@@ -579,6 +640,7 @@ mod tests {
     #[test]
     fn public_error_uses_typed_cause_through_context_without_leaking_text() {
         let error = anyhow::Error::new(RuntimeError::CheckUnavailable {
+            candidate_snapshot_id: None,
             reason: RuntimeCheckUnavailable::NoEndpoint {
                 reason: "private-endpoint".into(),
             },

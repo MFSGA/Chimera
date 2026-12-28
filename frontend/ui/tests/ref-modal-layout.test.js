@@ -51,6 +51,7 @@ async function loadModal() {
     },
     'motion/react': {
       AnimatePresence: 'AnimatePresence',
+      useReducedMotion: () => false,
       motion: { div: 'motion.div' },
     },
     'radix-ui': {

@@ -5,13 +5,16 @@ import {
   events,
   invokeMutation,
   invokeQuery,
+  isTauri,
   MutationUnconfirmedError,
   queries,
   sourceMessage,
   unwrapResult,
+  type BackgroundChangeOrigin,
   type ConfigurationStatus,
   type ConvergenceHealth,
   type EffectKind,
+  type SourceOutcome,
 } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
 import {
@@ -22,6 +25,8 @@ import {
 } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import * as m from '@/paraglide/messages';
+import { formatError } from '@/utils';
+import { message } from '@/utils/notification';
 import {
   ItemContainer,
   ItemLabel,
@@ -62,6 +67,19 @@ function effectLabel(kind: EffectKind) {
   return labels[kind]();
 }
 
+function originLabel(origin: BackgroundChangeOrigin) {
+  const labels = {
+    sync_application: m.configuration_refused_sync_application,
+    sync_clash: m.configuration_refused_sync_clash,
+    sync_profiles: m.configuration_refused_sync_profiles,
+    action_clash_mode: m.configuration_refused_action_clash_mode,
+    action_system_proxy: m.configuration_refused_action_system_proxy,
+    action_tun_mode: m.configuration_refused_action_tun_mode,
+    action_transparent_proxy: m.configuration_refused_action_transparent_proxy,
+  };
+  return labels[origin]();
+}
+
 const CONFIGURATION_MUTATIONS = new Set<unknown>([
   'patchAppConfig',
   'patchSystemSettings',
@@ -87,10 +105,43 @@ const CONFIGURATION_MUTATIONS = new Set<unknown>([
 
 const STATUS_KEY = ['getConfigurationStatus'];
 
+function sourceCandidate(outcome: SourceOutcome) {
+  switch (outcome.kind) {
+    case 'failed':
+    case 'rejected':
+      return outcome.candidate_snapshot_id;
+    case 'committed':
+      return outcome.deferred?.candidate_snapshot_id;
+    case 'superseded':
+      return undefined;
+  }
+}
+
+/** Opens the candidate a failure kept; only the desktop can show it. */
+const CandidateAction = ({ id }: { id?: string | null }) => {
+  if (!id || !isTauri()) return null;
+
+  return (
+    <Button
+      variant="stroked"
+      onClick={async () => {
+        try {
+          unwrapResult(await commands.openCandidateConfigWindow(id));
+        } catch (error) {
+          await message(formatError(error), { kind: 'error' });
+        }
+      }}
+    >
+      {m.inspect_candidate_view()}
+    </Button>
+  );
+};
+
 const StatusItem = ({
   label,
   health,
   summary,
+  candidate,
   message,
   retry,
   busy,
@@ -99,6 +150,7 @@ const StatusItem = ({
   health: ConvergenceHealth;
   /** The localized reason, when the failure has a code. */
   summary?: string | null;
+  candidate?: string | null;
   /** The owner's diagnostic text, as reported. */
   message?: string | null;
   retry?: () => void;
@@ -121,6 +173,7 @@ const StatusItem = ({
           )}
         </ItemLabel>
 
+        <CandidateAction id={candidate} />
         {retry && (
           <Button variant="stroked" disabled={busy} onClick={retry}>
             {m.configuration_retry()}
@@ -201,6 +254,7 @@ function ConfigurationStatusContent() {
       : undefined;
 
   const sources = status ? attentionSources(status) : [];
+  const refused = status?.refused_changes ?? [];
   const operations = status?.recent_operations.slice(0, 8) ?? [];
 
   return (
@@ -237,6 +291,7 @@ function ConfigurationStatusContent() {
             label={m.configuration_runtime()}
             health={status.runtime.health}
             message={status.runtime.message}
+            candidate={status.runtime.candidate_snapshot_id}
             retry={
               status.runtime.health !== 'healthy' || status.maintenance
                 ? () => retry.mutate(undefined)
@@ -274,6 +329,24 @@ function ConfigurationStatusContent() {
                 label={source.name}
                 health={source.health}
                 message={sourceMessage(source)}
+                candidate={sourceCandidate(source.outcome)}
+              />
+            ))}
+          </SettingsGroup>
+        </>
+      )}
+
+      {refused.length > 0 && (
+        <>
+          <SettingsLabel>{m.configuration_refused_changes()}</SettingsLabel>
+          <SettingsGroup>
+            {refused.map((change) => (
+              <StatusItem
+                key={change.origin}
+                label={originLabel(change.origin)}
+                health="blocked"
+                message={change.message}
+                candidate={change.candidate_snapshot_id}
               />
             ))}
           </SettingsGroup>

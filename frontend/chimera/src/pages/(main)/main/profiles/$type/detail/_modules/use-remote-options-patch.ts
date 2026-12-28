@@ -37,6 +37,8 @@ export function useRemoteOptionsPatch(uid: string, field: string) {
       await showSubscriptionError(
         `${m.profile_update_failed()} \n ${formatError(error)}`,
         m.common_error(),
+        error,
+        true,
       );
       return false;
     }

@@ -16,7 +16,7 @@ export const commands = {
     ),
   /**  Detailed read for the trusted local desktop, not the broadcast event. */
   getConfigurationStatus: () =>
-    __TAURI_INVOKE<ConfigurationStatus>('get_configuration_status'),
+    __TAURI_INVOKE<ConfigurationStatus_Serialize>('get_configuration_status'),
   getConfigurationStatusSummary: () =>
     __TAURI_INVOKE<ConfigurationStatusSummary>(
       'get_configuration_status_summary',
@@ -28,7 +28,7 @@ export const commands = {
       __TAURI_INVOKE('retry_configuration_effect', { kind }),
     ),
   getProfileSyncStatus: (uid: string) =>
-    typedError<ProfileSyncStatus, string>(
+    typedError<ProfileSyncStatus_Serialize, string>(
       __TAURI_INVOKE('get_profile_sync_status', { uid }),
     ),
   /**  Dashboard-safe status: do not expose registration errors containing profile URLs. */
@@ -114,6 +114,14 @@ export const commands = {
     typedError<RuntimeInspectionContent, string>(
       __TAURI_INVOKE('inspect_runtime_node', { snapshotId, nodeId }),
     ),
+  inspectCandidateRuntime: (snapshotId: string) =>
+    typedError<CandidateInspection, RpcError>(
+      __TAURI_INVOKE('inspect_candidate_runtime', { snapshotId }),
+    ),
+  inspectCandidateNode: (snapshotId: string, nodeId: number) =>
+    typedError<RuntimeInspectionContent, RpcError>(
+      __TAURI_INVOKE('inspect_candidate_node', { snapshotId, nodeId }),
+    ),
   getPostprocessingOutput: () =>
     typedError<PostProcessingOutput, string>(
       __TAURI_INVOKE('get_postprocessing_output'),
@@ -171,7 +179,7 @@ export const commands = {
       { type: 'overlay' } | { type: 'script'; runtime: ScriptRuntime } | null,
     folder: string | null,
   ) =>
-    typedError<MutationOutcome<ProfileId>, string>(
+    typedError<MutationOutcome<ProfileId>, ConfigurationCommandError>(
       __TAURI_INVOKE('import_profile', {
         url,
         name,
@@ -192,7 +200,7 @@ export const commands = {
     mode: RemoteProfileImportMode,
     folder: string | null,
   ) =>
-    typedError<MutationOutcome<ProfileId>, string>(
+    typedError<MutationOutcome<ProfileId>, ConfigurationCommandError>(
       __TAURI_INVOKE('import_profile_with_mode', {
         url,
         name,
@@ -204,25 +212,25 @@ export const commands = {
   viewProfile: (uid: string) =>
     typedError<null, string>(__TAURI_INVOKE('view_profile', { uid })),
   reorderProfile: (activeId: string, overId: string) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('reorder_profile', { activeId, overId }),
     ),
   reorderProfilesByList: (list: string[]) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('reorder_profiles_by_list', { list }),
     ),
   /**  Replace the full Config folder layout in a single profile mutation. */
   setProfileLayout: (layout: ProfileLayout) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('set_profile_layout', { layout }),
     ),
   /**  Create a folder and return its server-generated stable id. */
   createProfileFolder: (name: string, members: ProfileId[]) =>
-    typedError<MutationOutcome<FolderId>, string>(
+    typedError<MutationOutcome<FolderId>, ConfigurationCommandError>(
       __TAURI_INVOKE('create_profile_folder', { name, members }),
     ),
   setProxyGroupLayout: (profile: ProfileId, layout: ProxyGroupLayout) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('set_proxy_group_layout', { profile, layout }),
     ),
   createProxyGroupFolder: (
@@ -230,40 +238,40 @@ export const commands = {
     name: string,
     members: string[],
   ) =>
-    typedError<MutationOutcome<FolderId>, string>(
+    typedError<MutationOutcome<FolderId>, ConfigurationCommandError>(
       __TAURI_INVOKE('create_proxy_group_folder', { profile, name, members }),
     ),
   activateProfile: (uid: string | null) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('activate_profile', { uid }),
     ),
   setProfileValidFields: (fields: string[]) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('set_profile_valid_fields', { fields }),
     ),
   setGlobalTransforms: (ids: ProfileId[]) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('set_global_transforms', { ids }),
     ),
   patchProfileMetadata: (
     uid: string,
     patch: ProfileMetadataPatch_Deserialize,
   ) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('patch_profile_metadata', { uid, patch }),
     ),
   patchRemoteProfileOptions: (
     uid: string,
     patch: RemoteProfileOptionsPatch_Deserialize,
   ) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('patch_remote_profile_options', { uid, patch }),
     ),
   replaceProfileDefinition: (
     uid: string,
     definition: ProfileDefinition_Deserialize,
   ) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('replace_profile_definition', { uid, definition }),
     ),
   updateProfile: (
@@ -275,17 +283,17 @@ export const commands = {
       update_interval_minutes: RemoteSyncInterval | null;
     } | null,
   ) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('update_profile', { uid, option }),
     ),
   deleteProfile: (uid: string) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('delete_profile', { uid }),
     ),
   readProfileFile: (uid: string) =>
     typedError<string, string>(__TAURI_INVOKE('read_profile_file', { uid })),
   saveProfileFile: (uid: string, fileData: string) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('save_profile_file', { uid, fileData }),
     ),
   /**  create a new profile */
@@ -293,12 +301,17 @@ export const commands = {
     request: NewProfileRequest_Deserialize,
     fileData: string | null,
   ) =>
-    typedError<MutationOutcome<ProfileId>, string>(
+    typedError<MutationOutcome<ProfileId>, ConfigurationCommandError>(
       __TAURI_INVOKE('create_profile', { request, fileData }),
     ),
   createEditorWindow: (windowType: EditorWindowType, uid: string | null) =>
     typedError<null, string>(
       __TAURI_INVOKE('create_editor_window', { windowType, uid }),
+    ),
+  /**  Opens the candidate a failed change kept, one window per candidate. */
+  openCandidateConfigWindow: (snapshotId: string) =>
+    typedError<null, string>(
+      __TAURI_INVOKE('open_candidate_config_window', { snapshotId }),
     ),
   getVergeConfig: () =>
     typedError<IVerge_Serialize, string>(__TAURI_INVOKE('get_verge_config')),
@@ -375,7 +388,7 @@ export const commands = {
       __TAURI_INVOKE('reset_remote_access_tls'),
     ),
   patchAppConfig: (patch: ChimeraAppConfigPatch_Deserialize) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('patch_app_config', { patch }),
     ),
   getClashConfig: () =>
@@ -401,7 +414,7 @@ export const commands = {
   getClashInfo: () =>
     typedError<ClashInfo, string>(__TAURI_INVOKE('get_clash_info')),
   patchClashConfig: (patch: ClashConfigPatch_Deserialize) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('patch_clash_config', { patch }),
     ),
   patchClashCoreConfig: (payload: PatchClashCoreConfig_Deserialize) =>
@@ -444,7 +457,7 @@ export const commands = {
       | 'chimera-client-alpha'
       | null,
   ) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('change_clash_core', { clashCore }),
     ),
   getCoreStatus: () =>
@@ -713,7 +726,7 @@ export const commands = {
       __TAURI_INVOKE('discard_app_update_package'),
     ),
   setReleaseChannel: (channel: ReleaseChannel) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('set_release_channel', { channel }),
     ),
   isPortable: () => typedError<boolean, string>(__TAURI_INVOKE('is_portable')),
@@ -812,7 +825,7 @@ export const commands = {
     typedError<StorageEntry[], string>(__TAURI_INVOKE('get_all_storage_items')),
   getHotkeys: () => typedError<string[], string>(__TAURI_INVOKE('get_hotkeys')),
   setHotkeys: (hotkeys: string[]) =>
-    typedError<MutationOutcome<null>, string>(
+    typedError<MutationOutcome<null>, ConfigurationCommandError>(
       __TAURI_INVOKE('set_hotkeys', { hotkeys }),
     ),
   /**
@@ -1585,6 +1598,23 @@ export type ApplicationSettings_Serialize = {
   tray_menu_close_behavior: TrayMenuCloseBehavior;
 };
 
+/**  Where a change no caller waited on came from. */
+export type BackgroundChangeOrigin =
+  /**  Library sync applying the application settings. */
+  | 'sync_application'
+  /**  Library sync applying the Clash settings. */
+  | 'sync_clash'
+  /**  Library sync applying the profiles. */
+  | 'sync_profiles'
+  /**  A tray item or a global shortcut changing the proxy mode. */
+  | 'action_clash_mode'
+  /**  A tray item or a global shortcut changing the system proxy. */
+  | 'action_system_proxy'
+  /**  A tray item or a global shortcut changing TUN mode. */
+  | 'action_tun_mode'
+  /**  A tray item or a global shortcut changing the transparent proxy. */
+  | 'action_transparent_proxy';
+
 export type BreakConnectionStrategy = {
   /**  切换代理时中断连接 */
   on_proxy_change: ProxyChangeBreakMode;
@@ -1655,6 +1685,33 @@ export type Bytes = {
   upload: number;
   download: number;
 };
+
+/**  A candidate kept after a failed change, as the inspection viewer shows it. */
+export type CandidateInspection = {
+  /**
+   *  `snapshot_id` is the candidate's ID; `final_id` is its built document,
+   *  or the last step a stopped build completed.
+   */
+  inspection: RuntimeInspection;
+  /**
+   *  Which step a stopped build could not run, which has no node, and
+   *  why. `None` when the build finished.
+   */
+  halted: PipelineHalt | null;
+  stage: CandidateStage;
+};
+
+/**  How far a kept candidate got; the error that names it says what failed. */
+export type CandidateStage =
+  /**  The build of a change that did not take effect. */
+  | 'built'
+  /**
+   *  The core accepted it in a check, but the source commit or the
+   *  subsequent file processing did not finish.
+   */
+  | 'prechecked'
+  /**  It took effect, but the files derived from it were not published. */
+  | 'applied_unpublished';
 
 /**
  *  Typed application-owned subset of the legacy `verge.yaml` schema.
@@ -2646,17 +2703,14 @@ export type ConfigRevisionInfo = {
   effective_hash: string;
 };
 
-export type ConfigurationStatus = {
-  event_seq: number;
-  maintenance: string | null;
-  source_versions: SourceVersions;
-  runtime: RuntimeConvergence;
-  effects: EffectConvergence[];
-  /**  The latest background-source receipt per profile. */
-  sources: SourceStatus[];
-  active: string | null;
-  recent_operations: OperationStatus[];
-};
+/**
+ *  Only failures that name a retained build need a structured desktop error.
+ *  Existing commands keep their original string for every other error.
+ */
+export type ConfigurationCommandError = string | RpcError;
+
+export type ConfigurationStatus =
+  ConfigurationStatus_Serialize | ConfigurationStatus_Deserialize;
 
 /**  The secret-free view of [`ConfigurationStatus`]. */
 export type ConfigurationStatusSummary = {
@@ -2673,6 +2727,42 @@ export type ConfigurationStatusSummary = {
 };
 
 export type ConfigurationStatusSummaryChanged = ConfigurationStatusSummary;
+
+export type ConfigurationStatus_Deserialize = {
+  event_seq: number;
+  maintenance: string | null;
+  source_versions: SourceVersions;
+  runtime: RuntimeConvergence_Deserialize;
+  effects: EffectConvergence[];
+  /**  The latest background-source receipt per profile. */
+  sources: SourceStatus_Deserialize[];
+  /**
+   *  The latest change per origin that no caller waited on and whose
+   *  failure kept a candidate; held for this session only. Left out when
+   *  empty, so the status reads as it did before.
+   */
+  refused_changes?: RefusedBackgroundChange_Deserialize[];
+  active: string | null;
+  recent_operations: OperationStatus[];
+};
+
+export type ConfigurationStatus_Serialize = {
+  event_seq: number;
+  maintenance: string | null;
+  source_versions: SourceVersions;
+  runtime: RuntimeConvergence_Serialize;
+  effects: EffectConvergence[];
+  /**  The latest background-source receipt per profile. */
+  sources: SourceStatus_Serialize[];
+  /**
+   *  The latest change per origin that no caller waited on and whose
+   *  failure kept a candidate; held for this session only. Left out when
+   *  empty, so the status reads as it did before.
+   */
+  refused_changes?: RefusedBackgroundChange_Serialize[];
+  active: string | null;
+  recent_operations: OperationStatus[];
+};
 
 export type Connection = Connection_Serialize | Connection_Deserialize;
 
@@ -3292,11 +3382,36 @@ export type CreatedRemoteAccessToken = {
   token: string;
 };
 
+/**  A committed source whose file could not be completed yet. */
+export type DeferredCompletion =
+  DeferredCompletion_Serialize | DeferredCompletion_Deserialize;
+
+/**  A committed source whose file could not be completed yet. */
+export type DeferredCompletion_Deserialize = {
+  message: string;
+  /**
+   *  The candidate the committed content was checked with, kept for
+   *  inspection in this session.
+   */
+  candidate_snapshot_id?: string | null;
+};
+
+/**  A committed source whose file could not be completed yet. */
+export type DeferredCompletion_Serialize = {
+  message: string;
+  /**
+   *  The candidate the committed content was checked with, kept for
+   *  inspection in this session.
+   */
+  candidate_snapshot_id?: string | null;
+};
+
 export type Degradation = {
   phase: DegradationPhase;
   code: string;
   message: string;
   retryable: boolean;
+  candidate_snapshot_id?: string | null;
 };
 
 export type DegradationPhase =
@@ -3725,6 +3840,21 @@ export type Grant =
   | ({ permissions: Partial<{ [key in Resource]: Access }> } & {
       role?: never;
     });
+
+/**
+ *  The step a stopped pipeline could not complete. It has no node, so this
+ *  is what names it.
+ */
+export type HaltedStep =
+  /**
+   *  Reading a config profile: the selected one, or a composition's base
+   *  or member.
+   */
+  | { kind: 'profile'; profile_id: ProfileId }
+  /**  A transform profile, scoped to a profile or global. */
+  | { kind: 'transform'; profile_id: ProfileId }
+  /**  A built-in transform. */
+  | { kind: 'builtin_transform'; name: string };
 
 /**  HTTP listener settings. */
 export type HttpAccessConfig = {
@@ -4719,6 +4849,13 @@ export type Permission = {
   access: Access;
 };
 
+/**  Where and why a stopped build stopped. */
+export type PipelineHalt = {
+  /**  `None` when no step can be named, such as for an internal error. */
+  step: HaltedStep | null;
+  reason: string;
+};
+
 export type PortStrategy = {
   /**  外部控制器端口策略类型 */
   kind: PortStrategyKind;
@@ -5148,7 +5285,10 @@ export type ProfileSubscriptionInfo = {
   expire?: number | null;
 };
 
-export type ProfileSyncStatus = {
+export type ProfileSyncStatus =
+  ProfileSyncStatus_Serialize | ProfileSyncStatus_Deserialize;
+
+export type ProfileSyncStatus_Deserialize = {
   scheduled: boolean;
   next_run_at: string | null;
   latest_run_sequence: string | null;
@@ -5156,7 +5296,18 @@ export type ProfileSyncStatus = {
   journal_degraded: boolean;
   registration_error: string | null;
   history_limit: number;
-  source: SourceStatus | null;
+  source: SourceStatus_Deserialize | null;
+};
+
+export type ProfileSyncStatus_Serialize = {
+  scheduled: boolean;
+  next_run_at: string | null;
+  latest_run_sequence: string | null;
+  active: RunDto[];
+  journal_degraded: boolean;
+  registration_error: string | null;
+  history_limit: number;
+  source: SourceStatus_Serialize | null;
 };
 
 /**
@@ -5528,6 +5679,36 @@ export type Ranking = {
 export type Rate = {
   upload: number;
   download: number;
+};
+
+/**
+ *  A change no caller waited on that the configuration check refused, or
+ *  whose commit failed after it, with the candidate it kept while this
+ *  session still holds it.
+ */
+export type RefusedBackgroundChange =
+  RefusedBackgroundChange_Serialize | RefusedBackgroundChange_Deserialize;
+
+/**
+ *  A change no caller waited on that the configuration check refused, or
+ *  whose commit failed after it, with the candidate it kept while this
+ *  session still holds it.
+ */
+export type RefusedBackgroundChange_Deserialize = {
+  origin: BackgroundChangeOrigin;
+  message: string;
+  candidate_snapshot_id?: string | null;
+};
+
+/**
+ *  A change no caller waited on that the configuration check refused, or
+ *  whose commit failed after it, with the candidate it kept while this
+ *  session still holds it.
+ */
+export type RefusedBackgroundChange_Serialize = {
+  origin: BackgroundChangeOrigin;
+  message: string;
+  candidate_snapshot_id?: string | null;
 };
 
 export type ReleaseChannel = 'stable' | 'beta' | 'nightly';
@@ -5903,17 +6084,30 @@ export type RuntimeCommitStatus =
   /**  Chimera's durable recovery-required state. */
   | 'recovery_required';
 
-export type RuntimeConvergence = {
-  health: ConvergenceHealth;
-  operation_id: string | null;
-  message: string | null;
-};
+export type RuntimeConvergence =
+  RuntimeConvergence_Serialize | RuntimeConvergence_Deserialize;
 
 export type RuntimeConvergenceSummary = {
   health: ConvergenceHealth;
   operation_id: string | null;
   /**  The owner reported diagnostic text, available to protected callers. */
   has_diagnostic: boolean;
+};
+
+export type RuntimeConvergence_Deserialize = {
+  health: ConvergenceHealth;
+  operation_id: string | null;
+  message: string | null;
+  /**  The candidate the current failure kept for inspection in this session. */
+  candidate_snapshot_id?: string | null;
+};
+
+export type RuntimeConvergence_Serialize = {
+  health: ConvergenceHealth;
+  operation_id: string | null;
+  message: string | null;
+  /**  The candidate the current failure kept for inspection in this session. */
+  candidate_snapshot_id?: string | null;
 };
 
 export type RuntimeInfos = {
@@ -6132,22 +6326,105 @@ export type SnapshotDiffHunk = {
 export type SourceOrigin =
   'scheduled_refresh' | 'manual_refresh' | 'external_file';
 
-export type SourceOutcome =
-  | { kind: 'committed'; operation_id: string | null }
-  /**  Its result no longer applied to the profile and was dropped (V31). */
-  | { kind: 'superseded'; reason: string }
-  | { kind: 'failed'; message: string }
-  /**
-   *  The content reached the source transaction and was refused; nothing
-   *  was committed and an external file is never rewritten (V33).
-   */
-  | { kind: 'rejected'; code: string; message: string };
+export type SourceOutcome = SourceOutcome_Serialize | SourceOutcome_Deserialize;
 
 export type SourceOutcomeSummary =
   | { kind: 'committed'; operation_id: string | null }
   | { kind: 'superseded' }
   | { kind: 'failed' }
   | { kind: 'rejected'; code: SourceRejection };
+
+export type SourceOutcome_Deserialize =
+  | ({
+      kind: 'committed';
+      operation_id: string | null;
+      /**
+       *  The committed content's file is not completed yet; maintenance
+       *  retries it.
+       */
+      deferred?: DeferredCompletion_Deserialize | null;
+    } & {
+      candidate_snapshot_id?: never;
+      code?: never;
+      message?: never;
+      reason?: never;
+    })
+  /**  Its result no longer applied to the profile and was dropped (V31). */
+  | ({ kind: 'superseded'; reason: string } & {
+      candidate_snapshot_id?: never;
+      code?: never;
+      deferred?: never;
+      message?: never;
+      operation_id?: never;
+    })
+  | ({
+      kind: 'failed';
+      message: string;
+      /**  The candidate the failure kept for inspection in this session. */
+      candidate_snapshot_id?: string | null;
+    } & {
+      code?: never;
+      deferred?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  /**
+   *  The content reached the source transaction and was refused; nothing
+   *  was committed and an external file is never rewritten (V33).
+   */
+  | ({
+      kind: 'rejected';
+      code: string;
+      message: string;
+      /**  The candidate the failure kept for inspection in this session. */
+      candidate_snapshot_id?: string | null;
+    } & { deferred?: never; operation_id?: never; reason?: never });
+
+export type SourceOutcome_Serialize =
+  | ({
+      kind: 'committed';
+      operation_id: string | null;
+      /**
+       *  The committed content's file is not completed yet; maintenance
+       *  retries it.
+       */
+      deferred?: DeferredCompletion_Serialize | null;
+    } & {
+      candidate_snapshot_id?: never;
+      code?: never;
+      message?: never;
+      reason?: never;
+    })
+  /**  Its result no longer applied to the profile and was dropped (V31). */
+  | ({ kind: 'superseded'; reason: string } & {
+      candidate_snapshot_id?: never;
+      code?: never;
+      deferred?: never;
+      message?: never;
+      operation_id?: never;
+    })
+  | ({
+      kind: 'failed';
+      message: string;
+      /**  The candidate the failure kept for inspection in this session. */
+      candidate_snapshot_id?: string | null;
+    } & {
+      code?: never;
+      deferred?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  /**
+   *  The content reached the source transaction and was refused; nothing
+   *  was committed and an external file is never rewritten (V33).
+   */
+  | ({
+      kind: 'rejected';
+      code: string;
+      message: string;
+      /**  The candidate the failure kept for inspection in this session. */
+      candidate_snapshot_id?: string | null;
+    } & { deferred?: never; operation_id?: never; reason?: never });
 
 /**  The refusal reason a source receipt names, from the closed set the source owner raises. */
 export type SourceRejection =
@@ -6156,11 +6433,23 @@ export type SourceRejection =
   /**  A code this build does not classify; never read as success. */
   | 'other';
 
-export type SourceStatus = {
+export type SourceStatus = SourceStatus_Serialize | SourceStatus_Deserialize;
+
+export type SourceStatus_Deserialize = {
   profile: ProfileId;
   name: string;
   origin: SourceOrigin;
-  outcome: SourceOutcome;
+  outcome: SourceOutcome_Deserialize;
+  health: ConvergenceHealth;
+  /**  Unix milliseconds. */
+  at: number;
+};
+
+export type SourceStatus_Serialize = {
+  profile: ProfileId;
+  name: string;
+  origin: SourceOrigin;
+  outcome: SourceOutcome_Serialize;
   health: ConvergenceHealth;
   /**  Unix milliseconds. */
   at: number;

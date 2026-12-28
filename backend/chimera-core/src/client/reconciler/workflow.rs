@@ -1,6 +1,35 @@
 //! Shared serialized runtime intent, source admission and host preference.
 use crate::actor_v2::endpoint::ExecutionHost;
 
+use chimera_runtime_values::{candidate::CandidateSnapshotId, runtime_error::RuntimeError};
+use std::sync::Arc;
+/// What a target's wait for the core kept.
+#[derive(Debug, Clone)]
+pub enum WaitEvidence {
+    /// The wait had no build to keep; a later one with a build keeps it.
+    Nothing,
+    /// The build was kept under this ID.
+    Kept(CandidateSnapshotId),
+    /// The build could not be kept, such as one too large; its later waits
+    /// do not try again.
+    Unkept,
+}
+
+/// `cause`, naming the candidate `id` when one was kept. A cause shared
+/// elsewhere stays as it is.
+pub(super) fn naming(
+    cause: Arc<RuntimeError>,
+    id: Option<CandidateSnapshotId>,
+) -> Arc<RuntimeError> {
+    let Some(id) = id else {
+        return cause;
+    };
+    match Arc::try_unwrap(cause) {
+        Ok(error) => Arc::new(error.with_candidate_snapshot_id(id)),
+        Err(shared) => shared,
+    }
+}
+
 pub fn effective_host(
     enable_service_mode: bool,
     service: Option<bool>,

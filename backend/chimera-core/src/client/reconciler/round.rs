@@ -107,6 +107,27 @@ impl Round {
             source_advanced,
             prepared_outcome,
         );
+        // A readiness retry can wait before it builds a replacement. It
+        // may refer to a prior wait only for the same committed target.
+        let verdict = match verdict {
+            super::attempt::LegacyApplyVerdict::Waiting(cause)
+                if !source_advanced && cause.candidate_snapshot_id().is_none() =>
+            {
+                let session = core
+                    .runtime_preparation_session()
+                    .map(|session| session.snapshot_store());
+                let cause = if let Some(session) = session
+                    && session.waiting_candidate.lock().is_some()
+                    && let Ok(target) = target_identity().await
+                {
+                    session.name_wait(&target, cause, None).await
+                } else {
+                    cause
+                };
+                super::attempt::LegacyApplyVerdict::Waiting(cause)
+            }
+            verdict => verdict,
+        };
         Self {
             verified_running,
             verified_stopped,

@@ -1,3 +1,4 @@
+use crate::state::config_error::ConfigError;
 use crate::state::mutation::{MutationCoordinator, ports::CheckedReceipt};
 use chimera_contracts::mutation::ConfigDomain;
 use std::sync::Arc;
@@ -106,6 +107,9 @@ impl ClashConfigActor {
     ) -> anyhow::Result<ClashConfigSnapshot> {
         let (next, mirror) = Self::prepare_replace(state, next)?.into_parts();
         let current = state.manager.snapshot_handle().load();
+        let changed: Vec<_> =
+            crate::state::mutation::ports::TraySetting::changed_clash(&current.state, &next)
+                .collect();
         let reaches_runtime = impact::reaches_runtime(&current.state, &next, &[]);
         let version = current.version;
         drop(current);
@@ -118,6 +122,7 @@ impl ClashConfigActor {
             ReplaceIfVersionResult::Replaced => {
                 mirror.apply();
                 let mut snapshot = Self::snapshot(state);
+                state.mutations.committed(&changed, snapshot.version);
                 snapshot.reaches_runtime = reaches_runtime;
                 snapshot.operation_id = reaches_runtime.then(OperationId::generate);
                 Ok(snapshot)
@@ -145,13 +150,19 @@ impl ClashConfigActor {
             "clash_config owner is shutting down"
         );
         let current = state.manager.snapshot_handle().load();
-        anyhow::ensure!(
-            *current.version.as_ref() == expected_version,
-            "clash_config config version conflict: expected {}, actual {}",
-            expected_version,
-            current.version.as_ref()
-        );
+        if *current.version.as_ref() != expected_version {
+            let error = ConfigError::conflict(
+                ConfigDomain::Clash,
+                expected_version,
+                *current.version.as_ref(),
+            );
+            drop(current);
+            return Err(CheckedReceipt::keep_for(receipt, error).await.into());
+        }
         let (next, mirror) = prepared.into_parts();
+        let changed: Vec<_> =
+            crate::state::mutation::ports::TraySetting::changed_clash(&current.state, &next)
+                .collect();
         let reaches_runtime = impact::reaches_runtime(&current.state, &next, &[]);
         anyhow::ensure!(
             !reaches_runtime || receipt.is_some(),
@@ -165,6 +176,7 @@ impl ClashConfigActor {
             Ok(ReplaceIfVersionResult::Replaced) => {
                 mirror.apply();
                 let mut snapshot = Self::snapshot(state);
+                state.mutations.committed(&changed, snapshot.version);
                 snapshot.reaches_runtime = reaches_runtime || receipt.is_some();
                 snapshot.operation_id = snapshot.reaches_runtime.then(OperationId::generate);
                 if let Some(receipt) = receipt {
@@ -183,19 +195,18 @@ impl ClashConfigActor {
                 Ok(snapshot)
             }
             result => {
-                // Dropping the checked receipt cancels the precise proposal.
-                drop(receipt);
-                match result {
-                    Ok(ReplaceIfVersionResult::Conflict { actual_version }) => anyhow::bail!(
-                        "clash_config config version conflict: expected {}, actual {}",
-                        expected_version,
-                        actual_version.as_ref()
-                    ),
-                    Err(error) => {
-                        Err(error).context("failed to persist checked clash_config config")
+                let error = match result {
+                    Ok(ReplaceIfVersionResult::Conflict { actual_version }) => {
+                        ConfigError::conflict(
+                            ConfigDomain::Clash,
+                            expected_version,
+                            *actual_version.as_ref(),
+                        )
                     }
+                    Err(error) => ConfigError::commit_failure(ConfigDomain::Clash, error),
                     Ok(ReplaceIfVersionResult::Replaced) => unreachable!(),
-                }
+                };
+                Err(CheckedReceipt::keep_for(receipt, error).await.into())
             }
         }
     }
@@ -207,6 +218,9 @@ impl ClashConfigActor {
     ) -> anyhow::Result<ConditionalReplaceResult<ClashConfigSnapshot>> {
         let (next, mirror) = prepared.into_parts();
         let current = state.manager.snapshot_handle().load();
+        let changed: Vec<_> =
+            crate::state::mutation::ports::TraySetting::changed_clash(&current.state, &next)
+                .collect();
         let reaches_runtime = impact::reaches_runtime(&current.state, &next, &[]);
         drop(current);
         match state
@@ -218,6 +232,7 @@ impl ClashConfigActor {
             ReplaceIfVersionResult::Replaced => {
                 mirror.apply();
                 let mut snapshot = Self::snapshot(state);
+                state.mutations.committed(&changed, snapshot.version);
                 snapshot.reaches_runtime = reaches_runtime;
                 snapshot.operation_id = reaches_runtime.then(OperationId::generate);
                 Ok(ConditionalReplaceResult::Replaced(snapshot))

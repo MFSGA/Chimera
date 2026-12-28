@@ -79,6 +79,7 @@ function useCoreUpdateTask(
     } catch (error) {
       message(`${m.settings_clash_core_update_failed()}${formatError(error)}`, {
         kind: 'error',
+        error,
         title: m.common_error(),
       });
     }
@@ -315,6 +316,7 @@ export default function CoreManagerCard() {
           `${m.settings_clash_core_manager_card_loading_error()}\n${formatError(error)}`,
           {
             kind: 'error',
+            error,
             title: m.common_error(),
           },
         );
@@ -336,6 +338,7 @@ export default function CoreManagerCard() {
           `${m.settings_clash_core_manager_card_restart_sidecar_error()}\n${formatError(error)}`,
           {
             kind: 'error',
+            error,
             title: m.common_error(),
           },
         );
@@ -351,6 +354,7 @@ export default function CoreManagerCard() {
         `${m.settings_clash_core_fetch_failed()}\n${formatError(error)}`,
         {
           kind: 'error',
+          error,
           title: m.common_error(),
         },
       );

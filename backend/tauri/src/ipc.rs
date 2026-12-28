@@ -1,10 +1,11 @@
 use chimera_core::client::{
     agent_skills::{CoreAgentSkill, CoreAgentSkillSummary},
-    runtime_inspection::{RuntimeInspection, RuntimeInspectionContent},
+    runtime_inspection::{CandidateInspection, RuntimeInspection, RuntimeInspectionContent},
 };
 use std::{collections::HashMap, path::PathBuf, result::Result as StdResult};
 
 use anyhow::{Context, anyhow};
+use chimera_runtime_values::candidate::CandidateSnapshotId;
 use indexmap::IndexMap;
 use specta_typescript::Any;
 
@@ -138,6 +139,30 @@ impl specta::Type for IpcError {
         specta::datatype::DataType::Primitive(specta::datatype::Primitive::str)
     }
 }
+
+/// Only failures that name a retained build need a structured desktop error.
+/// Existing commands keep their original string for every other error.
+#[derive(Debug, serde::Serialize, specta::Type)]
+#[serde(untagged)]
+pub enum ConfigurationCommandError {
+    Legacy(String),
+    Candidate(Box<chimera_rpc_protocol::RpcError>),
+}
+
+impl From<anyhow::Error> for ConfigurationCommandError {
+    fn from(error: anyhow::Error) -> Self {
+        if chimera_core::client::candidate_snapshot_id(&error).is_some() {
+            return Self::Candidate(Box::new(chimera_rpc::error::application_error_for_target(
+                chimera_rpc_protocol::ResponseVisibility::Full,
+                chimera_rpc_protocol::RpcTarget::Desktop,
+                error,
+            )));
+        }
+        Self::Legacy(format!("{:#?}", IpcError::Anyhow(error)))
+    }
+}
+
+type ConfigurationResult<T> = StdResult<T, ConfigurationCommandError>;
 
 #[tauri::command]
 #[specta::specta]
@@ -310,6 +335,61 @@ pub async fn get_postprocessing_output(
         .await?)
 }
 
+/// Retain the typed RpcError for expired snapshots instead of matching localized text.
+async fn candidate_query<T: serde::de::DeserializeOwned>(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+    method: &str,
+    params: serde_json::Value,
+) -> StdResult<T, chimera_rpc_protocol::RpcError> {
+    let value = call_rpc(
+        client,
+        window,
+        method.into(),
+        chimera_rpc_protocol::RpcValue(params),
+    )
+    .await?;
+    serde_json::from_value(value.0).map_err(|_| {
+        chimera_rpc_protocol::RpcError::new(
+            "response_encoding_failed",
+            "invalid candidate inspection response",
+        )
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn inspect_candidate_runtime(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+    snapshot_id: CandidateSnapshotId,
+) -> StdResult<CandidateInspection, chimera_rpc_protocol::RpcError> {
+    candidate_query(
+        client,
+        window,
+        "inspect_candidate_runtime",
+        serde_json::json!({"snapshotId":snapshot_id}),
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn inspect_candidate_node(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+    snapshot_id: CandidateSnapshotId,
+    node_id: u32,
+) -> StdResult<RuntimeInspectionContent, chimera_rpc_protocol::RpcError> {
+    candidate_query(
+        client,
+        window,
+        "inspect_candidate_node",
+        serde_json::json!({"snapshotId":snapshot_id, "nodeId":node_id}),
+    )
+    .await
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn inspect_runtime_node(
@@ -406,7 +486,7 @@ pub async fn import_profile(
     option: Option<chimera_config::profile::RemoteProfileOptionsPatch>,
     transform: Option<chimera_config::profile::TransformKind>,
     folder: Option<chimera_config::profile::FolderId>,
-) -> Result<MutationOutcome<chimera_config::profile::ProfileId>> {
+) -> ConfigurationResult<MutationOutcome<chimera_config::profile::ProfileId>> {
     let url = url::Url::parse(&url).context("failed to parse the url")?;
     Ok(client
         .import_profile_with_transform(url, name, option, transform, folder)
@@ -422,7 +502,7 @@ pub async fn import_profile_with_mode(
     mut option: Option<chimera_config::profile::RemoteProfileOptionsPatch>,
     mode: RemoteProfileImportMode,
     folder: Option<chimera_config::profile::FolderId>,
-) -> Result<MutationOutcome<chimera_config::profile::ProfileId>> {
+) -> ConfigurationResult<MutationOutcome<chimera_config::profile::ProfileId>> {
     let url = url::Url::parse(&url).context("failed to parse the url")?;
     if matches!(mode, RemoteProfileImportMode::Direct) {
         let patch = option.get_or_insert_with(Default::default);
@@ -458,6 +538,18 @@ pub async fn view_profile(
     let path = client.get_profile_materialized_path(uid.clone()).await?;
     ensure_viewable_profile_file(uid, &path)?;
     help::open_file(app_handle, path)?;
+    Ok(())
+}
+
+/// Opens the candidate a failed change kept, one window per candidate.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_candidate_config_window(
+    windows: State<'_, crate::window::WindowManager>,
+    snapshot_id: CandidateSnapshotId,
+) -> Result<()> {
+    let (window, params) = crate::window::kinds::CandidateConfigWindow::for_snapshot(&snapshot_id);
+    windows.open(&window, params)?;
     Ok(())
 }
 
@@ -842,7 +934,7 @@ fn ensure_general_settings_patch_scope(
 pub async fn patch_app_config(
     client: State<'_, ChimeraClient>,
     patch: chimera_config::application::ChimeraAppConfigPatch,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     ensure_general_settings_patch_scope(&patch)?;
     Ok(client.patch_app_config(patch).await?)
 }
@@ -879,7 +971,7 @@ pub fn get_config_features(
 pub async fn patch_clash_config(
     client: State<'_, ChimeraClient>,
     patch: chimera_config::clash::config::ClashConfigPatch,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     Ok(client.patch_clash_config(patch).await?)
 }
 
@@ -894,7 +986,7 @@ pub fn get_hotkeys(client: State<'_, ChimeraClient>) -> Result<Vec<String>> {
 pub async fn set_hotkeys(
     client: State<'_, ChimeraClient>,
     hotkeys: Vec<String>,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         Ok(client.set_hotkeys(hotkeys).await?)
@@ -913,7 +1005,7 @@ pub async fn reorder_profile(
     client: State<'_, ChimeraClient>,
     active_id: ProfileUid,
     over_id: ProfileUid,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     Ok(client
         .reorder_profile(
             chimera_config::profile::ProfileId(active_id),
@@ -927,7 +1019,7 @@ pub async fn reorder_profile(
 pub async fn reorder_profiles_by_list(
     client: State<'_, ChimeraClient>,
     list: Vec<ProfileUid>,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     Ok(client
         .reorder_profiles_by_list(
             list.into_iter()
@@ -943,7 +1035,7 @@ pub async fn reorder_profiles_by_list(
 pub async fn set_profile_layout(
     client: State<'_, ChimeraClient>,
     layout: chimera_config::profile::ProfileLayout,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     Ok(client.set_profile_layout(layout).await?)
 }
 
@@ -954,7 +1046,7 @@ pub async fn create_profile_folder(
     client: State<'_, ChimeraClient>,
     name: String,
     members: Vec<chimera_config::profile::ProfileId>,
-) -> Result<MutationOutcome<chimera_config::profile::FolderId>> {
+) -> ConfigurationResult<MutationOutcome<chimera_config::profile::FolderId>> {
     Ok(client.create_profile_folder(name, members).await?)
 }
 
@@ -964,7 +1056,7 @@ pub async fn set_proxy_group_layout(
     client: State<'_, ChimeraClient>,
     profile: chimera_config::profile::ProfileId,
     layout: chimera_config::profile::ProxyGroupLayout,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     Ok(client.set_proxy_group_layout(profile, layout).await?)
 }
 
@@ -975,7 +1067,7 @@ pub async fn create_proxy_group_folder(
     profile: chimera_config::profile::ProfileId,
     name: String,
     members: Vec<String>,
-) -> Result<MutationOutcome<chimera_config::profile::FolderId>> {
+) -> ConfigurationResult<MutationOutcome<chimera_config::profile::FolderId>> {
     Ok(client
         .create_proxy_group_folder(profile, name, members)
         .await?)
@@ -986,7 +1078,7 @@ pub async fn create_proxy_group_folder(
 pub async fn activate_profile(
     client: State<'_, ChimeraClient>,
     uid: Option<ProfileUid>,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     Ok(client
         .activate_profile(uid.map(chimera_config::profile::ProfileId))
         .await?)
@@ -997,7 +1089,7 @@ pub async fn activate_profile(
 pub async fn set_profile_valid_fields(
     client: State<'_, ChimeraClient>,
     fields: Vec<String>,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     Ok(client.set_profile_valid_fields(fields).await?)
 }
 
@@ -1006,7 +1098,7 @@ pub async fn set_profile_valid_fields(
 pub async fn set_global_transforms(
     client: State<'_, ChimeraClient>,
     ids: Vec<chimera_config::profile::ProfileId>,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     Ok(client.set_global_transforms(ids).await?)
 }
 
@@ -1016,7 +1108,7 @@ pub async fn patch_profile_metadata(
     client: State<'_, ChimeraClient>,
     uid: ProfileUid,
     patch: chimera_config::profile::ProfileMetadataPatch,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     Ok(client
         .patch_profile_metadata(chimera_config::profile::ProfileId(uid), patch)
         .await?)
@@ -1028,7 +1120,7 @@ pub async fn patch_remote_profile_options(
     client: State<'_, ChimeraClient>,
     uid: ProfileUid,
     patch: chimera_config::profile::RemoteProfileOptionsPatch,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     Ok(client
         .patch_remote_profile_options(chimera_config::profile::ProfileId(uid), patch)
         .await?)
@@ -1040,7 +1132,7 @@ pub async fn replace_profile_definition(
     client: State<'_, ChimeraClient>,
     uid: ProfileUid,
     definition: chimera_config::profile::ProfileDefinition,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     Ok(client
         .replace_profile_definition(chimera_config::profile::ProfileId(uid), definition)
         .await?)
@@ -1092,7 +1184,7 @@ pub fn get_release_channel(client: State<'_, ChimeraClient>) -> Result<ReleaseCh
 pub async fn set_release_channel(
     client: State<'_, ChimeraClient>,
     channel: chimera_config::application::ReleaseChannel,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     Ok(client.set_release_channel(channel).await?)
 }
 
@@ -1836,7 +1928,7 @@ pub async fn update_core(
 pub async fn change_clash_core(
     client: State<'_, ChimeraClient>,
     clash_core: Option<chimera::ClashCore>,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     log::debug!("change_clash_core: {clash_core:?}");
     let clash_core = clash_core.ok_or_else(|| anyhow!("clash core is null"))?;
     Ok(client.change_core(clash_core).await?)
@@ -1880,7 +1972,7 @@ pub async fn update_profile(
     client: State<'_, ChimeraClient>,
     uid: String,
     option: Option<chimera_config::profile::RemoteProfileOptionsPatch>,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     Ok(client
         .refresh_profile(chimera_config::profile::ProfileId(uid), option)
         .await?)
@@ -1891,7 +1983,7 @@ pub async fn update_profile(
 pub async fn delete_profile(
     client: State<'_, ChimeraClient>,
     uid: String,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     Ok(client
         .delete_profile(chimera_config::profile::ProfileId(uid))
         .await?)
@@ -1919,7 +2011,7 @@ pub async fn save_profile_file(
     client: State<'_, ChimeraClient>,
     uid: ProfileUid,
     file_data: String,
-) -> Result<MutationOutcome<()>> {
+) -> ConfigurationResult<MutationOutcome<()>> {
     Ok(client
         .save_profile_file(chimera_config::profile::ProfileId(uid), file_data)
         .await?)
@@ -1932,7 +2024,7 @@ pub async fn create_profile(
     client: State<'_, ChimeraClient>,
     request: chimera_config::profile::NewProfileRequest,
     file_data: Option<String>,
-) -> Result<MutationOutcome<chimera_config::profile::ProfileId>> {
+) -> ConfigurationResult<MutationOutcome<chimera_config::profile::ProfileId>> {
     Ok(client.create_profile(request, file_data).await?)
 }
 
@@ -2719,6 +2811,29 @@ mod tests {
         remove_web_storage_item,
     };
     use crate::core::storage::{Storage, StorageOperationError, StorageRevision, WebStorage};
+
+    #[test]
+    fn desktop_errors_only_change_shape_for_a_retained_candidate() {
+        use super::ConfigurationCommandError;
+        use chimera_contracts::{candidate::CandidateSnapshotId, runtime_error::RuntimeError};
+        let legacy = ConfigurationCommandError::from(anyhow::anyhow!("write failed"));
+        assert_eq!(
+            serde_json::to_value(legacy).unwrap(),
+            serde_json::to_value(IpcError::Anyhow(anyhow::anyhow!("write failed"))).unwrap()
+        );
+
+        let id = CandidateSnapshotId::parse("a".repeat(21)).unwrap();
+        let original = anyhow::Error::new(Arc::new(
+            RuntimeError::new("core refused").with_candidate_snapshot_id(id.clone()),
+        ));
+        let candidate = ConfigurationCommandError::from(original);
+        let response = serde_json::to_value(candidate).unwrap();
+        assert_eq!(response["kind"], "application_error");
+        assert_eq!(
+            response["domain_error"]["candidate_snapshot_id"],
+            id.as_str()
+        );
+    }
 
     #[test]
     fn generic_settings_patch_cannot_edit_sensitive_network_automation_policy() {

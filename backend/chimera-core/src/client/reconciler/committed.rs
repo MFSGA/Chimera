@@ -182,6 +182,7 @@ use crate::client::{
 
 fn deferred(domain: &'static str, message: String, retryable: bool) -> Degradation {
     Degradation {
+        candidate_snapshot_id: None,
         phase: DegradationPhase::RuntimeApply,
         code: format!("{domain}_runtime_deferred"),
         message,
@@ -258,11 +259,14 @@ where
     }
     result.err().map(|error| {
         let retryable = safe_to_retry_deferred_runtime(&error);
-        deferred(
-            domain,
-            format!("{domain} config was saved, but runtime reconciliation failed: {error:#}"),
-            retryable,
-        )
+        Degradation {
+            candidate_snapshot_id: crate::client::candidate_snapshot_id(&error).cloned(),
+            ..deferred(
+                domain,
+                format!("{domain} config was saved, but runtime reconciliation failed: {error:#}"),
+                retryable,
+            )
+        }
     })
 }
 

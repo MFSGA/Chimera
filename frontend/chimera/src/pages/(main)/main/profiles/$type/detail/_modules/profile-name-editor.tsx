@@ -63,6 +63,7 @@ function ProfileNameEditorForm({
           error,
           `${m.profile_update_failed()}\n${formatError(error)}`,
           query.refetch,
+          true,
         );
         return;
       }

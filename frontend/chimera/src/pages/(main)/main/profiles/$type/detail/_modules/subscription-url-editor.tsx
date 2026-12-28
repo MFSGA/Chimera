@@ -103,6 +103,8 @@ function SubscriptionUrlEditorForm({
               formatError(error),
             ].join('\n'),
             m.profile_error_title(),
+            error,
+            true,
           );
         }
       },

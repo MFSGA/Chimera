@@ -137,6 +137,7 @@ mod tests {
             StartupOutcome::ReadyDegraded {health: ConvergenceHealth::WaitingDependency, reason} if reason.contains("service is not ready"))
         );
         let refused = Arc::new(RuntimeError::CoreRejectedConfig {
+            candidate_snapshot_id: None,
             core_kind: None,
             message: "candidate invalid".into(),
         });

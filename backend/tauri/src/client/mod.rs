@@ -2605,6 +2605,155 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn only_desktop_proxy_writes_receive_private_transform_diagnostics() {
+        use chimera_config::runtime::{executor::StepLogEntry, snapshot::OperatorTag};
+        use chimera_contracts::{
+            candidate::CandidateSnapshotId, runtime::MutationOutcome, runtime_error::RuntimeError,
+        };
+        use chimera_profile_transform::{RuntimeBuildError, RuntimeBuildLog};
+        use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
+        const ID: &str = "a_-012345678901234567";
+
+        struct RejectedBuild(bool);
+        #[async_trait::async_trait]
+        impl chimera_core::client::configuration_mutations::ConfigurationMutations for RejectedBuild {
+            async fn patch_application(
+                &self,
+                _: chimera_config::application::ChimeraAppConfigPatch,
+            ) -> anyhow::Result<MutationOutcome<()>> {
+                panic!("a mode switch cannot patch application settings")
+            }
+            async fn patch_clash(
+                &self,
+                _: chimera_config::clash::config::ClashConfigPatch,
+            ) -> anyhow::Result<MutationOutcome<()>> {
+                panic!("a mode switch must use its override port")
+            }
+            async fn patch_overrides(
+                &self,
+                _: chimera_config::clash::config::overrides::ClashGuardOverridesPatch,
+            ) -> anyhow::Result<MutationOutcome<()>> {
+                Err(anyhow::Error::new(Arc::new(RuntimeError::BuildRuntime {
+                    source: RuntimeBuildError::TransformsFailed {
+                        failures: Vec::new(),
+                        logs: vec![RuntimeBuildLog {
+                            tag: OperatorTag::BareRoot,
+                            entries: vec![StepLogEntry::error("private step log")],
+                        }],
+                    },
+                    candidate_snapshot_id: self.0.then(|| CandidateSnapshotId::parse(ID).unwrap()),
+                }))
+                .context("private context"))
+            }
+        }
+        for retained in [true, false] {
+            let (mut client, _events) = recording_client(false).await;
+            client.configure_test_inner(|inner| {
+                inner
+                    .shared
+                    .test_set_configuration_mutations(Arc::new(RejectedBuild(retained)))
+            });
+            let before = client.inner.clash_config.snapshot();
+            let mode = if serde_json::to_value(&before.state.overrides).unwrap()["mode"] == "direct"
+            {
+                "rule"
+            } else {
+                "direct"
+            };
+            let rpc = client.rpc().unwrap();
+            // Identical owner grants on all three transports. The generated
+            // shared command must receive the transport actually admitted.
+            for (transport, desktop) in [
+                (RpcTransport::TauriIpc, true),
+                (RpcTransport::Http, false),
+                (RpcTransport::Local, false),
+            ] {
+                let failure = rpc
+                    .call(
+                        transport,
+                        "set_proxy_mode",
+                        RpcCaller::desktop("test-window"),
+                        serde_json::json!({"mode":mode}),
+                    )
+                    .await
+                    .unwrap_err();
+                assert_eq!(failure.kind, "application_error");
+                let response = serde_json::to_string(&failure).unwrap();
+                assert_eq!(response.contains(ID), desktop && retained);
+                assert_eq!(
+                    response.contains("candidate_snapshot_id"),
+                    desktop && retained
+                );
+                assert_eq!(response.contains("private step log"), desktop);
+                assert_eq!(response.contains("private context"), desktop);
+            }
+            assert_eq!(client.inner.clash_config.snapshot().version, before.version);
+        }
+    }
+
+    #[tokio::test]
+    async fn kept_candidate_reads_are_desktop_only_and_never_fall_back_to_live() {
+        use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
+        use chimera_rpc_protocol::RpcTarget;
+
+        let (client, events) = recording_client(false).await;
+        let rpc = client.rpc().unwrap();
+        let owner = RpcCaller::desktop("test-window");
+        let before = events.lock().unwrap().clone();
+        for method in ["inspect_candidate_runtime", "inspect_candidate_node"] {
+            let mut params = serde_json::json!({"snapshotId": "aaaaaaaaaaaaaaaaaaaaa"});
+            if method == "inspect_candidate_node" {
+                params["nodeId"] = serde_json::json!(0);
+            }
+            let desktop = rpc.describe(RpcTarget::Desktop, owner.auth());
+            assert!(
+                desktop
+                    .commands
+                    .iter()
+                    .any(|row| row.name == method && row.allowed && row.sensitive)
+            );
+            for (transport, target) in [
+                (RpcTransport::Http, RpcTarget::Http),
+                (RpcTransport::Local, RpcTarget::Local),
+            ] {
+                assert!(
+                    !rpc.describe(target, owner.auth())
+                        .commands
+                        .iter()
+                        .any(|row| row.name == method)
+                );
+                let error = rpc
+                    .call(transport, method, owner.clone(), params.clone())
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.kind, "unsupported");
+                assert!(error.domain_error.is_none());
+            }
+            let expired = rpc
+                .call(
+                    RpcTransport::TauriIpc,
+                    method,
+                    owner.clone(),
+                    params.clone(),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(expired.kind, "application_error");
+            assert_eq!(
+                expired.domain_error.unwrap().0["kind"],
+                "runtime_snapshot_changed"
+            );
+            params["snapshotId"] = serde_json::json!("not an id");
+            let malformed = rpc
+                .call(RpcTransport::TauriIpc, method, owner.clone(), params)
+                .await
+                .unwrap_err();
+            assert_eq!(malformed.kind, "invalid_params");
+        }
+        assert_eq!(*events.lock().unwrap(), before);
+    }
+
+    #[tokio::test]
     async fn shared_rpc_inventory_admits_only_linked_and_permitted_commands() {
         use chimera_contracts::auth::{Grant, Principal, Role};
         use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
@@ -3402,6 +3551,7 @@ pub(crate) mod tests {
 
         let profile = ProfileId("created-profile".into());
         let error = ProfilesError::VersionConflict {
+            candidate_snapshot_id: None,
             expected: 2,
             actual: 3,
         };
@@ -3418,7 +3568,8 @@ pub(crate) mod tests {
                     ProfileFailure::VersionConflict {
                         expected: 2,
                         actual: 3,
-                        cleanup: None
+                        cleanup: None,
+                        ..
                     }
                 ));
             }
@@ -3461,6 +3612,7 @@ pub(crate) mod tests {
         let degraded = MutationOutcome::from_parts(
             (),
             vec![Degradation {
+                candidate_snapshot_id: None,
                 phase: DegradationPhase::RuntimeBuild,
                 code: "runtime_rebuild_failed".into(),
                 message: "boom".into(),

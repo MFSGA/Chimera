@@ -67,7 +67,9 @@ fn publish_transform_failure(
     attempt_revision: crate::client::runtime::RuntimeRevision,
 ) {
     let Some(chimera_profile_transform::RuntimeBuildError::TransformsFailed { failures, logs }) =
-        error.downcast_ref::<chimera_profile_transform::RuntimeBuildError>()
+        error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<chimera_profile_transform::RuntimeBuildError>())
     else {
         return;
     };
@@ -653,8 +655,15 @@ impl LocalRuntimeHost {
         endpoint: &dyn ControlEndpoint,
         owner: (ExecutionHost, u64),
     ) -> anyhow::Result<()> {
-        self.check_prepared_profile(prepared, &core_spec, endpoint)
-            .await?;
+        if let Err(mut error) = self
+            .check_prepared_profile(prepared, &core_spec, endpoint)
+            .await
+        {
+            self.lifecycle
+                .keep_failed_check(&mut error, &prepared.snapshot)
+                .await;
+            return Err(error);
+        }
         self.reconcile_prepared_settlement(prepared, core_spec, endpoint, owner)
             .await?
             .require_published()?;
@@ -708,7 +717,7 @@ impl LocalRuntimeHost {
             app,
             resolved_ports,
         };
-        Ok(RuntimeBuildService::build_from_source(
+        match RuntimeBuildService::build_from_source(
             revision,
             input,
             source,
@@ -716,7 +725,11 @@ impl LocalRuntimeHost {
             self.inputs.scripts.clone(),
             true,
         )
-        .await?)
+        .await
+        {
+            Ok(snapshot) => Ok(snapshot),
+            Err(failure) => Err(failure.keep(&self.lifecycle).await),
+        }
     }
 
     async fn check_prepared_profile(

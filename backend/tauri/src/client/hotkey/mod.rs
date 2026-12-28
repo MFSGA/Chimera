@@ -71,6 +71,7 @@ impl ChimeraClient {
         let mut degradations = Vec::new();
         if let Err(error) = crate::config::core::Config::verge().data().save_file() {
             degradations.push(super::Degradation {
+                candidate_snapshot_id: None,
                 phase: super::DegradationPhase::LegacyMirror,
                 code: "legacy_hotkey_mirror_save_failed".into(),
                 message: error.to_string(),

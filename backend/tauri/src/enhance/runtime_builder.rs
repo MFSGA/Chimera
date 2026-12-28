@@ -279,7 +279,8 @@ mod tests {
         };
         input.clash.transparent_proxy.mode = TransparentProxyMode::Tproxy;
         assert!(matches!(
-            RuntimeBuilder::build(&input, &EmptyContent, &EchoRunner),
+            RuntimeBuilder::build(&input, &EmptyContent, &EchoRunner)
+                .map_err(|failure| failure.error),
             Err(RuntimeBuildError::TransparentProxyRequiresServiceMode)
         ));
 
@@ -646,7 +647,8 @@ proxy-groups:
             },
         };
         assert!(matches!(
-            RuntimeBuilder::build(&input, &EmptyContent, &EchoRunner),
+            RuntimeBuilder::build(&input, &EmptyContent, &EchoRunner)
+                .map_err(|failure| failure.error),
             Err(RuntimeBuildError::ValidateProfiles { .. })
         ));
     }

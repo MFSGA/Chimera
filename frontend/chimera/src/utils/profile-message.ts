@@ -6,7 +6,12 @@ import { message } from './notification';
 // A dialog failure must not change an already settled profile operation.
 export async function profileMessage(
   text: string,
-  options: { title: string; kind: 'error' | 'info' | 'warning' },
+  options: {
+    title: string;
+    kind: 'error' | 'info' | 'warning';
+    error?: unknown;
+    modal?: boolean;
+  },
 ) {
   const safeText = text.replace(/https?:\/\/[^\s]+/gi, '[…]');
   try {
@@ -23,6 +28,7 @@ export async function reportProfileError(
   error: unknown,
   text: string,
   refetch: () => Promise<unknown>,
+  modal = false,
 ) {
   if (error instanceof MutationUnconfirmedError) {
     await refetch();
@@ -32,5 +38,10 @@ export async function reportProfileError(
     });
     return;
   }
-  await profileMessage(text, { title: m.profile_error_title(), kind: 'error' });
+  await profileMessage(text, {
+    title: m.profile_error_title(),
+    kind: 'error',
+    error,
+    modal,
+  });
 }

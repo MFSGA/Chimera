@@ -14,6 +14,6 @@ pub mod observation;
 pub mod profiles;
 pub mod sync;
 pub use chimera_contracts::{
-    core_spec, execution_host, mutation, network_automation, ports, publish, runtime,
+    candidate, core_spec, execution_host, mutation, network_automation, ports, publish, runtime,
     runtime_error, storage,
 };

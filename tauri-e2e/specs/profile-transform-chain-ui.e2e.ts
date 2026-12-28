@@ -6,6 +6,8 @@ import type {
   MutationOutcome,
   ProfileDocument_Deserialize,
 } from '../../frontend/interface/src/ipc/bindings.js';
+import { captureFailure } from '../failure-evidence.ts';
+import { clickableElement, displayedElement } from './current-element.ts';
 import { refreshApplicationRoot } from './dashboard-refresh.js';
 import {
   appliedValue,
@@ -22,6 +24,7 @@ import {
   setGlobalTransforms,
   setScopedTransforms,
   waitForSingleScopedRevision,
+  withCleanup,
   type CleanupAction,
 } from './profile-fixtures.js';
 
@@ -100,6 +103,95 @@ async function openMainWindow() {
     { timeout: 15_000, timeoutMsg: 'The main window was not created.' },
   );
   await browser.switchToWindow('main');
+}
+
+// Contract profile-transform-kept-candidate. Only a new window with the
+// rejected script and its own log can satisfy this flow.
+async function inspectRejectedScript(uid: string, name: string) {
+  const original = await browser.getWindowHandle();
+  const before = new Set(await browser.getWindowHandles());
+  const opened = async () =>
+    (await browser.getWindowHandles()).filter(
+      (handle) => handle.startsWith('candidate-config-') && !before.has(handle),
+    );
+
+  await withCleanup('inspect rejected transform', async (defer) => {
+    defer('release diagnostic window', async () => {
+      for (const handle of await opened()) {
+        await browser.switchToWindow(handle);
+        await browser.closeWindow();
+        await browser.waitUntil(
+          async () => !(await browser.getWindowHandles()).includes(handle),
+          {
+            timeout: 15_000,
+            timeoutMsg: 'The diagnostic window did not close.',
+          },
+        );
+      }
+    });
+    defer('return to transform editor', () => browser.switchToWindow(original));
+    try {
+      await (await clickableElement('[data-slot="toast-action"]')).click();
+      await (
+        await clickableElement('[data-slot="inspect-candidate-view"]')
+      ).click();
+      await browser.waitUntil(async () => (await opened()).length > 0, {
+        timeout: 15_000,
+        timeoutMsg: 'View this configuration did not open a window.',
+      });
+      const handles = await opened();
+      assert.equal(handles.length, 1);
+      await browser.switchToWindow(handles[0]);
+      await displayedElement('[data-slot="candidate-config-window"]');
+      const row =
+        '[data-slot="inspect-step-select"][data-key^="global:' + uid + ':"]';
+      await browser.waitUntil(
+        async () => {
+          const step = await $(row);
+          return (
+            (await step.isDisplayed()) && (await step.getText()).includes(name)
+          );
+        },
+        {
+          timeout: 15_000,
+          timeoutMsg: 'The rejected script was missing from the candidate.',
+        },
+      );
+      await (await $(row)).scrollIntoView({ block: 'center' });
+      await (await clickableElement(row)).click();
+      const selected =
+        '[data-slot="inspect-step-detail"][data-key^="global:' + uid + ':"]';
+      const detail = await displayedElement(selected + ' h2');
+      assert.ok(
+        (await detail.getText()).includes(name),
+        'The viewer selected a different transform',
+      );
+      await (
+        await clickableElement(selected + ' [data-slot="inspect-tab-logs"]')
+      ).click();
+      const logs = await displayedElement(
+        selected + ' [data-slot="inspect-step-logs"]',
+      );
+      assert.match(await logs.getText(), /chain ui intentional failure/);
+      if (process.platform !== 'darwin') {
+        await (
+          await clickableElement('[data-slot="window-control-close-button"]')
+        ).click();
+        await browser.waitUntil(async () => !(await opened()).length, {
+          timeout: 15_000,
+          timeoutMsg: 'The title bar could not close the failed configuration.',
+        });
+        await browser.switchToWindow(original);
+      }
+    } catch (error) {
+      await captureFailure(
+        process.env.CHIMERA_E2E_ARTIFACT_DIR,
+        'before-cleanup-kept-candidate',
+        error,
+      );
+      throw error;
+    }
+  });
 }
 
 async function openProfileEditorWindow(uid: string) {
@@ -1405,6 +1497,7 @@ describe('main transform chain editor', () => {
       failingJavascriptUid,
     ]);
     await editor.$('[data-slot="transform-chain-save"]').click();
+    await inspectRejectedScript(failingJavascriptUid, failingJavascriptName);
     const failedDiagnostics = await waitForTransformFailure(
       null,
       failingJavascriptUid,

@@ -1885,7 +1885,7 @@ mod tests {
             .expect_err("prepare failure must fail Add");
         let message = err.to_string();
         assert!(
-            matches!(err, ProfilesError::Materialization(_))
+            matches!(err, ProfilesError::Materialization { .. })
                 && message.contains("prepare materialization"),
             "prepare-phase failure expected, got: {message}"
         );
@@ -2032,7 +2032,7 @@ mod tests {
             .replace_definition(ProfileId("cfg2".into()), kind_switch_script_definition())
             .await
             .expect_err("prepare-cleanup failure must fail ReplaceDefinition");
-        assert!(matches!(err, ProfilesError::Materialization(_)));
+        assert!(matches!(err, ProfilesError::Materialization { .. }));
         assert_eq!(
             compensate_calls.load(std::sync::atomic::Ordering::SeqCst),
             1
@@ -2250,7 +2250,7 @@ mod tests {
             .delete(ProfileId("cfg2".into()))
             .await
             .expect_err("prepare-cleanup failure must fail Delete");
-        assert!(matches!(err, ProfilesError::Materialization(_)));
+        assert!(matches!(err, ProfilesError::Materialization { .. }));
         assert!(
             client
                 .snapshot()
@@ -3213,7 +3213,10 @@ mod tests {
         async fn check(
             &self,
             candidate: crate::state::mutation::RuntimeCandidate,
-        ) -> Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>> {
+        ) -> Result<
+            chimera_core::state::mutation::CheckPass,
+            Arc<chimera_contracts::runtime_error::RuntimeError>,
+        > {
             let crate::state::mutation::DomainChange::Profiles { candidate } = candidate.change
             else {
                 panic!("Profiles source must submit the Profiles candidate");
@@ -3227,7 +3230,7 @@ mod tests {
             );
             self.checks
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(())
+            Ok(Default::default())
         }
 
         fn committed(
@@ -3302,7 +3305,10 @@ mod tests {
         async fn check(
             &self,
             candidate: crate::state::mutation::RuntimeCandidate,
-        ) -> Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>> {
+        ) -> Result<
+            chimera_core::state::mutation::CheckPass,
+            Arc<chimera_contracts::runtime_error::RuntimeError>,
+        > {
             assert!(matches!(
                 candidate.change,
                 crate::state::mutation::DomainChange::Profiles { .. }
@@ -3314,6 +3320,7 @@ mod tests {
             );
             Err(Arc::new(
                 chimera_contracts::runtime_error::RuntimeError::CoreRejectedConfig {
+                    candidate_snapshot_id: None,
                     core_kind: Some(chimera_core_manager::CoreErrorKind::ConfigCheckFailed),
                     message: "Core rejected candidate".into(),
                 },
@@ -3382,9 +3389,13 @@ mod tests {
         async fn check(
             &self,
             _candidate: crate::state::mutation::RuntimeCandidate,
-        ) -> Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>> {
+        ) -> Result<
+            chimera_core::state::mutation::CheckPass,
+            Arc<chimera_contracts::runtime_error::RuntimeError>,
+        > {
             Err(Arc::new(
                 chimera_contracts::runtime_error::RuntimeError::CheckUnavailable {
+                    candidate_snapshot_id: None,
                     reason: chimera_contracts::runtime_error::RuntimeCheckUnavailable::Backend {
                         kind: Some(chimera_core_manager::CoreErrorKind::BackendUnavailable),
                         message: "core validation service is not reachable".into(),

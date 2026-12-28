@@ -58,7 +58,7 @@ pub fn base_inputs<'a>(
     }
 }
 
-fn overrides() -> ClashGuardOverrides {
+pub(super) fn overrides() -> ClashGuardOverrides {
     super::builtin::fixed_overrides()
 }
 
@@ -617,14 +617,21 @@ fn missing_transform_engine_rejects_runtime_instead_of_keeping_the_old_config() 
     let ov = overrides();
     let inputs = base_inputs(&profiles, ExecutionTarget::Selected(pid("sub-a")), &ov, &[]);
 
+    let failure = execute(&inputs, &content, &runner).unwrap_err();
+    assert_eq!(
+        failure.partial.and_then(|partial| partial.failed_step),
+        Some(crate::runtime::executor::HaltedStep::Transform {
+            profile_id: pid("script")
+        })
+    );
     assert!(matches!(
-        execute(&inputs, &content, &runner),
-        Err(RuntimePipelineError::ExecuteScript {
+        failure.error,
+        RuntimePipelineError::ExecuteScript {
             source: ScriptExecutionError::StartEngine {
                 runtime: ScriptRuntime::JavaScript,
                 operation: ScriptOperation::Transform
             }
-        })
+        }
     ));
 }
 
@@ -647,14 +654,21 @@ fn missing_builtin_engine_rejects_runtime_instead_of_logging_and_continuing() {
     let ov = overrides();
     let inputs = base_inputs(&profiles, ExecutionTarget::Bare, &ov, &builtins);
 
+    let failure = execute(&inputs, &content, &runner).unwrap_err();
+    assert_eq!(
+        failure.partial.and_then(|partial| partial.failed_step),
+        Some(crate::runtime::executor::HaltedStep::BuiltinTransform {
+            name: "builtin".into()
+        })
+    );
     assert!(matches!(
-        execute(&inputs, &content, &runner),
-        Err(RuntimePipelineError::ExecuteScript {
+        failure.error,
+        RuntimePipelineError::ExecuteScript {
             source: ScriptExecutionError::StartEngine {
                 runtime: ScriptRuntime::JavaScript,
                 operation: ScriptOperation::Transform
             }
-        })
+        }
     ));
 }
 
@@ -732,7 +746,9 @@ fn missing_selected_content_is_strict_error() {
     let ov = overrides();
     let inputs = base_inputs(&profiles, ExecutionTarget::Selected(pid("sub-a")), &ov, &[]);
 
-    let error = execute(&inputs, &content, &FakeScriptRunner::default()).unwrap_err();
+    let error = execute(&inputs, &content, &FakeScriptRunner::default())
+        .unwrap_err()
+        .error;
     assert!(matches!(error, RuntimePipelineError::ContentSource { .. }));
 }
 

@@ -81,6 +81,7 @@ mod tests {
     #[test]
     fn blocked_and_waiting_rounds_retain_the_exact_typed_cause() {
         let cause = Arc::new(RuntimeError::CoreRejectedConfig {
+            candidate_snapshot_id: None,
             core_kind: None,
             message: "invalid candidate".into(),
         });

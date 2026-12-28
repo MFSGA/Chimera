@@ -69,6 +69,7 @@ pub fn degradation_of(status: &EffectStatus) -> Option<Degradation> {
     };
 
     Some(Degradation {
+        candidate_snapshot_id: None,
         phase: phase_of(status.kind),
         code: (*code).to_owned(),
         message: message.clone(),

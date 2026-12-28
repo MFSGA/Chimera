@@ -9,6 +9,7 @@ use super::{
 };
 use crate::config::{Config, chimera::WindowState};
 use anyhow::{Result, anyhow};
+use chimera_runtime_values::candidate::CandidateSnapshotId;
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewWindow, WindowEvent};
 
 /// Decides when the webview tray menu is dismissed on focus loss, from the
@@ -304,6 +305,54 @@ mod tests {
     }
 }
 
+/// The viewer of one candidate a failed change kept in this session.
+#[derive(Debug, Clone)]
+pub(crate) struct CandidateConfigWindow {
+    label: String,
+}
+
+impl CandidateConfigWindow {
+    /// The candidate's ID is validated on the wire, so it is safe in a
+    /// label and a query string.
+    pub(crate) fn for_snapshot(snapshot_id: &CandidateSnapshotId) -> (Self, Option<WindowParams>) {
+        (
+            Self {
+                label: format!("candidate-config-{snapshot_id}"),
+            },
+            WindowParamsBuilder::new()
+                .param("id", snapshot_id.as_str())
+                .build(),
+        )
+    }
+}
+
+impl AppWindow for CandidateConfigWindow {
+    fn label(&self) -> &str {
+        &self.label
+    }
+    fn title(&self) -> &str {
+        "Chimera - Candidate config"
+    }
+    fn url(&self) -> &str {
+        "/candidate-config"
+    }
+    fn config(&self) -> WindowConfig {
+        WindowConfig::new()
+            .singleton(true)
+            .default_size(1100.0, 720.0)
+            .min_size(400.0, 500.0)
+            .center(true)
+    }
+    fn get_window_state(&self, _app_handle: &AppHandle) -> Option<WindowState> {
+        None
+    }
+    /// A candidate lives only as long as this session keeps it, so a closed
+    /// viewer is destroyed and never shows a candidate again from hiding.
+    fn close_override(&self, _settings: &WindowCloseSettings) -> WindowCloseOverride {
+        WindowCloseOverride::Destroy
+    }
+}
+
 const TRAY_MENU_WIDTH: f64 = 240.0;
 const TRAY_MENU_HEIGHT: f64 = if cfg!(target_os = "linux") {
     504.0
@@ -529,6 +578,85 @@ fn place_tray_menu_window(win: &WebviewWindow, cursor: PhysicalPosition<f64>) {
         x: x as i32,
         y: y as i32,
     });
+}
+
+#[cfg(test)]
+mod candidate_config_tests {
+    use super::*;
+    #[test]
+    fn a_candidate_window_has_local_window_controls_without_main_window_grants() {
+        let manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../../capabilities/candidate-config.json")).unwrap();
+        assert!(
+            manifest["app"]["security"]["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&capability["identifier"])
+        );
+        assert_eq!(
+            capability["windows"],
+            serde_json::json!(["candidate-config-*"])
+        );
+        assert_eq!(capability["local"], true);
+        assert!(capability.get("remote").is_none());
+        let permissions = capability["permissions"].as_array().unwrap();
+        for permission in [
+            "core:window:allow-close",
+            "core:window:allow-minimize",
+            "clipboard-manager:allow-write-text",
+        ] {
+            assert!(
+                permissions.iter().any(|grant| grant == permission),
+                "{permission}"
+            );
+        }
+        assert!(permissions.iter().all(|grant| {
+            let grant = grant.as_str().unwrap();
+            grant.starts_with("core:")
+                || grant.starts_with("os:")
+                || grant == "clipboard-manager:allow-write-text"
+        }));
+    }
+
+    #[test]
+    fn a_candidate_window_reuses_its_label() {
+        use crate::window::table::{Opened, WindowTable};
+        let id = "a_-012345678901234567";
+        let (window, params) =
+            CandidateConfigWindow::for_snapshot(&CandidateSnapshotId::parse(id).unwrap());
+        assert_eq!(window.label(), format!("candidate-config-{id}"));
+        assert_eq!(
+            window.url_with_params(params.as_ref()),
+            format!("/candidate-config?id={id}")
+        );
+        let mut table = WindowTable::default();
+        assert_eq!(
+            table.open(window.label(), window.config().singleton, ()),
+            Opened::Build(window.label().to_owned())
+        );
+        assert_eq!(
+            table.open(window.label(), window.config().singleton, ()),
+            Opened::Existing(window.label().to_owned())
+        );
+    }
+
+    #[test]
+    fn a_candidate_window_is_destroyed_on_close_whatever_the_settings() {
+        let (window, _) = CandidateConfigWindow::for_snapshot(
+            &CandidateSnapshotId::parse("a_-012345678901234567").unwrap(),
+        );
+        let settings = WindowCloseSettings {
+            global: chimera_config::application::WindowCloseBehavior::Hide,
+            editor: WindowCloseOverride::Hide,
+            ..Default::default()
+        };
+        assert_eq!(
+            window.close_override(&settings).resolve(settings.global),
+            chimera_config::application::WindowCloseBehavior::Destroy
+        );
+    }
 }
 
 #[cfg(test)]

@@ -54,7 +54,7 @@ impl crate::state::mutation::RuntimeGate for CandidateCheck {
     async fn check(
         &self,
         candidate: crate::state::mutation::RuntimeCandidate,
-    ) -> Result<(), std::sync::Arc<RuntimeError>> {
+    ) -> Result<chimera_core::state::mutation::CheckPass, std::sync::Arc<RuntimeError>> {
         let domain = domain_name(&candidate.change);
         let clash = match &candidate.change {
             DomainChange::Clash { candidate } => candidate.as_ref().clone(),
@@ -74,6 +74,7 @@ impl crate::state::mutation::RuntimeGate for CandidateCheck {
             crate::utils::dirs::app_profiles_dir,
         )
         .await
+        .map(|()| Default::default())
     }
 
     fn committed(&self, domain: ConfigDomain, version: Version) {

@@ -245,8 +245,26 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     // debt and cannot mutate or duplicate the runtime product.
                     let pending_product =
                         workflow.lifecycle().core().pending_runtime_product_target();
+                    let session = workflow
+                        .lifecycle()
+                        .core()
+                        .runtime_preparation_session()
+                        .map(|session| session.snapshot_store());
+                    let maintenance = if let Some(session) = &session {
+                        let previous = {
+                            let status = state.reconciler.borrow();
+                            status
+                                .maintenance_revision
+                                .map(|revision| (revision, status.maintenance_candidate.clone()))
+                        };
+                        session
+                            .maintenance_candidate(pending_product.as_deref(), previous)
+                            .await
+                    } else {
+                        None
+                    };
                     state.reconciler.send_modify(|status| {
-                        status.observe_product_publication(pending_product.as_deref());
+                        status.observe_product_candidate(pending_product.as_deref(), maintenance);
                     });
                     state.publish_maintenance();
                     state.workflow = Some(workflow);
@@ -309,6 +327,14 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                         shutdown,
                         result,
                     );
+                    if let Some(session) = session {
+                        let attempt = state
+                            .workflow
+                            .as_ref()
+                            .and_then(|w| w.lifecycle().progress().lock().attempt());
+                        let status = state.reconciler.borrow().clone();
+                        session.hold_reportable(&status, attempt);
+                    }
                     if let Some((digest, next_attempt)) = super::completion::settle_deferred_retry(
                         state.workflow.as_mut().map(W::progress_mut),
                         deferred_retry,

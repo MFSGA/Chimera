@@ -1,8 +1,4 @@
-import {
-  isRemoteItem,
-  useProfile,
-  type MutationOutcome,
-} from '@chimera/interface';
+import { isRemoteItem, useProfile } from '@chimera/interface';
 import { SidePage } from '@chimera/ui';
 import {
   ErrorOutlined,
@@ -15,6 +11,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { useLockFn } from 'ahooks';
 import { AnimatePresence, motion } from 'motion/react';
 import { useMemo, useState, useTransition } from 'react';
+import { ActivityEntry } from '@/components/activity/activity-entry';
 import ContentDisplay from '@/components/base/content-display';
 import NewProfileButton from '@/components/profiles/new-profile-button';
 import {
@@ -94,20 +91,15 @@ function ProfilePage() {
     startGlobalUpdate(async () => {
       const remoteProfiles = profiles?.clash?.filter(isRemoteItem) ?? [];
 
-      const updates: Array<Promise<MutationOutcome<null> | undefined>> = [];
-
-      for (const profile of remoteProfiles) {
-        const result = await update.mutateAsync({
-          uid: profile.uid,
-          option: null,
-        });
-        updates.push(Promise.resolve(result));
-      }
-
       try {
-        await Promise.all(updates);
+        // Keep refreshes serialized. A rejected refresh belongs to this
+        // operation, even when a preceding subscription succeeded.
+        for (const profile of remoteProfiles) {
+          await update.mutateAsync({ uid: profile.uid, option: null });
+        }
       } catch (error) {
-        message(`failed to update profiles: \n${formatError(error)}`, {
+        message(m.profile_update_failed() + '\n' + formatError(error), {
+          error,
           kind: 'error',
           title: m.common_error(),
         });
@@ -205,6 +197,7 @@ function ProfilePage() {
       title={m.navbar_label_profiles()}
       header={
         <div className="flex items-center gap-2">
+          <ActivityEntry />
           <RuntimeConfigDiffDialog
             open={runtimeConfigViewerOpen}
             onClose={() => setRuntimeConfigViewerOpen(false)}

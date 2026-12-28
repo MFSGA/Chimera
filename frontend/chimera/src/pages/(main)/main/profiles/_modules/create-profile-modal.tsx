@@ -130,7 +130,7 @@ export default function CreateProfileModal({
             : m.profile_import_rename_failed_message({
                 error: formatError(error),
               }),
-          { title: m.common_error(), kind: 'warning' },
+          { title: m.common_error(), kind: 'warning', error, modal: true },
         );
       }
     }
@@ -206,6 +206,7 @@ export default function CreateProfileModal({
           error,
           m.profile_create_failed_message({ error: formatError(error) }),
           query.refetch,
+          true,
         );
         return;
       }

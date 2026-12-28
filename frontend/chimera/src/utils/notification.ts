@@ -10,6 +10,9 @@ import {
   sendNotification,
 } from '@tauri-apps/plugin-notification';
 import { Notice } from '@/components/base';
+import { requestFeedback } from '@/components/providers/feedback-provider';
+import { formatError } from './index';
+import { candidateSnapshotId } from './ipc-error';
 
 let permissionGranted: boolean | null = null;
 let portable: boolean | null = null;
@@ -63,13 +66,40 @@ export const notification = async ({
   sendNotification(options);
 };
 
+export type MessageOptions = MessageDialogOptions & {
+  /** Only a typed desktop failure can add a link to an unpublished candidate. */
+  error?: unknown;
+  candidate?: string;
+  modal?: boolean;
+};
+
 export const message = async (
   value: string,
-  options?: string | MessageDialogOptions | undefined,
+  options?: string | MessageOptions | undefined,
 ) => {
   if (typeof options === 'object') {
+    const {
+      error,
+      candidate = candidateSnapshotId(error),
+      modal,
+      ...dialog
+    } = options;
+    if (
+      candidate &&
+      requestFeedback({
+        message: value.replace(/https?:\/\/[^\s]+/gi, '[…]'),
+        modal,
+        kind: dialog.kind === 'warning' ? 'warning' : 'error',
+        details: error
+          ? formatError(error).replace(/https?:\/\/[^\s]+/gi, '[…]')
+          : undefined,
+        candidate,
+      })
+    ) {
+      return;
+    }
     await tauriMessage(value, {
-      ...options,
+      ...dialog,
       title: options.title
         ? `Clash Chimera - ${options.title}`
         : 'Clash Chimera',

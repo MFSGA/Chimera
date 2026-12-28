@@ -7,29 +7,38 @@ use super::{
 };
 use crate::state::profiles::sources::SourcesSnapshot;
 
-pub fn configuration_status(
-    status: &ReconcilerStatus,
-    effects: &EffectsSnapshot,
-    sources: SourcesSnapshot,
-    source_versions: SourceVersions,
-) -> ConfigurationStatus {
-    let (health, message) = match &status.conclusion {
-        Conclusion::Converged | Conclusion::Inactive => (ConvergenceHealth::Healthy, None),
+use super::candidate_inspection::CandidateStore;
+use chimera_runtime_values::candidate::CandidateSnapshotId;
+
+pub(in crate::client) fn runtime_convergence(status: &ReconcilerStatus) -> RuntimeConvergence {
+    let (health, message, candidate_snapshot_id) = match &status.conclusion {
+        Conclusion::Converged | Conclusion::Inactive => (
+            ConvergenceHealth::Healthy,
+            None,
+            status.maintenance_candidate.clone(),
+        ),
         Conclusion::Waiting { cause } => (
             ConvergenceHealth::WaitingDependency,
             Some(cause.to_string()),
+            cause.candidate_snapshot_id().cloned(),
         ),
-        Conclusion::NotInEffect { cause } => (ConvergenceHealth::Blocked, Some(cause.to_string())),
+        Conclusion::NotInEffect { cause } => (
+            ConvergenceHealth::Blocked,
+            Some(cause.to_string()),
+            cause.candidate_snapshot_id().cloned(),
+        ),
         Conclusion::Unknown { cause } => (
             ConvergenceHealth::WaitingDependency,
             Some(cause.to_string()),
+            cause.candidate_snapshot_id().cloned(),
         ),
         Conclusion::Closed => (
             ConvergenceHealth::WaitingDependency,
-            Some(chimera_contracts::runtime_error::RuntimeError::ShuttingDown.to_string()),
+            Some(chimera_runtime_values::runtime_error::RuntimeError::ShuttingDown.to_string()),
+            None,
         ),
     };
-    let runtime = RuntimeConvergence {
+    RuntimeConvergence {
         health: if status.active.is_some() {
             ConvergenceHealth::Pending
         } else {
@@ -39,9 +48,85 @@ pub fn configuration_status(
             .active
             .or_else(|| status.recent.back().map(|round| round.operation_id))
             .map(|id| id.to_string()),
-        message,
-    };
+        message: message.filter(|_| status.active.is_none()),
+        candidate_snapshot_id: candidate_snapshot_id.filter(|_| status.active.is_none()),
+    }
+}
+
+/// Drops `id` once the store no longer holds it: a row keeps its message
+/// but stops offering a candidate that can no longer be opened.
+fn held(
+    candidates: &CandidateStore,
+    id: Option<CandidateSnapshotId>,
+) -> Option<CandidateSnapshotId> {
+    id.filter(|id| candidates.holds(id))
+}
+
+impl super::ChimeraClient {
+    /// Only currently held IDs are offered. Read the eviction sequence before
+    /// the rows so any release during projection invalidates the next view.
+    pub fn configuration_status_with_candidates(
+        &self,
+        status: &ReconcilerStatus,
+        effects: &EffectsSnapshot,
+        sources: SourcesSnapshot,
+        source_versions: SourceVersions,
+    ) -> ConfigurationStatus {
+        let candidates = self.candidates();
+        let evictions = candidates.evictions();
+        let mut view = configuration_status(status, effects, sources, source_versions);
+        let refused = self.refused_changes().snapshot();
+        view.event_seq = view
+            .event_seq
+            .saturating_add(evictions)
+            .saturating_add(refused.seq);
+        view.refused_changes = refused
+            .entries()
+            .cloned()
+            .map(|mut change| {
+                change.candidate_snapshot_id = held(candidates, change.candidate_snapshot_id);
+                change
+            })
+            .collect();
+        view.runtime.candidate_snapshot_id = held(candidates, view.runtime.candidate_snapshot_id);
+        for source in &mut view.sources {
+            match &mut source.outcome {
+                SourceOutcome::Failed {
+                    candidate_snapshot_id,
+                    ..
+                }
+                | SourceOutcome::Rejected {
+                    candidate_snapshot_id,
+                    ..
+                } => {
+                    *candidate_snapshot_id = held(candidates, candidate_snapshot_id.take());
+                }
+                SourceOutcome::Committed {
+                    deferred: Some(deferred),
+                    ..
+                } => {
+                    deferred.candidate_snapshot_id =
+                        held(candidates, deferred.candidate_snapshot_id.take());
+                }
+                _ => {}
+            }
+        }
+        view
+    }
+    pub fn subscribe_candidate_evictions(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.candidates().subscribe_evictions()
+    }
+}
+
+pub fn configuration_status(
+    status: &ReconcilerStatus,
+    effects: &EffectsSnapshot,
+    sources: SourcesSnapshot,
+    source_versions: SourceVersions,
+) -> ConfigurationStatus {
+    let runtime = runtime_convergence(status);
     ConfigurationStatus {
+        refused_changes: vec![],
         maintenance: status.maintenance.clone(),
         event_seq: status.seq
             + effects.event_seq
@@ -94,6 +179,10 @@ pub fn configuration_status(
 pub async fn observe_configuration_status(
     mut reconciler: tokio::sync::watch::Receiver<ReconcilerStatus>,
     mut sources: tokio::sync::watch::Receiver<SourcesSnapshot>,
+    mut evictions: tokio::sync::watch::Receiver<u64>,
+    mut refused_changes: tokio::sync::watch::Receiver<
+        super::refused_changes::RefusedChangesSnapshot,
+    >,
     mut effects: Option<tokio::sync::watch::Receiver<EffectsSnapshot>>,
     shutdown: tokio_util::sync::CancellationToken,
     mut snapshot: impl FnMut() -> ConfigurationStatus,
@@ -104,6 +193,8 @@ pub async fn observe_configuration_status(
     // frame is a complete snapshot, not a partially populated delta.
     reconciler.borrow_and_update();
     sources.borrow_and_update();
+    evictions.borrow_and_update();
+    refused_changes.borrow_and_update();
     if let Some(effects) = effects.as_mut() {
         effects.borrow_and_update();
     }
@@ -114,6 +205,8 @@ pub async fn observe_configuration_status(
             () = shutdown.cancelled() => break,
             result = reconciler.changed() => result,
             result = sources.changed() => result,
+            result = evictions.changed() => result,
+            result = refused_changes.changed() => result,
             result = async {
                 match effects.as_mut() {
                     Some(effects) => effects.changed().await,
@@ -187,6 +280,7 @@ mod tests {
                 name: "private label".into(),
                 origin: SourceOrigin::ScheduledRefresh,
                 outcome: SourceOutcome::Failed {
+                    candidate_snapshot_id: None,
                     message: "private URL".into(),
                 },
                 health: ConvergenceHealth::Blocked,

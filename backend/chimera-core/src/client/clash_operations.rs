@@ -3,11 +3,15 @@ use super::{
     clash_config::ClashConfigClient,
     mutation_outcome::{Degradation, DegradationPhase},
 };
-use crate::state::{ConditionalReplaceResult, clash_config::ClashConfigSnapshot};
-use anyhow::{Context as _, Result, bail};
+use crate::state::{
+    ConditionalReplaceResult, clash_config::ClashConfigSnapshot, config_error::ConfigError,
+    mutation::CheckPass,
+};
+use anyhow::{Context as _, Result};
 use chimera_config::clash::config::{
     ClashConfig, ClashConfigPatch, overrides::ClashGuardOverridesPatch,
 };
+use chimera_contracts::mutation::ConfigDomain;
 use serde_yaml::{Mapping, Value};
 use std::{future::Future, net::SocketAddr};
 use struct_patch::Patch;
@@ -66,6 +70,7 @@ impl ClashConfigClient {
         let mut degradations = Vec::new();
         if let Err(error) = save_legacy() {
             degradations.push(Degradation {
+                candidate_snapshot_id: None,
                 phase: DegradationPhase::LegacyMirror,
                 code: "legacy_clash_mirror_write_failed".into(),
                 message: format!(
@@ -94,7 +99,7 @@ impl ClashConfigClient {
     ) -> Result<ClashCommitReport>
     where
         Check: FnOnce(ClashConfig) -> CheckFuture,
-        CheckFuture: Future<Output = Result<()>>,
+        CheckFuture: Future<Output = Result<CheckPass>>,
         Apply: FnOnce() -> ApplyFuture,
         ApplyFuture: Future<Output = Result<()>>,
         Save: FnOnce() -> Result<()>,
@@ -138,26 +143,40 @@ impl ClashConfigClient {
     ) -> Result<ClashCommitReport>
     where
         Check: FnOnce(ClashConfig) -> CheckFuture,
-        CheckFuture: Future<Output = Result<()>>,
+        CheckFuture: Future<Output = Result<CheckPass>>,
         Apply: FnOnce() -> ApplyFuture,
         ApplyFuture: Future<Output = Result<()>>,
         Save: FnOnce() -> Result<()>,
     {
         let prepared = self.prepare_replace(next.clone()).await?;
-        if reaches_runtime {
-            // No source file, running Core, or runtime product is mutated
-            // until the independent candidate checker accepts this document.
-            check(next).await?;
-        }
+        let pass = if reaches_runtime {
+            // This compatibility path validates but never enqueues an Apply.
+            // Keep the proof until the source CAS has settled.
+            check(next).await?
+        } else {
+            CheckPass::default()
+        };
         let snapshot = match self
             .replace_prepared_if_version(before.version, prepared)
-            .await?
+            .await
         {
-            ConditionalReplaceResult::Replaced(snapshot) => snapshot,
-            ConditionalReplaceResult::Conflict { actual_version } => bail!(
-                "clash config version conflict: expected {}, actual {actual_version}",
-                before.version,
-            ),
+            Ok(ConditionalReplaceResult::Replaced(snapshot)) => snapshot,
+            Ok(ConditionalReplaceResult::Conflict { actual_version }) => {
+                let conflict =
+                    ConfigError::conflict(ConfigDomain::Clash, before.version, actual_version);
+                return Err(
+                    anyhow::Error::new(pass.keep_for(conflict).await).context(format!(
+                        "clash config version conflict: expected {}, actual {actual_version}",
+                        before.version
+                    )),
+                );
+            }
+            Err(error) => {
+                let cause = error.downcast::<chimera_state_engine::ReplaceIfVersionError>()?;
+                let failure = ConfigError::commit_failure(ConfigDomain::Clash, cause);
+                return Err(anyhow::Error::new(pass.keep_for(failure).await)
+                    .context("failed to conditionally persist clash config"));
+            }
         };
 
         debug_assert!(
@@ -182,6 +201,7 @@ impl ClashConfigClient {
         }
         if let Err(error) = save_legacy() {
             degradations.push(Degradation {
+                candidate_snapshot_id: None,
                 phase: DegradationPhase::LegacyMirror,
                 code: "legacy_clash_mirror_write_failed".into(),
                 message: format!(
@@ -964,7 +984,7 @@ mod tests {
                 |_candidate| async {
                     panic!("an inactive DNS draft must not request a core candidate check");
                     #[allow(unreachable_code)]
-                    Ok(())
+                    Ok(CheckPass::default())
                 },
                 || async {
                     panic!("an inactive DNS draft must not restart the core");
@@ -1079,7 +1099,7 @@ mod tests {
                         candidate.hosts["new.test"],
                         OneOrMany::One("192.0.2.123".into())
                     );
-                    Ok(())
+                    Ok(CheckPass::default())
                 },
                 move || async move {
                     let committed = applying.get_typed();
@@ -1142,7 +1162,7 @@ mod tests {
                         candidate.enable_tun_mode,
                         checking.get_typed().enable_tun_mode,
                     ));
-                    Ok(())
+                    Ok(CheckPass::default())
                 },
                 move || async move {
                     apply_events.lock().unwrap().push((
@@ -1298,7 +1318,7 @@ mod tests {
                     checked_gate: false,
                 },
                 patch,
-                |_candidate| async { Ok(()) },
+                |_candidate| async { Ok(CheckPass::default()) },
                 || async { anyhow::bail!("injected Core refusal after commit") },
                 || Ok(()),
             )
@@ -1312,6 +1332,19 @@ mod tests {
         let persisted: ClashConfig =
             serde_yaml::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert!(persisted.enable_tun_mode);
+    }
+
+    fn checked_fixture() -> CheckPass {
+        struct Proof;
+        #[async_trait::async_trait]
+        impl crate::state::mutation::ports::KeepChecked for Proof {
+            async fn keep(
+                self: Box<Self>,
+            ) -> Option<chimera_contracts::candidate::CandidateSnapshotId> {
+                chimera_contracts::candidate::CandidateSnapshotId::parse("c".repeat(21)).ok()
+            }
+        }
+        CheckPass::new(Proof)
     }
 
     #[tokio::test]
@@ -1334,8 +1367,8 @@ mod tests {
             .patch_validated_with(
                 ClashPatchContext {
                     application: &Default::default(),
-                    service_connected: false,
-                    checked_gate: false,
+                    service_connected: true,
+                    checked_gate: true,
                 },
                 patch,
                 move |_candidate| async move {
@@ -1349,7 +1382,7 @@ mod tests {
                             .await?,
                         ConditionalReplaceResult::Replaced(_)
                     ));
-                    Ok(())
+                    Ok(checked_fixture())
                 },
                 || async {
                     panic!("stale candidate must not apply Core");
@@ -1360,6 +1393,12 @@ mod tests {
             )
             .await
             .unwrap_err();
+        assert_eq!(
+            crate::client::candidate_snapshot_id(&error)
+                .unwrap()
+                .as_str(),
+            "c".repeat(21)
+        );
         assert!(error.to_string().contains("clash config version conflict"));
         let latest = client.get_snapshot().await.unwrap();
         assert!(!latest.state.enable_tun_mode);
@@ -1392,14 +1431,14 @@ mod tests {
             .patch_validated_with(
                 ClashPatchContext {
                     application: &Default::default(),
-                    service_connected: false,
-                    checked_gate: false,
+                    service_connected: true,
+                    checked_gate: true,
                 },
                 patch,
                 move |candidate| async move {
                     assert!(candidate.enable_tun_mode);
                     observed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    Ok(())
+                    Ok(checked_fixture())
                 },
                 || async {
                     panic!("a failed source write cannot apply Core");
@@ -1410,6 +1449,12 @@ mod tests {
             )
             .await
             .unwrap_err();
+        assert_eq!(
+            crate::client::candidate_snapshot_id(&error)
+                .unwrap()
+                .as_str(),
+            "c".repeat(21)
+        );
         assert!(format!("{error:#}").contains("persist"));
         assert_eq!(checks.load(std::sync::atomic::Ordering::Relaxed), 1);
         let after = client.get_snapshot().await.unwrap();
@@ -1441,7 +1486,7 @@ mod tests {
                     checked_gate: false,
                 },
                 patch,
-                |_candidate| async { Ok(()) },
+                |_candidate| async { Ok(CheckPass::default()) },
                 move || async move {
                     let latest = writer.get_snapshot().await?;
                     assert!(
@@ -1515,7 +1560,7 @@ mod tests {
                         chimera_config::clash::config::overrides::Mode::Rule
                     );
                     check_events.lock().unwrap().push("check");
-                    Ok(())
+                    Ok(CheckPass::default())
                 },
                 move || async move {
                     assert_eq!(
@@ -1633,7 +1678,7 @@ mod tests {
                     assert_eq!(candidate.overrides.mode(), Mode::Global);
                     assert_eq!(checking.get_typed().overrides.mode(), Mode::Rule);
                     check_events.lock().unwrap().push("check");
-                    Ok(())
+                    Ok(CheckPass::default())
                 },
                 move || async move {
                     assert_eq!(applying.get_typed().overrides.mode(), Mode::Global);
@@ -1682,7 +1727,7 @@ mod tests {
                 |_candidate| async {
                     panic!("unchanged override must not check Core");
                     #[allow(unreachable_code)]
-                    Ok(())
+                    Ok(CheckPass::default())
                 },
                 || async {
                     panic!("unchanged override must not apply Core");
@@ -1726,7 +1771,7 @@ mod tests {
                 |_candidate| async {
                     panic!("source-only update must not check Core");
                     #[allow(unreachable_code)]
-                    Ok(())
+                    Ok(CheckPass::default())
                 },
                 || async {
                     panic!("source-only update must not apply Core");

@@ -321,6 +321,7 @@ fn public_and_received_mutation_outcomes_decode_full_and_public_payloads() {
 fn chimera_runtime_extensions_preserve_wire_evidence() {
     use chimera_contracts::runtime as shared;
     let error = chimera_contracts::runtime_error::RuntimeError::BuildRuntime {
+        candidate_snapshot_id: None,
         source: chimera_profile_transform::RuntimeBuildError::ConfigNotMapping,
     };
     let wire = serde_json::to_value(error).unwrap();
@@ -331,6 +332,7 @@ fn chimera_runtime_extensions_preserve_wire_evidence() {
         vec![shared::Degradation {
             phase: shared::DegradationPhase::RuntimeBuild,
             reason: shared::DegradationReason::RuntimeProductPublicationPending {
+                candidate_snapshot_id: None,
                 target: "accepted-target".into(),
             },
             message: "publication pending".into(),
@@ -350,6 +352,7 @@ fn committed_auto_activation_failure_receives_the_actual_shared_projection() {
     for failure in [
         ProfileFailure::Persist,
         ProfileFailure::VersionConflict {
+            candidate_snapshot_id: None,
             expected: 2,
             actual: 3,
             cleanup: None,

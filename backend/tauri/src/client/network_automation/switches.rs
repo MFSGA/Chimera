@@ -329,6 +329,7 @@ mod tests {
         let degraded = crate::client::MutationOutcome::from_parts(
             (),
             vec![crate::client::runtime::Degradation {
+                candidate_snapshot_id: None,
                 phase: crate::client::runtime::DegradationPhase::LegacyMirror,
                 code: "legacy_mirror_unavailable".into(),
                 message: "injected mirror error".into(),

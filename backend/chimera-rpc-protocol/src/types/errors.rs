@@ -17,6 +17,7 @@ use chimera_contracts::{
 use chimera_core_metadata::CoreErrorKind;
 use chimera_profile_transform::RuntimeBuildLog;
 use chimera_runtime_values::{
+    candidate::CandidateSnapshotId,
     check::RuntimeCheckUnavailable,
     effects::EffectsError,
     execution_host::ExecutionHost,
@@ -41,6 +42,8 @@ pub enum RuntimeError {
         operation_id: String,
     },
     ApplyRuntime {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         failure: CoreFailure,
     },
     StopCore {
@@ -79,19 +82,27 @@ pub enum RuntimeError {
     ServiceHostsCore,
     /// The committed configuration is waiting or has not taken effect.
     ConfigurationNotInEffect {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         reason: String,
     },
     BuildRuntime {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         source: RuntimeBuildError,
     },
     AllocateRuntimeRevision {},
     PublishRuntime {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         source: PublishRuntimeError,
     },
     ResolvePort {
         source: PortResolveError,
     },
     ResolveCoreBinary {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         source: CoreSpecError,
     },
     InstallCoreBinary {
@@ -104,18 +115,26 @@ pub enum RuntimeError {
         source: CoreVersionError,
     },
     CoreRejectedConfig {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         core_kind: Option<CoreErrorKind>,
         message: String,
     },
     CheckUnavailable {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         reason: RuntimeCheckUnavailable,
     },
     /// The core restored its own previous configuration.
     CoreRolledBack {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         reason: Option<String>,
     },
     /// The submission ended unobserved, so it may have taken effect.
     SubmissionUnobserved {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         failure: CoreFailure,
     },
     /// No runtime configuration has been built yet.
@@ -217,10 +236,14 @@ pub enum ProfilesError {
         source: ProfileFileError,
     },
     Materialization {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         operation: MaterializationOperation,
         source: ProfileFileError,
     },
     VersionConflict {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         expected: u64,
         actual: u64,
     },
@@ -272,6 +295,8 @@ pub enum DegradationReason {
     /// An existing configuration transaction reported a flat degradation.
     /// The original code is retained, but no structured cause is inferred.
     LegacyConfigurationFailure {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         legacy_code: String,
     },
 
@@ -280,6 +305,8 @@ pub enum DegradationReason {
         cause: Arc<RuntimeError>,
     },
     RuntimeProductPublicationPending {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         target: String,
     },
     RuntimeProductPublishFailed {
@@ -300,7 +327,10 @@ pub enum DegradationReason {
     ProxyCacheRefreshFailed,
     JournalInvalid,
     JobsJournalUnavailable,
-    MaterializationDeferred,
+    MaterializationDeferred {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
+    },
     CleanupDeferred,
     ProfileAutoActivationFailed {
         profile: ProfileId,
@@ -315,9 +345,15 @@ pub enum DegradationReason {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CommitAborted {
     /// The yaml write failed; nothing committed.
-    WriteConfig {},
+    WriteConfig {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
+    },
     /// The write failed and so did the recovery of what the transaction staged.
-    RecoverAfterWriteFailure {},
+    RecoverAfterWriteFailure {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
+    },
     /// Candidate validation refused the change.
     RuntimeRefused { errors: Vec<Arc<RuntimeError>> },
     /// Candidate validation could not return a verdict.
@@ -675,6 +711,8 @@ pub enum ConfigError {
         domain: ConfigDomain,
     },
     VersionConflict {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         domain: ConfigDomain,
         expected: u64,
         actual: u64,

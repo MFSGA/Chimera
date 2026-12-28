@@ -116,6 +116,7 @@ impl MutationCoordinator {
     pub(crate) fn runtime_gate(&self) -> Result<Arc<dyn RuntimeGate>, Arc<RuntimeError>> {
         match self.connection.borrow().clone() {
             Connection::Pending => Err(Arc::new(RuntimeError::CheckUnavailable {
+                candidate_snapshot_id: None,
                 reason: RuntimeCheckUnavailable::NotChecked {
                     reason: "Profiles RuntimeGate is not ready".into(),
                 },
@@ -128,6 +129,7 @@ impl MutationCoordinator {
                 .unwrap_or_else(|| Arc::new(IsolatedRuntimeGate))),
             Connection::Ready(_) => self.runtime_gate.get().cloned().ok_or_else(|| {
                 Arc::new(RuntimeError::CheckUnavailable {
+                    candidate_snapshot_id: None,
                     reason: RuntimeCheckUnavailable::NotChecked {
                         reason: "Profiles RuntimeGate is unavailable".into(),
                     },
@@ -263,6 +265,7 @@ impl MutationCoordinator {
         if degradations.is_empty() {
             degradations = match receipt.runtime {
                 RuntimeCommitStatus::Deferred => vec![Degradation {
+                    candidate_snapshot_id: None,
                     phase: DegradationPhase::RuntimeApply,
                     code: "runtime_deferred".into(),
                     message: "the profile was saved; runtime reconciliation was queued for retry"
@@ -270,6 +273,7 @@ impl MutationCoordinator {
                     retryable: true,
                 }],
                 RuntimeCommitStatus::RecoveryRequired => vec![Degradation {
+                    candidate_snapshot_id: None,
                     phase: DegradationPhase::RuntimeApply,
                     code: "runtime_recovery_required".into(),
                     message: self
@@ -294,8 +298,11 @@ struct IsolatedRuntimeGate;
 #[cfg(test)]
 #[async_trait::async_trait]
 impl RuntimeGate for IsolatedRuntimeGate {
-    async fn check(&self, _: RuntimeCandidate) -> Result<(), Arc<RuntimeError>> {
-        Ok(())
+    async fn check(
+        &self,
+        _: RuntimeCandidate,
+    ) -> Result<chimera_core::state::mutation::CheckPass, Arc<RuntimeError>> {
+        Ok(Default::default())
     }
 
     fn committed(&self, _: ConfigDomain, _: Version) {}
@@ -335,10 +342,13 @@ mod tests {
 
     #[async_trait::async_trait]
     impl RuntimeGate for RecordingRuntimeGate {
-        async fn check(&self, candidate: RuntimeCandidate) -> Result<(), Arc<RuntimeError>> {
+        async fn check(
+            &self,
+            candidate: RuntimeCandidate,
+        ) -> Result<chimera_core::state::mutation::CheckPass, Arc<RuntimeError>> {
             assert!(matches!(candidate.change, DomainChange::Profiles { .. }));
             *self.checked.lock().unwrap() += 1;
-            Ok(())
+            Ok(Default::default())
         }
 
         fn committed(&self, domain: ConfigDomain, version: Version) {
@@ -352,10 +362,11 @@ mod tests {
         let gate = Arc::new(RecordingRuntimeGate::default());
         coordinator.install_test_runtime_gate(gate.clone());
 
-        coordinator
+        let _pass = coordinator
             .runtime_gate()
             .unwrap()
             .check(RuntimeCandidate {
+                background: None,
                 change: DomainChange::Profiles {
                     candidate: Arc::new(chimera_config::profile::Profiles::default()),
                 },
@@ -414,10 +425,10 @@ impl chimera_core::state::mutation::ProfileMutationPort for MutationCoordinator 
     fn source_committed(
         &self,
         version: u64,
-        reaches_runtime: bool,
+        checked: Option<chimera_core::state::mutation::ports::CheckedReceipt>,
         operation: Option<OperationId>,
         files: Vec<chimera_config::profile::ProfileId>,
     ) -> CommitReceipt {
-        self.source_committed(version, reaches_runtime, operation, files)
+        self.source_committed(version, checked.is_some(), operation, files)
     }
 }

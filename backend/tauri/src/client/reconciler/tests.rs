@@ -10533,6 +10533,94 @@ fn checked_entry(domain: SourceDomain, target: &str) -> CheckedRuntimeCandidate 
 }
 
 #[test]
+fn deferred_checked_commits_release_only_their_receipts_and_recover_after_capacity() {
+    use chimera_core::client::reconciler::{
+        checked::MAX_CHECKED_PENDING,
+        source_dispatch::{SourceAction, SourceDispatchFacts},
+        workflow::{AdmissionCommand, RuntimeReconcilerState},
+    };
+    let ready = SourceDispatchFacts {
+        authority_available: true,
+        ..Default::default()
+    };
+    for (stop, facts) in [
+        (true, ready),
+        (
+            false,
+            SourceDispatchFacts {
+                queue_full: true,
+                ..ready
+            },
+        ),
+        (
+            false,
+            SourceDispatchFacts {
+                owner_transition_pending: true,
+                ..ready
+            },
+        ),
+        (
+            false,
+            SourceDispatchFacts {
+                startup_owner_unproven: true,
+                ..ready
+            },
+        ),
+        (false, SourceDispatchFacts::default()),
+    ] {
+        let mut state = RuntimeReconcilerState::default();
+        let domain = SourceDomain::Profiles;
+        if stop {
+            state.admit(AdmissionCommand::Stop);
+        }
+        // An unrelated request in this domain and an identically named
+        // request in another domain still await their own source commits.
+        for (other, token) in [(domain, "sibling"), (SourceDomain::Clash, "save-1")] {
+            let mut sibling = checked_entry(other, "pending");
+            sibling.request = Some(token.into());
+            state.admit_checked_candidate(sibling, facts).unwrap();
+        }
+        for version in 1..=(MAX_CHECKED_PENDING as u64 + 1) {
+            let token = format!("save-{version}");
+            let mut checked = checked_entry(domain, if version % 2 == 0 { "A" } else { "B" });
+            checked.request = Some(token.clone());
+            state.admit_checked_candidate(checked, facts).unwrap();
+            let dispatch = state.dispatch_checked_source(domain, version, Some(&token), facts);
+            assert!(match dispatch.action {
+                SourceAction::None => stop,
+                SourceAction::MarkDirty =>
+                    !stop && (facts.queue_full || !facts.authority_available),
+                SourceAction::ReplanAfterHandoff => facts.owner_transition_pending,
+                SourceAction::RecoverStartup => facts.startup_owner_unproven,
+                SourceAction::ApplyChecked(_) => false,
+            });
+            assert_eq!(state.seen_sources.version(domain), Some(version));
+        }
+        assert_eq!(state.checked.len(), 2);
+        state.admit(AdmissionCommand::Start);
+        let mut current = checked_entry(domain, "repaired");
+        current.request = Some("latest".into());
+        state.admit_checked_candidate(current, ready).unwrap();
+        let latest = state.dispatch_checked_source(
+            domain,
+            MAX_CHECKED_PENDING as u64 + 2,
+            Some("latest"),
+            ready,
+        );
+        let SourceAction::ApplyChecked(applied) = latest.action else {
+            panic!("a fresh receipt must remain admissible after recovery");
+        };
+        assert_eq!(applied.prepared.target.as_deref(), Some("repaired"));
+        assert_eq!(state.abort_checked_candidate(domain, Some("sibling")), 1);
+        assert_eq!(
+            state.abort_checked_candidate(SourceDomain::Clash, Some("save-1")),
+            1
+        );
+        assert!(state.checked.is_empty());
+    }
+}
+
+#[test]
 fn checked_inbox_keeps_cross_domain_candidates_and_never_selects_the_wrong_source() {
     let mut inbox = CheckedRuntimeInbox::default();
     inbox
@@ -11006,7 +11094,7 @@ impl crate::client::reconciler::ports::RuntimeBuildPort for PreparedProfilesBuil
         _: bool,
     ) -> Result<
         Arc<crate::client::runtime::RuntimeSnapshot>,
-        chimera_core::client::runtime_build::RuntimeBuildError,
+        chimera_core::client::reconciler::ports::RuntimeBuildFailure,
     > {
         let bytes = serde_yaml::to_string(inputs.profiles.as_ref())
             .unwrap()
@@ -11069,7 +11157,7 @@ impl crate::client::reconciler::ports::RuntimeBuildPort for PreparedLocalBuild {
         _: bool,
     ) -> Result<
         Arc<crate::client::runtime::RuntimeSnapshot>,
-        chimera_core::client::runtime_build::RuntimeBuildError,
+        chimera_core::client::reconciler::ports::RuntimeBuildFailure,
     > {
         Ok(Arc::new(crate::client::runtime::RuntimeSnapshot::new(
             revision,
@@ -11159,6 +11247,26 @@ struct ServiceReleasedPreparedCore {
     selected_local: AtomicBool,
     block_handoff: AtomicBool,
     handbacks: AtomicUsize,
+    fail_status_in: AtomicUsize,
+    fail_receipt_in: AtomicUsize,
+}
+
+impl ServiceReleasedPreparedCore {
+    fn check_observation(remaining: &AtomicUsize) -> anyhow::Result<()> {
+        use chimera_core_manager::{CoreError, CoreErrorKind};
+        if remaining.fetch_update(AtomicOrdering::AcqRel, AtomicOrdering::Acquire, |n| {
+            n.checked_sub(1)
+        }) == Ok(1)
+        {
+            return Err(CoreError::new(
+                CoreErrorKind::BackendUnavailable,
+                "injected owner observation failure",
+                true,
+            )
+            .into());
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -11218,11 +11326,13 @@ impl CoreLifecyclePort for ServiceReleasedPreparedCore {
         if !self.selected_local.load(AtomicOrdering::Acquire) {
             return Ok(None);
         }
+        Self::check_observation(&self.fail_receipt_in)?;
         self.inner.active_runtime_receipt().await
     }
 
     async fn status(&self) -> anyhow::Result<CoreStatusSnapshot> {
         if self.selected_local.load(AtomicOrdering::Acquire) {
+            Self::check_observation(&self.fail_status_in)?;
             self.inner.status().await
         } else {
             Ok(CoreStatusSnapshot {
@@ -11493,6 +11603,15 @@ async fn service_startup_submits_one_prepared_core_only_for_ready_owned_service(
 
 #[tokio::test]
 async fn service_release_selects_local_before_one_prepared_core_apply() {
+    exercise_prepared_owner(false).await;
+}
+
+#[tokio::test]
+async fn prepared_owner_read_failures_keep_the_first_candidate_until_recovery() {
+    exercise_prepared_owner(true).await;
+}
+
+async fn exercise_prepared_owner(fail_observations: bool) {
     use crate::client::{
         ports::{RuntimePreparationSession, SessionPortResolver},
         reconciler::{
@@ -11537,6 +11656,13 @@ async fn service_release_selects_local_before_one_prepared_core_apply() {
             .unwrap();
     let profile_snapshot = profile_manager.snapshot_handle();
     let lifecycle = Arc::new(crate::client::runtime::RuntimeLifecycle::default());
+    if fail_observations {
+        let root = path("session");
+        lifecycle.enable_test_candidate_inspection(&chimera_paths::PathResolver::with_base_dirs(
+            root.clone(),
+            root,
+        ));
+    }
     let session = RuntimePreparationSession {
         revisions: lifecycle.revision_allocator(),
         ports: Arc::new(SessionPortResolver::new(lifecycle)),
@@ -11566,7 +11692,9 @@ async fn service_release_selects_local_before_one_prepared_core_apply() {
     let core = Arc::new(ServiceReleasedPreparedCore {
         inner: inner.clone(),
         session,
-        selected_local: AtomicBool::new(false),
+        selected_local: AtomicBool::new(fail_observations),
+        fail_status_in: AtomicUsize::new(0),
+        fail_receipt_in: AtomicUsize::new(0),
         block_handoff: AtomicBool::new(true),
         handbacks: AtomicUsize::new(0),
     });
@@ -11590,6 +11718,64 @@ async fn service_release_selects_local_before_one_prepared_core_apply() {
     )
     .with_source_authority(Some(authority.clone()));
     workflow.install_checked_gate(gate).unwrap();
+
+    if fail_observations {
+        use chimera_core::client::{
+            candidate_snapshot_id,
+            reconciler::attempt::{LegacyApplyVerdict, observed_apply_verdict},
+        };
+        use chimera_core_manager::{CoreError, CoreErrorKind};
+        let reconcile = || {
+            workflow.try_reconcile_prepared_local(
+                chimera_core_manager::OperationId::generate(),
+                &target,
+                &inputs,
+                RunType::Normal,
+            )
+        };
+        let mut first = None;
+        // Read one precedes preparation. Read two follows the build and
+        // read three fences the submission immediately before Core.
+        for counter in [&core.fail_receipt_in, &core.fail_status_in] {
+            for read in [2, 3] {
+                counter.store(read, AtomicOrdering::Release);
+                let result = reconcile().await.expect("prepared path");
+                let error = result.as_ref().unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<CoreError>().unwrap().kind,
+                    Some(CoreErrorKind::BackendUnavailable)
+                );
+                let id = candidate_snapshot_id(error)
+                    .expect("keep the built product on owner read failure")
+                    .clone();
+                assert_eq!(first.get_or_insert_with(|| id.clone()), &id);
+                let LegacyApplyVerdict::Waiting(cause) =
+                    observed_apply_verdict(&result, false, false, None)
+                else {
+                    panic!("a transient read failure must remain retryable");
+                };
+                assert_eq!(cause.candidate_snapshot_id(), Some(&id));
+                assert_eq!(inner.submissions.load(AtomicOrdering::Acquire), 0);
+                assert!(workflow.applied_selection_for_tests().is_none());
+                assert!(workflow.take_checked_connection_effect().is_none());
+            }
+        }
+        reconcile().await.unwrap().unwrap();
+        assert_eq!(inner.submissions.load(AtomicOrdering::Acquire), 1);
+        assert_eq!(
+            inner
+                .active
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .target
+                .as_deref(),
+            Some(target.as_str())
+        );
+        assert_eq!(workflow.applied_selection_for_tests(), Some(selection));
+        return;
+    }
 
     let stale = workflow
         .startup_reconcile_application_after_service_release(

@@ -3,11 +3,14 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use crate::client::core_spec::CoreSpecError;
-use crate::client::reconciler::ports::ScriptRunnerFactory;
+use crate::client::reconciler::ports::{RuntimeBuildFailure, ScriptRunnerFactory};
 use async_trait::async_trait;
 use chimera_config::runtime::executor::{PortError, ProfileContentSource, ScriptRunner};
+use chimera_config::{
+    application::ClashCore, profile::Profiles, runtime::executor::RuntimeArtifact,
+};
 use chimera_contracts::publish::PublishRuntimeError;
-use chimera_profile_transform::StartScriptRunnerSnafu;
+use chimera_profile_transform::{BuildFailure, StartScriptRunnerSnafu};
 pub use chimera_profile_transform::{
     RuntimeBuildError, RuntimeBuildInput, RuntimeBuildLog, RuntimeBuilder, builtin_transforms_for,
     derive_tun_flavor,
@@ -17,7 +20,7 @@ use snafu::ResultExt as _;
 mod build_tests;
 
 use crate::client::{
-    artifact_snapshot::runtime_snapshot_data_from_artifact,
+    artifact_snapshot::{render_final_config, runtime_snapshot_data_from_artifact},
     reconciler::{inputs, ports::RuntimeBuildPort},
     runtime,
 };
@@ -143,7 +146,7 @@ impl RuntimeBuildService {
         staged_content: BTreeMap<String, String>,
         scripts: Arc<ScriptRunnerFactory>,
         strict_transforms: bool,
-    ) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildError> {
+    ) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildFailure> {
         let built = tokio::task::spawn_blocking(move || {
             let content = inputs::FrozenProfileContent::capture_content(
                 &input.profiles,
@@ -161,20 +164,52 @@ impl RuntimeBuildService {
         content: &dyn ProfileContentSource,
         make_scripts: impl FnOnce() -> Result<Box<dyn ScriptRunner>, PortError>,
         strict_transforms: bool,
-    ) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildError> {
+    ) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildFailure> {
         let core = input.app.core;
         let builtin_enabled = input.app.enable_builtin_enhanced;
         let scripts = make_scripts().context(StartScriptRunnerSnafu)?;
-        let artifact = RuntimeBuilder::build(&input, content, scripts.as_ref())?;
-        if strict_transforms {
-            RuntimeBuilder::validate_transforms(&artifact)?;
-        }
-        let data =
-            runtime_snapshot_data_from_artifact(artifact, &input.profiles, core, builtin_enabled)?;
-        Ok(Arc::new(runtime::RuntimeSnapshot::from_data(
-            revision, core, data,
-        )))
+        let artifact = RuntimeBuilder::build(&input, content, scripts.as_ref())
+            .map_err(|failure| RuntimeBuildFailure::of_build(revision, core, failure))?;
+        finish_snapshot(
+            revision,
+            core,
+            artifact,
+            &input.profiles,
+            builtin_enabled,
+            strict_transforms,
+        )
     }
+}
+
+fn finish_snapshot(
+    revision: runtime::RuntimeRevision,
+    core: ClashCore,
+    artifact: RuntimeArtifact,
+    profiles: &Profiles,
+    builtin_enabled: bool,
+    strict_transforms: bool,
+) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildFailure> {
+    let rendered = if strict_transforms {
+        RuntimeBuilder::validate_transforms(&artifact)
+    } else {
+        Ok(())
+    }
+    .and_then(|()| render_final_config(&artifact));
+    let config_text = match rendered {
+        Ok(config_text) => config_text,
+        Err(error) => {
+            return Err(RuntimeBuildFailure::of_build(
+                revision,
+                core,
+                BuildFailure::complete(error, artifact),
+            ));
+        }
+    };
+    let data =
+        runtime_snapshot_data_from_artifact(artifact, config_text, profiles, core, builtin_enabled);
+    Ok(Arc::new(runtime::RuntimeSnapshot::from_data(
+        revision, core, data,
+    )))
 }
 
 #[async_trait]
@@ -203,7 +238,7 @@ impl RuntimeBuildPort for RuntimeBuildService {
         inputs: inputs::RuntimeInputs,
         resolved_ports: chimera_config::runtime::executor::ResolvedPortBindings,
         strict_transforms: bool,
-    ) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildError> {
+    ) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildFailure> {
         let script_runner = self.scripts.clone();
         let built = tokio::task::spawn_blocking(move || {
             let inputs::RuntimeInputs {

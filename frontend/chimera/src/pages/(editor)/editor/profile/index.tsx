@@ -107,7 +107,8 @@ function ProfileEditor({ uid }: { uid: string }) {
         if (close) await currentWindow.close();
       } catch (error) {
         await diagnostics.refetch();
-        await message(formatError(error), {
+        await message(m.editor_save_failed({ error: formatError(error) }), {
+          error,
           title: m.common_error(),
           kind: 'error',
         });
