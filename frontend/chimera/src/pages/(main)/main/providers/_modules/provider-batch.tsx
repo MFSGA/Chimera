@@ -1,6 +1,4 @@
 import { useCurrentProfileUid } from '@chimera/interface';
-import { Button } from '@chimera/ui/button';
-import RefreshRounded from '~icons/material-symbols/refresh-rounded';
 import type { PropsWithChildren } from 'react';
 import {
   ActivityProvider,
@@ -112,80 +110,6 @@ export function BatchSummary({ batch }: { batch: Batch }) {
       )}
       {failed && progress.done > 0 && (
         <span className="text-error font-medium">{m.activity_partial()}</span>
-      )}
-    </div>
-  );
-}
-
-export function ProviderCardFooter({
-  name,
-  batch,
-  onRefresh,
-  loading,
-  error,
-}: {
-  name: string;
-  batch: Batch;
-  onRefresh: () => void;
-  loading: boolean;
-  error: boolean;
-}) {
-  const result = batch.child(name);
-  const retry = result?.status === 'failed';
-  // Error strings can include subscription URLs. Only display the HTTP code.
-  const status = result?.detail?.match(
-    /\bHTTP(?:\/\d(?:\.\d)?)?\s+([45]\d{2})\b/i,
-  )?.[1];
-  const action = {
-    'aria-label': retry ? m.activity_retry() + ' ' + name : name,
-    'data-provider-name': name,
-    'data-error': String(error),
-    'data-loading': String(loading),
-    loading,
-    disabled: batch.pending || (!!result && batch.busy),
-    onClick: () => (result ? batch.execute(name) : onRefresh()),
-  };
-  return (
-    <div className="flex flex-wrap items-center justify-end gap-2">
-      {result && (
-        <span
-          data-slot="providers-update-result"
-          data-provider-name={name}
-          className={
-            retry
-              ? 'text-error text-xs font-medium'
-              : 'text-on-surface-variant text-xs'
-          }
-        >
-          {retry
-            ? m.activity_failed()
-            : result.status === 'succeeded'
-              ? m.activity_done()
-              : m.activity_running()}
-        </span>
-      )}
-      {retry && status && (
-        <span className="text-error text-xs">HTTP {status}</span>
-      )}
-      {retry ? (
-        <Button
-          {...action}
-          variant="stroked"
-          className="h-8 px-3 text-xs"
-          data-slot="providers-item-retry"
-        >
-          {m.activity_retry()}
-        </Button>
-      ) : (
-        <Button
-          {...action}
-          variant="basic"
-          icon
-          className="size-6"
-          data-slot="providers-item-update"
-        >
-          <RefreshRounded />
-        </Button>
       )}
     </div>
   );
