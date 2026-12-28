@@ -378,6 +378,11 @@ pub fn setup(
         system_proxy_source.clone(),
     ));
     let host_adapters = chimera_core::client::host_adapters::ClientHostAdapters {
+        rule_provider_files: Arc::new(
+            chimera_profile_io::rule_provider_fs::FsRuleProviderFileReader::new(
+                resolved_paths.clone(),
+            ),
+        ),
         icon_fetcher: network.clone(),
         network_diagnostics: network,
         core_specs: crate::client::reconciler::composition::host_core_spec_resolver(),

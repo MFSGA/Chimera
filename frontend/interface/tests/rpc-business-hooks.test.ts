@@ -178,6 +178,14 @@ test('rule and provider bindings use existing shared commands without adding nat
   await rpc.clashApiGetRules();
   await rpc.clashApiGetProvidersProxies();
   await rpc.clashApiGetProvidersRules();
+  const query = { name: 'Rules', offset: 5, limit: 10, search: 'example' };
+  const content = queries.clashApiGetRuleProviderContent(query);
+  await content.queryFn!({} as never);
+  assert.deepEqual(content.queryKey, [
+    'rpc',
+    'clashApiGetRuleProviderContent',
+    query,
+  ]);
   const check = mutations.clashApiHealthcheckProxyProvider();
   await check.mutationFn!('Provider', {} as never);
   assert.equal(check.retry, false);
@@ -189,6 +197,7 @@ test('rule and provider bindings use existing shared commands without adding nat
     ['clash_api_get_rules', undefined],
     ['clash_api_get_providers_proxies', undefined],
     ['clash_api_get_providers_rules', undefined],
+    ['clash_api_get_rule_provider_content', { query }],
     ['clash_api_healthcheck_proxy_provider', { name: 'Provider' }],
   ]);
 });

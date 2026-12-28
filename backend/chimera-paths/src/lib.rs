@@ -18,6 +18,7 @@ mod error;
 #[cfg(windows)]
 pub use error::RegistryError;
 pub use error::{CreateDirError, DiscoverError, InstallDirError, Root};
+pub mod layout;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod platform;

@@ -74,6 +74,10 @@ export const CLASH_PROXIES_PROVIDER_QUERY_KEY = 'clash-proxies-provider';
 /**
  * Clash rules provider query key, used by useClashRulesProvider hook
  */
+export const RULE_PROVIDER_CONTENT_QUERY_KEY = [
+  'rpc',
+  'clashApiGetRuleProviderContent',
+] as const;
 export const CLASH_RULES_PROVIDER_QUERY_KEY = 'clash-rules-provider';
 
 /**

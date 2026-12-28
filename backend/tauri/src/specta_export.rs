@@ -121,6 +121,7 @@ macro_rules! build_builder {
                 crate::ipc::clash_api_flush_fake_ip_cache,
                 crate::ipc::clash_api_get_rules,
                 crate::ipc::clash_api_get_providers_rules,
+                crate::ipc::clash_api_get_rule_provider_content,
                 crate::ipc::clash_api_update_providers_rules,
                 crate::ipc::clash_api_get_providers_proxies,
                 crate::ipc::update_proxy_provider,

@@ -1,3 +1,4 @@
+import { useIsMobile } from '@chimera/hooks';
 import { Button } from '@chimera/ui/button';
 import { useScrollArea } from '@chimera/ui/scroll-area';
 import { cn } from '@chimera/utils';
@@ -5,7 +6,6 @@ import { Link, type LinkProps } from '@tanstack/react-router';
 import ArrowBackIosNewRounded from '~icons/material-symbols/arrow-back-ios-new-rounded';
 import { AnimatePresence, motion } from 'motion/react';
 import { useId, type ComponentProps, type ReactNode } from 'react';
-import useIsMobile from '@/hooks/use-is-moblie';
 import * as m from '@/paraglide/messages';
 import { useCrumbParent, useLeafCrumb } from './router/route-crumbs';
 

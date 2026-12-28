@@ -2505,6 +2505,22 @@ pub async fn clash_api_get_providers_rules(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn clash_api_get_rule_provider_content(
+    client: State<'_, ChimeraClient>,
+    query: clash::api::RuleProviderContentQuery,
+    window: tauri::Window,
+) -> Result<clash::api::RuleProviderContentPage> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "clash_api_get_rule_provider_content",
+            serde_json::json!({"query": query}),
+        )
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn clash_api_update_providers_rules(
     client: State<'_, ChimeraClient>,
     name: String,

@@ -1,75 +1,101 @@
-import type { ClashRulesProviderQueryItem } from '@chimera/interface';
-import { Button } from '@chimera/ui/button';
-import { Card, CardContent, CardFooter, CardHeader } from '@chimera/ui/card';
-import RefreshRounded from '~icons/material-symbols/refresh-rounded';
-import { useLockFn } from '@/hooks/use-lock-fn';
+import { type ClashRulesProviderQueryItem } from '@chimera/interface';
+import { Card, CardContent } from '@chimera/ui/card';
+import { cn } from '@chimera/utils';
+import CloudRounded from '~icons/material-symbols/cloud-rounded';
+import DescriptionRounded from '~icons/material-symbols/description-rounded';
+import TuneRounded from '~icons/material-symbols/tune-rounded';
+import { type ComponentType, type ReactNode } from 'react';
 import * as m from '@/paraglide/messages';
 import { getLocale } from '@/paraglide/runtime';
 import { formatRelativeTime } from '@/utils/date';
-import { useProviderGroup } from '../../_modules/provider-batch';
-import { useRulesProviderUpdate } from '../../_modules/use-rules-provider-update';
+
+function FactRow({
+  icon: Icon,
+  iconClassName,
+  label,
+  children,
+}: {
+  icon: ComponentType<{ className?: string }>;
+  iconClassName: string;
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="bg-surface-container dark:bg-surface-container-high rounded-large flex items-center gap-3.5 px-3 py-2.5">
+      <span
+        className={cn(
+          'rounded-medium grid size-10 shrink-0 place-content-center',
+          iconClassName,
+        )}
+      >
+        <Icon aria-hidden className="size-5.5" />
+      </span>
+
+      <div className="min-w-0">
+        <dt className="text-on-surface-variant text-xs leading-4">{label}</dt>
+
+        <dd className="text-on-surface truncate text-[15px] leading-5.5 font-medium">
+          {children}
+        </dd>
+      </div>
+    </div>
+  );
+}
 
 export const InfoCard = ({ data }: { data: ClashRulesProviderQueryItem }) => {
-  const group = useProviderGroup('retryRule');
-  const blockTask = useRulesProviderUpdate(data);
-
-  const handleRefreshClick = useLockFn(async () => {
-    try {
-      await group.updateMember(data.name, blockTask.execute);
-    } catch {
-      // Single-item errors use the native dialog. Sibling errors stay on the list.
-    }
-  });
-
   return (
-    <Card
-      className="col-span-2 flex flex-col justify-between"
-      data-slot="providers-rule-info-card"
-    >
-      <CardHeader>{m.providers_info_title()}</CardHeader>
-
-      <CardContent>
-        <div className="flex items-center justify-between px-1">
-          <div className="text-secondary text-sm">
-            {m.providers_rules_rule_count_label({
-              count: data.ruleCount ?? 0,
-            })}
-          </div>
-
-          <div className="text-sm text-zinc-500">
-            {data.vehicleType}/{data.type}
-          </div>
-        </div>
-      </CardContent>
-
-      <CardFooter>
-        <Button
-          className="flex items-center gap-2"
-          onClick={handleRefreshClick}
-          loading={blockTask.isPending}
-          disabled={group.task.isPending}
-          data-slot="providers-detail-update"
-          data-error={String(blockTask.isError)}
-        >
-          <RefreshRounded />
-          <span>{m.providers_update_provider()}</span>
-        </Button>
-
-        <div className="flex-1" />
-
+    <Card variant="basic" data-slot="providers-info-card">
+      <CardContent className="gap-2 p-3">
         <div
-          className="hover:bg-surface-variant text-secondary rounded-full px-3 py-2 text-xs font-semibold"
-          data-slot="providers-detail-updated-at"
+          data-slot="providers-info-rule-count"
+          className="bg-primary-container text-on-primary-container rounded-large-increased px-6 py-5"
         >
-          {m.profile_subscription_updated_at({
-            updated: formatRelativeTime(
-              data.updatedAt,
-              Date.now(),
-              getLocale(),
-            ),
-          })}
+          <p className="text-sm font-medium">
+            {m.providers_info_rule_count_label()}
+          </p>
+
+          <p className="text-5xl leading-14 font-bold tracking-tight tabular-nums">
+            {(data.ruleCount ?? 0).toLocaleString(getLocale())}
+          </p>
+
+          <p className="mt-1.5 text-sm">
+            {m.providers_info_updated_label()}{' '}
+            <span data-slot="providers-detail-updated-at">
+              {formatRelativeTime(data.updatedAt, Date.now(), getLocale())}
+            </span>
+          </p>
         </div>
-      </CardFooter>
+
+        <dl className="flex flex-col gap-1">
+          <FactRow
+            icon={CloudRounded}
+            iconClassName="bg-blue-container text-on-blue-container"
+            label={m.providers_info_type_label()}
+          >
+            {data.vehicleType}/{data.type}
+          </FactRow>
+
+          {data.behavior && (
+            <FactRow
+              icon={TuneRounded}
+              iconClassName="bg-purple-container text-on-purple-container"
+              label={m.providers_info_behavior_label()}
+            >
+              {data.behavior}
+            </FactRow>
+          )}
+
+          {data.format && (
+            <FactRow
+              icon={DescriptionRounded}
+              iconClassName="bg-green-container text-on-green-container"
+              label={m.providers_info_format_label()}
+            >
+              {data.format}
+            </FactRow>
+          )}
+        </dl>
+      </CardContent>
     </Card>
   );
 };
