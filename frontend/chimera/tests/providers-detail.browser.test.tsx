@@ -5,12 +5,14 @@ import {
   createRpcClient,
   events,
   RpcProvider,
+  type Proxies_Serialize,
+  type ProxyProviderSummary_Serialize,
   type RpcDescribeResponse,
   type RuleProviderContentPage,
   type RuleProviderContentQuery,
   type RuleProviderRuleEntry,
 } from '@chimera/interface';
-import { ScrollArea } from '@chimera/ui/scroll-area';
+import { AppContentScrollArea, ScrollArea } from '@chimera/ui/scroll-area';
 import { TooltipProvider } from '@chimera/ui/tooltip';
 import { MutationProvider } from '@interface/provider/mutation-provider';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -30,7 +32,12 @@ import { ProvidersPage } from '@/browser/proxy-pages';
 import { ActivityProvider } from '@/components/activity/activity-provider';
 import { CapabilitiesProvider } from '@/components/auth/capabilities';
 import { BlockTaskProvider } from '@/components/providers/block-task-provider';
+import { DelayHistoryTooltip } from '@/components/proxies/delay-history';
+import ProxyNodeButton from '@/pages/(main)/main/_modules/proxy-node-button';
 import { Route as ProvidersIndexRoute } from '@/pages/(main)/main/providers/index';
+import { ProviderNodes } from '@/pages/(main)/main/providers/proxies/_modules/provider-nodes';
+import { SubscriptionCard } from '@/pages/(main)/main/providers/proxies/_modules/subscription-card';
+import { Route as ProxyProviderDetailRoute } from '@/pages/(main)/main/providers/proxies/$key';
 import {
   ProviderRules,
   ProviderRulesList,
@@ -59,6 +66,59 @@ function RuleSet({
     </ProviderRules>
   );
 }
+
+const node = (name: string, provider: string | null, all: string[] | null) => ({
+  name,
+  type: all ? 'Selector' : 'Vless',
+  udp: true,
+  history: [],
+  id: null,
+  now: null,
+  all,
+  testUrl: null,
+  expectedStatus: null,
+  fixed: null,
+  hidden: null,
+  icon: null,
+  emptyFallback: null,
+  provider,
+});
+
+const proxies: Proxies_Serialize = {
+  global: null,
+  groups: [],
+  nodes: {
+    DIRECT: node('DIRECT', null, null),
+    REJECT: node('REJECT', null, null),
+    Auto: node('Auto', null, ['in-a', 'in-b', 'elsewhere']),
+    'in-a': {
+      ...node('in-a', 'sub', null),
+      history: [{ time: '2025-01-01T00:00:00Z', delay: 125 }],
+      extra: {
+        '': {
+          alive: true,
+          history: [{ time: '2025-01-02T00:00:00Z', delay: 36 }],
+        },
+      },
+    },
+    'in-b': node('in-b', 'sub', null),
+    elsewhere: node('elsewhere', 'other', null),
+  },
+};
+
+const proxyProvider: ProxyProviderSummary_Serialize = {
+  name: 'sub',
+  type: 'Proxy',
+  vehicleType: 'HTTP',
+  updatedAt: null,
+  proxyCount: 2,
+  subscriptionInfo: {
+    Total: 10240,
+    Download: 2048,
+    Upload: 1024,
+    Expire: Date.UTC(2030, 0, 2, 12) / 1000,
+  },
+};
 
 const rules = {
   rules: [
@@ -205,11 +265,13 @@ function serveRuleProviderPage(
 function desktopRoutes() {
   const root = createRootRoute({
     component: () => (
-      <ActivityProvider>
-        <div className="flex h-screen w-full min-w-0 flex-col">
-          <Outlet />
-        </div>
-      </ActivityProvider>
+      <AppContentScrollArea className="h-screen">
+        <ActivityProvider>
+          <div className="flex h-screen w-full min-w-0 flex-col">
+            <Outlet />
+          </div>
+        </ActivityProvider>
+      </AppContentScrollArea>
     ),
   });
   const index = createRoute({
@@ -222,7 +284,12 @@ function desktopRoutes() {
     path: '/main/providers/rules/$key',
     component: RuleProviderDetailRoute.options.component,
   });
-  return root.addChildren([index, detail]);
+  const proxyDetail = createRoute({
+    getParentRoute: () => root,
+    path: '/main/providers/proxies/$key',
+    component: ProxyProviderDetailRoute.options.component,
+  });
+  return root.addChildren([index, detail, proxyDetail]);
 }
 
 async function open(
@@ -234,6 +301,12 @@ async function open(
   ) =>
     | RuleProviderContentPage
     | Promise<RuleProviderContentPage> = serveRuleProviderPage,
+  nodeApi: {
+    getProxies?: () => Proxies_Serialize;
+    getProvider?: () => ProxyProviderSummary_Serialize;
+    profile?: () => string;
+    getDelay?: () => { delay: number } | Promise<{ delay: number }>;
+  } = {},
 ) {
   vi.stubGlobal('isTauri', true);
   const transport = createDefaultRpcTransport({
@@ -250,7 +323,25 @@ async function open(
         onRpcCall?.(command, args as Record<string, unknown>);
         return null;
       }
-      if (command !== 'call_rpc') throw new Error('unexpected IPC: ' + command);
+      if (command === 'get_profiles') {
+        return {
+          current: nodeApi.profile?.() ?? 'active',
+          items: [],
+          valid: [],
+        };
+      }
+      if (command === 'plugin:dialog|message') {
+        onRpcCall?.(command, args as Record<string, unknown>);
+        return null;
+      }
+      if (command === 'clash_api_get_proxy_delay') {
+        onRpcCall?.(command, args as Record<string, unknown>);
+        return nodeApi.getDelay?.() ?? { delay: 42 };
+      }
+      if (command !== 'call_rpc') {
+        onRpcCall?.(command, args as Record<string, unknown>);
+        throw new Error('unexpected IPC: ' + command);
+      }
       const { method, params = {} } = args as {
         method: string;
         params?: Record<string, unknown>;
@@ -258,7 +349,11 @@ async function open(
       onRpcCall?.(method, params);
 
       if (method === 'rpc_describe') return capabilities;
-      if (method === 'clash_api_get_providers_proxies') return {};
+      if (method === 'clash_api_healthcheck_proxy_provider') return null;
+      if (method === 'get_proxies') return nodeApi.getProxies?.() ?? proxies;
+      if (method === 'clash_api_get_providers_proxies') {
+        return { sub: nodeApi.getProvider?.() ?? proxyProvider };
+      }
       if (method === 'clash_api_get_providers_rules') {
         return {
           providers: Object.fromEntries(
@@ -323,6 +418,7 @@ async function open(
 
   return {
     screen,
+    waitForMutations: () => expect.poll(() => queries.isMutating()).toBe(0),
     cleanup: async () => {
       await screen.unmount();
       transport.events.dispose();
@@ -894,4 +990,315 @@ test('updating while the first read is pending cannot put stale contents back on
     .element(screen.getByText('ads.example.com'))
     .not.toBeInTheDocument();
   await expect.element(screen.getByText('fresh.example.invalid')).toBeVisible();
+});
+
+test('a proxy provider lists only its own nodes', async ({
+  onTestFinished,
+}) => {
+  const { screen, cleanup } = await open(<ProviderNodes provider="sub" />);
+  onTestFinished(cleanup);
+
+  await expect.element(screen.getByText('in-a')).toBeInTheDocument();
+  await expect.element(screen.getByText('in-b')).toBeInTheDocument();
+
+  // Another provider's node, a built-in and a group are not its nodes.
+  expect(screen.container.textContent).not.toContain('elsewhere');
+  expect(screen.container.textContent).not.toContain('DIRECT');
+  expect(screen.container.textContent).not.toContain('Auto');
+});
+
+test('a proxy provider no group uses says so instead of listing nodes', async ({
+  onTestFinished,
+}) => {
+  const { screen, cleanup } = await open(<ProviderNodes provider="unused" />);
+  onTestFinished(cleanup);
+
+  await expect
+    .element(screen.getByText(m.providers_proxies_nodes_empty()))
+    .toBeInTheDocument();
+  expect(
+    screen.container.querySelector('[data-slot="providers-node"]'),
+  ).toBeNull();
+});
+
+test('desktop provider nodes show default history, use provider delay and never change selection', async ({
+  onTestFinished,
+}) => {
+  const viewport = [window.innerWidth, window.innerHeight] as const;
+  onTestFinished(async () => {
+    await page.viewport(...viewport);
+  });
+  await page.viewport(1180, 760);
+  const calls: { method: string; params: Record<string, unknown> }[] = [];
+  const { screen, cleanup } = await open(null, (method, params) => {
+    calls.push({ method, params });
+  });
+  onTestFinished(cleanup);
+  await screen.getByRole('link', { name: /\bsub\b/ }).click();
+  await expect.element(screen.getByText('in-a')).toBeVisible();
+  await expect.element(screen.getByText('in-b')).toBeVisible();
+  await expect.element(screen.getByText('36 ms')).toBeVisible();
+  await expect.element(screen.getByText('125 ms')).not.toBeInTheDocument();
+  await expect.element(screen.getByText('30.00%')).toBeVisible();
+  await expect
+    .element(screen.getByText('1 KiB', { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByText('2 KiB', { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByText('3 KiB', { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByText('10 KiB', { exact: true }))
+    .toBeVisible();
+  await expect.element(screen.getByText(/2030-01-0[23]/)).toBeVisible();
+  await document.fonts.ready;
+  const expiry = screen.getByText(/2030-01-0[23]/).element();
+  expect(expiry.scrollWidth).toBeLessThanOrEqual(expiry.clientWidth + 1);
+  const actions = () =>
+    calls.filter(({ method }) =>
+      [
+        'clash_api_get_proxy_delay',
+        'test_native_proxy_node_delay',
+        'select_proxy',
+        'clear_proxy_fixed',
+        'clash_api_healthcheck_proxy_provider',
+      ].includes(method),
+    );
+  await screen.getByText('in-a').click();
+  expect(actions()).toEqual([]);
+  await screen
+    .getByRole('button', { name: m.proxies_group_delay_test_title() })
+    .first()
+    .click();
+  await expect.element(screen.getByText('42 ms')).toBeVisible();
+  await expect.element(screen.getByText('36 ms')).not.toBeInTheDocument();
+  expect(actions()).toEqual([
+    {
+      method: 'clash_api_get_proxy_delay',
+      params: { name: 'in-a', url: null, provider: 'sub', expected: null },
+    },
+  ]);
+});
+
+test('a read-only provider session cannot start a node test', async ({
+  onTestFinished,
+}) => {
+  const calls: string[] = [];
+  const { screen, cleanup } = await open(
+    <ProviderNodes provider="sub" />,
+    (method) => calls.push(method),
+    {
+      ...ownerSnapshot,
+      permissions: { proxy: 'read' },
+      role: null,
+      commands: ownerSnapshot.commands.filter((c) => c.name === 'get_proxies'),
+    },
+  );
+  onTestFinished(cleanup);
+  await expect.element(screen.getByText('in-a')).toBeVisible();
+  await expect
+    .element(
+      screen
+        .getByRole('button', { name: m.proxies_group_delay_test_title() })
+        .first(),
+    )
+    .toBeDisabled();
+  expect(calls).toEqual(['get_proxies']);
+});
+
+test('provider quota stays bounded when counters are invalid or exceed the allowance', async ({
+  onTestFinished,
+}) => {
+  const { screen, cleanup } = await open(
+    <SubscriptionCard
+      data={{
+        ...proxyProvider,
+        subscriptionInfo: {
+          Total: 1024,
+          Download: 2048,
+          Upload: -100,
+          Expire: 0,
+        },
+      }}
+    />,
+  );
+  onTestFinished(cleanup);
+  await expect.element(screen.getByText('100.00%')).toBeVisible();
+  await expect.element(screen.getByText('0 B', { exact: true })).toBeVisible();
+  await expect
+    .element(
+      screen.getByText(m.dashboard_widget_subscription_quota_expiry_unknown()),
+    )
+    .toBeVisible();
+});
+
+test('a rejected node test preserves its last result and the next click recovers', async ({
+  onTestFinished,
+}) => {
+  let attempts = 0;
+  const { screen, cleanup } = await open(
+    <ProviderNodes provider="sub" />,
+    undefined,
+    ownerSnapshot,
+    undefined,
+    {
+      getDelay() {
+        if (++attempts === 1) throw new Error('not available');
+        return { delay: 81 };
+      },
+    },
+  );
+  onTestFinished(cleanup);
+  const trigger = screen
+    .getByRole('button', { name: m.proxies_group_delay_test_title() })
+    .first();
+  await expect.element(screen.getByText('36 ms')).toBeVisible();
+  await trigger.click();
+  const alert = page.getByRole('alert');
+  await expect
+    .element(alert.getByText(m.error_clash_read_delay_test_failed()))
+    .toBeVisible();
+  await expect.element(screen.getByText('36 ms')).toBeVisible();
+  await alert.getByRole('button').click();
+  await expect.element(alert).not.toBeInTheDocument();
+  await trigger.click();
+  await expect.element(screen.getByText('81 ms')).toBeVisible();
+  expect(attempts).toBe(2);
+});
+
+test('a late node sample cannot replace the new profile’s same-name node', async ({
+  onTestFinished,
+}) => {
+  const pending = Promise.withResolvers<{ delay: number }>();
+  let current = proxies;
+  const { screen, cleanup, waitForMutations } = await open(
+    <MutationProvider>
+      <ProviderNodes provider="sub" />
+    </MutationProvider>,
+    undefined,
+    ownerSnapshot,
+    undefined,
+    {
+      getProxies: () => current,
+      profile: () => (current === proxies ? 'active' : 'next'),
+      getDelay: () => pending.promise,
+    },
+  );
+  onTestFinished(async () => {
+    pending.resolve({ delay: 42 });
+    await cleanup();
+  });
+  const test = screen
+    .getByRole('button', { name: m.proxies_group_delay_test_title() })
+    .first();
+  await expect.element(screen.getByText('36 ms')).toBeVisible();
+  await test.click();
+  await expect.element(test).toHaveAttribute('data-loading', 'true');
+  current = {
+    ...proxies,
+    nodes: {
+      ...proxies.nodes,
+      'in-a': {
+        ...proxies.nodes['in-a'],
+        id: 'profile-b',
+        extra: null,
+        history: [{ time: '2030-01-01T00:00:00Z', delay: 81 }],
+      },
+    },
+  };
+  await events.stateChangedEvent.emit({ kind: 'profiles', files: [] });
+  await expect.element(screen.getByText('81 ms')).toBeVisible();
+  await expect.element(test).toHaveAttribute('data-loading', 'false');
+  pending.resolve({ delay: 42 });
+  await waitForMutations();
+  await expect.element(screen.getByText('81 ms')).toBeVisible();
+  await expect.element(screen.getByText('42 ms')).not.toBeInTheDocument();
+});
+
+test('group cards still select on their body and keep the latency control separate', async ({
+  onTestFinished,
+}) => {
+  const onSelect = vi.fn(async () => {});
+  const onDelay = vi.fn(async () => {});
+  const item = proxies.nodes['in-a'];
+  const { screen, cleanup } = await open(
+    <DelayHistoryTooltip>
+      <div>
+        <ProxyNodeButton
+          proxy={item}
+          history={item.history}
+          selectable
+          delay={36}
+          onSelect={onSelect}
+          onDelayTest={onDelay}
+        />
+      </div>
+    </DelayHistoryTooltip>,
+  );
+  onTestFinished(cleanup);
+  await screen.getByText('36 ms').click();
+  expect(onDelay).toHaveBeenCalledExactlyOnceWith(item);
+  expect(onSelect).not.toHaveBeenCalled();
+  await screen.getByText('in-a').click();
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith(item);
+  expect(onDelay).toHaveBeenCalledTimes(1);
+});
+
+test('an explicit provider health check reports rejection and refreshes nodes and summary after recovery', async ({
+  onTestFinished,
+}) => {
+  const checks: unknown[] = [];
+  const messages: unknown[] = [];
+  let current = proxies;
+  let item = proxyProvider;
+  const { screen, cleanup } = await open(
+    null,
+    (method, params) => {
+      if (method === 'plugin:dialog|message') messages.push(params.message);
+      if (method !== 'clash_api_healthcheck_proxy_provider') return;
+      checks.push(params.name);
+      if (checks.length === 1) throw new Error('simulated provider failure');
+      item = { ...proxyProvider, proxyCount: 1 };
+      current = {
+        ...proxies,
+        nodes: {
+          'in-a': {
+            ...proxies.nodes['in-a'],
+            extra: null,
+            history: [{ time: '2030-01-01T00:00:00Z', delay: 73 }],
+          },
+        },
+      };
+    },
+    ownerSnapshot,
+    undefined,
+    { getProxies: () => current, getProvider: () => item },
+  );
+  onTestFinished(cleanup);
+  await screen.getByRole('link', { name: /\bsub\b/ }).click();
+  const trigger = screen.getByRole('button', {
+    name: m.providers_healthcheck_provider(),
+  });
+  const error = m.providers_healthcheck_failed_message({ name: 'sub' });
+  await expect.element(screen.getByText('in-b')).toBeVisible();
+  await expect.element(screen.getByText('36 ms')).toBeVisible();
+  expect(checks).toEqual([]);
+  await trigger.click();
+  await expect.element(screen.getByText(error)).toBeVisible();
+  expect(messages).toEqual([error]);
+  expect(checks).toEqual(['sub']);
+  await expect.element(screen.getByText('36 ms')).toBeVisible();
+  await trigger.click();
+  await expect.element(screen.getByText('73 ms')).toBeVisible();
+  await expect.element(screen.getByText('in-b')).not.toBeInTheDocument();
+  await expect
+    .element(
+      screen.getByText(m.providers_proxies_proxy_count_label({ count: 1 })),
+    )
+    .toBeVisible();
+  await expect.element(screen.getByText(error)).not.toBeInTheDocument();
+  expect(checks).toEqual(['sub', 'sub']);
+  expect(messages).toEqual([error]);
 });

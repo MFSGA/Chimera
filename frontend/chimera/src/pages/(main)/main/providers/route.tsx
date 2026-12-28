@@ -1,3 +1,4 @@
+import { useIsMobile } from '@chimera/hooks';
 import {
   useClashProxiesProvider,
   useClashRulesProvider,
@@ -14,7 +15,6 @@ import type { ComponentProps } from 'react';
 import { AnimatedOutletPreset } from '@/components/router/animated-outlet';
 import { useLeafRouteLayout } from '@/components/router/route-layout';
 import { Sidebar, SidebarContent } from '@/components/ui/sidebar';
-import useIsMobile from '@/hooks/use-is-moblie';
 import * as m from '@/paraglide/messages';
 import { ProviderActivity } from './_modules/provider-batch';
 

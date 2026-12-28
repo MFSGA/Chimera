@@ -1,12 +1,12 @@
+import { useLockFn } from '@chimera/hooks';
 import type { ClashProxiesProviderQueryItem } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
 import { Card, CardContent, CardFooter, CardHeader } from '@chimera/ui/card';
-import MonitorHeartRounded from '~icons/material-symbols/monitor-heart-rounded';
-import RefreshRounded from '~icons/material-symbols/refresh-rounded';
-import { useLockFn } from '@/hooks/use-lock-fn';
+import { ItemGroup } from '@chimera/ui/item-group';
 import * as m from '@/paraglide/messages';
 import { getLocale } from '@/paraglide/runtime';
 import { formatRelativeTime } from '@/utils/date';
+import { InfoItem } from '../../_modules/info-item';
 import { useProviderGroup } from '../../_modules/provider-batch';
 import { useProxiesProviderHealthcheck } from '../../_modules/use-proxies-provider-healthcheck';
 import { useProxiesProviderUpdate } from '../../_modules/use-proxies-provider-update';
@@ -32,68 +32,61 @@ export const InfoCard = ({ data }: { data: ClashProxiesProviderQueryItem }) => {
   });
 
   return (
-    <Card
-      className="col-span-2 flex flex-col justify-between"
-      data-slot="providers-proxy-info-card"
-    >
+    <Card variant="raised" data-slot="providers-proxy-info-card">
       <CardHeader>{m.providers_info_title()}</CardHeader>
 
       <CardContent>
-        <div className="flex items-center justify-between px-1">
-          <div
-            className="text-secondary text-sm"
-            data-slot="providers-proxy-count"
-            data-provider-name={data.name}
-          >
-            {m.providers_proxies_proxy_count_label({
-              count: data.proxyCount,
-            })}
-          </div>
-
-          <div className="text-sm text-zinc-500">
-            {data.vehicleType}/{data.type}
-          </div>
+        <div
+          className="text-4xl font-bold tracking-tight"
+          data-slot="providers-proxy-count"
+          data-provider-name={data.name}
+        >
+          {m.providers_proxies_proxy_count_label({
+            count: data.proxyCount.toLocaleString(getLocale()),
+          })}
         </div>
+
+        <ItemGroup>
+          <InfoItem label={m.providers_info_type_label()}>
+            {data.vehicleType}/{data.type}
+          </InfoItem>
+
+          <InfoItem label={m.providers_info_updated_label()}>
+            <span data-slot="providers-detail-updated-at">
+              {formatRelativeTime(data.updatedAt, Date.now(), getLocale())}
+            </span>
+          </InfoItem>
+        </ItemGroup>
+        {healthcheckTask.isError && (
+          <p data-slot="provider-health-error" className="text-error text-sm">
+            {m.providers_healthcheck_failed_message({ name: data.name })}
+          </p>
+        )}
       </CardContent>
 
+      {/* The footer lays its children out in reverse, so the main action is first. */}
       <CardFooter>
         <Button
-          className="flex items-center gap-2"
+          variant="flat"
           onClick={handleRefreshClick}
           loading={blockTask.isPending}
           disabled={healthcheckTask.isPending || group.task.isPending}
           data-slot="providers-detail-update"
           data-error={String(blockTask.isError)}
         >
-          <RefreshRounded />
-          <span>{m.providers_update_provider()}</span>
+          {m.providers_update_provider()}
         </Button>
+
         <Button
-          className="flex items-center gap-2"
+          variant="tonal"
+          data-slot="providers-detail-healthcheck"
+          disabled={blockTask.isPending}
+          data-error={String(healthcheckTask.isError)}
           onClick={handleHealthcheckClick}
           loading={healthcheckTask.isPending}
-          disabled={blockTask.isPending}
-          data-slot="providers-detail-healthcheck"
-          data-error={String(healthcheckTask.isError)}
         >
-          <MonitorHeartRounded />
-          <span>{m.providers_healthcheck_provider()}</span>
+          {m.providers_healthcheck_provider()}
         </Button>
-
-        <div className="flex-1" />
-
-        <div
-          className="hover:bg-surface-variant text-secondary rounded-full px-3 py-2 text-xs font-semibold"
-          data-slot="providers-detail-updated-at"
-        >
-          {m.profile_subscription_updated_at({
-            updated: formatRelativeTime(
-              data.updatedAt,
-              Date.now(),
-              getLocale(),
-            ),
-          })}
-        </div>
       </CardFooter>
     </Card>
   );

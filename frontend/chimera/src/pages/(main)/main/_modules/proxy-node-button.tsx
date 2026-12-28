@@ -11,9 +11,9 @@ import { memo, type ComponentProps, type MouseEvent } from 'react';
 import { Notice } from '@/components/base';
 import { useBlockTask } from '@/components/providers/block-task-provider';
 import DelayHistory from '@/components/proxies/delay-history';
+import DelayChip from '@/components/proxies/proxy-delay-chip';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
-import DelayChip from './delay-chip';
 
 function FeatureChip({
   label,
@@ -44,6 +44,8 @@ export default memo(function ProxyNodeButton({
   delay,
   leaf,
   selectable,
+  canProxy = true,
+  delayTaskKey,
   fixed = false,
   searchText = '',
   onSelect,
@@ -58,6 +60,8 @@ export default memo(function ProxyNodeButton({
   /** Last result from this group's opaque delay source. */
   delay?: number;
   selectable: boolean;
+  canProxy?: boolean;
+  delayTaskKey?: string;
   fixed?: boolean;
   /** Highlight only a single search term, as in ref. */
   searchText?: string;
@@ -65,12 +69,12 @@ export default memo(function ProxyNodeButton({
   onDelayTest: (proxy: Proxy_Serialize) => Promise<void>;
 }) {
   const handleSelectProxy = useLockFn(async () => {
-    if (!selectable) return;
+    if (!selectable || !canProxy) return;
     await onSelect(proxy);
   });
 
   const delayTask = useBlockTask(
-    `proxy-delay-check-${proxy.name.toLowerCase()}`,
+    delayTaskKey ?? `proxy-delay-check-${proxy.name.toLowerCase()}`,
     async () => {
       await onDelayTest(proxy);
     },
@@ -80,6 +84,7 @@ export default memo(function ProxyNodeButton({
     async (event: MouseEvent<HTMLButtonElement>) => {
       event.preventDefault();
       event.stopPropagation();
+      if (!canProxy) return;
       try {
         await delayTask.execute();
       } catch {
@@ -91,11 +96,15 @@ export default memo(function ProxyNodeButton({
   );
 
   const currentDelay = delay ?? -1;
+  // The provider list is informational. Its only interactive control is the
+  // latency button, which must remain reachable by keyboard and pointer.
+  const Card = selectable ? 'button' : 'div';
 
   return (
     <DelayHistory history={history}>
       <Button
         variant="fab"
+        asChild
         className={cn(
           'flex w-full flex-col justify-center gap-1 px-2 text-left',
           // Ref uses a background tint instead of the fab brightness filter:
@@ -116,66 +125,74 @@ export default memo(function ProxyNodeButton({
         data-slot="proxy-node-card"
         data-proxy-name={proxy.name}
         data-selectable={String(selectable)}
-        aria-disabled={!selectable}
+        aria-disabled={selectable ? !canProxy : undefined}
         onClick={handleSelectProxy}
         {...props}
       >
-        <div className="flex w-full items-center justify-between gap-2 px-2">
-          <div className="truncate text-sm font-medium">
-            <HighlightText searchText={searchText}>{proxy.name}</HighlightText>
-          </div>
-          {fixed && (
-            <span
-              className="text-primary shrink-0"
-              data-slot="proxy-node-fixed-icon"
-              title={m.proxies_group_fixed_label()}
+        <Card>
+          <div className="flex w-full items-center justify-between gap-2 px-2">
+            <div
+              className="truncate text-sm font-medium"
+              data-slot="proxy-node-name"
             >
-              <KeepRounded className="size-4" />
-            </span>
-          )}
-        </div>
-
-        <div className="flex w-full items-center justify-between gap-2 overflow-hidden px-2">
-          <div
-            className="flex items-center gap-1 overflow-hidden"
-            data-slot="proxy-node-features"
-          >
-            <FeatureChip label={proxy.type} variant="type" />
-            {proxy.udp && <FeatureChip label="UDP" />}
-            {proxy.xudp && <FeatureChip label="XUDP" />}
-            {proxy.tfo && <FeatureChip label="TFO" />}
-          </div>
-
-          {leaf && (
-            <span
-              className="text-on-surface-variant min-w-0 flex-1 truncate text-xs"
-              title={leaf}
-              data-slot="proxy-node-leaf"
-            >
-              → {leaf}
-            </span>
-          )}
-
-          <Button
-            className="grid h-4 min-w-10 shrink-0 place-content-center px-2 text-center"
-            variant="raised"
-            data-slot="proxy-node-delay-test-trigger"
-            data-error={String(delayTask.isError)}
-            data-success={String(delayTask.isSuccess)}
-            aria-label={m.proxies_group_delay_test_title()}
-            onClick={handleDelayClick}
-            loading={delayTask.isPending}
-            asChild
-          >
-            {currentDelay > 0 ? (
-              <DelayChip delay={currentDelay} />
-            ) : (
-              <span>
-                <FlashOnRounded className="py-1" />
+              <HighlightText searchText={searchText}>
+                {proxy.name}
+              </HighlightText>
+            </div>
+            {fixed && (
+              <span
+                className="text-primary shrink-0"
+                data-slot="proxy-node-fixed-icon"
+                title={m.proxies_group_fixed_label()}
+              >
+                <KeepRounded className="size-4" />
               </span>
             )}
-          </Button>
-        </div>
+          </div>
+
+          <div className="flex w-full items-center justify-between gap-2 overflow-hidden px-2">
+            <div
+              className="flex items-center gap-1 overflow-hidden"
+              data-slot="proxy-node-features"
+            >
+              <FeatureChip label={proxy.type} variant="type" />
+              {proxy.udp && <FeatureChip label="UDP" />}
+              {proxy.xudp && <FeatureChip label="XUDP" />}
+              {proxy.tfo && <FeatureChip label="TFO" />}
+            </div>
+
+            {leaf && (
+              <span
+                className="text-on-surface-variant min-w-0 flex-1 truncate text-xs"
+                title={leaf}
+                data-slot="proxy-node-leaf"
+              >
+                → {leaf}
+              </span>
+            )}
+
+            <Button
+              className="grid h-4 min-w-10 shrink-0 place-content-center px-2 text-center"
+              variant="raised"
+              data-slot="proxy-node-delay-test-trigger"
+              data-error={String(delayTask.isError)}
+              data-success={String(delayTask.isSuccess)}
+              aria-label={m.proxies_group_delay_test_title()}
+              onClick={handleDelayClick}
+              loading={delayTask.isPending}
+              disabled={!canProxy}
+              asChild={selectable}
+            >
+              {currentDelay > 0 ? (
+                <DelayChip delay={currentDelay} />
+              ) : (
+                <span>
+                  <FlashOnRounded className="py-1" />
+                </span>
+              )}
+            </Button>
+          </div>
+        </Card>
       </Button>
     </DelayHistory>
   );

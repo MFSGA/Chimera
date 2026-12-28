@@ -3,9 +3,11 @@ import { useCallback } from 'react';
 import { unwrapResult } from '../utils/index.js';
 import type {
   DelayHistory,
+  ProfileDocument_Serialize,
   Proxies_Serialize,
   Proxy_Serialize,
 } from './bindings.js';
+import { DEFAULT_DELAY_KEY } from './native-proxy-delay.js';
 import { mutations, queries } from './query-bindings.js';
 import { invokeMutation, invokeQuery } from './query-options.js';
 
@@ -111,6 +113,45 @@ export const useNativeProxyActions = () => {
     },
   });
 
+  // A provider node has no group. The existing desktop command resolves
+  // the configured default URL when neither group nor custom URL is supplied.
+  const currentProfile = () =>
+    queryClient.getQueryData<ProfileDocument_Serialize>(
+      queries.getProfiles().queryKey,
+    )?.current;
+  const updateProviderNodeDelay = useMutation({
+    mutationFn: async ([name, provider]: [string, string | null]) => {
+      const result = unwrapResult(
+        await invokeQuery(
+          queries.clashApiGetProxyDelay(name, null, provider, null),
+        ),
+      );
+      return result?.delay ?? 0;
+    },
+    onMutate: ([name]) => ({
+      profile: currentProfile(),
+      node: queryClient.getQueryData<Proxies_Serialize>(nativeKey)?.nodes[name],
+    }),
+    onSuccess: (delay, [name, provider], original) => {
+      queryClient.setQueryData<Proxies_Serialize>(nativeKey, (graph) => {
+        // A profile change may have installed a different node with the same name.
+        if (
+          !original?.node ||
+          currentProfile() !== original.profile ||
+          graph?.nodes[name] !== original.node ||
+          original.node.provider !== provider
+        ) {
+          return undefined;
+        }
+        return withNativeDelaySample(graph, name, delay, DEFAULT_DELAY_KEY);
+      });
+      return queryClient.invalidateQueries({
+        queryKey: legacyKey,
+        exact: true,
+      });
+    },
+  });
+
   const { mutateAsync: testGroupDelay, isPending: isTestingGroupDelay } =
     useMutation({
       mutationKey: mutations.testNativeProxyGroupDelay.mutationKey,
@@ -135,6 +176,7 @@ export const useNativeProxyActions = () => {
     clearProxyFixed,
     isClearingFixed,
     updateProxiesDelay,
+    updateProviderNodeDelay,
     testGroupDelay,
     isTestingGroupDelay,
   };

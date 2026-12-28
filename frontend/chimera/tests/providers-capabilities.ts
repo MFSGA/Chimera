@@ -17,6 +17,12 @@ export const ownerSnapshot: RpcDescribeResponse = {
   permissions: { proxy: 'write', profile: 'write' },
   commands: [
     ruleProviderContentCommand,
+    { ...ruleProviderContentCommand, name: 'get_proxies', sensitive: false },
+    {
+      ...ruleProviderContentCommand,
+      name: 'clash_api_get_providers_proxies',
+      sensitive: false,
+    },
     {
       ...ruleProviderContentCommand,
       name: 'clash_api_get_rules',
