@@ -1,6 +1,11 @@
 // See docs/testing/contracts/service-status-recovery.md. Real settings controls,
 // isolated IPC and caches. Neither surface is allowed to touch a host service.
-import type { ExecutionHost, ServiceStatusInfo } from '@chimera/interface';
+import {
+  events,
+  type CoreStatusInfo,
+  type ExecutionHost,
+  type ServiceStatusInfo,
+} from '@chimera/interface';
 import { TooltipProvider } from '@chimera/ui/tooltip';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
@@ -68,10 +73,24 @@ async function mount(
     service: initial,
     enabled,
     host,
+    handingOff: false,
+    actorReply: null as Promise<void> | null,
     readError: false,
     settingsError: false,
     stopError: false,
   };
+  const actorStatus = (): CoreStatusInfo => ({
+    controller: null,
+    host: state.host,
+    connectivity: state.handingOff
+      ? { kind: 'handing_off', from: 'local', to: 'service' }
+      : { kind: 'connected' },
+    generation: 1,
+    state: null,
+    state_changed_at: 1,
+    revision: null,
+    healthy: null,
+  });
   const writes: string[] = [];
   const unexpected: string[] = [];
   const client = new QueryClient({
@@ -92,11 +111,9 @@ async function mount(
           if (state.readError) throw new Error('status unavailable');
           return state.service;
         case 'get_core_actor_status':
-          return {
-            host: state.host,
-            connectivity: { kind: 'connected' },
-            state: null,
-          };
+          return state.actorReply
+            ? state.actorReply.then(actorStatus)
+            : actorStatus();
         case 'get_core_status':
           return ['Running', 0, 'normal'];
         case 'get_app_config':
@@ -166,10 +183,75 @@ async function mount(
       { exact: true },
     );
   const toggle = ui.getByRole('switch');
-  return { state, writes, button, status, toggle, ui };
+  return { state, writes, button, status, toggle, ui, actorStatus };
 }
 
 for (const surface of ['main', 'legacy'] as const) {
+  for (const destination of ['local', 'service'] as const) {
+    test(
+      surface +
+        ' waits for service mode and host handoff before reporting ' +
+        destination,
+      async ({ onTestFinished }) => {
+        const { state, button, toggle, ui, writes, actorStatus } = await mount(
+          onTestFinished,
+          surface,
+          running,
+        );
+        const stop = button(m.settings_system_proxy_system_service_ctrl_stop());
+        const restart = button(
+          m.settings_system_proxy_system_service_ctrl_action_restart(),
+        );
+        const uninstall = button(
+          m.settings_system_proxy_system_service_ctrl_uninstall(),
+        );
+        const warning = ui.getByText(
+          m.settings_system_proxy_system_service_ctrl_fallback_unavailable(),
+          { exact: true },
+        );
+        await expect.element(stop).toBeEnabled();
+        await expect.element(uninstall).toBeEnabled();
+        await expect.element(toggle).toBeEnabled();
+        await expect.element(toggle).not.toBeChecked();
+        const reply = Promise.withResolvers<void>();
+        onTestFinished(() => reply.resolve());
+        state.actorReply = reply.promise;
+        await toggle.click();
+        await expect.element(toggle).toBeChecked();
+        await expect.element(stop).toBeDisabled();
+        await expect.element(warning).not.toBeInTheDocument();
+        await expect.element(restart).not.toBeInTheDocument();
+
+        state.handingOff = true;
+        reply.resolve();
+        await expect.element(stop).toBeEnabled();
+        await expect.element(warning).not.toBeInTheDocument();
+        await expect.element(restart).not.toBeInTheDocument();
+
+        state.handingOff = false;
+        state.host = destination;
+        await events.coreStatusChangedEvent.emit(actorStatus());
+        if (destination === 'local') {
+          await expect.element(warning).toBeVisible();
+          await expect.element(restart).toBeEnabled();
+        } else {
+          await expect.element(uninstall).toBeDisabled();
+          await expect
+            .element(
+              ui.getByText(
+                m.settings_system_proxy_system_service_ctrl_uninstall_blocked_hosting(),
+                { exact: true },
+              ),
+            )
+            .toBeVisible();
+          await expect.element(warning).not.toBeInTheDocument();
+          await expect.element(restart).not.toBeInTheDocument();
+        }
+        expect(writes).toEqual(['{"enable_service_mode":true}']);
+      },
+    );
+  }
+
   test(
     surface + ' hides stale running commands after an unknown probe',
     async ({ onTestFinished }) => {
