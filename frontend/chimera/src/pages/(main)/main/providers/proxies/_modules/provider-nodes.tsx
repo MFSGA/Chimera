@@ -1,7 +1,7 @@
 import {
   DEFAULT_DELAY_KEY,
   nativeMemberState as memberState,
-  useCurrentProfileUid,
+  useCurrentProfileUidQuery,
   useNativeProxies,
   useNativeProxyActions,
   type Proxy_Serialize as ClashProxiesQueryProxyItem,
@@ -24,8 +24,9 @@ const NODE_SOURCE = { delayKey: DEFAULT_DELAY_KEY };
 const handleSelect = async () => {};
 
 export const ProviderNodes = ({ provider }: { provider: string }) => {
-  const { isDesktop, hasPermission } = useCapabilities();
-  const profile = useCurrentProfileUid();
+  const { isDesktop, hasPermissions } = useCapabilities();
+  const canTest = isDesktop && hasPermissions(['proxy:write', 'profile:read']);
+  const profile = useCurrentProfileUidQuery(canTest);
   const proxies = useNativeProxies();
   const { updateProviderNodeDelay: updateProxiesDelay } =
     useNativeProxyActions();
@@ -73,7 +74,7 @@ export const ProviderNodes = ({ provider }: { provider: string }) => {
 
               // An older profile's pending task must not cover a replacement node.
               const identity = JSON.stringify([
-                profile,
+                profile.data,
                 provider,
                 node.id,
                 node.name,
@@ -89,7 +90,9 @@ export const ProviderNodes = ({ provider }: { provider: string }) => {
                     proxy={node}
                     selectable={false}
                     delayTaskKey={`proxy-delay-check-${identity}`}
-                    canProxy={isDesktop && hasPermission('proxy:write')}
+                    canProxy={
+                      canTest && profile.isSuccess && !profile.isFetching
+                    }
                     fixed={false}
                     onSelect={handleSelect}
                     onDelayTest={handleDelayTest}

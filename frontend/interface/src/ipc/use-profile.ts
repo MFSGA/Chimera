@@ -138,15 +138,24 @@ export const useProfileUrlProbe = (
   });
 };
 
-/** The active config's uid; subscribes to the shared Profiles query cache. */
-export const useCurrentProfileUid = () => {
+/** Read the same identity when a task settles, even after its page unmounts. */
+export const currentProfileUid = (client: ReturnType<typeof useQueryClient>) =>
+  client.getQueryData<ProfileDocument_Serialize>(queries.getProfiles().queryKey)
+    ?.current;
+
+/** A successful document can omit current when no config is selected. */
+export const useCurrentProfileUidQuery = (enabled = true) => {
   const profilesOptions = queries.getProfiles();
   return useQuery({
     queryKey: profilesOptions.queryKey,
     queryFn: async () => unwrapResult(await invokeQuery(profilesOptions)),
     select: (data) => data?.current,
-  }).data;
+    enabled,
+  });
 };
+
+/** The active config's uid; subscribes to the shared Profiles query cache. */
+export const useCurrentProfileUid = () => useCurrentProfileUidQuery().data;
 
 export const useProfile = (options?: {
   without_helper_fn?: boolean;

@@ -3,13 +3,13 @@ import { useCallback } from 'react';
 import { unwrapResult } from '../utils/index.js';
 import type {
   DelayHistory,
-  ProfileDocument_Serialize,
   Proxies_Serialize,
   Proxy_Serialize,
 } from './bindings.js';
 import { DEFAULT_DELAY_KEY } from './native-proxy-delay.js';
 import { mutations, queries } from './query-bindings.js';
 import { invokeMutation, invokeQuery } from './query-options.js';
+import { currentProfileUid } from './use-profile.js';
 
 /**
  * Change only the tested native node. A group holds its member's name rather
@@ -115,10 +115,6 @@ export const useNativeProxyActions = () => {
 
   // A provider node has no group. The existing desktop command resolves
   // the configured default URL when neither group nor custom URL is supplied.
-  const currentProfile = () =>
-    queryClient.getQueryData<ProfileDocument_Serialize>(
-      queries.getProfiles().queryKey,
-    )?.current;
   const updateProviderNodeDelay = useMutation({
     mutationFn: async ([name, provider]: [string, string | null]) => {
       const result = unwrapResult(
@@ -129,7 +125,7 @@ export const useNativeProxyActions = () => {
       return result?.delay ?? 0;
     },
     onMutate: ([name]) => ({
-      profile: currentProfile(),
+      profile: currentProfileUid(queryClient),
       node: queryClient.getQueryData<Proxies_Serialize>(nativeKey)?.nodes[name],
     }),
     onSuccess: (delay, [name, provider], original) => {
@@ -137,7 +133,7 @@ export const useNativeProxyActions = () => {
         // A profile change may have installed a different node with the same name.
         if (
           !original?.node ||
-          currentProfile() !== original.profile ||
+          currentProfileUid(queryClient) !== original.profile ||
           graph?.nodes[name] !== original.node ||
           original.node.provider !== provider
         ) {
