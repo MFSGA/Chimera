@@ -36,7 +36,7 @@ export function useSystemServiceMode() {
         kind: 'error',
       });
     }
-  });
+  }, 'mode');
   const isDesktop = isTauri();
   const loading =
     view.kind === 'busy' ||

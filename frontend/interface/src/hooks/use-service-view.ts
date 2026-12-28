@@ -7,6 +7,7 @@ import type {
 import { useServiceStatus } from '../ipc/use-service-status';
 import { useSetting } from '../ipc/use-settings';
 import { useCoreActorStatus } from './use-core-actor-status';
+import { useServiceModeSwitching } from './use-service-mode';
 
 export type ServiceViewKind =
   | 'loading'
@@ -30,7 +31,7 @@ export interface ServiceView {
   modeEnabled: boolean;
   /** Where the core runs now; null while unknown. */
   coreHost: ExecutionHost | null;
-  /** Service mode is on while the core runs locally. */
+  /** Service mode is on while the core runs locally and is not being moved. */
   fallback: boolean;
   /** The chimera-service bundled with the app (`summary.version`). */
   bundledVersion: string | null;
@@ -86,11 +87,15 @@ export function deriveServiceView(input: {
   modeEnabled: boolean | undefined;
   coreHost: ExecutionHost | undefined;
   service: ServiceStatusSummary | undefined;
+  /** The core is being moved between hosts, or service mode is being saved. */
+  hostSwitching?: boolean;
 }): ServiceView {
   const { kind, busy } = classifyServicePhase(input.service);
   const modeEnabled = Boolean(input.modeEnabled);
   const coreHost = input.coreHost ?? null;
-  const fallback = modeEnabled && coreHost === 'local';
+  // The preference is saved before the core moves, so a local host is not yet
+  // a fallback while the switch is under way.
+  const fallback = modeEnabled && coreHost === 'local' && !input.hostSwitching;
   const canUninstall =
     coreHost !== 'service' &&
     kind !== 'loading' &&
@@ -141,6 +146,9 @@ export function useServiceView(): ServiceView {
     (serviceStatus?.phase === 'incompatible' &&
       serviceStatus.compat.kind === 'unknown');
   const coreHost = core.isError ? undefined : core.data?.host;
+  const switching = useServiceModeSwitching();
+  const hostSwitching =
+    switching || core.data?.connectivity.kind === 'handing_off';
 
   const view = useMemo(
     () =>
@@ -148,8 +156,9 @@ export function useServiceView(): ServiceView {
         modeEnabled,
         coreHost,
         service: unknown ? undefined : serviceStatus,
+        hostSwitching,
       }),
-    [modeEnabled, coreHost, serviceStatus, unknown],
+    [modeEnabled, coreHost, serviceStatus, unknown, hostSwitching],
   );
   // A failed refresh can leave a previously ready snapshot in the cache.
   return unknown ? { ...view, kind: 'unknown' } : view;
