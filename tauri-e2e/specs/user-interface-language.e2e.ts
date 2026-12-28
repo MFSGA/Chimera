@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ChainablePromiseElement } from 'webdriverio';
+import {
+  normalizeLocale,
+  waitForLocaleSynchronization,
+} from './app-message-catalog.js';
 import { markE2eStep } from './step-diagnostics.js';
 
 const mainSettingsPath = '/main/settings/user-interface';
@@ -9,20 +13,6 @@ const mainSettingsPath = '/main/settings/user-interface';
 type AppConfig = {
   language?: string | null;
 };
-
-const supportedLocales = new Set(['en', 'ja', 'ru', 'zh-cn', 'zh-tw']);
-const localeAliases: Record<string, string> = {
-  'en-us': 'en',
-  'ja-jp': 'ja',
-};
-
-function normalizeLocale(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-
-  const normalized = value.toLowerCase();
-  const locale = localeAliases[normalized] ?? normalized;
-  return supportedLocales.has(locale) ? locale : null;
-}
 
 type LocaleSnapshot = {
   cache: string | null;
@@ -330,50 +320,6 @@ async function openUserInterfaceSettings() {
   await $('[data-slot="language-selector-card"]').waitForDisplayed({
     timeout: 15_000,
   });
-}
-
-async function waitForLocaleSynchronization(handle: string) {
-  let lastState: unknown;
-  try {
-    await browser.waitUntil(
-      async () => {
-        const config = await invoke<AppConfig>('get_app_config');
-        const ui = await browser.execute(() => ({
-          ready:
-            document.readyState === 'complete' &&
-            (document.getElementById('root')?.childElementCount ?? 0) > 0,
-          language: document.documentElement.lang.toLowerCase(),
-          cachedLanguage: localStorage.getItem(
-            btoa('paraglide-language-cache'),
-          ),
-        }));
-        const configuredLocale = normalizeLocale(config.language);
-        const cachedLocale = normalizeLocale(ui.cachedLanguage);
-        const expectedLocale = configuredLocale ?? cachedLocale ?? 'en';
-        const cacheSynchronized =
-          configuredLocale === null || cachedLocale === configuredLocale;
-        lastState = {
-          handle,
-          configured: config.language,
-          cachedLocale,
-          cacheSynchronized,
-          expectedLocale,
-          ...ui,
-        };
-        return ui.ready && ui.language === expectedLocale && cacheSynchronized;
-      },
-      {
-        timeout: 30_000,
-        interval: 250,
-        timeoutMsg: `${handle} locale did not synchronize before its snapshot.`,
-      },
-    );
-  } catch (cause) {
-    throw new Error(
-      `${handle} locale did not synchronize before its snapshot: ${JSON.stringify(lastState)}`,
-      { cause },
-    );
-  }
 }
 
 async function waitForPreparedLocale(handle: string, locale: string) {
@@ -692,7 +638,9 @@ describe('application language selection', () => {
           'locale synchronization fallback',
           async () => {
             await refreshDocument(handle);
-            await waitForLocaleSynchronization(handle);
+            await waitForLocaleSynchronization(handle, () =>
+              invoke<AppConfig>('get_app_config'),
+            );
           },
           cleanupErrors,
         );
