@@ -57,6 +57,18 @@ export const InfoCard = ({ data }: { data: ClashProxiesProviderQueryItem }) => {
             </span>
           </InfoItem>
         </ItemGroup>
+        {healthcheckTask.profile.isError && (
+          <div role="alert">
+            <p>{m.dashboard_widget_subscription_quota_load_failed()}</p>
+            <button
+              type="button"
+              className="underline"
+              onClick={() => void healthcheckTask.profile.refetch()}
+            >
+              {m.webui_retry()}
+            </button>
+          </div>
+        )}
         {healthcheckTask.isError && (
           <p data-slot="provider-health-error" className="text-error text-sm">
             {m.providers_healthcheck_failed_message({ name: data.name })}
@@ -80,7 +92,11 @@ export const InfoCard = ({ data }: { data: ClashProxiesProviderQueryItem }) => {
         <Button
           variant="tonal"
           data-slot="providers-detail-healthcheck"
-          disabled={blockTask.isPending}
+          disabled={
+            blockTask.isPending ||
+            !healthcheckTask.profile.isSuccess ||
+            healthcheckTask.profile.isFetching
+          }
           data-error={String(healthcheckTask.isError)}
           onClick={handleHealthcheckClick}
           loading={healthcheckTask.isPending}

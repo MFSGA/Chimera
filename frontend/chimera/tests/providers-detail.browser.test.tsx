@@ -34,7 +34,9 @@ import { CapabilitiesProvider } from '@/components/auth/capabilities';
 import { BlockTaskProvider } from '@/components/providers/block-task-provider';
 import { DelayHistoryTooltip } from '@/components/proxies/delay-history';
 import ProxyNodeButton from '@/pages/(main)/main/_modules/proxy-node-button';
+import { ProviderActivity } from '@/pages/(main)/main/providers/_modules/provider-batch';
 import { Route as ProvidersIndexRoute } from '@/pages/(main)/main/providers/index';
+import { InfoCard as ProxyInfoCard } from '@/pages/(main)/main/providers/proxies/_modules/info-card';
 import { ProviderNodes } from '@/pages/(main)/main/providers/proxies/_modules/provider-nodes';
 import { SubscriptionCard } from '@/pages/(main)/main/providers/proxies/_modules/subscription-card';
 import { Route as ProxyProviderDetailRoute } from '@/pages/(main)/main/providers/proxies/$key';
@@ -304,7 +306,9 @@ async function open(
   nodeApi: {
     getProxies?: () => Proxies_Serialize;
     getProvider?: () => ProxyProviderSummary_Serialize;
-    profile?: () => string;
+    profile?: () =>
+      string | null | undefined | Promise<string | null | undefined>;
+    healthcheck?: () => Promise<null>;
     getDelay?: () => { delay: number } | Promise<{ delay: number }>;
   } = {},
 ) {
@@ -324,11 +328,14 @@ async function open(
         return null;
       }
       if (command === 'get_profiles') {
-        return {
-          current: nodeApi.profile?.() ?? 'active',
+        onRpcCall?.(command, args as Record<string, unknown>);
+        return Promise.resolve(
+          nodeApi.profile ? nodeApi.profile() : 'active',
+        ).then((current) => ({
+          ...(current === undefined ? {} : { current }),
           items: [],
           valid: [],
-        };
+        }));
       }
       if (command === 'plugin:dialog|message') {
         onRpcCall?.(command, args as Record<string, unknown>);
@@ -349,7 +356,9 @@ async function open(
       onRpcCall?.(method, params);
 
       if (method === 'rpc_describe') return capabilities;
-      if (method === 'clash_api_healthcheck_proxy_provider') return null;
+      if (method === 'clash_api_healthcheck_proxy_provider') {
+        return nodeApi.healthcheck?.() ?? null;
+      }
       if (method === 'get_proxies') return nodeApi.getProxies?.() ?? proxies;
       if (method === 'clash_api_get_providers_proxies') {
         return { sub: nodeApi.getProvider?.() ?? proxyProvider };
@@ -1069,8 +1078,10 @@ test('desktop provider nodes show default history, use provider delay and never 
   await screen.getByText('in-a').click();
   expect(actions()).toEqual([]);
   await screen
-    .getByRole('button', { name: m.proxies_group_delay_test_title() })
-    .first()
+    .getByRole('button', {
+      name: m.proxies_group_delay_test_title() + ' (in-a)',
+      exact: true,
+    })
     .click();
   await expect.element(screen.getByText('42 ms')).toBeVisible();
   await expect.element(screen.getByText('36 ms')).not.toBeInTheDocument();
@@ -1080,6 +1091,116 @@ test('desktop provider nodes show default history, use provider delay and never 
       params: { name: 'in-a', url: null, provider: 'sub', expected: null },
     },
   ]);
+});
+
+test('node tests wait for the initial profile before accepting a click', async ({
+  onTestFinished,
+}) => {
+  const pending = Promise.withResolvers<string>();
+  const calls: string[] = [];
+  const { screen, cleanup } = await open(
+    <ProviderNodes provider="sub" />,
+    (method) => calls.push(method),
+    ownerSnapshot,
+    undefined,
+    { profile: () => pending.promise },
+  );
+  onTestFinished(async () => {
+    pending.resolve('active');
+    await cleanup();
+  });
+  const trigger = screen.getByRole('button', {
+    name: m.proxies_group_delay_test_title() + ' (in-a)',
+    exact: true,
+  });
+  await expect.element(screen.getByText('36 ms')).toBeVisible();
+  await expect.element(trigger).toBeDisabled();
+  expect(calls).not.toContain('clash_api_get_proxy_delay');
+  pending.resolve('active');
+  await expect.element(trigger).toBeEnabled();
+  await trigger.click();
+  await expect.element(screen.getByText('42 ms')).toBeVisible();
+  expect(
+    calls.filter((method) => method === 'clash_api_get_proxy_delay'),
+  ).toHaveLength(1);
+});
+
+for (const current of [null, undefined]) {
+  test(
+    'a loaded profile document with current ' +
+      String(current) +
+      ' permits an explicit test',
+    async ({ onTestFinished }) => {
+      const { screen, cleanup } = await open(
+        <ProviderNodes provider="sub" />,
+        undefined,
+        ownerSnapshot,
+        undefined,
+        { profile: () => current },
+      );
+      onTestFinished(cleanup);
+      const trigger = screen.getByRole('button', {
+        name: m.proxies_group_delay_test_title() + ' (in-a)',
+        exact: true,
+      });
+      await expect.element(trigger).toBeEnabled();
+      await trigger.click();
+      await expect.element(screen.getByText('42 ms')).toBeVisible();
+    },
+  );
+}
+
+test('retrying a failed profile read restores checks without starting them', async ({
+  onTestFinished,
+}) => {
+  // MutationProvider refreshes subscribed keys as soon as its listener is ready.
+  // Keep the source unavailable for all startup reads, then recover before Retry.
+  let available = false;
+  let reads = 0;
+  const calls: string[] = [];
+  const { screen, cleanup } = await open(
+    <MutationProvider>
+      <ProviderActivity>
+        <ProxyInfoCard data={proxyProvider} />
+        <ProviderNodes provider="sub" />
+      </ProviderActivity>
+    </MutationProvider>,
+    (method) => calls.push(method),
+    ownerSnapshot,
+    undefined,
+    {
+      profile: async () => {
+        reads++;
+        if (!available) throw new Error('profile read failed');
+        return 'active';
+      },
+    },
+  );
+  onTestFinished(cleanup);
+  const delay = screen.getByRole('button', {
+    name: m.proxies_group_delay_test_title() + ' (in-a)',
+    exact: true,
+  });
+  const healthcheck = screen.getByRole('button', {
+    name: m.providers_healthcheck_provider(),
+  });
+  const message = screen.getByText(
+    m.dashboard_widget_subscription_quota_load_failed(),
+  );
+  await expect.element(message).toBeVisible();
+  await expect.element(screen.getByText('36 ms')).toBeVisible();
+  await expect.element(delay).toBeDisabled();
+  await expect.element(healthcheck).toBeDisabled();
+  const attemptsBeforeRetry = reads;
+  expect(attemptsBeforeRetry).toBeGreaterThan(0);
+  available = true;
+  await screen.getByRole('button', { name: m.webui_retry() }).click();
+  await expect.element(message).not.toBeInTheDocument();
+  await expect.element(delay).toBeEnabled();
+  await expect.element(healthcheck).toBeEnabled();
+  expect(reads).toBe(attemptsBeforeRetry + 1);
+  expect(calls).not.toContain('clash_api_get_proxy_delay');
+  expect(calls).not.toContain('clash_api_healthcheck_proxy_provider');
 });
 
 test('a read-only provider session cannot start a node test', async ({
@@ -1100,9 +1221,10 @@ test('a read-only provider session cannot start a node test', async ({
   await expect.element(screen.getByText('in-a')).toBeVisible();
   await expect
     .element(
-      screen
-        .getByRole('button', { name: m.proxies_group_delay_test_title() })
-        .first(),
+      screen.getByRole('button', {
+        name: m.proxies_group_delay_test_title() + ' (in-a)',
+        exact: true,
+      }),
     )
     .toBeDisabled();
   expect(calls).toEqual(['get_proxies']);
@@ -1151,9 +1273,10 @@ test('a rejected node test preserves its last result and the next click recovers
     },
   );
   onTestFinished(cleanup);
-  const trigger = screen
-    .getByRole('button', { name: m.proxies_group_delay_test_title() })
-    .first();
+  const trigger = screen.getByRole('button', {
+    name: m.proxies_group_delay_test_title() + ' (in-a)',
+    exact: true,
+  });
   await expect.element(screen.getByText('36 ms')).toBeVisible();
   await trigger.click();
   const alert = page.getByRole('alert');
@@ -1190,9 +1313,10 @@ test('a late node sample cannot replace the new profile’s same-name node', asy
     pending.resolve({ delay: 42 });
     await cleanup();
   });
-  const test = screen
-    .getByRole('button', { name: m.proxies_group_delay_test_title() })
-    .first();
+  const test = screen.getByRole('button', {
+    name: m.proxies_group_delay_test_title() + ' (in-a)',
+    exact: true,
+  });
   await expect.element(screen.getByText('36 ms')).toBeVisible();
   await test.click();
   await expect.element(test).toHaveAttribute('data-loading', 'true');
@@ -1302,3 +1426,69 @@ test('an explicit provider health check reports rejection and refreshes nodes an
   expect(checks).toEqual(['sub', 'sub']);
   expect(messages).toEqual([error]);
 });
+
+for (const phase of ['failed', 'pending'] as const) {
+  test(
+    'a ' + phase + ' health check stays with its original profile',
+    async ({ onTestFinished }) => {
+      const first = Promise.withResolvers<null>();
+      const messages: unknown[] = [];
+      let profile = 'original';
+      let checks = 0;
+      const { screen, cleanup, waitForMutations } = await open(
+        <MutationProvider>
+          <ProviderActivity>
+            <ProxyInfoCard data={proxyProvider} />
+            <ProviderNodes provider="sub" />
+          </ProviderActivity>
+        </MutationProvider>,
+        (method, params) => {
+          if (method === 'plugin:dialog|message') messages.push(params.message);
+        },
+        ownerSnapshot,
+        undefined,
+        {
+          profile: () => profile,
+          getProxies: () =>
+            profile === 'original'
+              ? proxies
+              : { ...proxies, nodes: { 'in-a': proxies.nodes['in-a'] } },
+          healthcheck: async () => (++checks === 1 ? first.promise : null),
+        },
+      );
+      onTestFinished(async () => {
+        first.resolve(null);
+        await cleanup();
+      });
+      const trigger = screen.getByRole('button', {
+        name: m.providers_healthcheck_provider(),
+      });
+      const update = screen.getByRole('button', {
+        name: m.providers_update_provider(),
+      });
+      const error = m.providers_healthcheck_failed_message({ name: 'sub' });
+      await expect.element(screen.getByText('in-b')).toBeVisible();
+      await trigger.click();
+      await expect.element(update).toBeDisabled();
+      await expect.poll(() => checks).toBe(1);
+      if (phase === 'failed') {
+        first.reject(new Error('original provider rejected the health check'));
+        await expect.element(screen.getByText(error)).toBeVisible();
+        expect(messages).toEqual([error]);
+      }
+      profile = 'next';
+      await events.stateChangedEvent.emit({ kind: 'profiles', files: [] });
+      await expect.element(screen.getByText('in-b')).not.toBeInTheDocument();
+      await expect.element(screen.getByText('in-a')).toBeVisible();
+      await expect.element(update).toBeEnabled();
+      await expect.element(screen.getByText(error)).not.toBeInTheDocument();
+      await trigger.click();
+      await expect.poll(() => checks).toBe(2);
+      await expect.element(update).toBeEnabled();
+      if (phase === 'pending') first.reject(new Error('late failure'));
+      await waitForMutations();
+      await expect.element(screen.getByText(error)).not.toBeInTheDocument();
+      expect(messages).toEqual(phase === 'failed' ? [error] : []);
+    },
+  );
+}

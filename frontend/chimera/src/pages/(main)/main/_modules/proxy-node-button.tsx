@@ -177,7 +177,11 @@ export default memo(function ProxyNodeButton({
               data-slot="proxy-node-delay-test-trigger"
               data-error={String(delayTask.isError)}
               data-success={String(delayTask.isSuccess)}
-              aria-label={m.proxies_group_delay_test_title()}
+              aria-label={
+                selectable
+                  ? m.proxies_group_delay_test_title()
+                  : `${m.proxies_group_delay_test_title()} (${proxy.name})`
+              }
               onClick={handleDelayClick}
               loading={delayTask.isPending}
               disabled={!canProxy}

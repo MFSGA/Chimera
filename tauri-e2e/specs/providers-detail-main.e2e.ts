@@ -230,11 +230,12 @@ describe('main provider details with isolated native file providers', () => {
     const card = await $('[data-slot="providers-proxy-info-card"]');
     await card.waitForDisplayed({ timeout: 15_000 });
     const update = await card.$('[data-slot="providers-detail-update"]');
-    const healthcheck = await card.$(
-      '[data-slot="providers-detail-healthcheck"]',
-    );
     await update.waitForDisplayed({ timeout: 10_000 });
-    await healthcheck.waitForDisplayed({ timeout: 10_000 });
+    // The profile can still be loading after the provider becomes visible.
+    const healthcheck = await displayedElement(
+      '[data-slot="providers-proxy-info-card"] [data-slot="providers-detail-healthcheck"]:enabled',
+      10_000,
+    );
     assert.equal(await healthcheck.isEnabled(), true);
     const locale = await browser.execute(() => document.documentElement.lang);
     assert.ok(locale, 'The interface locale must be defined.');
@@ -270,7 +271,7 @@ describe('main provider details with isolated native file providers', () => {
     const visibleNode = await displayedElement(node);
     assert.ok(await visibleNode.isDisplayed({ withinViewport: true }));
     const delay = await displayedElement(
-      row + ' [data-slot="proxy-node-delay-test-trigger"]',
+      row + ' [data-slot="proxy-node-delay-test-trigger"]:enabled',
     );
     assert.ok(await delay.isEnabled());
     assert.equal(
