@@ -6,7 +6,7 @@
     "clash_rs": "v0.14.1",
     "chimera_client": "v0.32.0",
     "clash_premium": "2023-09-05-gdcc8d87",
-    "clash_rs_alpha": "0.14.1-alpha+sha.b4c4fac"
+    "clash_rs_alpha": "0.14.1-alpha+sha.624b426"
   },
   "arch_template": {
     "mihomo": {
@@ -82,5 +82,5 @@
       "linux-armv7hf": "clash-rs-armv7-unknown-linux-gnueabihf"
     }
   },
-  "updated_at": "2026-12-27T01:27:50.953Z"
+  "updated_at": "2026-12-28T02:06:06.451Z"
 }
