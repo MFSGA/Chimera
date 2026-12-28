@@ -2,6 +2,8 @@ import {
   CHIMERA_SETTING_QUERY_KEY,
   CLASH_CORE_STATUS_QUERY_KEY,
   CORE_ACTOR_STATUS_QUERY_KEY,
+  serviceModeMutationKey,
+  serviceOperationMutationKey,
   systemServiceQueryOptions,
 } from '@chimera/interface';
 import {
@@ -10,15 +12,19 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 
-const mutationKey = ['system-service-operation'];
+const serviceOperations = { mutationKey: serviceOperationMutationKey };
 
 // The service card and the mode switch share one pending state and refresh
 // both authorities, even if a command failed after a partial transition.
-export function useServiceOperation<T>(operation: (input: T) => Promise<void>) {
+export function useServiceOperation<T>(
+  operation: (input: T) => Promise<void>,
+  kind: 'service' | 'mode' = 'service',
+) {
   const client = useQueryClient();
-  const pending = useIsMutating({ mutationKey }) > 0;
+  const pending = useIsMutating(serviceOperations) > 0;
   const mutation = useMutation({
-    mutationKey,
+    mutationKey:
+      kind === 'mode' ? serviceModeMutationKey : serviceOperationMutationKey,
     mutationFn: operation,
     onSettled: async () => {
       await Promise.all([
@@ -38,7 +44,7 @@ export function useServiceOperation<T>(operation: (input: T) => Promise<void>) {
       client.refetchQueries({ queryKey: [CHIMERA_SETTING_QUERY_KEY] }),
     current: mutation.isPending ? mutation.variables : undefined,
     run: (input: T) => {
-      if (!client.isMutating({ mutationKey })) mutation.mutate(input);
+      if (!client.isMutating(serviceOperations)) mutation.mutate(input);
     },
   };
 }
