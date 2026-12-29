@@ -7,6 +7,8 @@ import {
   type ServiceStatusInfo,
 } from '@chimera/interface';
 import { TooltipProvider } from '@chimera/ui/tooltip';
+import { toServiceStatusSummary } from '@interface/ipc/use-service-status';
+import { MutationProvider } from '@interface/provider/mutation-provider';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { expect, test, vi, type TestContext } from 'vitest';
@@ -55,6 +57,11 @@ const missing: ServiceStatusInfo = {
   status: 'not_installed',
   runtime_owned: false,
   compat: { kind: 'unknown' },
+};
+const stopped: ServiceStatusInfo = {
+  ...missing,
+  phase: 'daemon_stopped',
+  status: 'stopped',
 };
 const unknown: ServiceStatusInfo = {
   ...running,
@@ -132,6 +139,9 @@ async function mount(
             notifications_pending: false,
           };
         }
+        case 'install_service':
+          writes.push(cmd);
+          throw new Error('service elevation denied');
         case 'start_service':
         case 'restart_service':
           writes.push(cmd);
@@ -144,11 +154,7 @@ async function mount(
             state.service = unknown;
             throw new Error('stop refused');
           }
-          state.service = {
-            ...missing,
-            phase: 'daemon_stopped',
-            status: 'stopped',
-          };
+          state.service = stopped;
           return null;
         case 'restart_sidecar':
           writes.push(cmd);
@@ -162,16 +168,18 @@ async function mount(
   );
   const ui = await render(
     <QueryClientProvider client={client}>
-      <TooltipProvider>
-        {surface === 'main' ? (
-          <>
-            <SystemServiceSwitch />
-            <SystemServiceCtrl />
-          </>
-        ) : (
-          <SettingSystemService />
-        )}
-      </TooltipProvider>
+      <MutationProvider>
+        <TooltipProvider>
+          {surface === 'main' ? (
+            <>
+              <SystemServiceSwitch />
+              <SystemServiceCtrl />
+            </>
+          ) : (
+            <SettingSystemService />
+          )}
+        </TooltipProvider>
+      </MutationProvider>
     </QueryClientProvider>,
   );
   onTestFinished(() => ui.unmount());
@@ -301,6 +309,58 @@ for (const surface of ['main', 'legacy'] as const) {
     },
   );
   test(
+    surface + ' starts and stops the daemon without restarting the local core',
+    async ({ onTestFinished }) => {
+      const { button, toggle, writes, state } = await mount(
+        onTestFinished,
+        surface,
+        stopped,
+      );
+      const start = button(m.settings_system_proxy_system_service_ctrl_start());
+      const stop = button(m.settings_system_proxy_system_service_ctrl_stop());
+      await expect.element(start).toBeEnabled();
+      await expect.element(toggle).not.toBeChecked();
+      await start.click();
+      await expect.element(stop).toBeEnabled();
+      await expect.element(toggle).toBeEnabled();
+      await expect.element(toggle).not.toBeChecked();
+      expect(writes).toEqual(['start_service']);
+      await stop.click();
+      await expect.element(start).toBeEnabled();
+      await expect.element(toggle).toBeDisabled();
+      expect(writes).toEqual(['start_service', 'stop_service']);
+      // A later change outside this window must refresh the controls without
+      // another user mutation or the 15-second recovery poll.
+      state.service = running;
+      await events.serviceStatusSummaryChangedEvent.emit(
+        toServiceStatusSummary(running),
+      );
+      await expect.element(stop).toBeEnabled();
+      await expect.element(toggle).toBeEnabled();
+      expect(writes).toEqual(['start_service', 'stop_service']);
+      expect(effects.message).not.toHaveBeenCalled();
+      expect(effects.prompt).not.toHaveBeenCalled();
+    },
+  );
+  test(
+    surface + ' offers manual installation when service elevation is denied',
+    async ({ onTestFinished }) => {
+      const { button, writes } = await mount(onTestFinished, surface, missing);
+      const install = button(
+        m.settings_system_proxy_system_service_ctrl_install(),
+      );
+      await expect.element(install).toBeEnabled();
+      await install.click();
+      await expect.element(install).toBeEnabled();
+      expect(effects.message).toHaveBeenCalledWith(
+        expect.stringContaining('service elevation denied'),
+        expect.objectContaining({ kind: 'error' }),
+      );
+      expect(effects.prompt).toHaveBeenCalledWith('install');
+      expect(writes).toEqual(['install_service']);
+    },
+  );
+  test(
     surface +
       ' explicitly starts after exhaustion even when the previous status says running',
     async ({ onTestFinished }) => {
@@ -322,7 +382,7 @@ for (const surface of ['main', 'legacy'] as const) {
       await expect
         .element(button(m.settings_system_proxy_system_service_ctrl_stop()))
         .toBeEnabled();
-      expect(writes).toEqual(['start_service', 'restart_sidecar']);
+      expect(writes).toEqual(['start_service']);
     },
   );
   test(

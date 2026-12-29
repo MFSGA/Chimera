@@ -218,6 +218,7 @@ macro_rules! build_builder {
             .events(collect_events![
                 crate::client::event_sink::StateChangedEvent,
                 crate::client::event_sink::CoreStatusChangedEvent,
+                crate::adapters::events::ServiceStatusSummaryChangedEvent,
                 crate::client::event_sink::ConfigurationStatusSummaryChanged,
                 crate::adapters::events::AppUpdateStateChanged,
                 crate::core::storage::StorageValueChangedEvent,

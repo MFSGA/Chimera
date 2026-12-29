@@ -1,5 +1,5 @@
 //! Desktop composition of the reference local RPC owner.
-use crate::client::ChimeraClient;
+use crate::{adapters::events::ServiceStatusSummaryChangedEvent, client::ChimeraClient};
 use chimera_rpc::{
     events::EventBus,
     http::{
@@ -9,7 +9,9 @@ use chimera_rpc::{
     local::control::{LocalSocketClient, RpcLocalRoutes},
 };
 use chimera_rpc_protocol::EventName;
+use chimera_runtime_values::observation::ServiceStatusSummary;
 use std::{path::PathBuf, sync::Arc};
+use tauri_specta::Event as _;
 
 fn endpoint_override_from_environment() -> Option<PathBuf> {
     std::env::var_os("CHIMERA_LOCAL_RPC_ENDPOINT")
@@ -128,6 +130,7 @@ pub(super) async fn observe_service(
         chimera_core::actor_v2::service_router::ServiceHostStatus,
     >,
     events: EventBus,
+    app: tauri::AppHandle,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
     loop {
@@ -135,6 +138,9 @@ pub(super) async fn observe_service(
         if let Err(error) = events.publish_serialized(EventName::ServiceStatusChanged, &status) {
             tracing::warn!(%error, "local RPC service status publication failed");
         }
+        // Only the summary is safe to broadcast to all desktop windows.
+        let summary = ServiceStatusSummary::from(&status);
+        crate::log_err!(ServiceStatusSummaryChangedEvent(summary).emit(&app));
         tokio::select! {
             biased;
             () = shutdown.cancelled() => break,

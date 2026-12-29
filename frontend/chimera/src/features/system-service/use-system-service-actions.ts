@@ -1,6 +1,5 @@
 import {
   isTauri,
-  restartSidecar,
   useServiceView,
   useSystemService,
   type ServiceType,
@@ -9,14 +8,10 @@ import {
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
 import { message } from '@/utils/notification';
-import {
-  runServiceOperation,
-  type ManualPromptOperation,
-} from './service-operation';
 import { getSystemServiceStatusLabel } from './system-service-display';
 import { useServiceOperation } from './use-service-operation';
 
-type ShowManualPrompt = (operation: ManualPromptOperation) => void;
+type ShowManualPrompt = (operation: 'install' | 'start') => void;
 
 const isInstalledKind = (kind: ServiceView['kind']) =>
   kind === 'stopped' ||
@@ -43,32 +38,14 @@ export const useSystemServiceActions = (showManualPrompt: ShowManualPrompt) => {
   const view = useServiceView();
   const { pending, current, run, refreshSettings } = useServiceOperation(
     async (operation: ServiceType) => {
-      // The native restart command already performs the full host transition.
-      if (operation === 'restart') {
-        try {
-          await upsert.mutateAsync(operation);
-        } catch (error) {
-          notifyOperationFailure(operation, error);
-        }
-        return;
-      }
-
-      const result = await runServiceOperation(
-        operation,
-        upsert.mutateAsync,
-        restartSidecar,
-      );
-      if (result.stage === 'service_failed') {
-        notifyOperationFailure(operation, result.error);
+      try {
+        await upsert.mutateAsync(operation);
+      } catch (error) {
+        notifyOperationFailure(operation, error);
         // A stop/uninstall denial can protect an active Windows TUN host.
         if (operation === 'install' || operation === 'start') {
           showManualPrompt(operation);
         }
-      } else if (result.stage === 'core_restart_failed') {
-        message(
-          `${m.settings_clash_core_restart_failed()}: ${formatError(result.error)}`,
-          { kind: 'error', title: m.common_error() },
-        );
       }
     },
   );
