@@ -6,8 +6,12 @@ import { runCommand } from '../shared/command.ts';
 import { colorize, consola } from '../shared/logger.ts';
 import {
   assertUpdaterManifest,
-  matchStableUpdaterAsset,
+  requiredStableUpdaterTargets,
 } from './updater-manifest.ts';
+import {
+  collectUpdaterPlatforms,
+  type ReleaseAsset,
+} from './updater-platforms.ts';
 
 const GITHUB_PROXY = 'https://gh-proxy.com/';
 const PRE_RELEASE_TAG = 'pre-release';
@@ -25,12 +29,6 @@ const { values: argv } = parseArgs({
   },
   strict: false,
 });
-
-type ReleaseAsset = {
-  id: number;
-  name: string;
-  browser_download_url: string;
-};
 
 type UpdaterRelease = {
   id: number;
@@ -144,16 +142,6 @@ function camelCase(s: string) {
   return s.replace(/-(\w)/g, (_, c: string) => c.toUpperCase());
 }
 
-function findUpdaterAssetPair(assets: ReleaseAsset[], assetName: string) {
-  const asset = assets.find((candidate) => candidate.name === assetName);
-  if (!asset) throw new Error(`missing updater asset ${assetName}`);
-  const signature = assets.find(
-    (candidate) => candidate.name === `${assetName}.sig`,
-  );
-  if (!signature) throw new Error(`missing updater signature ${assetName}.sig`);
-  return signature;
-}
-
 export async function getOrCreateUpdaterRelease(
   github: Octokit,
   options: { owner: string; repo: string },
@@ -235,40 +223,20 @@ export async function createNightlyUpdaterPayloads(
   signatureOf: (url: string) => Promise<string> = getSignature,
   now: () => string = () => new Date().toISOString(),
 ) {
-  const platforms: Record<string, { signature: string; url: string }> = {};
-  const updaterAssets = assets.filter(
-    (asset) =>
-      matchStableUpdaterAsset(asset.name, fixedWebview)?.kind === 'url',
+  const version = `v${nightlyVersion}-alpha+${shortHash}`;
+  const platforms = await collectUpdaterPlatforms(
+    assets,
+    signatureOf,
+    version,
+    fixedWebview,
   );
-  for (const asset of updaterAssets) {
-    const match = matchStableUpdaterAsset(asset.name, fixedWebview);
-    if (match?.kind !== 'url') continue;
-    const signature = findUpdaterAssetPair(assets, asset.name);
-    const signatureValue = await signatureOf(signature.browser_download_url);
-    for (const target of match.targets) {
-      if (platforms[target])
-        throw new Error(`multiple updater assets for ${target}`);
-      platforms[target] = {
-        signature: signatureValue,
-        url: asset.browser_download_url,
-      };
-    }
-  }
   const updateData = {
-    version: `v${nightlyVersion}-alpha+${shortHash}`,
+    version,
     notes: 'Nightly build. Full changes see commit history.',
     pub_date: now(),
     platforms,
   };
-  const requiredTargets = fixedWebview
-    ? ['windows-x86_64']
-    : [
-        'windows-x86_64',
-        'windows-aarch64',
-        'darwin',
-        'darwin-aarch64',
-        'linux',
-      ];
+  const requiredTargets = requiredStableUpdaterTargets(fixedWebview);
   assertUpdaterManifest(updateData, requiredTargets);
 
   const proxyData = JSON.parse(JSON.stringify(updateData)) as typeof updateData;

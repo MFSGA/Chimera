@@ -1,10 +1,14 @@
 {
   "extends": "./tsconfig.prepare.json",
   "files": [
+    "src/release/sign-nightly-updater.ts",
+    "src/release/sign-nightly-updater_test.ts",
     "src/release/prepare-nightly.ts",
     "src/release/prepare-nightly_test.ts"
   ],
   "include": [
+    "src/release/sign-nightly-updater.ts",
+    "src/release/sign-nightly-updater_test.ts",
     "src/release/prepare-nightly.ts",
     "src/release/prepare-nightly_test.ts",
     "src/shared/*.ts"

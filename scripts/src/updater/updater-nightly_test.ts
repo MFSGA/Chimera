@@ -37,6 +37,14 @@ function paired(names: string[]) {
   return assets(names.flatMap((name) => [name, `${name}.sig`]));
 }
 
+// Model the Tauri envelope, independently of asset mapping. The signer
+// integration test exercises real .sig files with a disposable key.
+function signature(version = '0.15.3-alpha+abcdef0') {
+  return btoa(
+    `untrusted comment: fixture\nsignature\ntrusted comment: timestamp:1\tfile:app\tversion:${version}\nglobal signature\n`,
+  );
+}
+
 test('a Node import does not start GitHub updater mutations', () => {
   assert.equal(typeof resolveUpdater, 'function');
   assert.equal(nightlyBuildHash('v0.15.3-alpha+abcdef0123456789'), 'abcdef0');
@@ -99,7 +107,7 @@ test('standard updater builds all platform entries and valid proxied URLs', asyn
     false,
     async (url) => {
       signatures.push(url);
-      return 'unit-test-signature';
+      return signature();
     },
     () => '2026-11-12T04:00:00.000Z',
   );
@@ -113,10 +121,11 @@ test('standard updater builds all platform entries and valid proxied URLs', asyn
     'darwin',
     'darwin-aarch64',
   ]) {
-    assert.equal(updateData.platforms[target].signature, 'unit-test-signature');
+    assert.equal(updateData.platforms[target].signature, signature());
     assert.ok(
       updateData.platforms[target].url.startsWith('https://github.com/MFSGA/'),
     );
+    assert.equal(proxyData.platforms[target].signature, signature());
     assert.ok(
       proxyData.platforms[target].url.startsWith('https://gh-proxy.com/'),
     );
@@ -130,7 +139,7 @@ test('fixed WebView updater accepts only fixed assets and fails on missing signa
     '0.15.3',
     'abcdef0',
     true,
-    async () => 'signed',
+    async () => signature(),
   );
   assert.ok(result.updateData.platforms['windows-x86_64']);
   assert.equal(result.updateData.platforms['darwin'], undefined);
@@ -140,7 +149,7 @@ test('fixed WebView updater accepts only fixed assets and fails on missing signa
       '0.15.3',
       'abcdef0',
       true,
-      async () => 'signed',
+      async () => signature(),
     ),
     /missing updater signature/,
   );
@@ -153,7 +162,7 @@ test('missing targets and duplicate updater assets cause failure before publishi
       '0.15.3',
       'abcdef0',
       false,
-      async () => 'signed',
+      async () => signature(),
     ),
     /missing updater platform/,
   );
@@ -163,10 +172,40 @@ test('missing targets and duplicate updater assets cause failure before publishi
       '0.15.3',
       'abcdef0',
       true,
-      async () => 'signed',
+      async () => signature(),
     ),
     /multiple updater assets/,
   );
+});
+
+// Reproduce the actual Windows and AppImage versions from run 52468823060.
+// A single stale pair must block generation of both manifests.
+test('nightly feeds reject installer versions and a different seven-digit build hash', async () => {
+  for (const [name, version] of [
+    [stableNames[0], '0.15.3'],
+    [stableNames[1], '0.15.3'],
+    [stableNames[4], '0.15.3+alpha.0e1f88a'],
+    [stableNames[2], '0.15.3-alpha+1234567'],
+    [fixedNames[0], '0.15.3'],
+  ]) {
+    await assert.rejects(
+      createNightlyUpdaterPayloads(
+        paired([...stableNames, ...fixedNames]),
+        '0.15.3',
+        '0e1f88a',
+        name === fixedNames[0],
+        async (url) =>
+          signature(
+            url.endsWith('/' + name + '.sig')
+              ? version
+              : '0.15.3-alpha+0e1f88a',
+          ),
+      ),
+      {
+        message: `Signed version mismatch for ${name}: ${version} != v0.15.3-alpha+0e1f88a`,
+      },
+    );
+  }
 });
 
 test('a missing updater tag allows creating a replacement release', async () => {

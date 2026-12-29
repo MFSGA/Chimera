@@ -151,7 +151,8 @@ export async function performChunkedUpload<T>(
 
       const now = Date.now();
       const elapsed = now - lastLogTime;
-      if (elapsed >= 1000 || data.done) {
+      // A final acknowledgement can arrive before the clock advances.
+      if (elapsed >= 1000 || (data.done && elapsed > 0)) {
         const speed = ((endExclusive - lastLogUploaded) / elapsed) * 1000;
         lastLogTime = now;
         lastLogUploaded = endExclusive;
