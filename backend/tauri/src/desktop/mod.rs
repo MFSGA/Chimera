@@ -9,3 +9,5 @@ pub mod hotkey;
 pub mod instance;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod main_thread;
+#[cfg(all(desktop, test))]
+pub(crate) mod test_process;

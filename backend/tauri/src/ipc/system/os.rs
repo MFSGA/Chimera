@@ -195,6 +195,16 @@ mod tests {
         use tauri::{Listener as _, Manager as _, WebviewWindowBuilder};
         use tauri_specta::{Event as _, collect_events};
 
+        use crate::desktop::test_process;
+        const CASE: &str = "ipc::system::os::tests::a_committed_switch_wakes_the_new_window_if_the_queue_is_not_empty";
+        const MARKER: &str = "selected window woken and client stopped";
+        // MockRuntime destroys runtime windows without emitting Destroyed to
+        // the manager. The parent owns the temporary database until child exit.
+        let Some(mode) = test_process::mode(CASE) else {
+            test_process::run(CASE, "windows", 0, MARKER).await;
+            return;
+        };
+        assert_eq!(mode, "windows");
         let app = tauri::test::mock_app();
         tauri_specta::Builder::<tauri::test::MockRuntime>::new()
             .events(collect_events![
@@ -202,7 +212,7 @@ mod tests {
                 StateChangedEvent
             ])
             .mount_events(&app);
-        let (client, _) = recording_client(false).await;
+        let (client, events) = recording_client(false).await;
         app.manage(client.clone());
         app.manage(PendingDeepLinks::default());
         let pending = app.state::<PendingDeepLinks>();
@@ -237,9 +247,14 @@ mod tests {
             Err(std::sync::mpsc::TryRecvError::Empty)
         ));
         client.request_shutdown();
-        tokio::time::timeout(std::time::Duration::from_secs(5), client.tasks().wait())
+        tokio::time::timeout(std::time::Duration::from_secs(5), client.wait_shutdown())
             .await
-            .expect("the recording client must release the window listener fixture");
+            .expect("the recording client must release the window listener fixture")
+            .expect("the recording core must stop");
+        let mirror = crate::utils::dirs::chimera_config_path().unwrap();
+        assert!(mirror.is_file(), "the legacy save must actually run");
+        assert_eq!(events.lock().unwrap().last(), Some(&"stop"));
+        println!("{MARKER}");
     }
 
     #[test]

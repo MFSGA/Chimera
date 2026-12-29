@@ -34,7 +34,34 @@ pub(crate) fn install(paths: &PathResolver) {
 }
 
 pub(crate) fn current() -> Result<PathResolver, DiscoverError> {
-    STARTUP_PATHS.get().cloned().map_or_else(discover, Ok)
+    #[cfg(not(test))]
+    let fallback = discover;
+    #[cfg(test)]
+    let fallback = test_paths;
+    STARTUP_PATHS.get().cloned().map_or_else(fallback, Ok)
+}
+
+// Legacy test clients still use the process facade for compatibility files.
+// Never discover the user's directories, even if environment overrides exist.
+// A multithreaded test that requires shared files must inject its own resolver.
+#[cfg(test)]
+fn test_paths() -> Result<PathResolver, DiscoverError> {
+    thread_local! {
+        static ROOT: tempfile::TempDir = tempfile::tempdir().expect("private desktop test root");
+    }
+    ROOT.with(|directory| {
+        let root = Utf8PathBuf::from_path_buf(directory.path().to_owned()).map_err(|path| {
+            DiscoverError::NotUtf8 {
+                root: chimera_paths::Root::Config,
+                path,
+            }
+        })?;
+        Ok(PathResolver::with_base_dirs_and_install_dir(
+            root.join("config"),
+            root.join("data"),
+            executable_install_dir(),
+        ))
+    })
 }
 
 /// Collects the host inputs once and resolves the process's directories from them. `run()`
@@ -109,6 +136,51 @@ fn e2e_roots_for(
         data,
         install_dir,
     ))
+}
+
+// Exercise the implicit legacy lookup with conflicting, parent-owned
+// environment roots. No test here may look up or change an installed app.
+#[cfg(all(test, desktop))]
+#[tokio::test]
+async fn uninstalled_legacy_paths_are_private_to_each_test_thread() {
+    use crate::{desktop::test_process, utils::dirs};
+
+    const CASE: &str = "host_paths::uninstalled_legacy_paths_are_private_to_each_test_thread";
+    const MARKER: &str = "legacy paths isolated";
+    let Some(mode) = test_process::mode(CASE) else {
+        test_process::run(CASE, "paths", 0, MARKER).await;
+        return;
+    };
+    assert_eq!(mode, "paths");
+    let workers = ["first", "second"].map(|value| {
+        std::thread::spawn(move || {
+            let paths = current().unwrap();
+            let config = paths.app_config_dir().as_std_path();
+            let data = paths.app_data_dir().as_std_path();
+            let root = std::env::temp_dir();
+            for (path, name) in [(config, "config"), (data, "data")] {
+                assert!(path.starts_with(&root));
+                assert_ne!(path, root.join(name));
+            }
+            assert_ne!(config, data);
+            let profiles = dirs::app_profiles_dir().unwrap();
+            let logs = dirs::app_logs_dir().unwrap();
+            assert_eq!(profiles, config.join("profiles"));
+            assert_eq!(logs, data.join("logs"));
+            for directory in [profiles, logs] {
+                let file = directory.join("fixture");
+                assert!(!file.try_exists().unwrap());
+                std::fs::write(&file, value).unwrap();
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), value);
+            }
+            (config.to_owned(), data.to_owned())
+        })
+    });
+    let [first, second] = workers.map(|worker| worker.join());
+    let (first, second) = (first.unwrap(), second.unwrap());
+    assert_ne!(first.0, second.0);
+    assert_ne!(first.1, second.1);
+    println!("{MARKER}");
 }
 
 // Installing the process resolver is irreversible. Keep the process-global
