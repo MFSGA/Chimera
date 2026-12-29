@@ -51,7 +51,72 @@
       "retry": "再試行"
     },
     "startup_failure": {
-      "exit": "終了"
-    }
+      "unresolved_path": "パスを解決できませんでした。以下の詳細を確認してください。",
+      "heading": "起動できませんでした",
+      "path": "パス",
+      "details": "詳細",
+      "open_containing": "ファイルの場所を開く",
+      "open_backups": "バックアップフォルダーを開く",
+      "open_logs": "ログフォルダーを開く",
+      "copy": "詳細をコピー",
+      "copied": "コピーしました",
+      "copy_failed": "コピーできませんでした",
+      "open_failed": "フォルダーを開けませんでした",
+      "exit": "終了",
+      "directories": {
+        "description": "アプリのディレクトリを使用できません。",
+        "recovery": "権限とディスクの空き容量を確認してください。ポータブル版は書き込み可能な場所に移動してください。"
+      },
+      "migration_failed": {
+        "description": "設定の移行を完了できませんでした。",
+        "recovery": "表示された問題を修正するか、利用可能なバックアップから設定を復元してください。"
+      },
+      "newer_version": {
+        "description": "これらのファイルは新しいバージョンで作成されました。",
+        "recovery": "新しいバージョンの Clash Chimera をインストールするか、互換性のあるバックアップを復元してください。"
+      },
+      "user_config": {
+        "description": "設定ファイルの読み込みまたは検証に失敗しました。",
+        "recovery": "以下のファイルを修正するか、バックアップフォルダーから復元してください。"
+      },
+      "core_runtime_directory": {
+        "description": "コアの実行ディレクトリを使用できません。",
+        "recovery": "まず権限を確認してください。すべての Clash Chimera プロセスを終了してから、このディレクトリを削除して再起動できます。"
+      },
+      "jobs_database": {
+        "description": "タスクデータベースを使用できません。",
+        "recovery": "このファイルにはタスク履歴のみが保存されています。jobs.redb を削除または移動してから再起動できます。"
+      },
+      "web_view2": {
+        "description": "WebView2 ランタイムを使用できません。",
+        "recovery": "ポータブル版を再ダウンロードするか、Clash Chimera を再インストールしてください。",
+        "portable_recovery": "ポータブル版パッケージを再ダウンロードしてください。",
+        "installed_recovery": "Clash Chimera を再インストールしてください。"
+      },
+      "logging": {
+        "description": "アプリのログを使用できません。",
+        "recovery": "ログ保存先の権限とディスクの空き容量を確認してください。"
+      },
+      "storage_location": {
+        "description": "保存場所の設定を使用できません。",
+        "recovery": "下に示す環境変数または storage-location.yaml を修正または削除してから、再起動してください。"
+      },
+      "permission": {
+        "description": "必要なファイルまたはディレクトリへのアクセスが拒否されました。",
+        "recovery": "以下のパスの権限を確認し、現在のアカウントで読み書きできるようにしてください。"
+      },
+      "busy": {
+        "description": "必要なファイルまたはディレクトリが使用中です。",
+        "recovery": "他の Clash Chimera プロセスを終了し、ファイルのロックを解除してから再起動してください。"
+      },
+      "internal": {
+        "description": "内部エラーにより起動できませんでした。",
+        "recovery": "詳細をコピーし、バージョンとログを添えて問題を報告してください。"
+      }
+    },
+    "verified_migration_backup": "検証済みの移行バックアップ",
+    "startup_stage": "起動段階",
+    "client_initialization": "アプリケーションの初期化に失敗しました。",
+    "check_startup_path": "以下のパスとエラーの詳細を確認し、既存の設定ファイルは残してください。"
   }
 }

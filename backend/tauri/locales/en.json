@@ -51,7 +51,72 @@
       "retry": "Retry"
     },
     "startup_failure": {
-      "exit": "Exit"
-    }
+      "unresolved_path": "Path could not be resolved; see details below.",
+      "heading": "Startup failed",
+      "path": "Path",
+      "details": "Details",
+      "open_containing": "Open containing folder",
+      "open_backups": "Open backups folder",
+      "open_logs": "Open logs folder",
+      "copy": "Copy details",
+      "copied": "Copied",
+      "copy_failed": "Could not copy details",
+      "open_failed": "Could not open folder",
+      "exit": "Exit",
+      "directories": {
+        "description": "An application directory is unavailable.",
+        "recovery": "Check permissions and free disk space. Move a portable installation to a writable location."
+      },
+      "migration_failed": {
+        "description": "The configuration migration could not finish.",
+        "recovery": "Correct the reported problem, or restore your configuration from an available backup."
+      },
+      "newer_version": {
+        "description": "These files were written by a newer version.",
+        "recovery": "Install a newer version of Clash Chimera, or restore a compatible backup."
+      },
+      "user_config": {
+        "description": "A configuration file could not be read or validated.",
+        "recovery": "Correct the file shown below, or restore it from the backups folder."
+      },
+      "core_runtime_directory": {
+        "description": "The core runtime directory is unavailable.",
+        "recovery": "Exit all Clash Chimera processes before removing this directory, then restart. Check its permissions first."
+      },
+      "jobs_database": {
+        "description": "The jobs database is unavailable.",
+        "recovery": "This file stores only task history. You can delete or move jobs.redb, then restart."
+      },
+      "web_view2": {
+        "description": "The WebView2 runtime is unavailable.",
+        "recovery": "Download the portable package again, or reinstall Clash Chimera.",
+        "portable_recovery": "Download the portable package again.",
+        "installed_recovery": "Reinstall Clash Chimera."
+      },
+      "logging": {
+        "description": "Application logging is unavailable.",
+        "recovery": "Check permissions and free disk space at the log location."
+      },
+      "storage_location": {
+        "description": "A storage location setting cannot be used.",
+        "recovery": "Correct or remove the environment variable or storage-location.yaml named below, then restart."
+      },
+      "permission": {
+        "description": "Access to a required file or directory was denied.",
+        "recovery": "Check permissions for the path below and ensure your account can read and write it."
+      },
+      "busy": {
+        "description": "A required file or directory is busy.",
+        "recovery": "Exit other Clash Chimera processes and release the file lock, then restart."
+      },
+      "internal": {
+        "description": "An internal error prevented startup.",
+        "recovery": "Copy the details and submit an issue with the version and logs."
+      }
+    },
+    "verified_migration_backup": "Verified migration backup",
+    "startup_stage": "during",
+    "client_initialization": "The application could not finish initializing.",
+    "check_startup_path": "Check the path and error details below. Keep your existing configuration files."
   }
 }

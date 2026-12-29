@@ -585,6 +585,14 @@ mod process_tests {
         assert!(error.to_string().contains("migration subprocess reported"));
         let report = capture.lock().clone().unwrap();
         assert_eq!(report.failure.stage, StartupStage::MigrationRun);
+        assert_eq!(
+            report.version,
+            format!(
+                "Clash Chimera {} ({})",
+                env!("CHIMERA_VERSION"),
+                env!("COMMIT_HASH")
+            )
+        );
         assert_eq!(report.backups_dir, Some(paths.backups_dir()));
         assert_eq!(fs::read(paths.chimera_config_path()).unwrap(), original);
         assert!(!paths.application_config_path().exists());
