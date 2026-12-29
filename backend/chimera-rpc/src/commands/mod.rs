@@ -1,4 +1,5 @@
 //! Linked shared command declarations backed by the existing Core owners.
+pub mod archive;
 pub mod logs;
 pub mod meta;
 pub mod profile;

@@ -284,7 +284,7 @@ async fn http_logs_archive(
         "logs_archive",
         None,
     );
-    let result = dispatch_with_audit::<Response, _>(&audit, || {
+    let result = dispatch_with_audit(&audit, || {
         rpc.authority().admit(
             crate::permission::declared(crate::permission::LOGS_ARCHIVE),
             RpcTarget::Http,
@@ -295,10 +295,46 @@ async fn http_logs_archive(
             crate::permission::declared(crate::permission::LOGS_ARCHIVE),
             &auth.as_ref().expect("admitted caller").permissions,
         )?;
-        Err::<std::future::Ready<crate::registry::RpcCompletion<Response>>, _>(RpcError::new(
-            "unsupported",
-            "shared diagnostic archive owner is not available",
-        ))
+        Ok(unreported(async move {
+            let paths = rpc.dependencies.paths.clone();
+            let archive =
+                crate::commands::archive::logs_archive(paths, rpc.dependencies.client.clone())
+                    .await
+                    .map_err(|error| match visibility {
+                        chimera_rpc_protocol::ResponseVisibility::Full => {
+                            RpcError::new("application_error", error.to_string())
+                        }
+                        chimera_rpc_protocol::ResponseVisibility::Public => {
+                            RpcError::new("application_error", "internal error")
+                        }
+                    })?;
+            let file = tokio::fs::File::open(&archive)
+                .await
+                .map_err(|error| application_error_for(visibility, error))?;
+            let body = stream::try_unfold((file, archive), |(mut file, _archive)| async move {
+                use tokio::io::AsyncReadExt;
+
+                let mut bytes = vec![0; 64 * 1024];
+                let count = file.read(&mut bytes).await?;
+                if count == 0 {
+                    return Ok::<_, std::io::Error>(None);
+                }
+                bytes.truncate(count);
+                Ok(Some((bytes, (file, _archive))))
+            });
+            let file_name = format!(
+                "{}-log.zip",
+                jiff::ZonedDateTime::now().strftime("%Y-%m-%d")
+            );
+            Response::builder()
+                .header("content-type", "application/zip")
+                .header(
+                    "content-disposition",
+                    format!("attachment; filename=\"{file_name}\""),
+                )
+                .body(Body::from_stream(body))
+                .map_err(|error| application_error_for(visibility, error))
+        }))
     })
     .await
     .unwrap_or_else(|error| http_rpc_error(error).into_response());

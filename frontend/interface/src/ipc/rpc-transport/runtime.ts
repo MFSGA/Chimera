@@ -17,3 +17,28 @@ export function detectRuntime(): RuntimeInfo {
     },
   };
 }
+
+export interface BrowserAdapter {
+  alert: (message: string) => void;
+  confirm: (message: string) => boolean;
+  navigate: (url: string) => void;
+  openExternal: (url: string) => void;
+  download: (url: string) => void;
+}
+
+export function createBrowserAdapter(
+  surface: Surface = detectRuntime().platform.surface,
+): BrowserAdapter | null {
+  if (surface !== 'browser' || typeof window === 'undefined') return null;
+  return {
+    alert: (message) => window.alert(message),
+    confirm: (message) => window.confirm(message),
+    navigate: (url) => window.location.assign(url),
+    openExternal: (url) => window.open(url, '_blank', 'noopener,noreferrer'),
+    download: (url) => {
+      const anchor = window.document.createElement('a');
+      anchor.href = url;
+      anchor.click();
+    },
+  };
+}

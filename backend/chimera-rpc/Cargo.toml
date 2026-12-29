@@ -9,12 +9,11 @@ authors.workspace = true
 http = [
   'dep:axum', 'dep:hyper-util', 'dep:futures', 'dep:ipnet', 'dep:ractor',
   'dep:reqwest', 'dep:rustls', 'dep:tokio-rustls', 'dep:tokio-tungstenite',
-  'dep:tokio-util', 'dep:uuid', 'dep:percent-encoding', 'dep:chimera-owner-support',
+  'dep:tokio-util', 'dep:uuid', 'dep:percent-encoding',
 ]
 local-server = [
   'chimera-rpc-protocol/frame-io',
   'dep:chimera-single-instance',
-  'dep:chimera-owner-support',
   'dep:tokio-util',
   'dep:uuid',
   'dep:ractor',
@@ -33,7 +32,9 @@ percent-encoding = { version = '2.3.1', optional = true }
 parking_lot = '0.12'
 ractor = { version = '0.16', optional = true }
 chimera-single-instance = { path = '../chimera-single-instance', optional = true }
-chimera-owner-support = { path = '../chimera-owner-support', optional = true }
+chimera-observers = { path = '../chimera-observers', default-features = false }
+chimera-owner-support = { path = '../chimera-owner-support', default-features = false }
+chimera-diagnose = { path = '../chimera-diagnose' }
 tokio-util = { workspace = true, optional = true }
 uuid = { version = '1', features = ['v4'], optional = true }
 chimera-logging = { path = "../chimera-runtime/crates/chimera-logging", features = ["specta"] }
@@ -50,6 +51,8 @@ chimera-rpc-protocol = { path = '../chimera-rpc-protocol', default-features = fa
 chimera-runtime-values = { path = '../chimera-runtime-values', default-features = false }
 chimera-contracts = { path = '../chimera-contracts', default-features = false }
 chimera-core = { path = '../chimera-core', default-features = false }
+dirs = '7'
+jiff = '1'
 anyhow = '1'
 base64 = '0.23'
 async-trait = '0.1.77'
