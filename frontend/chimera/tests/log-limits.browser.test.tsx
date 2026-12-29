@@ -5,12 +5,19 @@ import { expect, test, vi } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import { m } from '@/paraglide/messages';
+import { byteUnitLabel } from '@/utils/information-unit';
+import CoreLogStorageConfig from '../src/pages/(main)/main/settings/chimera/logs/_modules/core-log-storage-config';
 import LogFileConfig from '../src/pages/(main)/main/settings/chimera/logs/_modules/log-file-config';
 
 const save = vi.hoisted(() => vi.fn());
 vi.mock('@chimera/interface', () => ({
   useSetting: (key: string) => {
     const defaults: Record<string, unknown> = {
+      core_logs: {
+        shard_size_mib: 16,
+        max_size_mib: 64,
+        compression: 'trained',
+      },
       max_log_files: 7,
       max_log_file_size: 10,
     };
@@ -26,6 +33,119 @@ vi.mock('@chimera/interface', () => ({
     };
   },
 }));
+
+test('an arbitrary shard raises the minimum, preserves compression and disables smaller budgets', async () => {
+  save.mockClear();
+  await render(
+    <ToastProvider>
+      <CoreLogStorageConfig />
+    </ToastProvider>,
+  );
+
+  const shard = page.getByRole('combobox', {
+    name: m.settings_clash_settings_core_log_shard_size_label(),
+  });
+  const budget = page.getByRole('combobox', {
+    name: m.settings_clash_settings_core_log_max_size_label(),
+  });
+  const compression = page.getByRole('combobox', {
+    name: m.settings_clash_settings_core_log_compression_label(),
+  });
+  await expect
+    .element(compression)
+    .toHaveTextContent(
+      m.settings_clash_settings_core_log_compression_trained(),
+    );
+  const unit = byteUnitLabel('MiB');
+  await shard.fill('45');
+  await userEvent.keyboard('{Enter}');
+  await expect.element(budget).toHaveValue('90');
+  expect(save).toHaveBeenCalledWith('core_logs', {
+    shard_size_mib: 45,
+    max_size_mib: 90,
+    compression: 'trained',
+  });
+  await expect
+    .element(page.getByText(m.settings_logs_min_budget({ min: '90 ' + unit })))
+    .toBeVisible();
+
+  await compression.click();
+  await expect
+    .element(
+      page.getByRole('option', {
+        name: m.settings_clash_settings_core_log_compression_trained(),
+      }),
+    )
+    .toBeVisible();
+  await userEvent.keyboard('{Escape}');
+  await expect
+    .element(compression)
+    .toHaveTextContent(
+      m.settings_clash_settings_core_log_compression_trained(),
+    );
+  await budget.click();
+  await expect
+    .element(page.getByRole('option', { name: /^64 / }))
+    .toBeDisabled();
+  await budget.fill('89');
+  await userEvent.keyboard('{Enter}');
+  await expect.element(budget).toHaveAttribute('aria-invalid', 'true');
+  expect(save).toHaveBeenCalledTimes(1);
+  await budget.fill('4096');
+  await userEvent.keyboard('{Enter}');
+  expect(save).toHaveBeenLastCalledWith('core_logs', {
+    shard_size_mib: 45,
+    max_size_mib: 4096,
+    compression: 'trained',
+  });
+  await shard.fill('256');
+  await userEvent.keyboard('{Enter}');
+  expect(save).toHaveBeenLastCalledWith('core_logs', {
+    shard_size_mib: 256,
+    max_size_mib: 4096,
+    compression: 'trained',
+  });
+});
+
+test('a larger core log shard expands the budget atomically and a smaller shard keeps it', async () => {
+  save.mockClear();
+  await render(
+    <ToastProvider>
+      <CoreLogStorageConfig />
+    </ToastProvider>,
+  );
+
+  const shard = page.getByRole('combobox', {
+    name: m.settings_clash_settings_core_log_shard_size_label(),
+  });
+  const budget = page.getByRole('combobox', {
+    name: m.settings_clash_settings_core_log_max_size_label(),
+  });
+  await shard.fill('48');
+  await userEvent.keyboard('{Enter}');
+  await expect.element(budget).toHaveValue('96');
+  await budget.fill('128');
+  await userEvent.keyboard('{Enter}');
+  await expect.element(budget).toHaveValue('128');
+  await shard.fill('16');
+  await userEvent.keyboard('{Enter}');
+  await expect.element(shard).toHaveValue('16');
+  await expect.element(budget).toHaveValue('128');
+  expect(save.mock.calls).toEqual([
+    [
+      'core_logs',
+      { shard_size_mib: 48, max_size_mib: 96, compression: 'trained' },
+    ],
+    [
+      'core_logs',
+      { shard_size_mib: 48, max_size_mib: 128, compression: 'trained' },
+    ],
+    [
+      'core_logs',
+      { shard_size_mib: 16, max_size_mib: 128, compression: 'trained' },
+    ],
+  ]);
+});
 
 test('app log limits save the widened maxima and restore invalid drafts with a toast', async () => {
   save.mockClear();

@@ -199,6 +199,7 @@
   "settings_debug_utils_open_log_directory": "ログディレクトリを開く",
   "settings_chimera_logs": "ログ設定",
   "settings_chimera_max_log_files_label": "ログファイルの最大数",
+  "settings_logs_min_budget": "ローテーションサイズの 2 倍以上（現在の下限は {min}）",
   "settings_logs_presets": "{label}のプリセット",
   "settings_logs_use_value": "{value} を使用",
   "settings_logs_default": "既定",

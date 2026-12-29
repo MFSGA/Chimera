@@ -27,7 +27,7 @@
     "test:update-policy": "pnpm -w exec vitest run frontend/chimera/tests/update-policy.test.ts",
     "test:block-task-store": "pnpm -w exec vitest run frontend/chimera/tests/block-task-store.test.ts",
     "test:hotkey-model": "pnpm -w exec vitest run frontend/chimera/tests/hotkey-model.test.ts",
-    "test:log-settings": "pnpm -w exec vitest run frontend/chimera/tests/log-settings.test.ts",
+    "test:log-settings": "pnpm -w exec vitest run frontend/chimera/tests/log-limits.browser.test.tsx",
     "test:custom-css": "pnpm -w exec vitest run frontend/chimera/tests/custom-css-items.test.ts",
     "test:localization": "pnpm -w exec vitest run frontend/chimera/tests/localization.test.ts",
     "test:traffic": "pnpm -w exec vitest run frontend/chimera/tests/traffic-search.test.ts frontend/chimera/tests/traffic-sankey-layout.test.ts frontend/chimera/tests/traffic-view-settings.test.ts frontend/chimera/tests/rule-rank.test.ts frontend/interface/tests/traffic-report-query.test.ts",

@@ -199,6 +199,7 @@
   "settings_debug_utils_open_log_directory": "打开日志目录",
   "settings_chimera_logs": "日志设置",
   "settings_chimera_max_log_files_label": "最大日志文件数量",
+  "settings_logs_min_budget": "至少为轮转大小的两倍（当前下限 {min}）",
   "settings_logs_presets": "{label}的预设值",
   "settings_logs_use_value": "使用 {value}",
   "settings_logs_default": "默认",

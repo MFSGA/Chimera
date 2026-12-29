@@ -2,7 +2,70 @@ import { cn } from '@chimera/utils';
 import { cva } from 'class-variance-authority';
 import { motion, useReducedMotion } from 'motion/react';
 import { Slot } from 'radix-ui';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, PointerEvent } from 'react';
+import {
+  floatingSurfaceVariants,
+  type FloatingSurfaceVariant,
+} from './glass-surface';
+import { getPopupRevealMotion } from './m3e-motion';
+
+const MotionSlot = motion.create(Slot.Root);
+
+export type MenuVariant = 'default' | 'launcher';
+
+export type MenuDensity = 'comfortable' | 'compact';
+
+export type MenuSurfaceVariant = FloatingSurfaceVariant;
+
+export const menuSurfaceVariants = cva(
+  'relative z-50 w-full overflow-auto rounded-large p-1',
+  {
+    variants: {
+      surface: {
+        solid: floatingSurfaceVariants({ surface: 'solid' }),
+        glass: floatingSurfaceVariants({ surface: 'glass' }),
+      },
+    },
+    defaultVariants: {
+      surface: 'solid',
+    },
+  },
+);
+
+export const menuContentVariants = cva('', {
+  variants: {
+    variant: {
+      default: '',
+      launcher: [
+        'flex min-w-[min(11rem,var(--radix-popper-available-width,11rem))]',
+        'max-w-[var(--radix-popper-available-width,calc(100vw-1rem))]',
+        'flex-col gap-1 overflow-x-hidden overflow-y-auto p-0.5',
+        'rounded-none border-0 bg-transparent shadow-none backdrop-blur-none',
+        'supports-[backdrop-filter]:bg-transparent supports-[backdrop-filter]:backdrop-blur-none',
+      ],
+    },
+  },
+  defaultVariants: {
+    variant: 'default',
+  },
+});
+
+export const menuGroupVariants = cva('', {
+  variants: {
+    variant: {
+      default: 'flex flex-col gap-0.5',
+      launcher: [
+        'flex flex-col gap-0.5',
+        '[&>*:not([role=separator]):not([role=group]):first-child:not(:only-child)]:rounded-b-small',
+        '[&>*:not([role=separator]):not([role=group]):last-child:not(:only-child)]:rounded-t-small',
+        '[&>*:not([role=separator]):not([role=group]):not(:first-child):not(:last-child)]:rounded-small',
+      ],
+    },
+  },
+  defaultVariants: {
+    variant: 'default',
+  },
+});
 
 export const menuItemVariants = cva(
   [
@@ -79,47 +142,134 @@ export const menuItemVariants = cva(
   },
 );
 
-const MotionSlot = motion.create(Slot.Root);
+export const menuLabelVariants = cva(
+  'flex cursor-default items-center justify-start gap-2 outline-hidden',
+  {
+    variants: {
+      variant: {
+        default: 'text-on-surface-variant px-3 text-xs font-medium',
+        launcher: 'text-primary h-auto px-4 pt-2 pb-1 text-xs font-medium',
+      },
+      density: {
+        comfortable: '',
+        compact: '',
+      },
+      inGroup: {
+        true: '',
+        false: '',
+      },
+    },
+    compoundVariants: [
+      {
+        variant: 'default',
+        density: 'comfortable',
+        className: 'min-h-10 py-2',
+      },
+      {
+        variant: 'default',
+        density: 'compact',
+        className: 'min-h-8 py-1.5',
+      },
+      {
+        variant: 'launcher',
+        inGroup: true,
+        className: [
+          'text-on-surface-variant min-h-9 px-4 py-2 text-xs font-medium',
+          'rounded-extra-large bg-surface-container-high border-outline-variant/50 shadow-shadow/15 border shadow-sm',
+        ],
+      },
+    ],
+    defaultVariants: {
+      variant: 'default',
+      density: 'comfortable',
+      inGroup: false,
+    },
+  },
+);
 
-const menuSurfaceVariants = cva([
-  'relative z-50 w-full overflow-auto rounded',
-  'dark:text-on-surface',
-  'bg-inverse-on-surface dark:bg-surface',
-  'shadow-background shadow-sm',
-  'border-outline-variant/50 dark:border-outline-variant/15 border',
-]);
+export const menuSeparatorVariants = cva('', {
+  variants: {
+    variant: {
+      default: 'bg-outline-variant/50 mx-2 my-1 h-px',
+      launcher: 'h-1 bg-transparent',
+    },
+  },
+  defaultVariants: {
+    variant: 'default',
+  },
+});
+
+/**
+ * Prevents Radix's submenu trigger leave handler from closing a flipped submenu
+ * when the pointer moves directly into its controlled content before an
+ * intermediate `pointermove` updates Radix's horizontal direction ref.
+ */
+export function preserveSubmenuOnEnterContent(
+  event: PointerEvent<HTMLElement>,
+) {
+  if (event.defaultPrevented) return;
+
+  const contentId = event.currentTarget.getAttribute('aria-controls');
+  if (!contentId) return;
+
+  const ownerDocument = event.currentTarget.ownerDocument;
+  const subContent = ownerDocument.getElementById(contentId);
+  const NodeCtor = ownerDocument.defaultView?.Node ?? Node;
+
+  if (
+    subContent &&
+    event.relatedTarget instanceof NodeCtor &&
+    subContent.contains(event.relatedTarget)
+  ) {
+    event.preventDefault();
+  }
+}
 
 /** The shared popup surface and opening motion for project menus. */
 export function MenuSurface({
   asChild,
+  surface = 'solid',
+  slide,
   children,
   className,
   style,
+  'data-side': side,
+  'data-align': align,
   ...props
-}: ComponentProps<typeof motion.div> & { asChild?: boolean }) {
-  const reduceMotion = useReducedMotion();
+}: ComponentProps<typeof motion.div> & {
+  asChild?: boolean;
+  surface?: MenuSurfaceVariant;
+  slide?: boolean;
+  'data-side'?: string;
+  'data-align'?: string;
+}) {
+  const reduceMotion = Boolean(useReducedMotion());
   const Surface = asChild ? MotionSlot : motion.div;
+  const reveal = getPopupRevealMotion({
+    side,
+    speed: 'fast',
+    slide,
+    reducedMotion: reduceMotion,
+  });
 
   return (
     <Surface
-      className={cn(menuSurfaceVariants(), className)}
+      data-side={side}
+      data-align={align}
+      className={cn(menuSurfaceVariants({ surface }), className)}
       style={{
         ...style,
-        maxHeight: 'var(--radix-popper-available-height)',
+        maxHeight:
+          'var(--radix-popper-available-height, var(--radix-context-menu-content-available-height))',
         transformOrigin:
           'var(--radix-menubar-content-transform-origin, ' +
           'var(--radix-dropdown-menu-content-transform-origin, ' +
           'var(--radix-dropdown-menu-sub-content-transform-origin, ' +
-          'var(--radix-popper-transform-origin, top))))',
+          'var(--radix-context-menu-content-transform-origin, ' +
+          'var(--radix-context-menu-sub-content-transform-origin, ' +
+          'var(--radix-popper-transform-origin, top))))))',
       }}
-      initial={reduceMotion ? false : { opacity: 0, scaleY: 0.9 }}
-      animate={{ opacity: 1, scaleY: 1 }}
-      exit={{ opacity: 0, scaleY: 0.9 }}
-      transition={
-        reduceMotion
-          ? { duration: 0 }
-          : { type: 'spring', bounce: 0, duration: 0.35 }
-      }
+      {...reveal}
       {...props}
     >
       {children}

@@ -199,6 +199,7 @@
   "settings_debug_utils_open_log_directory": "Открыть директорию журналов",
   "settings_chimera_logs": "Настройки журналов",
   "settings_chimera_max_log_files_label": "Максимальное количество файлов журнала",
+  "settings_logs_min_budget": "Не менее двух размеров ротации (сейчас минимум {min}).",
   "settings_logs_presets": "Варианты для настройки «{label}»",
   "settings_logs_use_value": "Использовать {value}",
   "settings_logs_default": "По умолчанию",
