@@ -15,6 +15,14 @@ pub(crate) const APP_NAME: &str = "clash-chimera";
 #[cfg(feature = "verge-dev")]
 pub(crate) const APP_NAME: &str = "clash-chimera-dev";
 
+/// The single-instance endpoints of this build, apart from the other build's.
+#[cfg(all(desktop, not(feature = "verge-dev")))]
+pub(crate) const INSTANCE_NAMESPACE: chimera_single_instance::endpoint::Namespace =
+    chimera_single_instance::endpoint::Namespace::new("clash-chimera-instance");
+#[cfg(all(desktop, feature = "verge-dev"))]
+pub(crate) const INSTANCE_NAMESPACE: chimera_single_instance::endpoint::Namespace =
+    chimera_single_instance::endpoint::Namespace::new("clash-chimera-dev-instance");
+
 /// Collects the host inputs once and resolves the process's directories from them. `run()`
 /// calls this once and passes the resolver down.
 #[cfg(feature = "e2e")]

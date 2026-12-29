@@ -38,7 +38,7 @@ use crate::client::hotkey::{
 
 /// The main process waits for the migration-only child before constructing
 /// Core/Service/Jobs owners or creating compatibility defaults. The child is
-/// launched only after Tauri's single-instance plugin claimed the primary.
+/// launched only after the desktop instance claim.
 fn finish_migration_startup(
     paths: &PathResolver,
     capture: &parking_lot::Mutex<Option<crate::startup_failure::Report>>,
@@ -155,7 +155,7 @@ pub fn setup(
     ));
     let stop_strategy = Arc::new(AtomicStopStrategy::new(StopStrategy::default()));
     app.manage(Arc::clone(&stop_strategy));
-    // The desktop executable handles windows_shutdown_helper_entry in main.rs.
+    // The desktop executable handles windows_shutdown_helper_entry in cmds::run_if_asked.
     let local_control = crate::startup_failure::report_boundary_with_backup_and_capture(
         (|| {
             let shutdown_helper =
@@ -629,6 +629,11 @@ impl StartupFailureHost for TauriStartupFailureHost {
     }
 
     fn exit(&self, code: i32) {
+        // Partially initialized owners still need the endpoint until exit.
+        use tauri::Manager as _;
+        self.handle
+            .state::<crate::utils::exit::ExitBoundary>()
+            .notify_shutdown();
         self.handle.exit(code);
     }
 }

@@ -230,7 +230,8 @@ chimera-runtime-values = { path = "../chimera-runtime-values" }
 chimera-widget-protocol = { path = "../chimera-widget-protocol", features = ["ipc-host"] }
 os_pipe = "1"
 
-tauri-plugin-single-instance = { version = "2.4.2", features = ["deep-link"] }
+chimera-single-instance = { path = '../chimera-single-instance' }
+clap = { version = "4.5.4", features = ["derive"] }
 tauri-plugin-global-shortcut = "2.3.2"
 
 chimera-core-manager = { workspace = true }
@@ -273,7 +274,6 @@ objc2-app-kit = { version = "0.3.1", features = [
 objc2-foundation = { version = "0.3.1", features = ["NSGeometry"] }
 
 [dev-dependencies]
-chimera-single-instance = { path = '../chimera-single-instance' }
 chimera-rpc-protocol = { path = '../chimera-rpc-protocol', features = ['local-client'] }
 chimera-scripts = { path = "../chimera-scripts", features = ["test-support"] }
 chimera-core = { path = "../chimera-core", features = ["test-support"] }

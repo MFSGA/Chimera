@@ -3,8 +3,8 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use super::{
-    Ack, Claim, FrameError, Launch, MAX_FRAME_LEN, NotifyError, Peer, Primary, VERSION, claim,
-    notify_within, read_frame, write_frame,
+    Ack, Claim, FrameError, Launch, MAX_FRAME_LEN, NotifyError, Peer, Primary, ReceivedLaunch,
+    VERSION, claim, notify_within, read_frame, should_replace_primary, write_frame,
 };
 use crate::endpoint::{Endpoint, EndpointListener, Namespace};
 
@@ -14,6 +14,14 @@ fn launch(url: &str) -> Launch {
     Launch {
         args: vec!["clash-chimera".into(), url.into()],
         cwd: Some("work".into()),
+        elevated: false,
+    }
+}
+
+fn ordinary(url: &str) -> ReceivedLaunch {
+    ReceivedLaunch {
+        launch: launch(url),
+        yielding: false,
     }
 }
 
@@ -54,8 +62,31 @@ async fn launches_reach_the_primary_in_order_and_are_acknowledged() {
         let acknowledged = peer.notify(&launch(url)).await.unwrap();
         assert_eq!(acknowledged.primary_pid, std::process::id());
     }
-    assert_eq!(launches.recv().await, Some(launch("clash://first")));
-    assert_eq!(launches.recv().await, Some(launch("clash://second")));
+    assert_eq!(launches.recv().await, Some(ordinary("clash://first")));
+    assert_eq!(launches.recv().await, Some(ordinary("clash://second")));
+}
+
+#[tokio::test]
+async fn launches_queued_at_a_replaced_endpoint_are_received_first() {
+    let old_root = tempfile::tempdir().unwrap();
+    let new_root = tempfile::tempdir().unwrap();
+    let old = primary(old_root.path()).await.into_launches();
+    let mut new = primary(new_root.path()).await.into_launches();
+    let old_peer = peer(old_root.path()).await;
+    for url in ["clash://first", "clash://second"] {
+        old_peer.notify(&launch(url)).await.unwrap();
+    }
+    peer(new_root.path())
+        .await
+        .notify(&launch("clash://third"))
+        .await
+        .unwrap();
+
+    new.take_over(old);
+
+    for url in ["clash://first", "clash://second", "clash://third"] {
+        assert_eq!(new.recv().await, Some(ordinary(url)));
+    }
 }
 
 #[tokio::test]
@@ -95,7 +126,7 @@ async fn malformed_launches_do_not_stop_accepting() {
         }
     }
     peer.notify(&launch("clash://after")).await.unwrap();
-    assert_eq!(launches.recv().await, Some(launch("clash://after")));
+    assert_eq!(launches.recv().await, Some(ordinary("clash://after")));
 }
 
 #[tokio::test]
@@ -113,7 +144,16 @@ async fn an_unresponsive_primary_times_out() {
 #[tokio::test]
 async fn frames_round_trip_and_refuse_other_versions_and_oversized_bodies() {
     let mut bytes = Vec::new();
-    write_frame(&mut bytes, &Ack { pid: 42 }).await.unwrap();
+    write_frame(
+        &mut bytes,
+        &Ack {
+            pid: 42,
+            yielding: false,
+            shutting_down: false,
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(bytes[0], VERSION);
     let ack: Ack = read_frame(&mut bytes.as_slice()).await.unwrap();
     assert_eq!(ack.pid, 42);
@@ -133,7 +173,224 @@ async fn frames_round_trip_and_refuse_other_versions_and_oversized_bodies() {
     let huge = Launch {
         args: vec!["x".repeat(MAX_FRAME_LEN as usize)],
         cwd: None,
+        elevated: false,
     };
     let error = write_frame(&mut Vec::new(), &huge).await.unwrap_err();
     assert!(matches!(error, FrameError::TooLarge { .. }), "{error:?}");
+}
+
+#[test]
+fn replacement_follows_launch_and_primary_elevation() {
+    assert!(!should_replace_primary(false, false));
+    assert!(should_replace_primary(true, false));
+    assert!(!should_replace_primary(false, true));
+    assert!(!should_replace_primary(true, true));
+}
+
+#[tokio::test]
+async fn an_ordinary_launch_is_handed_over_without_yielding() {
+    let root = tempfile::tempdir().unwrap();
+    let mut launches = primary(root.path()).await.into_launches_with(false);
+    launches.allow_yield();
+    let acknowledged = peer(root.path())
+        .await
+        .notify(&launch("clash://x"))
+        .await
+        .unwrap();
+    assert!(!acknowledged.yielding);
+    assert_eq!(launches.recv().await, Some(ordinary("clash://x")));
+}
+
+#[tokio::test]
+async fn an_elevated_launch_before_allow_yield_is_queued_without_yielding() {
+    let root = tempfile::tempdir().unwrap();
+    let mut launches = primary(root.path()).await.into_launches_with(false);
+    let elevated = Launch {
+        elevated: true,
+        ..launch("clash://early")
+    };
+    let acknowledged = peer(root.path()).await.notify(&elevated).await.unwrap();
+    assert!(!acknowledged.yielding);
+    assert_eq!(
+        launches.recv().await,
+        Some(ReceivedLaunch {
+            launch: elevated,
+            yielding: false,
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_non_elevated_primary_yields_once_and_does_not_queue_more_launches() {
+    let root = tempfile::tempdir().unwrap();
+    let mut launches = primary(root.path()).await.into_launches_with(false);
+    launches.allow_yield();
+    let elevated = Launch {
+        elevated: true,
+        ..launch("clash://first")
+    };
+    let peer = peer(root.path()).await;
+
+    let first = peer.notify(&elevated).await.unwrap();
+    assert!(first.yielding);
+    assert_eq!(
+        launches.recv().await,
+        Some(ReceivedLaunch {
+            launch: elevated.clone(),
+            yielding: true,
+        })
+    );
+
+    // A second elevated launch while already yielding still sees `yielding: true` so it
+    // waits and re-negotiates with the next owner, without queueing another quit.
+    let second = peer.notify(&elevated).await.unwrap();
+    assert!(second.yielding);
+
+    // An ordinary launch arriving while yielding is told to wait for exit instead of
+    // being dropped after a misleading hand-off acknowledgement.
+    let normal = peer.notify(&launch("clash://dropped")).await.unwrap();
+    assert!(!normal.yielding);
+    assert!(normal.shutting_down);
+
+    // Neither subsequent launch was queued.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), launches.recv())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn a_primary_that_begins_shutdown_stops_accepting_launches() {
+    let root = tempfile::tempdir().unwrap();
+    let mut launches = primary(root.path()).await.into_launches_with(false);
+    launches.allow_yield();
+    launches.begin_shutdown();
+    let peer = peer(root.path()).await;
+
+    let normal = peer.notify(&launch("clash://x")).await.unwrap();
+    assert!(!normal.yielding);
+    assert!(normal.shutting_down);
+
+    let elevated = Launch {
+        elevated: true,
+        ..launch("clash://admin")
+    };
+    let elevated_ack = peer.notify(&elevated).await.unwrap();
+    assert!(!elevated_ack.yielding);
+    assert!(elevated_ack.shutting_down);
+
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), launches.recv())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn begin_shutdown_preserves_yielding_state() {
+    let root = tempfile::tempdir().unwrap();
+    let mut launches = primary(root.path()).await.into_launches_with(false);
+    launches.allow_yield();
+    let elevated = Launch {
+        elevated: true,
+        ..launch("clash://admin")
+    };
+    let peer = peer(root.path()).await;
+
+    let first = peer.notify(&elevated).await.unwrap();
+    assert!(first.yielding);
+    assert!(!first.shutting_down);
+    assert!(launches.recv().await.unwrap().yielding);
+
+    launches.begin_shutdown();
+
+    let second = peer.notify(&elevated).await.unwrap();
+    assert!(second.yielding);
+    assert!(!second.shutting_down);
+
+    let normal = peer.notify(&launch("clash://normal")).await.unwrap();
+    assert!(!normal.yielding);
+    assert!(normal.shutting_down);
+}
+
+#[tokio::test]
+async fn an_elevated_primary_never_yields_to_another_launch() {
+    let root = tempfile::tempdir().unwrap();
+    let mut launches = primary(root.path()).await.into_launches_with(true);
+    launches.allow_yield();
+    let elevated = Launch {
+        elevated: true,
+        ..launch("clash://x")
+    };
+    let acknowledged = peer(root.path()).await.notify(&elevated).await.unwrap();
+    assert!(!acknowledged.yielding);
+    assert_eq!(
+        launches.recv().await,
+        Some(ReceivedLaunch {
+            launch: elevated,
+            yielding: false,
+        })
+    );
+}
+
+#[tokio::test]
+async fn frames_from_an_older_version_still_decode() {
+    let mut bytes = Vec::new();
+    write_frame(&mut bytes, &serde_json::json!({ "pid": 7 }))
+        .await
+        .unwrap();
+    let ack: Ack = read_frame(&mut bytes.as_slice()).await.unwrap();
+    assert!(!ack.yielding);
+    assert!(!ack.shutting_down);
+
+    let mut bytes = Vec::new();
+    write_frame(
+        &mut bytes,
+        &serde_json::json!({ "args": ["a"], "cwd": null }),
+    )
+    .await
+    .unwrap();
+    let launch: Launch = read_frame(&mut bytes.as_slice()).await.unwrap();
+    assert!(!launch.elevated);
+}
+
+#[tokio::test]
+async fn primary_explicitly_reports_whether_it_accepted_a_legacy_launch() {
+    // A v1 sender doesn't know the new fields. Inspect the actual response
+    // instead of deserializing into Ack, whose defaults hide missing fields.
+    let root = tempfile::tempdir().unwrap();
+    let _launches = primary(root.path()).await.into_launches();
+    let peer = peer(root.path()).await;
+    let reply = tokio::time::timeout(Duration::from_secs(5), async {
+        let mut stream = peer.endpoint.connect().await.unwrap();
+        let request = serde_json::json!({"args": ["chimera"], "cwd": null});
+        write_frame(&mut stream, &request).await.unwrap();
+        read_frame::<_, serde_json::Value>(&mut stream)
+            .await
+            .unwrap()
+    })
+    .await
+    .expect("primary did not acknowledge launch");
+    assert_eq!(reply["pid"], std::process::id());
+    assert_eq!(reply["shutting_down"], false);
+    assert_eq!(reply["yielding"], false);
+}
+
+#[tokio::test]
+async fn an_accept_task_failure_does_not_release_the_running_primary() {
+    let root = tempfile::tempdir().unwrap();
+    let mut launches = primary(root.path()).await.into_launches();
+    launches.task.abort();
+    tokio::time::timeout(Duration::from_secs(5), &mut launches.task)
+        .await
+        .expect("accept task did not stop")
+        .unwrap_err();
+    // The GUI can still be migrating or draining owners.
+    peer(root.path()).await;
+    let app_owner = launches.primary();
+    drop(launches);
+    peer(root.path()).await;
+    drop(app_owner);
+    drop(primary(root.path()).await);
 }

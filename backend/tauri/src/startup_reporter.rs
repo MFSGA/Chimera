@@ -14,7 +14,7 @@ use crate::startup_failure::{self, Report};
 const REPORTER_FLAG: &str = "--chimera-internal-startup-failed";
 const MAX_INPUT_BYTES: u64 = 1024 * 1024;
 
-/// This dispatch must run before `chimera_lib::run()`, and hence before the
+/// This dispatch must run before path discovery, and hence before the
 /// Tauri application, single-instance hook, windows or client are started.
 pub fn maybe_run_from_command_line() -> Option<ExitCode> {
     let mut args = std::env::args_os().skip(1);

@@ -40,7 +40,7 @@ fn read_outcome(result: &Path) -> anyhow::Result<ChildOutcome> {
     child_result::read_outcome(result)
 }
 
-/// Called in `main` before `chimera_lib::run()` and before all Tauri plugins.
+/// Dispatched by `cmds::run_if_asked` before host discovery and Tauri setup.
 /// A normal desktop invocation is not interpreted as a migration command.
 pub fn maybe_run_from_command_line() -> Option<ExitCode> {
     let mut arguments = std::env::args_os().skip(1);
@@ -196,7 +196,7 @@ fn verified_backup(
     .transpose()
 }
 
-/// Called only by the primary instance after Tauri's single-instance claim.
+/// Called only after the desktop instance claim in production.
 /// The subprocess never holds the main AppHandle and exits before Core/Jobs
 /// open the user's redb databases.
 pub(crate) fn run_subprocess(

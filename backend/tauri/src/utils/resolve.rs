@@ -125,8 +125,11 @@ fn window_label(window_type: AppWindowType) -> &'static str {
     }
 }
 
-fn initial_window_type(config: &ChimeraAppConfig) -> Option<AppWindowType> {
-    (!config.enable_silent_start).then_some(config.window_type)
+fn initial_window_type(
+    config: &ChimeraAppConfig,
+    has_pending_deep_link: bool,
+) -> Option<AppWindowType> {
+    (has_pending_deep_link || !config.enable_silent_start).then_some(config.window_type)
 }
 
 pub fn configured_window_label(app_handle: &AppHandle) -> &'static str {
@@ -151,7 +154,10 @@ mod startup_window_config_tests {
             window_type: WindowType::Main,
             ..ChimeraAppConfig::default()
         };
-        assert_eq!(initial_window_type(&main_config), Some(WindowType::Main));
+        assert_eq!(
+            initial_window_type(&main_config, false),
+            Some(WindowType::Main)
+        );
         assert_eq!(
             window_label(WindowType::Main),
             crate::consts::MAIN_WINDOW_LABEL
@@ -162,7 +168,7 @@ mod startup_window_config_tests {
             ..ChimeraAppConfig::default()
         };
         assert_eq!(
-            initial_window_type(&legacy_config),
+            initial_window_type(&legacy_config, false),
             Some(WindowType::Legacy)
         );
         assert_eq!(
@@ -178,11 +184,29 @@ mod startup_window_config_tests {
             ..ChimeraAppConfig::default()
         };
 
-        assert_eq!(initial_window_type(&config), None);
+        assert_eq!(initial_window_type(&config, false), None);
         assert_eq!(
             window_label(config.window_type),
             crate::consts::LEGACY_WINDOW_LABEL
         );
+    }
+
+    #[test]
+    fn early_deep_link_opens_the_configured_window_even_on_silent_start() {
+        for window_type in [WindowType::Main, WindowType::Legacy] {
+            let config = ChimeraAppConfig {
+                enable_silent_start: true,
+                window_type,
+                ..ChimeraAppConfig::default()
+            };
+            let pending = crate::ipc::PendingDeepLink::default();
+            pending.store("chimera://install-config?url=https%3A%2F%2Fexample.invalid".into());
+            assert_eq!(
+                initial_window_type(&config, pending.has_pending()),
+                Some(window_type)
+            );
+            assert!(pending.has_pending(), "only the frontend claims this link");
+        }
     }
 }
 
@@ -278,7 +302,9 @@ pub fn resolve_setup(app: &mut App) {
     // Keep Chimera's additional Legacy UI selection at the presentation
     // boundary; the shared startup lifecycle above is ref-first.
     let app_config = app_config_for_window(app.app_handle());
-    if let Some(window_type) = initial_window_type(&app_config) {
+    // macOS can deliver Opened before the window manager is registered.
+    let pending = app.state::<crate::ipc::PendingDeepLink>();
+    if let Some(window_type) = initial_window_type(&app_config, pending.has_pending()) {
         create_window_for_type(app.app_handle(), window_type);
     }
 }
