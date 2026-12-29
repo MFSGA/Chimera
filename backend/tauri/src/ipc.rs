@@ -81,6 +81,12 @@ pub enum IpcError {
     },
 }
 
+impl IpcError {
+    pub fn unknown(error: impl std::fmt::Display + std::fmt::Debug) -> Self {
+        Self::Custom(error.to_string())
+    }
+}
+
 impl From<String> for IpcError {
     fn from(error: String) -> Self {
         Self::Custom(error)
@@ -1883,33 +1889,6 @@ pub fn remove_storage_item(
 ) -> Result<crate::core::storage::StorageRevision> {
     let storage = app_handle.state::<Storage>();
     Ok(remove_web_storage_item(&storage, &key)?)
-}
-
-// Shell-only actions use the same permission and audit boundary as icon setters.
-async fn native_shell_action(
-    client: &ChimeraClient,
-    window: &str,
-    method: &str,
-    action: impl FnOnce() -> anyhow::Result<()> + Send + 'static,
-) -> Result {
-    use chimera_rpc::{
-        error::application_error_for,
-        registry::{RpcCaller, RpcCompletion},
-    };
-    client
-        .rpc()?
-        .call_native(method, RpcCaller::desktop(window), move |visibility| {
-            Ok(Box::pin(async move {
-                RpcCompletion::unreported(
-                    action()
-                        .map(|_| serde_json::Value::Null)
-                        .map_err(|error| application_error_for(visibility, error)),
-                )
-            }))
-        })
-        .await
-        .map_err(|error| anyhow::anyhow!(error.message))?;
-    Ok(())
 }
 
 /// Status of this process's initial GUI startup task, independent of the

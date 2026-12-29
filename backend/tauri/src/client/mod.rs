@@ -302,15 +302,7 @@ impl ChimeraClient {
             provided,
         )?;
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        rpc.mark_native_linked([
-            "install_cli",
-            "get_cli_integration",
-            "install_agent_skill",
-            "set_cli_user_path",
-            "set_tray_icon",
-            "set_widget_icon",
-            "copy_clash_env",
-        ]);
+        rpc.mark_native_linked(["set_tray_icon", "set_widget_icon"]);
         Ok(rpc)
     }
 
@@ -2788,6 +2780,12 @@ pub(crate) mod tests {
         let description = rpc.describe(RpcTarget::Desktop, owner.auth());
         assert!(!linked_command_names().any(|name| name == "simulate_crash"));
         for method in [
+            "collect_logs",
+            "copy_clash_env",
+            "install_cli",
+            "set_cli_user_path",
+            "get_cli_integration",
+            "install_agent_skill",
             "open_app_config_dir",
             "open_app_data_dir",
             "open_core_dir",
@@ -2841,7 +2839,9 @@ pub(crate) mod tests {
         use chimera_rpc_protocol::{AuthContext, RpcOwner, RpcTarget};
 
         let (client, _) = recording_client(false).await;
-        let rpc = client.rpc().unwrap();
+        let desktop =
+            crate::unified_rpc::native::DesktopRpc::new(client.rpc().unwrap().clone()).unwrap();
+        let rpc = desktop.rpc();
         let owner = RpcCaller::desktop("test-window");
         let viewer = RpcCaller::new(
             AuthContext::new(

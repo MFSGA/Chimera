@@ -3,7 +3,9 @@
 //! still supplies all three caller arguments, never the request body.
 
 use crate::{
+    adapters::cli_install::{AgentSkillInstallation, CliInstallation, CliIntegration, SkillAgent},
     ipc::{IpcError, Result, system::os::FileDialogFilter},
+    utils::proxy_env::CopyEnvOption,
     window::kinds::EditorWindowType,
 };
 
@@ -27,6 +29,24 @@ macro_rules! forward {
     };
 }
 
+forward!(collect_logs() -> ());
+forward!(copy_clash_env(env_type: CopyEnvOption => "envType") -> ());
+forward!(
+    /// Links the bundled command-line tool onto the current user’s PATH.
+    install_cli() -> CliInstallation
+);
+forward!(
+    /// Adds or removes only the bundled CLI's directory in the current Windows user's PATH.
+    set_cli_user_path(enabled: bool => "enabled") -> ()
+);
+forward!(
+    /// Reports the bundled command-line tool and the agent skill on this computer.
+    get_cli_integration() -> CliIntegration
+);
+forward!(
+    /// Links or copies the bundled agent skill into one agent's folder.
+    install_agent_skill(agent: SkillAgent => "agent", force: bool => "force") -> AgentSkillInstallation
+);
 forward!(open_native_file_dialog(title: Option<String> => "title", filters: Vec<FileDialogFilter> => "filters") -> Option<String>);
 forward!(create_editor_window(window_type: EditorWindowType => "windowType", uid: Option<String> => "uid") -> ());
 forward!(create_main_window() -> ());

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { unwrapResult } from '../utils';
-import { commands, type SkillAgent } from './bindings';
+import type { SkillAgent } from './bindings';
+import { nativeCommands as commands } from './rpc-transport/native';
 
 const integrationKey = ['getCliIntegration'] as const;
 
@@ -10,7 +10,7 @@ export function useCliIntegration({
 }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: integrationKey,
-    queryFn: async () => unwrapResult(await commands.getCliIntegration()),
+    queryFn: commands.getCliIntegration,
     enabled,
     refetchOnWindowFocus: 'always',
     retry: false,
@@ -27,8 +27,7 @@ export function useRefreshCliIntegration() {
 export function useSetCliUserPath() {
   return useMutation({
     mutationKey: ['setCliUserPath'],
-    mutationFn: async (enabled: boolean) =>
-      unwrapResult(await commands.setCliUserPath(enabled)),
+    mutationFn: commands.setCliUserPath,
     retry: false,
     onSettled: useRefreshCliIntegration(),
   });
@@ -37,13 +36,8 @@ export function useSetCliUserPath() {
 export function useInstallAgentSkill() {
   return useMutation({
     mutationKey: ['installAgentSkill'],
-    mutationFn: async ({
-      agent,
-      force,
-    }: {
-      agent: SkillAgent;
-      force: boolean;
-    }) => unwrapResult(await commands.installAgentSkill(agent, force)),
+    mutationFn: ({ agent, force }: { agent: SkillAgent; force: boolean }) =>
+      commands.installAgentSkill(agent, force),
     retry: false,
     onSettled: useRefreshCliIntegration(),
   });
