@@ -164,9 +164,9 @@ export const mutations = {
   setWidgetIcon: mutationOptions({
     mutationKey: ['setWidgetIcon'],
     mutationFn: async (input: {
-      mode: Parameters<typeof commands.setWidgetIcon>[0];
+      mode: Parameters<typeof nativeCommands.setWidgetIcon>[0];
       path: string | null;
-    }) => unwrapResult(await commands.setWidgetIcon(input.mode, input.path)),
+    }) => nativeCommands.setWidgetIcon(input.mode, input.path),
   }),
   setWidgetIconFromBytes: mutationOptions({
     mutationKey: ['setWidgetIconFromBytes'],
@@ -182,9 +182,9 @@ export const mutations = {
   setTrayIcon: mutationOptions({
     mutationKey: ['setTrayIcon'],
     mutationFn: async (input: {
-      mode: Parameters<typeof commands.setTrayIcon>[0];
+      mode: Parameters<typeof nativeCommands.setTrayIcon>[0];
       path: string | null;
-    }) => unwrapResult(await commands.setTrayIcon(input.mode, input.path)),
+    }) => nativeCommands.setTrayIcon(input.mode, input.path),
   }),
   setTrayIconFromBytes: mutationOptions({
     mutationKey: ['setTrayIconFromBytes'],

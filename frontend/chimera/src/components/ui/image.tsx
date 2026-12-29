@@ -1,10 +1,10 @@
 import {
-  cachedIconUrl,
-  trayIconUrl,
-  widgetIconUrl,
+  useCachedIcon,
+  useTrayIcon,
+  useWidgetIcon,
   type TrayIcon,
 } from '@chimera/interface';
-import { LazyImage, type LazyImageProps } from '@chimera/ui';
+import { LazyImage, type LazyImageProps } from '@chimera/ui/lazy-image';
 
 type SharedImageProps = Omit<LazyImageProps, 'src'>;
 
@@ -17,8 +17,8 @@ export function CacheImage({
   const src = icon.trim().startsWith('<svg')
     ? `data:image/svg+xml;base64,${btoa(icon)}`
     : icon;
-
-  const imageUrl = src.startsWith('http') ? cachedIconUrl(src) : src;
+  const cachedUrl = useCachedIcon(src.startsWith('http') ? src : null);
+  const imageUrl = src.startsWith('http') ? cachedUrl : src;
 
   return <LazyImage src={imageUrl} {...props} />;
 }
@@ -31,7 +31,7 @@ export function TrayImage({
   mode: TrayIcon;
   version?: number;
 }) {
-  const src = trayIconUrl(mode, version);
+  const src = useTrayIcon(mode, version);
 
   return <LazyImage src={src} {...props} />;
 }
@@ -44,7 +44,7 @@ export function WidgetImage({
   mode: TrayIcon;
   version?: number;
 }) {
-  const src = widgetIconUrl(mode, version);
+  const src = useWidgetIcon(mode, version);
 
   return <LazyImage src={src} {...props} />;
 }

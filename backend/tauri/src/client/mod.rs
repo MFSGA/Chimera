@@ -284,7 +284,7 @@ impl ChimeraClient {
             audit::{RpcAudit, TracingRpcAuditSink},
             registry::{RpcDependencies, UnifiedRpc},
         };
-        let mut rpc = UnifiedRpc::new(
+        UnifiedRpc::new(
             RpcDependencies {
                 icon_files: Some(Arc::new(crate::adapters::rpc_host::DesktopIconFiles)),
                 core_directory: Some(Arc::new(crate::adapters::rpc_host::DesktopCoreDirectory)),
@@ -300,10 +300,7 @@ impl ChimeraClient {
             },
             chimera_rpc_protocol::ServerInfo::desktop(env!("CHIMERA_VERSION")),
             provided,
-        )?;
-        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        rpc.mark_native_linked(["set_tray_icon", "set_widget_icon"]);
-        Ok(rpc)
+        )
     }
 
     pub(crate) async fn call_shared_rpc<T: serde::de::DeserializeOwned>(
@@ -2700,8 +2697,18 @@ pub(crate) mod tests {
         };
         use chimera_rpc_protocol::{AuthContext, RpcOwner, RpcTarget, ShellCapability};
         let (client, _) = recording_client(false).await;
-        let without = client.build_rpc(&[]).unwrap();
-        let with = client.build_rpc(&[ShellCapability::Presentation]).unwrap();
+        use crate::unified_rpc::native::DesktopRpc;
+        let desktop = |provided: &[ShellCapability]| {
+            DesktopRpc::new(
+                client.build_rpc(provided).unwrap(),
+                client.tasks().clone(),
+                client.shutdown().clone(),
+            )
+            .unwrap()
+        };
+        let without = desktop(&[]);
+        let with = desktop(&[ShellCapability::Presentation]);
+        let (without, with) = (without.rpc(), with.rpc());
         let owner = RpcCaller::desktop("test-window");
         let viewer = RpcCaller::new(
             AuthContext::new(
@@ -2778,12 +2785,19 @@ pub(crate) mod tests {
         use chimera_rpc_protocol::RpcTarget;
 
         let (client, _) = recording_client(false).await;
-        let desktop = DesktopRpc::new(client.rpc().unwrap().clone()).unwrap();
+        let desktop = DesktopRpc::new(
+            client.rpc().unwrap().clone(),
+            client.tasks().clone(),
+            client.shutdown().clone(),
+        )
+        .unwrap();
         let rpc = desktop.rpc();
         let owner = RpcCaller::desktop("main");
         let description = rpc.describe(RpcTarget::Desktop, owner.auth());
         assert!(!linked_command_names().any(|name| name == "simulate_crash"));
         for method in [
+            "set_tray_icon",
+            "set_widget_icon",
             "collect_logs",
             "copy_clash_env",
             "install_cli",
@@ -2844,8 +2858,12 @@ pub(crate) mod tests {
         use chimera_rpc_protocol::{AuthContext, RpcOwner, RpcTarget};
 
         let (client, _) = recording_client(false).await;
-        let desktop =
-            crate::unified_rpc::native::DesktopRpc::new(client.rpc().unwrap().clone()).unwrap();
+        let desktop = crate::unified_rpc::native::DesktopRpc::new(
+            client.rpc().unwrap().clone(),
+            client.tasks().clone(),
+            client.shutdown().clone(),
+        )
+        .unwrap();
         let rpc = desktop.rpc();
         let owner = RpcCaller::desktop("test-window");
         let viewer = RpcCaller::new(

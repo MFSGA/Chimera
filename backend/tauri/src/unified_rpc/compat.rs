@@ -2,6 +2,10 @@
 //! Remove a forwarder when the last direct caller uses call_rpc. Tauri
 //! still supplies all three caller arguments, never the request body.
 
+use std::path::PathBuf;
+
+use chimera_rpc_protocol::values::TrayIcon;
+
 use crate::{
     adapters::cli_install::{AgentSkillInstallation, CliInstallation, CliIntegration, SkillAgent},
     ipc::{IpcError, Result, system::os::FileDialogFilter},
@@ -29,6 +33,12 @@ macro_rules! forward {
     };
 }
 
+forward!(is_tray_icon_set(mode: TrayIcon => "mode") -> bool);
+forward!(is_widget_icon_set(mode: TrayIcon => "mode") -> bool);
+forward!(set_tray_icon(mode: TrayIcon => "mode", path: Option<PathBuf> => "path") -> ());
+forward!(set_widget_icon(mode: TrayIcon => "mode", path: Option<PathBuf> => "path") -> ());
+forward!(set_tray_icon_from_bytes(mode: TrayIcon => "mode", bytes_base64: String => "bytesBase64") -> ());
+forward!(set_widget_icon_from_bytes(mode: TrayIcon => "mode", bytes_base64: String => "bytesBase64") -> ());
 forward!(collect_logs() -> ());
 forward!(copy_clash_env(env_type: CopyEnvOption => "envType") -> ());
 forward!(

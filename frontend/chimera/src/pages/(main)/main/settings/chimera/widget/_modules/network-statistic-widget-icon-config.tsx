@@ -1,4 +1,4 @@
-import { mutations, queries, widgetIconUrl } from '@chimera/interface';
+import { mutations, queries, useWidgetIcon } from '@chimera/interface';
 import { WidgetImage } from '@/components/ui/image';
 import { m } from '@/paraglide/messages';
 import {
@@ -13,7 +13,7 @@ import TrayIconConfig from '../../_modules/tray-icon-config';
 
 // The widget's own icons, which have no transparent proxy state.
 const WIDGET_ICON_STORE: IconSetStore = {
-  useIcon: widgetIconUrl,
+  useIcon: useWidgetIcon,
   Image: WidgetImage,
   isSetQuery: (mode) => queries.isWidgetIconSet(mode),
   setIcon: mutations.setWidgetIcon,

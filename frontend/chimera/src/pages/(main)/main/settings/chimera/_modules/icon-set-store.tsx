@@ -1,7 +1,7 @@
 import {
   mutations,
   queries,
-  trayIconUrl,
+  useTrayIcon,
   type TrayIcon,
 } from '@chimera/interface';
 import type { LazyImageProps } from '@chimera/ui/lazy-image';
@@ -43,7 +43,7 @@ export interface IconSetStore {
 }
 
 export const TRAY_ICON_STORE: IconSetStore = {
-  useIcon: trayIconUrl,
+  useIcon: useTrayIcon,
   Image: TrayImage,
   isSetQuery: (mode) => queries.isTrayIconSet(mode),
   setIcon: mutations.setTrayIcon,

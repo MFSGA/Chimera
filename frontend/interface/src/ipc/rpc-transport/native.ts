@@ -11,6 +11,7 @@ import type {
   ProfileFileOpener,
   ProfileId,
   SkillAgent,
+  TrayIcon,
 } from '../bindings';
 import type { SharedUnitMutationOutcome } from './client';
 import { createCommandTransport } from './command-transport';
@@ -30,6 +31,10 @@ async function invoke<T>(method: string, params?: Record<string, unknown>) {
 }
 
 export const nativeCommands = {
+  setTrayIcon: (mode: TrayIcon, path: string | null) =>
+    invoke<null>('set_tray_icon', { mode, path }),
+  setWidgetIcon: (mode: TrayIcon, path: string | null) =>
+    invoke<null>('set_widget_icon', { mode, path }),
   getCoreVersion: (coreType: ClashCore_Deserialize) =>
     invoke<string>('get_core_version', { coreType }),
   getCliIntegration: () => invoke<CliIntegration>('get_cli_integration'),
