@@ -1,4 +1,5 @@
 pub(crate) mod app_update;
+pub(crate) mod cli_install;
 pub(crate) mod connection_details;
 #[cfg(test)]
 mod connection_details_tests;
