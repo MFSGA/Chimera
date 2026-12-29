@@ -313,17 +313,21 @@ impl ChimeraClient {
     /// all managed-file content while the candidate Clash document is supplied
     /// independently. The lower Core validator is read-only and does not
     /// acquire the workflow's mutating Core/Service ownership.
-    pub(super) async fn check_clash_runtime_candidate(&self, candidate: ClashConfig) -> Result<()> {
+    pub(super) async fn check_clash_runtime_candidate(
+        &self,
+        candidate: ClashConfig,
+    ) -> Result<chimera_core::state::mutation::CheckPass> {
         if self.inner.shared.typed_profiles().is_none() {
             // Compatibility-only fixtures instantiate no Profiles source.
             #[cfg(test)]
-            return Ok(());
+            return Ok(chimera_core::state::mutation::CheckPass::default());
             #[cfg(not(test))]
             bail!("runtime candidate check requires the typed Profiles source");
         }
         use crate::state::mutation::{DomainChange, RuntimeCandidate};
 
         let proposed = RuntimeCandidate {
+            background: None,
             change: DomainChange::Clash {
                 candidate: Arc::new(candidate),
             },
@@ -335,7 +339,7 @@ impl ChimeraClient {
             // apply, so never queue Checked bytes for a commit it cannot
             // deliver through CheckedSourceCommitted yet.
             return gate
-                .validate_only(proposed)
+                .validate_with_pass(proposed)
                 .await
                 .map_err(anyhow::Error::new);
         }

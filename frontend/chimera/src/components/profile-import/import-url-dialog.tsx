@@ -243,6 +243,7 @@ function ImportUrlConfirm({
         error,
         m.profile_create_failed_message({ error: formatError(error) }),
         query.refetch,
+        true,
       );
       return;
     }

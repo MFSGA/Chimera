@@ -91,6 +91,8 @@ pub enum ProfileFailure {
         errors: Vec<ProfileValidationError>,
     },
     VersionConflict {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<crate::candidate::CandidateSnapshotId>,
         expected: u64,
         actual: u64,
         /// Chimera retains a failed pre-commit staging cleanup separately.
@@ -101,6 +103,8 @@ pub enum ProfileFailure {
     /// Only returned when an actual conditional-write error supplied a
     /// concrete source category; no source or cleanup object is fabricated.
     Commit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<crate::candidate::CandidateSnapshotId>,
         reason: CommitFailureReason,
     },
     ProfileHasNoFile,
@@ -129,13 +133,42 @@ pub enum ProfileFailure {
     ImportFailed,
     Persist,
     RuntimeCheck,
-    SourceTransaction,
-    MaterializationFailed,
+    SourceTransaction {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<crate::candidate::CandidateSnapshotId>,
+    },
+    MaterializationFailed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<crate::candidate::CandidateSnapshotId>,
+    },
     FetchSubscriptionFailed,
     ProfileContentRejected,
     Rpc,
     ProfileSyncJobs,
     ShuttingDown,
+}
+
+impl ProfileFailure {
+    #[must_use]
+    pub fn candidate_snapshot_id(&self) -> Option<&crate::candidate::CandidateSnapshotId> {
+        match self {
+            Self::VersionConflict {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::Commit {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::SourceTransaction {
+                candidate_snapshot_id,
+            }
+            | Self::MaterializationFailed {
+                candidate_snapshot_id,
+            } => candidate_snapshot_id.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -163,6 +196,7 @@ mod tests {
     #[test]
     fn commit_failure_reason_serializes_as_a_concrete_source_class() {
         let error = ProfileFailure::Commit {
+            candidate_snapshot_id: None,
             reason: CommitFailureReason::RecoverAfterWriteFailure,
         };
         assert_eq!(
@@ -181,6 +215,7 @@ mod tests {
     #[test]
     fn version_conflict_retains_both_versions_and_cleanup_evidence() {
         let error = ProfileFailure::VersionConflict {
+            candidate_snapshot_id: None,
             expected: 7,
             actual: 8,
             cleanup: Some("staging cleanup fenced".into()),

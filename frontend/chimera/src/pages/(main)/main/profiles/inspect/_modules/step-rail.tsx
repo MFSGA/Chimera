@@ -27,6 +27,7 @@ export default function StepRail({
   selectedKey,
   onSelect,
   profiles,
+  targetCore,
   onlyChanged,
   onOnlyChangedChange,
   matchedKeys,
@@ -39,6 +40,7 @@ export default function StepRail({
   selectedKey?: string;
   onSelect: (key: string) => void;
   profiles: ProfileLookup;
+  targetCore: string;
   onlyChanged: boolean;
   onOnlyChangedChange: (onlyChanged: boolean) => void;
   /** The steps that match the field query; absent when there is no query. */
@@ -150,7 +152,7 @@ export default function StepRail({
 
                         <StepRowText
                           title={stepHeadline(step, profiles)}
-                          sub={stepSub(step, allSteps, profiles)}
+                          sub={stepSub(step, allSteps, profiles, targetCore)}
                         />
 
                         {meta && (

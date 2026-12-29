@@ -449,6 +449,12 @@ pub struct RuntimeReadView {
 
 #[derive(Debug, Clone)]
 pub struct RuntimeSnapshotStore {
+    /// A retry on the same committed target reuses the first wait's evidence.
+    pub(super) waiting_candidate:
+        Arc<parking_lot::Mutex<Option<(String, super::reconciler::workflow::WaitEvidence)>>>,
+    // The native Core creates the session before the desktop resolves its cache.
+    // A gate and the composed client always see one index, never a process global.
+    candidates: Arc<std::sync::OnceLock<Arc<super::candidate_inspection::CandidateStore>>>,
     revisions: RuntimeRevisionAllocator,
     state: tokio::sync::watch::Sender<RuntimeStoreState>,
 }
@@ -456,6 +462,8 @@ pub struct RuntimeSnapshotStore {
 impl Default for RuntimeSnapshotStore {
     fn default() -> Self {
         Self {
+            candidates: Arc::default(),
+            waiting_candidate: Arc::default(),
             revisions: RuntimeRevisionAllocator::default(),
             state: tokio::sync::watch::Sender::new(RuntimeStoreState::default()),
         }
@@ -466,6 +474,43 @@ impl Default for RuntimeSnapshotStore {
 pub type RuntimeLifecycle = RuntimeSnapshotStore;
 
 impl RuntimeSnapshotStore {
+    pub(super) fn candidates(&self) -> Option<&Arc<super::candidate_inspection::CandidateStore>> {
+        self.candidates.get()
+    }
+
+    pub(crate) async fn keep_failed_check(
+        &self,
+        error: &mut anyhow::Error,
+        snapshot: &RuntimeSnapshot,
+    ) {
+        if let Some(check) =
+            error.downcast_mut::<super::reconciler::check_record::RuntimeCheckFailure>()
+            && check.candidate_snapshot_id.is_none()
+            && let Some(store) = self.candidates()
+        {
+            check.candidate_snapshot_id = store
+                .save(super::candidate_inspection::CandidateEvidence::of_snapshot(
+                    snapshot,
+                ))
+                .await;
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn enable_test_candidate_inspection(&self, paths: &chimera_paths::PathResolver) {
+        use super::candidate_inspection::{CandidateStore, TempCandidateFiles};
+        self.install_candidates(Arc::new(CandidateStore::new(Arc::new(
+            TempCandidateFiles::new(paths),
+        ))));
+    }
+
+    pub(super) fn install_candidates(
+        &self,
+        candidates: Arc<super::candidate_inspection::CandidateStore>,
+    ) -> Arc<super::candidate_inspection::CandidateStore> {
+        self.candidates.get_or_init(|| candidates).clone()
+    }
+
     /// The checked candidate builder and the Core owner must allocate from
     /// the same monotonic session counter. Never create another allocator
     /// when wiring a new RuntimeReconciler producer into the running host.

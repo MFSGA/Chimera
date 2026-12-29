@@ -14,7 +14,7 @@ use ractor::{Actor, ActorRef, rpc::CallResult};
 use std::sync::Arc;
 #[derive(Clone)]
 pub struct ClashConfigClient {
-    mutations: crate::state::mutation::MutationCoordinator,
+    pub(super) mutations: crate::state::mutation::MutationCoordinator,
     state: Arc<ClashConfigStateBackend>,
 }
 
@@ -199,6 +199,7 @@ impl ClashConfigClient {
                     self.mutations.runtime_gate().map_err(anyhow::Error::new)?,
                     chimera_contracts::mutation::ConfigDomain::Clash,
                     RuntimeCandidate {
+                        background: None,
                         change: DomainChange::Clash {
                             candidate: Arc::new(prepared.state().clone()),
                         },

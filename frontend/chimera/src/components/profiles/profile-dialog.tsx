@@ -249,8 +249,9 @@ export const ProfileDialog = ({
     } catch (err) {
       message(m.profile_error_save_failed() + ' \n' + formatError(err), {
         kind: 'error',
+        error: err,
+        modal: true,
       });
-      console.error(err);
     }
   });
 

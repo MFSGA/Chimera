@@ -33,6 +33,7 @@ pub(super) fn legacy_configuration_degradations(
             phase: item.phase,
             reason: DegradationReason::LegacyConfigurationFailure {
                 legacy_code: item.code,
+                candidate_snapshot_id: item.candidate_snapshot_id,
             },
             message: item.message,
             retryable: item.retryable,

@@ -175,6 +175,15 @@ impl RuntimeReconcilerState {
                 }
             }
         };
+        // A deferred source is rebuilt from the latest committed data. Its
+        // one-shot receipt cannot authorize another attempt or occupy a
+        // pre-commit slot while stopped. Leave sibling and tokenless checks
+        // alone, including proposals awaiting an explicit target.
+        if !matches!(action, SourceAction::ApplyChecked(_))
+            && let Some(request) = request
+        {
+            self.checked.discard_request(domain, request);
+        }
         let degradation = checked_mode_effect_deferred(
             notice.previous,
             version,

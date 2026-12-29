@@ -1,5 +1,7 @@
 pub mod activity;
 pub mod agent_skills;
+mod candidate_inspection;
+pub use candidate_inspection::candidate_snapshot_id;
 pub mod clash_api;
 pub mod clash_info;
 pub mod convergence;
@@ -16,6 +18,7 @@ pub mod artifact_snapshot;
 pub mod runtime_build;
 
 pub mod reconciler;
+pub mod refused_changes;
 
 pub mod core_spec;
 

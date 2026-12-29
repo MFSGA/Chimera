@@ -1,9 +1,6 @@
 //! Desktop adapter of the shared ref configuration projection.
 use super::ChimeraClient;
-use chimera_core::client::{
-    configuration::{ConfigurationStatus, SourceVersions},
-    configuration_status::configuration_status,
-};
+use chimera_core::client::configuration::{ConfigurationStatus, SourceVersions};
 
 impl ChimeraClient {
     pub(crate) fn configuration_status(&self) -> ConfigurationStatus {
@@ -31,7 +28,12 @@ impl ChimeraClient {
                 .map(|profiles| profiles.snapshot().revision())
                 .unwrap_or_default(),
         };
-        configuration_status(&status, &effects, sources, source_versions)
+        self.inner.shared.configuration_status_with_candidates(
+            &status,
+            &effects,
+            sources,
+            source_versions,
+        )
     }
 
     pub(crate) async fn retry_configuration_runtime(&self) -> anyhow::Result<()> {
@@ -79,6 +81,8 @@ impl ChimeraClient {
             chimera_core::client::configuration_status::observe_configuration_status(
                 reconciler,
                 sources,
+                client.inner.shared.subscribe_candidate_evictions(),
+                client.inner.shared.subscribe_refused_changes(),
                 effects,
                 shutdown,
                 || {

@@ -163,7 +163,11 @@ fn final_config_validation_rejects_a_known_unsupported_stack_even_if_tun_is_off(
         &EmitInvalidStack,
     )
     .unwrap_err();
-    let RuntimeBuildError::UnsupportedConfigValues { values } = error else {
+    assert!(matches!(
+        error.candidate,
+        Some(chimera_profile_transform::BuildCandidate::Complete(_))
+    ));
+    let RuntimeBuildError::UnsupportedConfigValues { values } = error.error else {
         panic!("unsupported stack must reject the candidate, not publish it");
     };
     assert_eq!(values.len(), 1);
@@ -325,7 +329,8 @@ where
             let scripts =
                 make_scripts().map_err(|source| RuntimeBuildError::StartScriptRunner { source })?;
             let artifact =
-                RuntimeBuilder::build_with_builtins(&input, &builtins, &content, scripts.as_ref())?;
+                RuntimeBuilder::build_with_builtins(&input, &builtins, &content, scripts.as_ref())
+                    .map_err(|failure| failure.error)?;
             if strict_transforms {
                 RuntimeBuilder::validate_transforms(&artifact)?;
             }

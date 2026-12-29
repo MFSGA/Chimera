@@ -362,6 +362,7 @@ impl ApplicationWorkflow {
         let degradations = match (&outcome, conclusion) {
             (RuntimePrepareOutcome::Deferred { cause, .. }, MutationConclusion::Confirmed) => {
                 vec![Degradation {
+                    candidate_snapshot_id: None,
                     phase: DegradationPhase::RuntimeApply,
                     code: "runtime_deferred".into(),
                     message: cause.message.clone(),
@@ -369,6 +370,7 @@ impl ApplicationWorkflow {
                 }]
             }
             (RuntimePrepareOutcome::RecoveryRequired(context), _) => vec![Degradation {
+                candidate_snapshot_id: None,
                 phase: DegradationPhase::RuntimeApply,
                 code: "runtime_recovery_required".into(),
                 message: context.error.clone(),
@@ -1406,6 +1408,7 @@ mod tests {
             self.validations.fetch_add(1, Ordering::SeqCst);
             if self.fail_validation.load(Ordering::Acquire) {
                 return Err(super::super::mutation::RuntimeCheckFailure {
+                    candidate_snapshot_id: None,
                     outcome:
                         crate::client::application_workflow::ports::RuntimeCheckOutcome::Rejected {
                             kind: Some(chimera_core_manager::CoreErrorKind::ConfigCheckFailed),

@@ -108,14 +108,18 @@ pub fn artifact_to_snapshot_data(
     profiles: &Profiles,
     builtin_names: &[String],
 ) -> Result<ArtifactSnapshotData, RuntimeBuildError> {
+    let mapping = final_mapping(&artifact)?;
+    Ok(snapshot_data(artifact, mapping, profiles, builtin_names))
+}
+
+fn final_mapping(artifact: &RuntimeArtifact) -> Result<serde_yaml::Mapping, RuntimeBuildError> {
     let RuntimeArtifact {
         final_config,
         graph,
         final_node,
-        step_logs,
-        applied_fields,
         ..
     } = artifact;
+    let final_node = *final_node;
     ensure!(
         final_config.as_object_arc().is_some(),
         ConfigNotMappingSnafu
@@ -151,9 +155,39 @@ pub fn artifact_to_snapshot_data(
             ),
         });
     }
+    Ok(mapping)
+}
+
+/// Validate before consuming the artifact. On failure its entire graph
+/// still belongs to the attempted change, including the legacy projection.
+pub(super) fn render_final_config(
+    artifact: &RuntimeArtifact,
+) -> Result<(serde_yaml::Mapping, String), RuntimeBuildError> {
+    let mapping = final_mapping(artifact)?;
+    let bytes =
+        super::runtime::render_runtime_bytes(&mapping).context(SerializeFinalConfigSnafu)?;
+    Ok((
+        mapping,
+        String::from_utf8(bytes).expect("serialized YAML is UTF-8"),
+    ))
+}
+
+fn snapshot_data(
+    artifact: RuntimeArtifact,
+    mapping: serde_yaml::Mapping,
+    profiles: &Profiles,
+    builtin_names: &[String],
+) -> ArtifactSnapshotData {
+    let RuntimeArtifact {
+        graph,
+        final_node,
+        step_logs,
+        applied_fields,
+        ..
+    } = artifact;
     let output = map_postprocessing(&step_logs, profiles, builtin_names);
     let exists_keys = applied_fields.into_iter().collect();
-    Ok(ArtifactSnapshotData {
+    ArtifactSnapshotData {
         config: mapping,
         exists_keys,
         postprocessing_output: output,
@@ -162,20 +196,18 @@ pub fn artifact_to_snapshot_data(
             graph,
             step_logs,
         },
-    })
+    }
 }
 
 /// Ref's candidate-to-snapshot boundary. One canonical serialized product;
 /// retain the Mapping only for existing legacy config publication.
 pub fn runtime_snapshot_data_from_artifact(
     artifact: RuntimeArtifact,
+    (mapping, config_text): (serde_yaml::Mapping, String),
     profiles: &Profiles,
     core: chimera_config::application::ClashCore,
     builtin_enabled: bool,
-) -> std::result::Result<
-    super::runtime::RuntimeSnapshotData,
-    chimera_profile_transform::RuntimeBuildError,
-> {
+) -> super::runtime::RuntimeSnapshotData {
     use chimera_profile_transform::builtin_transforms_for;
     let builtin_names: Vec<String> = if builtin_enabled {
         builtin_transforms_for(core)
@@ -185,19 +217,14 @@ pub fn runtime_snapshot_data_from_artifact(
     } else {
         Vec::new()
     };
-    let data = artifact_to_snapshot_data(artifact, profiles, &builtin_names)?;
-    let bytes =
-        super::runtime::render_runtime_bytes(&data.config).context(SerializeFinalConfigSnafu)?;
-    // serde_yaml produces UTF-8; the header is also UTF-8. Reuse the
-    // exact serialized product as the one canonical text allocation.
-    let config_text = String::from_utf8(bytes).expect("serialized YAML is UTF-8");
-    Ok(super::runtime::RuntimeSnapshotData {
+    let data = snapshot_data(artifact, mapping, profiles, &builtin_names);
+    super::runtime::RuntimeSnapshotData {
         config_text: config_text.into(),
         config: data.config,
         exists_keys: data.exists_keys,
         postprocessing_output: data.postprocessing_output,
         inspection: std::sync::Arc::new(data.inspection),
-    })
+    }
 }
 
 #[cfg(test)]

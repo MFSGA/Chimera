@@ -194,7 +194,7 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         .filter(|c| c.handler.is_some())
         .map(|c| c.metadata.name)
         .collect();
-    assert_eq!(linked.len(), 123);
+    assert_eq!(linked.len(), 125);
     for name in [
         "activate_profile",
         "clash_api_delete_connections",
@@ -247,6 +247,8 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         "get_runtime_exists",
         "get_runtime_yaml",
         "inspect_applied_runtime",
+        "inspect_candidate_node",
+        "inspect_candidate_runtime",
         "inspect_runtime",
         "inspect_runtime_node",
         "get_profile_sync_logs",

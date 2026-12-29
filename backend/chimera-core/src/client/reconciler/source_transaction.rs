@@ -8,6 +8,7 @@ use crate::client::{
     clash_config::ClashConfigClient,
     core_lifecycle::{command::ApplicationPatchResult, state::CoreLifecycleState},
 };
+use crate::state::{config_error::ConfigError, mutation::CheckPass};
 use chimera_config::application::{ChimeraAppConfig, ChimeraAppConfigPatch};
 use chimera_profile_io::content_source::FsProfileContentSource;
 use std::sync::Arc;
@@ -34,7 +35,11 @@ impl SourceTransaction<'_> {
         &self,
         patch: ChimeraAppConfigPatch,
         service_connected: bool,
-        preflight: impl AsyncFnOnce(ChimeraAppConfig, bool, bool) -> anyhow::Result<Option<String>>,
+        preflight: impl AsyncFnOnce(
+            ChimeraAppConfig,
+            bool,
+            bool,
+        ) -> anyhow::Result<(Option<String>, CheckPass)>,
         allow_legacy_fixture: bool,
     ) -> anyhow::Result<ApplicationPatchCommit> {
         let canonical = self.state.canonical_convergence_session();
@@ -70,7 +75,8 @@ impl SourceTransaction<'_> {
         // The ref check ACKs *exact* prepared bytes with the one Core owner.
         // For an eligible local-host update we will notify CheckedSourceCommitted
         // after durable CAS; host changes request a fresh ownership plan.
-        let checked_request = preflight(candidate.clone(), service_connected, use_checked).await?;
+        let (checked_request, pass) =
+            preflight(candidate.clone(), service_connected, use_checked).await?;
 
         let committed = self
             .application
@@ -89,10 +95,12 @@ impl SourceTransaction<'_> {
                             request.clone(),
                         );
                 }
-                anyhow::bail!(
-                    "application config version conflict: expected {}, actual {actual_version}",
-                    previous.version
+                let error = ConfigError::conflict(
+                    chimera_contracts::mutation::ConfigDomain::Application,
+                    previous.version,
+                    actual_version,
                 );
+                return Err(pass.keep_for(error).await.into());
             }
             Err(error) => {
                 if let Some(request) = checked_request.as_ref() {
@@ -105,7 +113,13 @@ impl SourceTransaction<'_> {
                             request.clone(),
                         );
                 }
-                return Err(error.context("failed to commit checked application config"));
+                let error = ConfigError::Commit {
+                    domain: chimera_contracts::mutation::ConfigDomain::Application,
+                    source: chimera_contracts::mutation::CommitAborted::write_failed(
+                        error.into_boxed_dyn_error(),
+                    ),
+                };
+                return Err(pass.keep_for(error).await.into());
             }
         };
 
@@ -206,7 +220,7 @@ impl SourceTransaction<'_> {
         &self,
         candidate: crate::state::mutation::RuntimeCandidate,
         use_checked: bool,
-    ) -> Option<anyhow::Result<Option<String>>> {
+    ) -> Option<anyhow::Result<(Option<String>, CheckPass)>> {
         if let Some(gate) = self.state.checked_gate.get() {
             if use_checked {
                 // The ACK proves that one Core owner retained the exact
@@ -214,16 +228,16 @@ impl SourceTransaction<'_> {
                 return Some(
                     gate.check_with_receipt(candidate)
                         .await
-                        .map(Some)
+                        .map(|(receipt, pass)| (Some(receipt), pass))
                         .map_err(anyhow::Error::new),
                 );
             }
             // Core selection and Service mode require a fresh ownership
             // plan; avoid an orphaned direct Checked inbox entry.
             return Some(
-                gate.validate_only(candidate)
+                gate.validate_with_pass(candidate)
                     .await
-                    .map(|()| None)
+                    .map(|pass| (None, pass))
                     .map_err(anyhow::Error::new),
             );
         }

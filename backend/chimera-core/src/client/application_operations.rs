@@ -116,6 +116,7 @@ impl ChimeraClient {
         self.configure_app_update(&snapshot.state);
         if let Err(error) = save_legacy() {
             degradations.push(Degradation {
+                candidate_snapshot_id: None,
                 phase: DegradationPhase::LegacyMirror,
                 code: "legacy_application_mirror_write_failed".into(),
                 message: format!("failed to persist legacy application mirror: {error:#}"),

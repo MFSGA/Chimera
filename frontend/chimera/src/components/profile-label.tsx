@@ -55,11 +55,15 @@ export function StepLabel({
 }: {
   parts: LabelPart[];
   profiles: ProfileLookup;
-  onOpenProfile: (id: string) => void;
+  onOpenProfile?: (id: string) => void;
 }) {
   return parts.map((part, index) =>
     typeof part === 'string' ? (
       part
+    ) : !onOpenProfile ? (
+      <span className={profileTagClassName} key={index}>
+        {profileName(profiles, part.profileId)}
+      </span>
     ) : (
       <Tooltip key={index}>
         <TooltipTrigger asChild>

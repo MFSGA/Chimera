@@ -117,6 +117,8 @@ pub enum CleanupOutcome {
 /// Internal degradation details. S08 owns any public IPC representation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileDegradation {
+    /// Present only for deferred completion of a checked source commit.
+    pub candidate_snapshot_id: Option<crate::candidate::CandidateSnapshotId>,
     pub phase: ProfileDegradationPhase,
     pub code: ProfileDegradationCode,
     pub message: String,

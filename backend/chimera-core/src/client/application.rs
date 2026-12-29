@@ -15,7 +15,7 @@ use std::{sync::Arc, time::Duration};
 use struct_patch::Patch;
 #[derive(Clone)]
 pub struct ApplicationClient {
-    mutations: crate::state::mutation::MutationCoordinator,
+    pub(super) mutations: crate::state::mutation::MutationCoordinator,
     inner: Arc<ApplicationClientInner>,
     settings_changes: tokio::sync::watch::Receiver<ChimeraAppConfig>,
 }
@@ -301,6 +301,7 @@ impl ApplicationClient {
                     self.mutations.runtime_gate().map_err(anyhow::Error::new)?,
                     chimera_contracts::mutation::ConfigDomain::Application,
                     RuntimeCandidate {
+                        background: None,
                         change: DomainChange::Application {
                             candidate: Arc::new(prepared.state().clone()),
                         },

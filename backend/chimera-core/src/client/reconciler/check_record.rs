@@ -34,11 +34,37 @@ pub enum CheckRecord {
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{message}")]
 pub struct RuntimeCheckFailure {
+    pub candidate_snapshot_id: Option<chimera_contracts::candidate::CandidateSnapshotId>,
     pub outcome: super::ports::RuntimeCheckOutcome,
     pub message: String,
 }
 
 impl RuntimeCheckFailure {
+    pub(super) fn candidate_failed(error: anyhow::Error) -> Self {
+        Self {
+            candidate_snapshot_id: crate::client::candidate_snapshot_id(&error).cloned(),
+            ..Self::candidate_unavailable(error.to_string())
+        }
+    }
+
+    pub fn runtime_error(&self) -> chimera_contracts::runtime_error::RuntimeError {
+        use super::ports::RuntimeCheckOutcome;
+        use chimera_contracts::runtime_error::RuntimeError;
+        let candidate_snapshot_id = self.candidate_snapshot_id.clone();
+        match &self.outcome {
+            RuntimeCheckOutcome::Rejected { kind, message } => RuntimeError::CoreRejectedConfig {
+                core_kind: *kind,
+                message: message.clone(),
+                candidate_snapshot_id,
+            },
+            RuntimeCheckOutcome::Unavailable(reason) => RuntimeError::CheckUnavailable {
+                reason: reason.clone(),
+                candidate_snapshot_id,
+            },
+            RuntimeCheckOutcome::Passed => RuntimeError::new(self.message.clone()),
+        }
+    }
+
     pub fn from_core_error(error: chimera_core_manager::CoreError) -> Self {
         use chimera_core_manager::CoreErrorKind;
 
@@ -67,6 +93,7 @@ impl RuntimeCheckFailure {
             )
         };
         Self {
+            candidate_snapshot_id: None,
             outcome,
             message: error.to_string(),
         }
@@ -75,6 +102,7 @@ impl RuntimeCheckFailure {
     pub fn candidate_unavailable(message: impl Into<String>) -> Self {
         let message = message.into();
         Self {
+            candidate_snapshot_id: None,
             outcome: super::ports::RuntimeCheckOutcome::Unavailable(
                 chimera_contracts::runtime_error::RuntimeCheckUnavailable::CandidateUnavailable {
                     reason: message.clone(),

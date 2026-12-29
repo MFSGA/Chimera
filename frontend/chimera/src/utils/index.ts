@@ -6,6 +6,16 @@ export async function sleep(ms: number) {
 }
 
 export function formatError(err: unknown): string {
+  if (
+    err &&
+    typeof err === 'object' &&
+    'kind' in err &&
+    err.kind === 'application_error' &&
+    'message' in err &&
+    typeof err.message === 'string'
+  ) {
+    return 'Error: ' + err.message.replace(/https?:\/\/[^\s]+/gi, '[…]');
+  }
   return `Error: ${err instanceof Error ? err.message : String(err)}`;
 }
 

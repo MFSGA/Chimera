@@ -4,6 +4,8 @@
 //! never applies a Core command, owns a source writer or infers success from a
 //! notification. Its "seen" versions are sampled at the start of a runtime
 //! round, not copied from an unprocessed SourceCommitted message.
+use crate::client::runtime::RuntimeRevision;
+use chimera_runtime_values::candidate::CandidateSnapshotId;
 use std::{collections::VecDeque, sync::Arc};
 
 use crate::client::reconciler::plan::{Conclusion, RunIntent, RuntimeError, Trigger};
@@ -44,6 +46,8 @@ pub struct ReconcilerStatus {
     /// Ref pending_product's status projection, read from the one accepted
     /// LocalRuntimeHost receipt at Actor completion (never a second writer).
     pending_product_target: Option<String>,
+    pub(super) maintenance_revision: Option<RuntimeRevision>,
+    pub(in crate::client) maintenance_candidate: Option<CandidateSnapshotId>,
     pub recent: VecDeque<RoundRecord>,
 }
 
@@ -60,6 +64,8 @@ impl Default for ReconcilerStatus {
             degradations: Vec::new(),
             maintenance: None,
             pending_product_target: None,
+            maintenance_revision: None,
+            maintenance_candidate: None,
             recent: VecDeque::new(),
         }
     }
@@ -198,8 +204,31 @@ impl ReconcilerStatus {
     /// actual receipt and derived-file writer live in LocalRuntimeHost; the
     /// Actor samples that owner once after the Core operation has settled.
     pub fn observe_product_publication(&mut self, target: Option<&str>) {
-        if self.pending_product_target.as_deref() != target {
+        self.observe_product_candidate(target, None);
+    }
+
+    pub(super) fn observe_product_candidate(
+        &mut self,
+        target: Option<&str>,
+        candidate: Option<(RuntimeRevision, Option<CandidateSnapshotId>)>,
+    ) {
+        let (revision, id) = candidate.unzip();
+        let id = id.flatten();
+        if self.maintenance_revision != revision
+            || self.maintenance_candidate != id
+            || self.pending_product_target.as_deref() != target
+        {
             self.seq = self.seq.saturating_add(1);
+            self.maintenance_revision = revision;
+            self.maintenance_candidate = id;
+            self.degradations.retain(|item| {
+                !matches!(
+                    item.reason,
+                    DegradationReason::RuntimeProductPublicationPending { .. }
+                )
+            });
+        }
+        if self.pending_product_target.as_deref() != target {
             self.pending_product_target = target.map(str::to_owned);
         }
         if let Some(target) = target {
@@ -213,7 +242,7 @@ impl ReconcilerStatus {
     /// CoreLifecycle port cannot yet return. Retrying it must not submit Core.
     pub fn record_product_publication_pending(&mut self, target: &str) {
         if self.degradations.iter().any(|degradation| {
-            matches!(&degradation.reason, DegradationReason::RuntimeProductPublicationPending { target: recorded } if recorded == target)
+            matches!(&degradation.reason, DegradationReason::RuntimeProductPublicationPending { target: recorded, .. } if recorded == target)
         }) {
             return;
         }
@@ -222,6 +251,7 @@ impl ReconcilerStatus {
             phase: DegradationPhase::RuntimeBuild,
             reason: DegradationReason::RuntimeProductPublicationPending {
                 target: target.to_owned(),
+                candidate_snapshot_id: self.maintenance_candidate.clone(),
             },
             message: format!("RuntimeProduct publication pending for target {target}"),
             retryable: true,
@@ -421,6 +451,7 @@ mod tests {
         use super::super::mutation::ApplyOutcome;
         let mut status = ReconcilerStatus::default();
         let cause = Arc::new(RuntimeError::CoreRolledBack {
+            candidate_snapshot_id: None,
             reason: Some("Core restored original revision".into()),
         });
         let outcome = ApplyOutcome::Refused {
@@ -471,6 +502,7 @@ mod tests {
         assert!(matches!(status.conclusion, Conclusion::Waiting { .. }));
 
         let unknown = Arc::new(RuntimeError::SubmissionUnobserved {
+            candidate_snapshot_id: None,
             failure: chimera_contracts::runtime_error::CoreFailure {
                 kind: None,
                 message: "Core terminal lost".into(),

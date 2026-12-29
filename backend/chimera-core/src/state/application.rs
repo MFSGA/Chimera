@@ -1,3 +1,4 @@
+use crate::state::config_error::ConfigError;
 use crate::state::mutation::{MutationCoordinator, ports::CheckedReceipt};
 use chimera_contracts::mutation::ConfigDomain;
 use std::sync::Arc;
@@ -159,6 +160,9 @@ impl ApplicationActor {
     ) -> anyhow::Result<ApplicationSnapshot> {
         let (next, mirror) = Self::prepare_replace(state, next)?.into_parts();
         let current = state.manager.snapshot_handle().load();
+        let changed: Vec<_> =
+            crate::state::mutation::ports::TraySetting::changed_application(&current.state, &next)
+                .collect();
         let reaches_runtime = impact::reaches_runtime(&current.state, &next, &[]);
         let version = current.version;
         drop(current);
@@ -171,6 +175,7 @@ impl ApplicationActor {
             ReplaceIfVersionResult::Replaced => {
                 mirror.apply();
                 let mut snapshot = Self::snapshot(state);
+                state.mutations.committed(&changed, snapshot.version);
                 snapshot.reaches_runtime = reaches_runtime;
                 snapshot.operation_id = reaches_runtime.then(OperationId::generate);
                 state.settings_changes.send_replace(snapshot.state.clone());
@@ -199,13 +204,19 @@ impl ApplicationActor {
             "application owner is shutting down"
         );
         let current = state.manager.snapshot_handle().load();
-        anyhow::ensure!(
-            *current.version.as_ref() == expected_version,
-            "application config version conflict: expected {}, actual {}",
-            expected_version,
-            current.version.as_ref()
-        );
+        if *current.version.as_ref() != expected_version {
+            let error = ConfigError::conflict(
+                ConfigDomain::Application,
+                expected_version,
+                *current.version.as_ref(),
+            );
+            drop(current);
+            return Err(CheckedReceipt::keep_for(receipt, error).await.into());
+        }
         let (next, mirror) = prepared.into_parts();
+        let changed: Vec<_> =
+            crate::state::mutation::ports::TraySetting::changed_application(&current.state, &next)
+                .collect();
         let reaches_runtime = impact::reaches_runtime(&current.state, &next, &[]);
         anyhow::ensure!(
             !reaches_runtime || receipt.is_some(),
@@ -219,6 +230,7 @@ impl ApplicationActor {
             Ok(ReplaceIfVersionResult::Replaced) => {
                 mirror.apply();
                 let mut snapshot = Self::snapshot(state);
+                state.mutations.committed(&changed, snapshot.version);
                 snapshot.reaches_runtime = reaches_runtime || receipt.is_some();
                 snapshot.operation_id = snapshot.reaches_runtime.then(OperationId::generate);
                 if let Some(receipt) = receipt {
@@ -237,19 +249,18 @@ impl ApplicationActor {
                 Ok(snapshot)
             }
             result => {
-                // Dropping the checked receipt cancels the precise proposal.
-                drop(receipt);
-                match result {
-                    Ok(ReplaceIfVersionResult::Conflict { actual_version }) => anyhow::bail!(
-                        "application config version conflict: expected {}, actual {}",
-                        expected_version,
-                        actual_version.as_ref()
-                    ),
-                    Err(error) => {
-                        Err(error).context("failed to persist checked application config")
+                let error = match result {
+                    Ok(ReplaceIfVersionResult::Conflict { actual_version }) => {
+                        ConfigError::conflict(
+                            ConfigDomain::Application,
+                            expected_version,
+                            *actual_version.as_ref(),
+                        )
                     }
+                    Err(error) => ConfigError::commit_failure(ConfigDomain::Application, error),
                     Ok(ReplaceIfVersionResult::Replaced) => unreachable!(),
-                }
+                };
+                Err(CheckedReceipt::keep_for(receipt, error).await.into())
             }
         }
     }
@@ -262,6 +273,9 @@ impl ApplicationActor {
         let (next, mirror) = prepared.into_parts();
         validate_network_automation_policy(&next)?;
         let current = state.manager.snapshot_handle().load();
+        let changed: Vec<_> =
+            crate::state::mutation::ports::TraySetting::changed_application(&current.state, &next)
+                .collect();
         let reaches_runtime = impact::reaches_runtime(&current.state, &next, &[]);
         drop(current);
         match state
@@ -273,6 +287,7 @@ impl ApplicationActor {
             ReplaceIfVersionResult::Replaced => {
                 mirror.apply();
                 let mut snapshot = Self::snapshot(state);
+                state.mutations.committed(&changed, snapshot.version);
                 snapshot.reaches_runtime = reaches_runtime;
                 snapshot.operation_id = reaches_runtime.then(OperationId::generate);
                 state.settings_changes.send_replace(snapshot.state.clone());

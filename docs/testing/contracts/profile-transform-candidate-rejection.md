@@ -149,3 +149,28 @@ window. This is the first passing Windows run for the final test setup.
 The profile-chain UI migration described above changes the tested controls and
 route. It needs a fresh desktop run against the candidate commit; the historical
 Windows pass is not evidence for the inline editor.
+
+## Desktop inspection of a rejected global script
+
+The existing global rejection case in the profiles suite also covers
+`profile-transform-kept-candidate`. The Windows pull request job includes
+profiles through `hermetic`. The setup above provides a managed script with a
+unique name, a known exception and a working overlay as the active chain.
+No subscription or host setting is involved.
+
+Immediately after Save, use the visible Details action and the candidate
+button, then switch to the newly created window. Require the failing script's
+name on the visible step, select it and open Logs. Its exception must appear.
+A live inspector or the previous configuration cannot supply that script.
+The original window must still show the rejected draft, and the existing
+revision, source and repair assertions must still hold. Read-only IPC checks
+the independent committed state. No IPC opens the candidate, selects a step,
+or supplies the acceptance text.
+
+Use WDIO 9.32.0 with the vendored Tauri driver 1.4.0. The driver exposes
+window labels as handles. On Windows and Linux, click the title bar close
+button and require the new handle to disappear. The driver's Close Window
+command destroys the selected WebView and is for cleanup only, including
+on macOS. On failure, capture before switching back, close only new candidate
+handles and preserve any cleanup errors. The test covers this session.
+Cold start, expiry and native macOS window controls require separate evidence.

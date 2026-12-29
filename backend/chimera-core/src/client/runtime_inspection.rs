@@ -1,16 +1,18 @@
-//! Read-only projections of one immutable, promoted runtime build.
+//! Read-only projections of a live runtime build or a kept candidate.
 
 use super::{core_lifecycle::ports::CoreLifecyclePort, runtime::RuntimeSnapshot};
 use crate::actor_v2::CoreClient;
-use std::sync::Arc;
+use chimera_runtime_values::{candidate::CandidateSnapshotId, runtime_error::RuntimeError};
+use std::{borrow::Cow, sync::Arc};
 
 use chimera_config::{
     redact::redact_config,
     runtime::{
-        executor::{StepLog, StepLogEntry, StepLogLevel},
+        executor::{PipelineHalt, StepLog, StepLogEntry, StepLogLevel},
         snapshot::{
-            BuiltinStepKind, ConfigSnapshot, ConfigSnapshotsBuilder, OperatorTag, SnapshotDiffHunk,
-            StoredConfigSnapshotsGraph, changed_fields_between,
+            BuiltinStepKind, ConfigSnapshot, ConfigSnapshotsBuilder, OperatorTag,
+            SnapshotBuildError, SnapshotDiffHunk, StoredConfigSnapshotsGraph,
+            changed_fields_between, persistence::CandidateArchive,
         },
         value::ConfigValue,
     },
@@ -67,6 +69,31 @@ pub struct RuntimeInspection {
     pub root_id: u32,
     pub final_id: u32,
     pub nodes: Vec<RuntimeInspectionNode>,
+}
+
+/// A candidate kept after a failed change, as the inspection viewer shows it.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+pub struct CandidateInspection {
+    /// `snapshot_id` is the candidate's ID; `final_id` is its built document,
+    /// or the last step a stopped build completed.
+    pub inspection: RuntimeInspection,
+    /// Which step a stopped build could not run, which has no node, and
+    /// why. `None` when the build finished.
+    pub halted: Option<PipelineHalt>,
+    pub stage: CandidateStage,
+}
+
+/// How far a kept candidate got; the error that names it says what failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CandidateStage {
+    /// The build of a change that did not take effect.
+    Built,
+    /// The core accepted it in a check, but the source commit or the
+    /// subsequent file processing did not finish.
+    Prechecked,
+    /// It took effect, but the files derived from it were not published.
+    AppliedUnpublished,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -138,14 +165,25 @@ impl RuntimeInspectionData {
         })
     }
 
-    fn max_log_level(&self, tag: &OperatorTag) -> Option<StepLogLevel> {
-        let key = tag.node_key();
-        self.step_logs
-            .iter()
-            .filter(|log| log.key == key)
-            .flat_map(|log| &log.entries)
-            .map(|entry| entry.level)
-            .max()
+    fn inspection_view<'a>(
+        &'a self,
+        inspection_id: &'a str,
+        revision: &'a str,
+        target_core: &'a str,
+        effective: Option<&'a EffectiveInspection>,
+        bound_revision: Option<ConfigRevisionInfo>,
+    ) -> InspectionView<'a> {
+        InspectionView {
+            inspection_id,
+            revision: Cow::Borrowed(revision),
+            target_core: Cow::Borrowed(target_core),
+            graph: &self.graph,
+            final_id: self.final_node,
+            step_logs: &self.step_logs,
+            bound_revision,
+            effective,
+            origin: GraphOrigin::Recorded,
+        }
     }
 
     pub fn inspection_summary(
@@ -156,6 +194,88 @@ impl RuntimeInspectionData {
         effective: Option<&EffectiveInspection>,
         bound_revision: Option<ConfigRevisionInfo>,
     ) -> RuntimeInspection {
+        self.inspection_view(
+            inspection_id,
+            revision,
+            target_core,
+            effective,
+            bound_revision,
+        )
+        .inspection_summary()
+    }
+
+    pub fn inspection_content(
+        &self,
+        inspection_id: &str,
+        effective: Option<&EffectiveInspection>,
+        snapshot_id: &str,
+        node_id: u32,
+    ) -> anyhow::Result<RuntimeInspectionContent> {
+        self.inspection_view(inspection_id, "", "", effective, None)
+            .inspection_content(snapshot_id, node_id)
+    }
+}
+
+/// Where a viewed graph came from, which decides what a failed replay means.
+#[derive(Debug, Clone, Copy)]
+enum GraphOrigin {
+    /// Recorded by this process's executor, which checked every replay.
+    Recorded,
+    /// Decoded from a kept candidate: a node that does not replay means the
+    /// kept copy is no longer usable.
+    Archived,
+}
+
+/// The projections' borrowed input, shared by live builds and kept candidates.
+struct InspectionView<'a> {
+    inspection_id: &'a str,
+    revision: Cow<'a, str>,
+    target_core: Cow<'a, str>,
+    graph: &'a StoredConfigSnapshotsGraph,
+    final_id: u32,
+    step_logs: &'a [StepLog],
+    bound_revision: Option<ConfigRevisionInfo>,
+    effective: Option<&'a EffectiveInspection>,
+    origin: GraphOrigin,
+}
+
+impl<'a> InspectionView<'a> {
+    fn candidate(id: &'a str, archive: &'a CandidateArchive) -> Self {
+        Self {
+            inspection_id: id,
+            revision: Cow::Owned(archive.revision.to_string()),
+            target_core: Cow::Owned(archive.target_core.to_string()),
+            graph: &archive.graph,
+            final_id: archive.final_node,
+            step_logs: &archive.step_logs,
+            bound_revision: None,
+            effective: None,
+            origin: GraphOrigin::Archived,
+        }
+    }
+
+    fn replayed<T>(&self, result: Result<T, SnapshotBuildError>) -> anyhow::Result<T> {
+        match self.origin {
+            GraphOrigin::Recorded => Ok(result?),
+            GraphOrigin::Archived => {
+                result.map_err(|_| RuntimeError::RuntimeSnapshotChanged.into())
+            }
+        }
+    }
+
+    fn max_log_level(&self, tag: &OperatorTag) -> Option<StepLogLevel> {
+        let key = tag.node_key();
+        self.step_logs
+            .iter()
+            .filter(|log| log.key == key)
+            .flat_map(|log| &log.entries)
+            .map(|entry| entry.level)
+            .max()
+    }
+
+    fn inspection_summary(&self) -> RuntimeInspection {
+        let effective = self.effective;
+        let bound_revision = self.bound_revision.clone();
         let mut nodes: Vec<_> = self
             .graph
             .nodes
@@ -191,42 +311,46 @@ impl RuntimeInspectionData {
             });
         }
         RuntimeInspection {
-            snapshot_id: inspection_id.to_owned(),
+            snapshot_id: self.inspection_id.to_owned(),
             applied: bound_revision.is_some() && effective.is_some(),
             effective_pending: bound_revision.is_some() && effective.is_none(),
             effective_revision: effective
                 .map(|effective| effective.revision.clone())
                 .or(bound_revision),
-            revision: revision.to_owned(),
-            target_core: target_core.to_owned(),
+            revision: self.revision.to_string(),
+            target_core: self.target_core.to_string(),
             root_id: self.graph.root_id,
-            final_id: self.final_node,
+            final_id: self.final_id,
             nodes,
         }
     }
 
-    pub fn inspection_content(
+    fn inspection_content(
         &self,
-        inspection_id: &str,
-        effective: Option<&EffectiveInspection>,
         snapshot_id: &str,
         node_id: u32,
     ) -> anyhow::Result<RuntimeInspectionContent> {
+        let effective = self.effective;
         anyhow::ensure!(
-            inspection_id == snapshot_id,
-            chimera_contracts::runtime_error::RuntimeError::RuntimeSnapshotChanged
+            self.inspection_id == snapshot_id,
+            RuntimeError::RuntimeSnapshotChanged
         );
         let (tag, config, parent) = match effective {
             Some(effective) if node_id as usize == self.graph.nodes.len() => (
                 &effective.tag,
                 effective.config.clone(),
-                Some((effective.parent, self.graph.restore(effective.parent)?)),
+                Some((
+                    effective.parent,
+                    self.replayed(self.graph.restore(effective.parent))?,
+                )),
             ),
             _ => {
-                let node = self.graph.nodes.get(node_id as usize).ok_or(
-                    chimera_contracts::runtime_error::RuntimeError::RuntimeNodeNotFound { node_id },
-                )?;
-                let (config, parent) = self.graph.restore_with_parent(node_id)?;
+                let node = self
+                    .graph
+                    .nodes
+                    .get(node_id as usize)
+                    .ok_or(RuntimeError::RuntimeNodeNotFound { node_id })?;
+                let (config, parent) = self.replayed(self.graph.restore_with_parent(node_id))?;
                 (&node.tag, config, parent)
             }
         };
@@ -778,7 +902,7 @@ impl RuntimeInspectionReader<'_> {
 }
 
 #[cfg(test)]
-mod reader_tests {
+pub(super) mod reader_tests {
     use super::*;
     use chimera_config::application::ClashCore;
     use chimera_config::{
@@ -793,7 +917,7 @@ mod reader_tests {
 
     use crate::client::runtime::RuntimeRevisionAllocator;
 
-    fn inspection_data() -> RuntimeInspectionData {
+    pub(in crate::client) fn inspection_data() -> RuntimeInspectionData {
         let graph = ConfigSnapshotsBuilder::new_root(
             Arc::new(ConfigValue::try_from(serde_json::json!({"mode": "rule"})).unwrap()),
             OperatorTag::BareRoot,
@@ -820,6 +944,188 @@ mod reader_tests {
             PostProcessingOutput::default(),
             inspection_data(),
         )
+    }
+
+    pub(in crate::client) async fn a_kept_candidate_projects_like_a_live_build_until_it_is_dropped(
+        client: &crate::client::ChimeraClient,
+    ) {
+        use crate::client::{
+            candidate_inspection::CandidateEvidence,
+            configuration::{BackgroundChangeOrigin, SourceVersions},
+            configuration_observation::ConfigurationStatusSummary,
+            reconciler::{plan::Conclusion, status::ReconcilerStatus},
+        };
+        use crate::state::mutation::ports::OutcomeRecord;
+
+        let mut candidate = snapshot();
+        let mut graph = ConfigSnapshotsBuilder::new_root(
+            Arc::new(ConfigValue::try_from(serde_json::json!({"mode": "rule"})).unwrap()),
+            OperatorTag::BareRoot,
+        );
+        let tag = OperatorTag::BuiltinStep {
+            selected_profile_id: None,
+            step: BuiltinStepKind::Defaults,
+        };
+        graph
+            .push(
+                tag.clone(),
+                Arc::new(ConfigValue::try_from(serde_json::json!({"mode": "global"})).unwrap()),
+            )
+            .unwrap();
+        let (graph, final_node) = graph.build_stored_with_current().unwrap();
+        candidate.inspection = Arc::new(RuntimeInspectionData {
+            graph,
+            final_node,
+            step_logs: vec![StepLog {
+                key: tag.node_key(),
+                entries: vec![StepLogEntry::new(StepLogLevel::Warn, "candidate log")],
+            }],
+        });
+        let id = client
+            .candidates()
+            .save(CandidateEvidence::of_snapshot(&candidate))
+            .await
+            .unwrap();
+        candidate.inspection_id = id.to_string();
+        let expected = serde_json::to_value(candidate.inspection_summary(None)).unwrap();
+        let expected_node = serde_json::to_value(
+            candidate
+                .inspection_content(id.as_str(), final_node)
+                .unwrap(),
+        )
+        .unwrap();
+
+        let inspection = client.inspect_candidate_runtime(&id).await.unwrap();
+        assert!(inspection.halted.is_none());
+        assert_eq!(
+            serde_json::to_value(&inspection.inspection).unwrap(),
+            expected
+        );
+        assert_eq!(inspection.inspection.snapshot_id, id.as_str());
+        // A kept candidate is no live snapshot.
+        assert!(matches!(
+            client
+                .inspect_runtime_node(id.as_str(), final_node)
+                .await
+                .unwrap_err()
+                .downcast_ref::<RuntimeError>(),
+            Some(RuntimeError::RuntimeSnapshotChanged)
+        ));
+        let content = client
+            .inspect_candidate_node(&id, final_node)
+            .await
+            .unwrap();
+        assert_eq!(serde_json::to_value(&content).unwrap(), expected_node);
+        assert!(!content.diff.unwrap().hunks.is_empty());
+        assert_eq!(content.logs[0].level, StepLogLevel::Warn);
+        assert!(matches!(
+            client.inspect_candidate_node(&id, u32::MAX).await,
+            Err(RuntimeError::RuntimeNodeNotFound { node_id: u32::MAX })
+        ));
+        // Secondary surfaces observe only the closed summary. A row is
+        // still useful after eviction but must not offer the obsolete ID.
+        client.refused_changes().refused(
+            BackgroundChangeOrigin::ActionClashMode,
+            0,
+            0,
+            "private refusal".to_owned(),
+            id.clone(),
+        );
+        let mut status = ReconcilerStatus::default();
+        status.conclusion = Conclusion::NotInEffect {
+            cause: Arc::new(
+                RuntimeError::new("private refusal").with_candidate_snapshot_id(id.clone()),
+            ),
+        };
+        let view = |status: &ReconcilerStatus| {
+            client.configuration_status_with_candidates(
+                status,
+                &Default::default(),
+                Default::default(),
+                SourceVersions {
+                    application: 0,
+                    clash: 0,
+                    profiles: 0,
+                    session: 0,
+                },
+            )
+        };
+        let original = view(&status);
+        assert_eq!(
+            original.refused_changes[0].candidate_snapshot_id.as_ref(),
+            Some(&id)
+        );
+        assert_eq!(original.runtime.candidate_snapshot_id.as_ref(), Some(&id));
+        let public = serde_json::to_string(&ConfigurationStatusSummary::from(&original)).unwrap();
+        assert!(!public.contains(id.as_str()));
+        assert!(!public.contains("private refusal"));
+        status.begin(crate::client::reconciler::mailbox::test_operation_id(7));
+        let in_progress = view(&status);
+        assert!(in_progress.runtime.candidate_snapshot_id.is_none());
+        assert!(in_progress.runtime.message.is_none());
+        let mut evictions = client.subscribe_candidate_evictions();
+        for _ in 0..8 {
+            client
+                .candidates()
+                .save(CandidateEvidence::of_snapshot(&candidate))
+                .await
+                .unwrap();
+        }
+        assert!(evictions.has_changed().unwrap());
+        evictions.borrow_and_update();
+        let evicted = view(&status);
+        assert!(evicted.event_seq > in_progress.event_seq);
+        assert_eq!(evicted.refused_changes[0].message, "private refusal");
+        assert!(evicted.refused_changes[0].candidate_snapshot_id.is_none());
+        assert!(matches!(
+            client.inspect_candidate_node(&id, final_node).await,
+            Err(RuntimeError::RuntimeSnapshotChanged)
+        ));
+        let id = client
+            .candidates()
+            .save(CandidateEvidence::of_snapshot(&candidate))
+            .await
+            .unwrap();
+        client.close_candidates();
+        assert!(
+            client
+                .candidates()
+                .save(CandidateEvidence::of_snapshot(&candidate))
+                .await
+                .is_none()
+        );
+        client.release_candidates();
+        assert!(matches!(
+            client.inspect_candidate_runtime(&id).await,
+            Err(RuntimeError::RuntimeSnapshotChanged)
+        ));
+    }
+
+    #[test]
+    fn a_kept_node_that_no_longer_replays_reads_as_changed() {
+        use chimera_config::runtime::snapshot::persistence::CandidateArchive;
+        let data = inspection_data();
+        let mut graph = data.graph.clone();
+        // A node whose delta cannot replay: its parent link is gone.
+        graph.nodes.push(graph.nodes[0].clone());
+        let archive = CandidateArchive {
+            format_version: 1,
+            revision: 1,
+            target_core: ClashCore::default(),
+            graph,
+            final_node: 0,
+            step_logs: Vec::new(),
+            halted: Some(PipelineHalt {
+                step: None,
+                reason: "stopped".into(),
+            }),
+        };
+        let view = InspectionView::candidate("id", &archive);
+        assert!(matches!(
+            view.replayed(Err::<(), _>(SnapshotBuildError::MissingRoot { root_id: 1 })),
+            Err(error) if matches!(error.downcast_ref::<RuntimeError>(), Some(RuntimeError::RuntimeSnapshotChanged))
+        ));
+        assert_eq!(view.inspection_summary().final_id, 0);
     }
 
     #[test]
@@ -1179,6 +1485,50 @@ impl super::ChimeraClient {
             self.core_api().as_ref(),
             self.reconciler().and_then(|owner| owner.snapshot_store()),
         )
+    }
+
+    /// The candidate kept for a failed change in this session.
+    ///
+    /// # Errors
+    /// [`RuntimeError::RuntimeSnapshotChanged`] when this session no longer
+    /// keeps it.
+    pub async fn inspect_candidate_runtime(
+        &self,
+        id: &CandidateSnapshotId,
+    ) -> Result<CandidateInspection, RuntimeError> {
+        let key = id.to_string();
+        self.candidates()
+            .inspect(id, move |archive, stage| {
+                Ok(CandidateInspection {
+                    inspection: InspectionView::candidate(&key, archive).inspection_summary(),
+                    halted: archive.halted.clone(),
+                    stage,
+                })
+            })
+            .await
+    }
+
+    /// One node of a kept candidate; only that node and its parent replay.
+    ///
+    /// # Errors
+    /// The stale-snapshot or missing-node error when it is unavailable.
+    pub async fn inspect_candidate_node(
+        &self,
+        id: &CandidateSnapshotId,
+        node_id: u32,
+    ) -> Result<RuntimeInspectionContent, RuntimeError> {
+        let key = id.to_string();
+        self.candidates()
+            .inspect(id, move |archive, _| {
+                InspectionView::candidate(&key, archive)
+                    .inspection_content(&key, node_id)
+                    .map_err(|error| {
+                        error
+                            .downcast::<RuntimeError>()
+                            .unwrap_or(RuntimeError::RuntimeSnapshotChanged)
+                    })
+            })
+            .await
     }
 
     pub async fn promoted_runtime(&self) -> Option<std::sync::Arc<RuntimeSnapshot>> {

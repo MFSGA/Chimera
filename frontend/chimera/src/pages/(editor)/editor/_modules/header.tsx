@@ -1,5 +1,6 @@
 import { cn } from '@chimera/utils';
 import { ComponentProps } from 'react';
+import { ActivityEntry } from '@/components/activity/activity-entry';
 import {
   DefaultHeader,
   MacOSHeader,
@@ -68,11 +69,16 @@ export default function Header({
   dirty?: boolean;
 }) {
   return isMacOS ? (
-    <MacOSHeader className={className} {...props}>
+    <MacOSHeader actions={<ActivityEntry />} className={className} {...props}>
       <Title title={title} dirty={dirty} />
     </MacOSHeader>
   ) : (
-    <DefaultHeader className={className} beforeClose={beforeClose} {...props}>
+    <DefaultHeader
+      actions={<ActivityEntry />}
+      className={className}
+      beforeClose={beforeClose}
+      {...props}
+    >
       <Title title={title} dirty={dirty} />
     </DefaultHeader>
   );

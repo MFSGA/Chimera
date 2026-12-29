@@ -8,6 +8,10 @@ pub struct Degradation {
     pub code: String,
     pub message: String,
     pub retryable: bool,
+    // This DTO is nested in a generic desktop MutationOutcome. A single
+    // nullable field keeps Specta's command type parameter concrete.
+    #[specta(optional)]
+    pub candidate_snapshot_id: Option<chimera_runtime_values::candidate::CandidateSnapshotId>,
 }
 
 impl Degradation {
@@ -17,9 +21,11 @@ impl Degradation {
     pub fn from_shared(degradation: chimera_contracts::runtime::Degradation) -> Self {
         Self {
             phase: degradation.phase,
+            candidate_snapshot_id: degradation.reason.candidate_snapshot_id().cloned(),
             code: match &degradation.reason {
                 chimera_contracts::runtime::DegradationReason::LegacyConfigurationFailure {
                     legacy_code,
+                    ..
                 } => legacy_code.clone(),
                 reason => reason.code().into(),
             },

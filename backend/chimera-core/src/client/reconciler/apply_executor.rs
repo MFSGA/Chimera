@@ -3,7 +3,7 @@
 
 use super::inputs::RuntimeInputs;
 use super::{
-    apply::{CheckedConnectionEffect, apply_checked, submit_prepared},
+    apply::{CheckedConnectionEffect, apply_checked, before_submission_error, submit_prepared},
     attempt::{CommittedTargetAdvanced, OwnershipTransitionPending},
     authority::RuntimeSourceAuthority,
     check::CandidateCheck,
@@ -117,12 +117,10 @@ pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
     let service_before = if run_type == RunType::Service {
         let (service, generation) = lifecycle.service_evidence().await;
         if !service_prepared_owner_proven(&before, &service) {
-            return Some(Err(
-                crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
-                    "Service owner is not Ready or does not match the selected Core state",
-                )
-                .into(),
-            ));
+            return Some(Err(OwnershipTransitionPending::waiting(
+                "Service owner is not Ready or does not match the selected Core state",
+            )
+            .into()));
         }
         Some((service, generation))
     } else {
@@ -200,46 +198,49 @@ pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
                 "committed selection or interruption policy advanced during runtime build",
             ));
         }
-        let observed = lifecycle.core().status().await?;
-        if let Some((service_before, generation_before)) = service_before.as_ref() {
-            let (service_after, generation_after) = lifecycle.service_evidence().await;
-            if generation_after != *generation_before
-                || service_after != *service_before
-                || !service_prepared_owner_proven(&observed, &service_after)
-            {
-                return Err(
-                    crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
+        let owner = async {
+            let observed = lifecycle.core().status().await?;
+            if let Some((service_before, generation_before)) = service_before.as_ref() {
+                let (service_after, generation_after) = lifecycle.service_evidence().await;
+                if generation_after != *generation_before
+                    || service_after != *service_before
+                    || !service_prepared_owner_proven(&observed, &service_after)
+                {
+                    return Err(OwnershipTransitionPending::waiting(
                         "Service readiness or Core ownership changed while building the committed product",
-                    )
-                    .into(),
-                );
+                    ).into());
+                }
             }
-        }
-        let latest_receipt = lifecycle.core().active_runtime_receipt().await?;
-        let still_receipted = same_active_receipt(receipt.as_ref(), latest_receipt.as_ref());
-        if !same_core_status(&before, &observed) || !still_receipted {
-            return Err(
-                crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
-                    "selected Core owner changed while preparing the committed product",
-                )
-                .into(),
-            );
-        }
-        let context = crate::client::core_lifecycle::apply::prepare_apply(lifecycle.core(), operation_id,
-            crate::client::core_lifecycle::apply::RuntimeApplyOptions {
-                interrupt_connections: candidate.interruption.map(|_| crate::connections::ConnectionScope::All),
-            },
-        ).await;
-        let final_owner = lifecycle.core().status().await?;
-        let final_receipt = lifecycle.core().active_runtime_receipt().await?;
-        if lifecycle.core().outcome_uncertain()
-            || !same_core_status(&before, &final_owner)
-            || !same_active_receipt(receipt.as_ref(), final_receipt.as_ref())
-        {
-            return Err(OwnershipTransitionPending::waiting(
-                "the selected Core changed immediately before S4 submission",
-            ).into());
-        }
+            let latest_receipt = lifecycle.core().active_runtime_receipt().await?;
+            let still_receipted = same_active_receipt(receipt.as_ref(), latest_receipt.as_ref());
+            if !same_core_status(&before, &observed) || !still_receipted {
+                return Err(OwnershipTransitionPending::waiting(
+                        "selected Core owner changed while preparing the committed product",
+                    ).into());
+            }
+            let context = crate::client::core_lifecycle::apply::prepare_apply(lifecycle.core(), operation_id,
+                crate::client::core_lifecycle::apply::RuntimeApplyOptions {
+                    interrupt_connections: candidate.interruption.map(|_| crate::connections::ConnectionScope::All),
+                },
+            ).await;
+            let final_owner = lifecycle.core().status().await?;
+            let final_receipt = lifecycle.core().active_runtime_receipt().await?;
+            if lifecycle.core().outcome_uncertain()
+                || !same_core_status(&before, &final_owner)
+                || !same_active_receipt(receipt.as_ref(), final_receipt.as_ref())
+            {
+                return Err(OwnershipTransitionPending::waiting(
+                        "the selected Core changed immediately before S4 submission",
+                    ).into());
+            }
+            Ok::<_,anyhow::Error>(context)
+        }.await;
+        let context = match owner {
+            Ok(context) => context,
+            Err(error) => return Err(
+                before_submission_error(lifecycle.core(), &candidate.runtime, error).await
+            ),
+        };
         if authority.verify_committed_prepared_target(target, previous.as_ref()).await?
             .as_ref() != Some(&expected)
         {

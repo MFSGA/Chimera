@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "candidate-config",
+  "description": "Read-only inspection of a failed configuration in its own local window.",
+  "local": true,
+  "windows": ["candidate-config-*"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:default",
+    "core:window:allow-set-title",
+    "core:window:allow-start-dragging",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-maximize",
+    "core:window:allow-unmaximize",
+    "core:window:allow-minimize",
+    "core:window:allow-close",
+    "core:window:allow-show",
+    "core:window:allow-set-focus",
+    "os:allow-platform",
+    "os:allow-os-type",
+    "os:allow-locale",
+    "clipboard-manager:allow-write-text"
+  ]
+}

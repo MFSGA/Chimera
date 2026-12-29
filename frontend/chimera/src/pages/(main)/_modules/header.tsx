@@ -1,4 +1,5 @@
 import type { ComponentProps } from 'react';
+import { ActivityEntry } from '@/components/activity/activity-entry';
 import {
   DefaultHeader,
   MacOSHeader,
@@ -24,7 +25,7 @@ const Title = () => (
 
 export default function Header({ className, ...props }: ComponentProps<'div'>) {
   return isMacOS ? (
-    <MacOSHeader className={className} {...props}>
+    <MacOSHeader actions={<ActivityEntry />} className={className} {...props}>
       <MacOSHeaderLeft>
         <HeaderMenu />
       </MacOSHeaderLeft>
@@ -32,6 +33,7 @@ export default function Header({ className, ...props }: ComponentProps<'div'>) {
     </MacOSHeader>
   ) : (
     <DefaultHeader
+      actions={<ActivityEntry />}
       className={className}
       beforeClose={saveCurrentWindowState}
       {...props}

@@ -10,7 +10,9 @@ pub fn map_profile_degradation(degradation: &ProfileDegradation) -> runtime::Deg
     let reason = match degradation.code {
         ProfileDegradationCode::JournalInvalid => runtime::DegradationReason::JournalInvalid,
         ProfileDegradationCode::MaterializationDeferred => {
-            runtime::DegradationReason::MaterializationDeferred
+            runtime::DegradationReason::MaterializationDeferred {
+                candidate_snapshot_id: degradation.candidate_snapshot_id.clone(),
+            }
         }
         ProfileDegradationCode::CleanupDeferred => runtime::DegradationReason::CleanupDeferred,
     };

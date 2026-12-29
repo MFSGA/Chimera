@@ -377,6 +377,7 @@ pub fn expand_with_options(item: ItemFn, options: Options) -> syn::Result<TokenS
         let finish_output = finish_output_expr(options.privacy);
         quote! {
             let visibility = meta.visibility();
+            let __rpc_target = meta.target();
             #(#dependency_bindings)*
             #neutral_parse
             Ok(::std::boxed::Box::pin(async move {
@@ -454,6 +455,7 @@ pub fn expand_with_options(item: ItemFn, options: Options) -> syn::Result<TokenS
                 visibility: ::chimera_rpc_protocol::ResponseVisibility,
                 params: ::serde_json::Value,
             ) -> ::std::result::Result<::chimera_rpc::registry::RpcFuture, ::chimera_rpc_protocol::RpcError> {
+                let __rpc_target = ::chimera_rpc::registry::NATIVE_TARGET;
                 #parser
                 Ok(::std::boxed::Box::pin(async move {
                     #(#state_bindings)*
@@ -565,7 +567,7 @@ fn call(
 fn output_value(call: &TokenStream, output: &ReturnType, result: bool) -> TokenStream {
     match output {
         ReturnType::Type(_, ty) if result || is_result(ty) => {
-            quote!(#call.map_err(|error| ::chimera_rpc::error::application_error_for(visibility, error)))
+            quote!(#call.map_err(|error| ::chimera_rpc::error::application_error_for_target(visibility, __rpc_target, error)))
         }
         ReturnType::Type(_, _) => quote!(Ok(#call)),
         ReturnType::Default => quote!(Ok(#call)),
@@ -607,6 +609,7 @@ fn finish_output_expr(privacy: bool) -> TokenStream {
                 result: ::chimera_rpc::privacy::RpcResponseProjection::encode_for_visibility(
                     output,
                     visibility,
+                    __rpc_target,
                 ),
                 completion,
             }
@@ -615,7 +618,7 @@ fn finish_output_expr(privacy: bool) -> TokenStream {
         quote! {
             ::chimera_rpc::registry::RpcCompletion::unreported(
                 ::serde_json::to_value(&output).map_err(|error| {
-                    ::chimera_rpc::error::application_error_for(visibility, error)
+                    ::chimera_rpc::error::application_error_for_target(visibility, __rpc_target, error)
                 }),
             )
         }
@@ -1306,7 +1309,7 @@ mod tests {
         assert!(expanded.contains("owner . clone ()"));
         assert!(!expanded.contains("caller : RpcCaller , page_size : usize , }"));
         assert!(expanded.contains("rename_all = \"camelCase\""));
-        assert!(expanded.contains("application_error_for (visibility"));
+        assert!(expanded.contains("application_error_for_target (visibility , __rpc_target"));
         assert!(!expanded.contains("deny_unknown_fields"));
         let empty = expand(syn::parse_quote! {
             #[chimera_rpc::rpc(expose = [http])] fn empty() -> bool { true }

@@ -114,6 +114,9 @@ impl specta::function::FunctionArg for RpcDescribeContext {
     }
 }
 
+/// The target admitted by the native shell entry point.
+pub const NATIVE_TARGET: RpcTarget = RpcTarget::Desktop;
+
 /// Dispatch metadata injected into neutral command wrappers.
 #[derive(Clone)]
 pub struct RpcCallMeta {
@@ -132,6 +135,12 @@ impl RpcCallMeta {
     #[must_use]
     pub fn resource(&self) -> &ResourceMetadata {
         &self.resource
+    }
+
+    /// The admitted transport is independent of the resource's read/write grant.
+    #[must_use]
+    pub fn target(&self) -> RpcTarget {
+        self.target
     }
 
     /// How the result and errors of this call are encoded for the caller.
@@ -549,12 +558,12 @@ impl UnifiedRpc {
                 if !command.metadata.is_native_command() || !command.native_linked {
                     return Err(crate::permission::unavailable(
                         &command.metadata,
-                        RpcTarget::Desktop,
+                        NATIVE_TARGET,
                     ));
                 }
                 self.authority().admit(
                     &command.metadata,
-                    RpcTarget::Desktop,
+                    NATIVE_TARGET,
                     Some(&caller.auth().permissions),
                 )?;
                 // Native queries can also return sensitive host paths. Apply the

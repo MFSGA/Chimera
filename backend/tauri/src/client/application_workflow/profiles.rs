@@ -37,6 +37,7 @@ mod shared_profile_degradations_tests {
             ),
         ] {
             let port = ProfileDegradation {
+                candidate_snapshot_id: None,
                 phase: ProfileDegradationPhase::Reconcile,
                 code,
                 message: "profile maintenance".into(),

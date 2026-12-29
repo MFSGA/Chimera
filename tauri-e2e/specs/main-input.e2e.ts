@@ -49,7 +49,9 @@ async function writeThemeMode(themeMode: ThemeMode) {
 
 describe('main ref input primitive', () => {
   const cardSelector = '[data-slot="external-controller-config-card"]';
-  const triggerSelector = `${cardSelector} [data-slot="modal-trigger"]`;
+  // The ref ModalTrigger forwards the enclosing SettingsCardContent slot.
+  // Follow the actual dialog button, independent of the outer slot name.
+  const triggerSelector = `${cardSelector} button[aria-haspopup="dialog"]`;
   const prepareDialog = useLayoutPopup(
     triggerSelector,
     '[data-slot="modal-content"], [data-slot="modal-overlay"]',
@@ -96,19 +98,8 @@ describe('main ref input primitive', () => {
   // fonts, focusing the controller floats its label and shows the ref field.
   // Windows WebView can report a scaled 53px rect while `h-14` remains 56px CSS.
   it('uses the ref outlined fieldset, floating label, and hidden filled line', async () => {
-    await browser.waitUntil(
-      async () => {
-        const card = await $(cardSelector);
-        const trigger = await $(triggerSelector);
-        return (await card.isDisplayed()) && (await trigger.isDisplayed());
-      },
-      {
-        timeout: 15_000,
-        timeoutMsg: 'The external controller modal trigger did not appear.',
-      },
-    );
-
-    const trigger = await $(triggerSelector);
+    const trigger = await displayedElement(triggerSelector, 15_000, targetPath);
+    assert.equal(await $(cardSelector).isDisplayed(), true);
     const placeholderContainer = await trigger.$(
       '[data-slot="modal-trigger-placeholder-container"]',
     );

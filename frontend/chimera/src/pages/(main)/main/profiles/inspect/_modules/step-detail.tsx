@@ -1,7 +1,6 @@
-import { queries, unwrapQueryOptions } from '@chimera/interface';
+import type { RuntimeInspectionContent } from '@chimera/interface';
 import AnimatedTabs, { AnimatedTabsItem } from '@chimera/ui/animated-tabs';
-import { useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { useQuery, type UseQueryOptions } from '@tanstack/react-query';
 import {
   useDeferredValue,
   useMemo,
@@ -48,20 +47,29 @@ export function defaultTab(step: Step): InspectTab {
  */
 export default function StepDetail({
   snapshotId,
+  contentQuery,
   step,
   steps,
   profiles,
+  targetCore,
   onOpenProfile,
+  globalLink,
   tab,
   onTabChange,
   fieldQuery,
 }: {
   snapshotId: string;
+  contentQuery: Pick<
+    UseQueryOptions<RuntimeInspectionContent>,
+    'queryKey' | 'queryFn'
+  >;
   step: Step;
   /** Every step, whatever the page filters, for the position and the baseline. */
   steps: Step[];
   profiles: ProfileLookup;
-  onOpenProfile: (id: string) => void;
+  targetCore: string;
+  onOpenProfile?: (id: string) => void;
+  globalLink?: ReactNode;
   tab: InspectTab;
   onTabChange: (tab: InspectTab) => void;
   /** Marks the part of each changed field that matches the toolbar search. */
@@ -72,10 +80,9 @@ export default function StepDetail({
   const jumpCount = useRef(0);
   const findInputRef = useRef<HTMLInputElement>(null);
 
-  const contentQuery = queries.inspectRuntimeNode(snapshotId, step.node.id);
-  const content = useQuery({
-    ...unwrapQueryOptions(contentQuery, contentQuery.queryFn!),
-    staleTime: Infinity,
+  const content = useQuery<RuntimeInspectionContent>({
+    queryKey: contentQuery.queryKey,
+    queryFn: contentQuery.queryFn,
     retry: false,
     refetchOnWindowFocus: false,
     gcTime: 0,
@@ -96,10 +103,9 @@ export default function StepDetail({
   }, [step.node.changed_fields, yamlLines]);
 
   const searchable = tab !== 'logs';
-  const total =
-    !searchable || !find.query
-      ? 0
-      : findLines(tab === 'output' ? yamlLines : diffTexts, find.query).length;
+  const total = !find.query
+    ? 0
+    : findLines(tab === 'output' ? yamlLines : diffTexts, find.query).length;
   const active = Math.min(find.active, Math.max(total - 1, 0));
 
   const position = steps.findIndex((item) => item.key === step.key) + 1;
@@ -148,7 +154,6 @@ export default function StepDetail({
     <section
       data-slot="inspect-step-detail"
       data-key={step.key}
-      onKeyDown={handleKeyDown}
       className="flex min-h-0 min-w-0 flex-col"
     >
       <header className="flex shrink-0 flex-col gap-2.5 px-5 pt-4 pb-3 shadow-[inset_0_-1px_0_var(--color-outline-variant)]">
@@ -176,17 +181,15 @@ export default function StepDetail({
             )}
           </h2>
 
-          {profileId && (
+          {profileId && onOpenProfile && (
             <CompactButton onClick={() => onOpenProfile(profileId)}>
               {m.inspect_open_profile()}
             </CompactButton>
           )}
 
-          {step.stage === 'global' && (
+          {step.stage === 'global' && globalLink && (
             <CompactButton tone="tonal" type={undefined} asChild>
-              <Link to="/main/profiles/global">
-                {m.inspect_edit_in_global()}
-              </Link>
+              {globalLink}
             </CompactButton>
           )}
         </div>
@@ -200,22 +203,22 @@ export default function StepDetail({
             onChange={(next) => changeTab(next as InspectTab)}
           >
             <AnimatedTabsItem
-              data-slot="inspect-tab-changes"
               value="changes"
+              data-slot="inspect-tab-changes"
               className="px-3.5"
             >
               {m.inspect_tab_changes()}
             </AnimatedTabsItem>
             <AnimatedTabsItem
-              data-slot="inspect-tab-output"
               value="output"
+              data-slot="inspect-tab-output"
               className="px-3.5"
             >
               {m.inspect_tab_output()}
             </AnimatedTabsItem>
             <AnimatedTabsItem
-              data-slot="inspect-tab-logs"
               value="logs"
+              data-slot="inspect-tab-logs"
               className="px-3.5"
             >
               {data && data.logs.length > 0
@@ -224,18 +227,13 @@ export default function StepDetail({
             </AnimatedTabsItem>
           </AnimatedTabs>
 
-          {searchable && !find.open && (
-            <CompactButton onClick={openFind}>
-              {m.inspect_find_label()}
-            </CompactButton>
-          )}
           <span
             data-slot="inspect-step-summary"
             className="text-on-surface-variant min-w-0 text-[13px]"
           >
             {changedCount > 0
               ? m.inspect_summary_changed({ count: changedCount })
-              : stepSub(step, steps, profiles)}
+              : stepSub(step, steps, profiles, targetCore)}
           </span>
         </div>
 
@@ -248,7 +246,6 @@ export default function StepDetail({
             onSelect={(field) => {
               const lines = fieldLines.get(field);
               if (!lines) return;
-              onTabChange('output');
               setJump({ field, ...lines, nonce: ++jumpCount.current });
             }}
           />
@@ -259,7 +256,8 @@ export default function StepDetail({
         role="tabpanel"
         data-slot="inspect-step-panel"
         data-tab={tab}
-        className="bg-code flex min-h-0 flex-1 flex-col"
+        className="bg-surface-container-lowest flex min-h-0 flex-1 flex-col"
+        onKeyDown={handleKeyDown}
       >
         {content.isPending && <StepPanelSkeleton />}
 
@@ -351,9 +349,9 @@ export default function StepDetail({
                   {data.logs.map((log, index) => (
                     <li
                       key={index}
-                      className="bg-surface flex items-start gap-2.5 rounded-xl px-3 py-2.5 text-[13px] leading-[18px]"
+                      className="bg-surface rounded-medium flex items-start gap-2.5 px-3 py-2.5 text-[13px] leading-[18px]"
                     >
-                      <LogLevelBadge className="h-5 rounded-md px-[7px] py-0 font-bold">
+                      <LogLevelBadge className="rounded-small h-5 px-[7px] py-0 font-bold">
                         {log.level}
                       </LogLevelBadge>
 

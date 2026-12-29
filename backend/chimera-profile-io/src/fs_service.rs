@@ -1519,6 +1519,7 @@ impl ProfileFileService {
         error: ProfileFileError,
     ) -> ProfileDegradation {
         ProfileDegradation {
+            candidate_snapshot_id: None,
             phase,
             code,
             message: snafu::Report::from_error(error).to_string(),

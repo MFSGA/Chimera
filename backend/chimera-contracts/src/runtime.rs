@@ -150,6 +150,8 @@ pub enum DegradationReason {
     /// The original code is retained, but no structured cause is inferred.
     LegacyConfigurationFailure {
         legacy_code: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<crate::candidate::CandidateSnapshotId>,
     },
 
     ModeInterruptionFailed {
@@ -170,10 +172,17 @@ pub enum DegradationReason {
     /// A pending target alone is not evidence of a particular IO error.
     RuntimeProductPublicationPending {
         target: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<crate::candidate::CandidateSnapshotId>,
     },
     JournalInvalid,
     JobsJournalUnavailable,
-    MaterializationDeferred,
+    MaterializationDeferred {
+        /// The checked candidate of the committed change whose files are
+        /// still being completed, kept for inspection in this session.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<crate::candidate::CandidateSnapshotId>,
+    },
     CleanupDeferred,
     /// Ref's post-commit profile activation result with a real, typed cause.
     /// Only source errors that can be projected without losing their identity
@@ -187,6 +196,26 @@ pub enum DegradationReason {
 }
 
 impl DegradationReason {
+    #[must_use]
+    pub fn candidate_snapshot_id(&self) -> Option<&crate::candidate::CandidateSnapshotId> {
+        match self {
+            Self::RuntimeDeferred { cause } => cause.candidate_snapshot_id(),
+            Self::ProfileAutoActivationFailed { cause, .. } => cause.candidate_snapshot_id(),
+            Self::LegacyConfigurationFailure {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::RuntimeProductPublicationPending {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::MaterializationDeferred {
+                candidate_snapshot_id,
+            } => candidate_snapshot_id.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Existing desktop IPC still projects a flat `code` string. A typed
     /// reason owns this mapping, rather than each UI adapter inventing one.
     pub const fn code(&self) -> &'static str {
@@ -200,7 +229,7 @@ impl DegradationReason {
             Self::RuntimeProductPublicationPending { .. } => "runtime_product_publish_failed",
             Self::JournalInvalid => "journal_invalid",
             Self::JobsJournalUnavailable => "jobs_journal_unavailable",
-            Self::MaterializationDeferred => "materialization_deferred",
+            Self::MaterializationDeferred { .. } => "materialization_deferred",
             Self::CleanupDeferred => "cleanup_deferred",
             Self::ProfileAutoActivationFailed { .. } => "profile_auto_activation_failed",
             Self::HttpServerUnavailable => "http_server_unavailable",
@@ -216,7 +245,9 @@ impl From<ProfileDegradationCode> for DegradationReason {
     fn from(code: ProfileDegradationCode) -> Self {
         match code {
             ProfileDegradationCode::JournalInvalid => Self::JournalInvalid,
-            ProfileDegradationCode::MaterializationDeferred => Self::MaterializationDeferred,
+            ProfileDegradationCode::MaterializationDeferred => Self::MaterializationDeferred {
+                candidate_snapshot_id: None,
+            },
             ProfileDegradationCode::CleanupDeferred => Self::CleanupDeferred,
         }
     }

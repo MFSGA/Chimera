@@ -226,18 +226,19 @@ impl CoreLifecycleState {
         app: ChimeraAppConfig,
         service_connected: bool,
         use_checked: bool,
-    ) -> anyhow::Result<Option<String>> {
+    ) -> anyhow::Result<(Option<String>, crate::state::mutation::CheckPass)> {
         use crate::state::mutation::{DomainChange, RuntimeCandidate};
 
         if self.profiles.is_none() {
             // Only isolated test adapters may omit the authoritative Profiles
             // domain. Production must never silently waive a Core check.
             if self.allow_legacy_fixture {
-                return Ok(None);
+                return Ok((None, Default::default()));
             }
             anyhow::bail!("Application preflight requires the typed Profiles source");
         }
         let candidate = RuntimeCandidate {
+            background: None,
             change: DomainChange::Application {
                 candidate: Arc::new(app.clone()),
             },
@@ -268,7 +269,7 @@ impl CoreLifecycleState {
             self.profiles_dir,
         )
         .await
-        .map(|()| None)
+        .map(|()| (None, Default::default()))
         .map_err(anyhow::Error::new)
     }
 

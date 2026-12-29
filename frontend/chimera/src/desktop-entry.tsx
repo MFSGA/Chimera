@@ -21,7 +21,10 @@ declare module '@tanstack/react-router' {
 export function mountDesktop() {
   const currentWindow = getCurrentWebviewWindow();
 
-  if (currentWindow.label === 'main') {
+  if (
+    currentWindow.label === 'main' ||
+    currentWindow.label.startsWith('candidate-config-')
+  ) {
     const root = document.documentElement;
     const prefersDark = window.matchMedia(
       '(prefers-color-scheme: dark)',

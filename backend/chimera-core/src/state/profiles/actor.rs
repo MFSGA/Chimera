@@ -1,6 +1,8 @@
 //! ProfilesActor: single owner of the profiles document.
 //! Tauri-free; every filesystem/network effect goes through the ports.
 
+use crate::state::mutation::ports::CheckedReceipt;
+use chimera_runtime_values::{candidate::CandidateSnapshotId, configuration::DeferredCompletion};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use crate::{
@@ -105,6 +107,7 @@ pub enum ProfilesError {
     },
     #[error("profiles source transaction failed: {source}; staging cleanup: {cleanup:?}")]
     SourceTransaction {
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         #[source]
         source: crate::state::ReplaceIfVersionError,
         /// Derived from the actual conditional-write result, never a string
@@ -115,11 +118,16 @@ pub enum ProfilesError {
         cleanup_failures: Vec<anyhow::Error>,
     },
     #[error("profiles state version conflict: expected {expected}, actual {actual}")]
-    VersionConflict { expected: u64, actual: u64 },
+    VersionConflict {
+        expected: u64,
+        actual: u64,
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
+    },
     #[error(
         "profiles state version conflict: expected {expected}, actual {actual}; staging cleanup failed: {cleanup}"
     )]
     ConflictCleanup {
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         expected: u64,
         actual: u64,
         cleanup: String,
@@ -128,12 +136,16 @@ pub enum ProfilesError {
     },
     #[error("failed to advance profile revision: {0}")]
     Revision(#[from] ProfileRevisionError),
-    #[error("profile materialization failed: {0}")]
-    Materialization(String),
+    #[error("profile materialization failed: {message}")]
+    Materialization {
+        message: String,
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
+    },
     /// Retain the exact filesystem/journal port failure and its causal chain
     /// instead of discarding it when crossing spawn_blocking/anyhow.
     #[error("profile materialization failed: {context}: {source}")]
     MaterializationFile {
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         context: &'static str,
         operation: Option<MaterializationOperation>,
         #[source]
@@ -159,6 +171,84 @@ pub enum ProfilesError {
 }
 
 impl ProfilesError {
+    fn candidate_slot(&mut self) -> Option<&mut Option<CandidateSnapshotId>> {
+        match self {
+            Self::Materialization {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::MaterializationFile {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::VersionConflict {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::ConflictCleanup {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::SourceTransaction {
+                candidate_snapshot_id,
+                ..
+            } => Some(candidate_snapshot_id),
+            Self::Commit { source } => source.candidate_slot(),
+            _ => None,
+        }
+    }
+
+    /// A checked change that failed to commit, or a refused runtime build.
+    pub fn candidate_snapshot_id(&self) -> Option<&CandidateSnapshotId> {
+        match self {
+            Self::Materialization {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::MaterializationFile {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::VersionConflict {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::ConflictCleanup {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::SourceTransaction {
+                candidate_snapshot_id,
+                ..
+            } => candidate_snapshot_id.as_ref(),
+            Self::Commit { source } => source.candidate_snapshot_id(),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_candidate_snapshot_id(mut self, id: CandidateSnapshotId) -> Self {
+        if let Some(slot) = self.candidate_slot() {
+            *slot = Some(id);
+        }
+        self
+    }
+
+    pub fn carries_candidate_snapshot_id(&self) -> bool {
+        matches!(
+            self,
+            Self::Materialization { .. }
+                | Self::MaterializationFile { .. }
+                | Self::VersionConflict { .. }
+                | Self::ConflictCleanup { .. }
+                | Self::SourceTransaction { .. }
+                | Self::Commit {
+                    source: CommitAborted::WriteConfig { .. }
+                        | CommitAborted::RecoverAfterWriteFailure { .. }
+                }
+        )
+    }
+
     /// Project actual source categories and their available typed data.
     /// Legacy errors without a typed operational source retain only their
     /// actual owner category, never an invented filesystem or commit cause.
@@ -168,7 +258,10 @@ impl ProfilesError {
             Self::ValidationFailed(errors) => ProfileFailure::ValidationFailed {
                 errors: errors.clone(),
             },
-            Self::VersionConflict { expected, actual } => ProfileFailure::VersionConflict {
+            Self::VersionConflict {
+                expected, actual, ..
+            } => ProfileFailure::VersionConflict {
+                candidate_snapshot_id: self.candidate_snapshot_id().cloned(),
                 expected: *expected,
                 actual: *actual,
                 cleanup: None,
@@ -179,6 +272,7 @@ impl ProfilesError {
                 cleanup,
                 ..
             } => ProfileFailure::VersionConflict {
+                candidate_snapshot_id: self.candidate_snapshot_id().cloned(),
                 expected: *expected,
                 actual: *actual,
                 cleanup: Some(cleanup.clone()),
@@ -187,15 +281,20 @@ impl ProfilesError {
             Self::SourceTransaction {
                 reason: Some(reason),
                 ..
-            } => ProfileFailure::Commit { reason: *reason },
+            } => ProfileFailure::Commit {
+                candidate_snapshot_id: self.candidate_snapshot_id().cloned(),
+                reason: *reason,
+            },
             Self::Commit {
                 source: CommitAborted::RuntimeRefused { .. },
             } => ProfileFailure::Commit {
+                candidate_snapshot_id: self.candidate_snapshot_id().cloned(),
                 reason: CommitFailureReason::RuntimeRefused,
             },
             Self::Commit {
                 source: CommitAborted::RuntimeFailed { .. },
             } => ProfileFailure::Commit {
+                candidate_snapshot_id: self.candidate_snapshot_id().cloned(),
                 reason: CommitFailureReason::RuntimeFailed,
             },
             Self::ProfileHasNoFile => ProfileFailure::ProfileHasNoFile,
@@ -241,20 +340,26 @@ impl ProfilesError {
             Self::Commit {
                 source: CommitAborted::WriteConfig { .. },
             } => ProfileFailure::Commit {
+                candidate_snapshot_id: self.candidate_snapshot_id().cloned(),
                 reason: CommitFailureReason::WriteConfig,
             },
             Self::Commit {
                 source: CommitAborted::RecoverAfterWriteFailure { .. },
             } => ProfileFailure::Commit {
+                candidate_snapshot_id: self.candidate_snapshot_id().cloned(),
                 reason: CommitFailureReason::RecoverAfterWriteFailure,
             },
             Self::RefreshFailed { .. } => ProfileFailure::RefreshFailed,
             Self::ImportFailed { .. } => ProfileFailure::ImportFailed,
             Self::Persist(_) => ProfileFailure::Persist,
             Self::RuntimeCheck(_) => ProfileFailure::RuntimeCheck,
-            Self::SourceTransaction { reason: None, .. } => ProfileFailure::SourceTransaction,
-            Self::Materialization(_) | Self::MaterializationFile { .. } => {
-                ProfileFailure::MaterializationFailed
+            Self::SourceTransaction { reason: None, .. } => ProfileFailure::SourceTransaction {
+                candidate_snapshot_id: self.candidate_snapshot_id().cloned(),
+            },
+            Self::Materialization { .. } | Self::MaterializationFile { .. } => {
+                ProfileFailure::MaterializationFailed {
+                    candidate_snapshot_id: self.candidate_snapshot_id().cloned(),
+                }
             }
             Self::FetchSubscription { .. } => ProfileFailure::FetchSubscriptionFailed,
             Self::ProfileContentRejected { .. } => ProfileFailure::ProfileContentRejected,
@@ -382,17 +487,29 @@ enum RefreshConclusion {
     Rejected(ProfilesError),
 }
 
+impl CommitReport {
+    fn source_outcome(&self) -> SourceOutcome {
+        let deferred = self
+            .degradations
+            .iter()
+            .find(|item| item.code == ProfileDegradationCode::MaterializationDeferred)
+            .map(|item| DeferredCompletion {
+                message: "profile file completion deferred".into(),
+                candidate_snapshot_id: item.candidate_snapshot_id.clone(),
+            });
+        SourceOutcome::Committed {
+            operation_id: self.receipt.operation_id.clone(),
+            deferred,
+        }
+    }
+}
+
 impl RefreshConclusion {
     // Source diagnostics are UI-visible. Do not persist URLs, subscription
     // credentials, file paths or downloaded configuration from error chains.
     fn settle(self) -> (SourceOutcome, Result<CommitReport, ProfilesError>) {
         match self {
-            Self::Committed(report) => (
-                SourceOutcome::Committed {
-                    operation_id: report.receipt.operation_id.clone(),
-                },
-                Ok(report),
-            ),
+            Self::Committed(report) => (report.source_outcome(), Ok(report)),
             Self::Superseded(error) => (
                 SourceOutcome::Superseded {
                     reason: "profile definition changed during refresh".into(),
@@ -401,15 +518,17 @@ impl RefreshConclusion {
             ),
             Self::Failed(error) => (
                 SourceOutcome::Failed {
+                    candidate_snapshot_id: error.candidate_snapshot_id().cloned(),
                     message: "subscription download or validation failed".into(),
                 },
                 Err(error),
             ),
             Self::Rejected(error) => (
-                SourceOutcome::rejected(
-                    SourceOutcome::SUBSCRIPTION_REJECTED,
-                    "subscription source transaction refused",
-                ),
+                SourceOutcome::Rejected {
+                    code: SourceOutcome::SUBSCRIPTION_REJECTED.into(),
+                    message: "subscription source transaction refused".into(),
+                    candidate_snapshot_id: error.candidate_snapshot_id().cloned(),
+                },
                 Err(error),
             ),
         }
@@ -591,6 +710,7 @@ pub enum ProfilesActorMessage {
 
 #[derive(Default)]
 struct SourceHints {
+    background: Option<ProfileId>,
     requested: bool,
     touched: Vec<ManagedProfilePath>,
     staged_content: std::collections::BTreeMap<String, String>,
@@ -794,22 +914,28 @@ impl ProfilesActor {
         #[cfg(feature = "e2e")]
         tracing::warn!(target: "chimera::e2e_profile", stage = "state_write_ready", "Profile source transaction stage");
         let reaches_runtime = !Self::source_only_document_change(before, &next, &hints);
-        if reaches_runtime {
-            state
-                .mutations
-                .runtime_gate()
-                .map_err(Self::runtime_gate_failure)?
-                .check(crate::state::mutation::RuntimeCandidate {
+        let checked = if reaches_runtime {
+            let pass = CheckedReceipt::profile(
+                state
+                    .mutations
+                    .runtime_gate()
+                    .map_err(Self::runtime_gate_failure)?,
+                crate::state::mutation::RuntimeCandidate {
+                    background: hints.background,
                     change: crate::state::mutation::DomainChange::Profiles {
                         candidate: Arc::new(next.clone()),
                     },
                     staged: hints.staged_content.clone(),
-                })
-                .await
-                .map_err(Self::runtime_gate_failure)?;
+                },
+            )
+            .await
+            .map_err(Self::runtime_gate_failure)?;
             #[cfg(feature = "e2e")]
             tracing::warn!(target: "chimera::e2e_profile", stage = "state_write_gate_passed", "Profile source transaction stage");
-        }
+            Some(pass)
+        } else {
+            None
+        };
         // Use the same publication fence as ref's Profile source actor.
         // A concurrent committed-content reader cannot observe a mixed
         // Profiles document and managed-file generation during the write.
@@ -823,36 +949,40 @@ impl ProfilesActor {
         drop(fence);
         #[cfg(feature = "e2e")]
         tracing::warn!(target: "chimera::e2e_profile", stage = "state_write_publish_finished", "Profile source transaction stage");
-        match result {
+        let failure = match result {
             Ok(ReplaceIfVersionResult::Replaced) => {
                 let version = *state.manager.snapshot_handle().load().version.as_ref();
                 let receipt = state.mutations.source_committed(
                     version,
-                    reaches_runtime,
+                    checked,
                     reaches_runtime.then(OperationId::generate),
                     Self::changed_files(before, &next, None),
                 );
-                Ok((Arc::new(next), (receipt, Vec::new())))
+                return Ok((Arc::new(next), (receipt, Vec::new())));
             }
             Ok(ReplaceIfVersionResult::Conflict { actual_version }) => {
-                Err(ProfilesError::VersionConflict {
+                ProfilesError::VersionConflict {
+                    candidate_snapshot_id: None,
                     expected: *expected_version.as_ref(),
                     actual: *actual_version.as_ref(),
-                })
+                }
             }
             Err(crate::state::ReplaceIfVersionError::State(
                 crate::state::error::StateChangedError::StateCasMismatch { expected, actual },
-            )) => Err(ProfilesError::VersionConflict {
+            )) => ProfilesError::VersionConflict {
+                candidate_snapshot_id: None,
                 expected: *expected.as_ref(),
                 actual: *actual.as_ref(),
-            }),
-            Err(source) => Err(ProfilesError::SourceTransaction {
+            },
+            Err(source) => ProfilesError::SourceTransaction {
+                candidate_snapshot_id: None,
                 reason: Self::commit_failure_reason(&source),
                 source,
                 cleanup: None,
                 cleanup_failures: Vec::new(),
-            }),
-        }
+            },
+        };
+        Err(CheckedReceipt::keep_for(checked, failure).await)
     }
 
     /// File ids whose source content disappeared or was explicitly touched.
@@ -955,6 +1085,7 @@ impl ProfilesActor {
             Ok(fingerprint) => fingerprint,
             Err(_error) => {
                 return SourceOutcome::Failed {
+                    candidate_snapshot_id: None,
                     message: "external profile could not be read or fingerprinted".into(),
                 };
             }
@@ -969,6 +1100,7 @@ impl ProfilesActor {
             Ok(content) => content,
             Err(_error) => {
                 return SourceOutcome::Failed {
+                    candidate_snapshot_id: None,
                     message: "external profile could not be read or fingerprinted".into(),
                 };
             }
@@ -1022,19 +1154,19 @@ impl ProfilesActor {
             expected_version,
             before,
             next,
+            Some(uid.clone()),
             AffectsRule::Touched(uid.clone()),
             expected_path,
             content,
         )
         .await
         {
-            Ok(report) => SourceOutcome::Committed {
-                operation_id: report.receipt.operation_id,
+            Ok(report) => report.source_outcome(),
+            Err(error) => SourceOutcome::Rejected {
+                code: SourceOutcome::EXTERNAL_SOURCE_REJECTED.into(),
+                message: "external profile source transaction refused".into(),
+                candidate_snapshot_id: error.candidate_snapshot_id().cloned(),
             },
-            Err(_error) => SourceOutcome::rejected(
-                SourceOutcome::EXTERNAL_SOURCE_REJECTED,
-                "external profile source transaction refused",
-            ),
         }
     }
 
@@ -1126,6 +1258,7 @@ impl ProfilesActor {
             expected_version,
             before,
             next,
+            Some(uid.clone()),
             AffectsRule::Touched(uid.clone()),
             path,
             content,
@@ -1145,6 +1278,18 @@ impl ProfilesActor {
     where
         F: FnOnce(&mut Profiles) -> Result<AffectsRule, ProfilesError>,
     {
+        Self::run_state_write_from(myself, state, None, mutate).await
+    }
+
+    async fn run_state_write_from<F>(
+        myself: &ActorRef<ProfilesActorMessage>,
+        state: &mut ProfilesActorState,
+        background: Option<ProfileId>,
+        mutate: F,
+    ) -> Result<CommitReport, ProfilesError>
+    where
+        F: FnOnce(&mut Profiles) -> Result<AffectsRule, ProfilesError>,
+    {
         let versioned = state.manager.snapshot_handle().load();
         let expected_version = versioned.version;
         let before = versioned.state.clone();
@@ -1152,7 +1297,8 @@ impl ProfilesActor {
         let mut next = before.clone();
         let affects = mutate(&mut next)?;
         let candidate = Self::prepare_candidate(next)?;
-        let hints = Self::mutation_hints(&affects, &candidate);
+        let mut hints = Self::mutation_hints(&affects, &candidate);
+        hints.background = background;
         let (snapshot, (receipt, runtime_degradations)) =
             Self::persist_candidate(state, expected_version, &before, candidate, hints).await?;
         Self::reconcile_committed(myself, state, &snapshot).await;
@@ -1188,6 +1334,7 @@ impl ProfilesActor {
     ) -> ProfilesError {
         match error.into().downcast::<ProfileFileError>() {
             Ok(source) => ProfilesError::MaterializationFile {
+                candidate_snapshot_id: None,
                 context,
                 operation: match context {
                     "prepare materialization" => Some(MaterializationOperation::PrepareFileFirst),
@@ -1197,7 +1344,10 @@ impl ProfilesActor {
                 },
                 source,
             },
-            Err(error) => ProfilesError::Materialization(format!("{context}: {error}")),
+            Err(error) => ProfilesError::Materialization {
+                message: format!("{context}: {error}"),
+                candidate_snapshot_id: None,
+            },
         }
     }
 
@@ -1244,9 +1394,10 @@ impl ProfilesActor {
                         Self::materialization_error("failed to read mirror source", error)
                     })?;
                 Self::validate_fetched_content(definition, &content).map_err(|error| {
-                    ProfilesError::Materialization(format!(
-                        "mirror source validation failed: {error}"
-                    ))
+                    ProfilesError::Materialization {
+                        message: format!("mirror source validation failed: {error}"),
+                        candidate_snapshot_id: None,
+                    }
                 })?;
                 Ok(Some(MaterializationResource::File { content }))
             }
@@ -1309,6 +1460,7 @@ impl ProfilesActor {
             Self::materialization_call(state, move |port| port.activate_cleanup(&cleanup)).await
         {
             return vec![ProfileDegradation {
+                candidate_snapshot_id: None,
                 phase: ProfileDegradationPhase::Cleanup,
                 code: ProfileDegradationCode::CleanupDeferred,
                 message: format!("profile cleanup activation deferred: {error}"),
@@ -1320,6 +1472,7 @@ impl ProfilesActor {
                 .await
         {
             return vec![ProfileDegradation {
+                candidate_snapshot_id: None,
                 phase: ProfileDegradationPhase::Cleanup,
                 code: ProfileDegradationCode::CleanupDeferred,
                 message: format!("profile cleanup retry deferred: {error}"),
@@ -1353,6 +1506,7 @@ impl ProfilesActor {
         expected_version: Version,
         before: Profiles,
         next: Profiles,
+        background: Option<ProfileId>,
         affects: AffectsRule,
         resource: Option<(ManagedProfilePath, MaterializationResource)>,
         cleanup_path: Option<ManagedProfilePath>,
@@ -1403,51 +1557,70 @@ impl ProfilesActor {
         // Complete the full candidate check before preparing a file/journal.
         let source_only =
             !hints.requested && !impact::reaches_runtime(&before, &candidate, &hints.touched);
-        if !source_only {
-            state
-                .mutations
-                .runtime_gate()
-                .map_err(Self::runtime_gate_failure)?
-                .check(crate::state::mutation::RuntimeCandidate {
-                    change: crate::state::mutation::DomainChange::Profiles {
-                        candidate: Arc::new(candidate.clone()),
-                    },
-                    staged: hints.staged_content.clone(),
-                })
-                .await
-                .map_err(Self::runtime_gate_failure)?;
-        }
-        let prepared = if let Some((path, resource)) = resource {
+        let mut checked = if !source_only {
             Some(
-                Self::materialization_call(state, move |port| {
-                    port.prepare_file_first(&path, resource, expected_revision)
-                })
+                CheckedReceipt::profile(
+                    state
+                        .mutations
+                        .runtime_gate()
+                        .map_err(Self::runtime_gate_failure)?,
+                    crate::state::mutation::RuntimeCandidate {
+                        background,
+                        change: crate::state::mutation::DomainChange::Profiles {
+                            candidate: Arc::new(candidate.clone()),
+                        },
+                        staged: hints.staged_content.clone(),
+                    },
+                )
                 .await
-                .map_err(|error| Self::materialization_error("prepare materialization", error))?,
+                .map_err(Self::runtime_gate_failure)?,
             )
         } else {
             None
         };
-        let cleanup = if let Some(path) = cleanup_path {
-            match Self::materialization_call(state, move |port| {
-                port.prepare_cleanup(&path, expected_revision)
-            })
-            .await
-            {
-                Ok(cleanup) => Some(cleanup),
-                Err(error) => {
-                    if let Some(prepared) = prepared {
-                        Self::materialization_call(state, move |port| port.compensate(&prepared))
+        let staging = async {
+            let prepared = if let Some((path, resource)) = resource {
+                Some(
+                    Self::materialization_call(state, move |port| {
+                        port.prepare_file_first(&path, resource, expected_revision)
+                    })
+                    .await
+                    .map_err(|error| {
+                        Self::materialization_error("prepare materialization", error)
+                    })?,
+                )
+            } else {
+                None
+            };
+            let cleanup = if let Some(path) = cleanup_path {
+                match Self::materialization_call(state, move |port| {
+                    port.prepare_cleanup(&path, expected_revision)
+                })
+                .await
+                {
+                    Ok(cleanup) => Some(cleanup),
+                    Err(error) => {
+                        if let Some(prepared) = prepared {
+                            Self::materialization_call(state, move |port| {
+                                port.compensate(&prepared)
+                            })
                             .await
                             .map_err(|error| {
                                 Self::materialization_error("discard staged resource", error)
                             })?;
+                        }
+                        return Err(Self::materialization_error("prepare cleanup", error));
                     }
-                    return Err(Self::materialization_error("prepare cleanup", error));
                 }
-            }
-        } else {
-            None
+            } else {
+                None
+            };
+            Ok::<_, ProfilesError>((prepared, cleanup))
+        }
+        .await;
+        let (prepared, cleanup) = match staging {
+            Ok(staged) => staged,
+            Err(error) => return Err(CheckedReceipt::keep_for(checked, error).await),
         };
         // Ref Source Commit owns materialization, document publication and
         // compensation. Runtime application is requested only *after* the
@@ -1576,7 +1749,8 @@ impl ProfilesActor {
                         .collect::<Vec<_>>()
                         .join("; ")
                 });
-                return Err(match result {
+                drop(_cleanup_guard);
+                let failure = match result {
                     Err(crate::state::ReplaceIfVersionError::State(
                         crate::state::error::StateChangedError::StateCasMismatch {
                             expected,
@@ -1585,11 +1759,13 @@ impl ProfilesActor {
                     )) => {
                         if failures.is_empty() {
                             ProfilesError::VersionConflict {
+                                candidate_snapshot_id: None,
                                 expected: *expected.as_ref(),
                                 actual: *actual.as_ref(),
                             }
                         } else {
                             ProfilesError::ConflictCleanup {
+                                candidate_snapshot_id: None,
                                 expected: *expected.as_ref(),
                                 actual: *actual.as_ref(),
                                 cleanup: cleanup_message.clone().unwrap_or_default(),
@@ -1598,6 +1774,7 @@ impl ProfilesActor {
                         }
                     }
                     Err(source) => ProfilesError::SourceTransaction {
+                        candidate_snapshot_id: None,
                         reason: Self::commit_failure_reason(&source),
                         source,
                         cleanup: cleanup_message,
@@ -1606,11 +1783,13 @@ impl ProfilesActor {
                     Ok(ReplaceIfVersionResult::Conflict { actual_version }) => {
                         if failures.is_empty() {
                             ProfilesError::VersionConflict {
+                                candidate_snapshot_id: None,
                                 expected: *expected_version.as_ref(),
                                 actual: *actual_version.as_ref(),
                             }
                         } else {
                             ProfilesError::ConflictCleanup {
+                                candidate_snapshot_id: None,
                                 expected: *expected_version.as_ref(),
                                 actual: *actual_version.as_ref(),
                                 cleanup: cleanup_message.clone().unwrap_or_default(),
@@ -1619,7 +1798,8 @@ impl ProfilesActor {
                         }
                     }
                     Ok(ReplaceIfVersionResult::Replaced) => unreachable!(),
-                });
+                };
+                return Err(CheckedReceipt::keep_for(checked, failure).await);
             }
         }
         #[cfg(feature = "e2e")]
@@ -1629,9 +1809,13 @@ impl ProfilesActor {
             AffectsRule::Touched(uid) => Some(uid),
             _ => created.as_ref(),
         };
+        let pass = checked
+            .as_mut()
+            .map(CheckedReceipt::take_pass)
+            .unwrap_or_default();
         let receipt = state.mutations.source_committed(
             version,
-            !source_only,
+            checked,
             (!source_only).then_some(operation),
             Self::changed_files(&before, &candidate, touched),
         );
@@ -1650,6 +1834,7 @@ impl ProfilesActor {
                 degradations.push(ProfileDegradation {
                     phase: ProfileDegradationPhase::Reconcile,
                     code: ProfileDegradationCode::MaterializationDeferred,
+                    candidate_snapshot_id: pass.keep().await,
                     message: format!("materialization completion deferred: {error}"),
                 });
             }
@@ -1674,6 +1859,7 @@ impl ProfilesActor {
         expected_version: Version,
         before: Profiles,
         next: Profiles,
+        background: Option<ProfileId>,
         affects: AffectsRule,
         path: ManagedProfilePath,
         content: String,
@@ -1684,6 +1870,7 @@ impl ProfilesActor {
             expected_version,
             before,
             next,
+            background,
             affects,
             Some((path, MaterializationResource::File { content })),
             None,
@@ -2089,6 +2276,7 @@ impl Actor for ProfilesActor {
                         versioned.version,
                         before.clone(),
                         before,
+                        None,
                         AffectsRule::Touched(uid),
                         path,
                         content,
@@ -2209,6 +2397,7 @@ impl Actor for ProfilesActor {
                                     expected_version,
                                     before,
                                     next,
+                                    None,
                                     AffectsRule::Never,
                                     resource.map(|resource| (canonical, resource)),
                                     None,
@@ -2257,6 +2446,7 @@ impl Actor for ProfilesActor {
                         expected_version,
                         before,
                         next,
+                        None,
                         AffectsRule::Never,
                         None,
                         cleanup_path,
@@ -2500,6 +2690,7 @@ impl Actor for ProfilesActor {
                             &uid,
                             origin.source(),
                             SourceOutcome::Failed {
+                                candidate_snapshot_id: None,
                                 message: "subscription definition could not be fingerprinted"
                                     .into(),
                             },
@@ -2737,6 +2928,7 @@ impl Actor for ProfilesActor {
                                     expected_version,
                                     before,
                                     next,
+                                    None,
                                     AffectsRule::Never,
                                     Some((canonical, MaterializationResource::File { content })),
                                     None,
@@ -2783,7 +2975,7 @@ impl Actor for ProfilesActor {
                     return Ok(());
                 }
 
-                let result = Self::run_state_write(&myself, state, {
+                let result = Self::run_state_write_from(&myself, state, Some(uid.clone()), {
                     let uid = uid.clone();
                     move |profiles| {
                         let Some(item) = profiles.items.get_mut(&uid) else {
@@ -2802,15 +2994,14 @@ impl Actor for ProfilesActor {
                 })
                 .await;
                 let outcome = match result {
-                    Ok(report) => SourceOutcome::Committed {
-                        operation_id: report.receipt.operation_id,
-                    },
+                    Ok(report) => report.source_outcome(),
                     Err(error) => {
                         tracing::warn!(uid = %uid, %error, "failed to commit external profile change");
-                        SourceOutcome::rejected(
-                            SourceOutcome::EXTERNAL_SOURCE_REJECTED,
-                            "external profile source transaction refused",
-                        )
+                        SourceOutcome::Rejected {
+                            code: SourceOutcome::EXTERNAL_SOURCE_REJECTED.into(),
+                            message: "external profile source transaction refused".into(),
+                            candidate_snapshot_id: error.candidate_snapshot_id().cloned(),
+                        }
                     }
                 };
                 Self::record_source(state, &uid, SourceOrigin::ExternalFile, outcome);
@@ -2889,6 +3080,7 @@ impl Actor for ProfilesActor {
                                     expected_version,
                                     before,
                                     next,
+                                    None,
                                     AffectsRule::Touched(uid),
                                     resource.map(|resource| (canonical, resource)),
                                     cleanup_path,
@@ -2906,7 +3098,12 @@ impl Actor for ProfilesActor {
                     return Ok(());
                 }
                 match Self::reconcile_materializations(state).await {
-                    Ok(report) => Self::log_reconcile_report(&report),
+                    Ok(report) => {
+                        Self::log_reconcile_report(&report);
+                        if report.degradations.is_empty() {
+                            state.sources.complete_deferred();
+                        }
+                    }
                     Err(error) => {
                         tracing::warn!(
                             error = %error,
@@ -3011,6 +3208,7 @@ mod tests {
         use chimera_core_manager::CoreErrorKind;
         let refusal =
             ProfilesActor::runtime_gate_failure(Arc::new(RuntimeError::CoreRejectedConfig {
+                candidate_snapshot_id: None,
                 core_kind: Some(CoreErrorKind::ConfigCheckFailed),
                 message: "invalid proposed YAML".into(),
             }));
@@ -3035,6 +3233,7 @@ mod tests {
 
         let unavailable =
             ProfilesActor::runtime_gate_failure(Arc::new(RuntimeError::CheckUnavailable {
+                candidate_snapshot_id: None,
                 reason: RuntimeCheckUnavailable::Backend {
                     kind: Some(CoreErrorKind::BackendUnavailable),
                     retryable: true,
@@ -3054,7 +3253,8 @@ mod tests {
                     kind: Some(CoreErrorKind::BackendUnavailable),
                     retryable: true,
                     ..
-                }
+                },
+                ..
             }
         ));
     }
@@ -3062,6 +3262,7 @@ mod tests {
     #[test]
     fn candidate_build_failure_preserves_the_real_cause_without_forging_rejection() {
         let error = ProfilesActor::runtime_gate_failure(Arc::new(RuntimeError::BuildRuntime {
+            candidate_snapshot_id: None,
             source: chimera_profile_transform::RuntimeBuildError::ConfigNotMapping,
         }));
         let ProfilesError::Commit {
@@ -3074,6 +3275,7 @@ mod tests {
             errors[0].as_ref(),
             RuntimeError::BuildRuntime {
                 source: chimera_profile_transform::RuntimeBuildError::ConfigNotMapping,
+                ..
             }
         ));
         assert_eq!(
@@ -3085,6 +3287,7 @@ mod tests {
     #[test]
     fn unknown_validator_error_does_not_forge_an_explicit_core_rejection() {
         let error = ProfilesActor::runtime_gate_failure(Arc::new(RuntimeError::CheckUnavailable {
+            candidate_snapshot_id: None,
             reason: RuntimeCheckUnavailable::Other {
                 reason: "candidate input resolver could not be reached".into(),
             },
@@ -3154,6 +3357,7 @@ mod tests {
             let reason = ProfilesActor::commit_failure_reason(&source);
             assert_eq!(reason, Some(expected));
             let failure = ProfilesError::SourceTransaction {
+                candidate_snapshot_id: None,
                 reason,
                 source,
                 cleanup: None,
@@ -3194,6 +3398,7 @@ mod tests {
         assert!(retained.resource.as_ref().unwrap().is::<ProfileFileError>());
         assert!(retained.cleanup.as_ref().unwrap().is::<ProfileFileError>());
         let refused = ProfilesError::SourceTransaction {
+            candidate_snapshot_id: None,
             source,
             reason,
             cleanup: None,
@@ -3202,7 +3407,8 @@ mod tests {
         assert!(matches!(
             refused.typed_failure(),
             ProfileFailure::Commit {
-                reason: CommitFailureReason::RecoverAfterWriteFailure
+                reason: CommitFailureReason::RecoverAfterWriteFailure,
+                ..
             }
         ));
     }
@@ -3221,6 +3427,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("; ");
         let conflict = ProfilesError::ConflictCleanup {
+            candidate_snapshot_id: None,
             expected: 3,
             actual: 4,
             cleanup: combined.clone(),
@@ -3256,6 +3463,7 @@ mod tests {
         assert_eq!(wire["errors"][0]["CurrentNotFound"], "missing");
 
         let conflict = ProfilesError::ConflictCleanup {
+            candidate_snapshot_id: None,
             expected: 10,
             actual: 11,
             cleanup: "staging recovery needs reconciliation".into(),
@@ -3286,6 +3494,7 @@ mod tests {
             context,
             operation,
             source,
+            ..
         } = &error
         else {
             panic!("typed ProfileFileError must survive the materialization boundary");

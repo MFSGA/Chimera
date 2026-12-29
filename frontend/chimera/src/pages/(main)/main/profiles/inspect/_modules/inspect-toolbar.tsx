@@ -5,17 +5,19 @@ import {
   SegmentedButtonItem,
 } from '@chimera/ui/segmented-button';
 import { cn } from '@chimera/utils';
+import type { LinkProps } from '@tanstack/react-router';
 import AccountTreeRounded from '~icons/material-symbols/account-tree-rounded';
 import CheckRounded from '~icons/material-symbols/check-rounded';
 import ListRounded from '~icons/material-symbols/list-rounded';
 import RefreshRounded from '~icons/material-symbols/refresh-rounded';
 import ScheduleRounded from '~icons/material-symbols/schedule-rounded';
+import type { ReactNode } from 'react';
+import PageToolbar from '@/components/page-toolbar';
 import * as m from '@/paraglide/messages';
 import {
   RowAction,
   searchPillClassName,
 } from '../../_modules/compact-controls';
-import PageToolbar from '../../_modules/page-toolbar';
 
 /** Which snapshot the page shows. */
 export type SnapshotView = 'latest' | 'applied';
@@ -37,8 +39,11 @@ const layoutItemClassName = 'flex-none px-3';
  */
 export default function InspectToolbar({
   snapshot,
-  view,
-  onViewChange,
+  title,
+  titleHidden,
+  backTo,
+  snapshotControls,
+  status,
   layout,
   onLayoutChange,
   fieldQuery,
@@ -46,63 +51,37 @@ export default function InspectToolbar({
   onCycleMatch,
   onRefresh,
   onShowSteps,
-  loading,
 }: {
   /** Absent while loading and when there is no snapshot. */
   snapshot?: RuntimeInspection | null;
-  view: SnapshotView;
-  onViewChange: (view: SnapshotView) => void;
+  title?: string;
+  titleHidden?: boolean;
+  backTo?: LinkProps['to'];
+  snapshotControls?: ReactNode;
+  status?: ReactNode;
   layout: StepLayout;
   onLayoutChange: (layout: StepLayout) => void;
   fieldQuery: string;
   onFieldQueryChange: (query: string) => void;
   /** Enter selects the next step with a matching field; Shift+Enter, the previous. */
   onCycleMatch: (delta: 1 | -1) => void;
-  onRefresh: () => void;
+  onRefresh?: () => void;
   /** Opens the step list where it does not fit beside the details. */
   onShowSteps: () => void;
-  loading: boolean;
 }) {
-  const settled = snapshot?.applied && !snapshot.effective_pending;
-  const StatusIcon = settled ? CheckRounded : ScheduleRounded;
-
   return (
     <PageToolbar
       data-slot="inspect-toolbar"
-      title={m.inspect_title()}
-      backTo="/main/profiles"
+      title={title ?? m.inspect_title()}
+      titleHidden={titleHidden}
+      backTo={backTo}
       // Narrow: the title row carries the steps and refresh, and the snapshot
       // switch and the search share the row below. Wide: one row.
       contextClassName="contents"
       actionsClassName="contents"
       context={
         <>
-          <SegmentedButton
-            className="order-5 h-8 w-auto shrink-0 text-[13px] @3xl:order-2"
-            data-slot="inspect-snapshot-switch"
-            aria-label={m.inspect_snapshot_label()}
-            value={view}
-            onValueChange={(value) => {
-              if (value) onViewChange(value as SnapshotView);
-            }}
-          >
-            <SegmentedButtonItem
-              value="latest"
-              data-slot="inspect-view-latest"
-              hideIndicator
-              className={snapshotItemClassName}
-            >
-              {m.inspect_snapshot_latest()}
-            </SegmentedButtonItem>
-            <SegmentedButtonItem
-              value="applied"
-              data-slot="inspect-view-applied"
-              hideIndicator
-              className={snapshotItemClassName}
-            >
-              {m.inspect_snapshot_applied()}
-            </SegmentedButtonItem>
-          </SegmentedButton>
+          {snapshotControls}
 
           <SegmentedButton
             className="order-5 h-8 w-auto shrink-0 text-[13px] @3xl:order-2"
@@ -132,37 +111,16 @@ export default function InspectToolbar({
             </SegmentedButtonItem>
           </SegmentedButton>
 
-          {snapshot && (
-            <p
-              data-slot="inspect-status"
-              data-applied={snapshot.applied || undefined}
-              data-effective-pending={snapshot.effective_pending || undefined}
-              className={cn(
-                'bg-surface-variant text-on-surface-variant hidden h-7 min-w-0 items-center gap-1.5',
-                'rounded-lg px-2.5 text-xs font-medium whitespace-nowrap @3xl:order-3 @3xl:inline-flex',
-                // Shrinks before the controls wrap onto a second row.
-                '@3xl:max-w-max @3xl:flex-1 @3xl:basis-0',
-              )}
-            >
-              <StatusIcon
-                aria-hidden
-                className={cn(
-                  'size-4 shrink-0',
-                  settled ? 'text-ok' : 'text-warn',
-                )}
-              />
-
-              <span className="truncate">
-                {statusText(snapshot)} · {snapshot.target_core} ·{' '}
-                {m.inspect_revision()} {snapshot.revision}
-              </span>
-            </p>
-          )}
+          {status}
         </>
       }
       actions={
         <>
-          <span aria-hidden className="order-4 h-0 basis-full @3xl:hidden" />
+          {/* A candidate has a title bar and no snapshot switch. Its controls
+              fit one row even at the window's minimum width. */}
+          {!titleHidden && (
+            <span aria-hidden className="order-4 h-0 basis-full @3xl:hidden" />
+          )}
 
           <RowAction
             label={m.inspect_show_steps()}
@@ -192,17 +150,84 @@ export default function InspectToolbar({
             }}
           />
 
-          <RowAction
-            label={m.inspect_refresh()}
-            className="order-3 size-10 @3xl:order-5"
-            data-slot="inspect-refresh"
-            disabled={loading}
-            onClick={onRefresh}
-          >
-            <RefreshRounded className="size-5" aria-hidden />
-          </RowAction>
+          {onRefresh && (
+            <RowAction
+              label={m.inspect_refresh()}
+              data-slot="inspect-refresh"
+              className="order-3 size-10 @3xl:order-5"
+              onClick={onRefresh}
+            >
+              <RefreshRounded className="size-5" aria-hidden />
+            </RowAction>
+          )}
         </>
       }
     />
+  );
+}
+
+export function SnapshotSwitch({
+  view,
+  onViewChange,
+}: {
+  view: SnapshotView;
+  onViewChange: (view: SnapshotView) => void;
+}) {
+  return (
+    <SegmentedButton
+      className="order-5 h-8 w-auto shrink-0 text-[13px] @3xl:order-2"
+      aria-label={m.inspect_snapshot_label()}
+      value={view}
+      data-slot="inspect-snapshot-switch"
+      onValueChange={(value) => {
+        if (value) onViewChange(value as SnapshotView);
+      }}
+    >
+      <SegmentedButtonItem
+        value="latest"
+        data-slot="inspect-view-latest"
+        hideIndicator
+        className={snapshotItemClassName}
+      >
+        {m.inspect_snapshot_latest()}
+      </SegmentedButtonItem>
+      <SegmentedButtonItem
+        value="applied"
+        data-slot="inspect-view-applied"
+        hideIndicator
+        className={snapshotItemClassName}
+      >
+        {m.inspect_snapshot_applied()}
+      </SegmentedButtonItem>
+    </SegmentedButton>
+  );
+}
+
+export function SnapshotStatus({ snapshot }: { snapshot: RuntimeInspection }) {
+  const settled = snapshot.applied && !snapshot.effective_pending;
+  const StatusIcon = settled ? CheckRounded : ScheduleRounded;
+
+  return (
+    <p
+      data-slot="inspect-status"
+      data-effective-pending={snapshot.effective_pending || undefined}
+      data-applied={snapshot.applied || undefined}
+      className={cn(
+        'bg-surface-container-high text-on-surface-variant hidden h-7 min-w-0 items-center gap-1.5',
+        'rounded-small px-2.5 text-xs font-medium whitespace-nowrap @3xl:order-3 @3xl:inline-flex',
+        // Shrinks before the controls wrap onto a second row.
+        '@3xl:max-w-max @3xl:flex-1 @3xl:basis-0',
+      )}
+    >
+      <StatusIcon
+        aria-hidden
+        className={cn('size-4 shrink-0', settled ? 'text-ok' : 'text-warn')}
+      />
+
+      <span className="truncate">
+        {statusText(snapshot)} · {snapshot.target_core} · {m.inspect_revision()}{' '}
+        {snapshot.revision}
+      </span>
+    </p>
   );
 }

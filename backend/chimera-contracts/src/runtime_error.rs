@@ -8,6 +8,8 @@ use chimera_core_metadata::CoreErrorKind;
 use serde::{Deserialize, Serialize};
 use snafu::Snafu;
 
+use crate::candidate::CandidateSnapshotId;
+
 /// Wire representation of a Core Manager error. Retain the original kind,
 /// operation id, message, and producer-defined retryability, as upstream does.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -75,6 +77,10 @@ pub enum RuntimeError {
     ApplyRuntime {
         #[snafu(source)]
         failure: CoreFailure,
+        /// The candidate build this failure happened to, kept for inspection
+        /// in this session.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
     },
 
     #[snafu(display("could not stop the core: {failure}"))]
@@ -141,6 +147,10 @@ pub enum RuntimeError {
     #[snafu(display("could not find the core to run: {source}"))]
     ResolveCoreBinary {
         source: crate::core_spec::CoreSpecError,
+        /// The candidate build this failure happened to, kept for inspection
+        /// in this session.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
     },
 
     #[snafu(display("could not install the core binary: {source}"))]
@@ -161,6 +171,10 @@ pub enum RuntimeError {
     #[snafu(display("could not build the runtime configuration: {source}"))]
     BuildRuntime {
         source: chimera_profile_transform::RuntimeBuildError,
+        /// The candidate build this failure happened to, kept for inspection
+        /// in this session.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
     },
     // Unlike upstream's allocator, Chimera refuses revision overflow.
     #[snafu(display("could not allocate a runtime revision: {source}"))]
@@ -172,6 +186,10 @@ pub enum RuntimeError {
     #[snafu(display("could not publish the runtime configuration: {source}"))]
     PublishRuntime {
         source: crate::publish::PublishRuntimeError,
+        /// The candidate build this failure happened to, kept for inspection
+        /// in this session.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
     },
 
     #[snafu(display("could not resolve the ports of the runtime: {source}"))]
@@ -181,24 +199,50 @@ pub enum RuntimeError {
 
     /// The core restored its previous configuration; this is not a successful apply.
     #[snafu(display("the core would not start this configuration and kept the previous one"))]
-    CoreRolledBack { reason: Option<String> },
+    CoreRolledBack {
+        reason: Option<String>,
+        /// The candidate build this failure happened to, kept for inspection
+        /// in this session.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
+    },
 
     #[snafu(display("the committed configuration is not in effect: {reason}"))]
-    ConfigurationNotInEffect { reason: String },
+    ConfigurationNotInEffect {
+        reason: String,
+        /// The candidate build this failure happened to, kept for inspection
+        /// in this session.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
+    },
 
     #[snafu(display("the core rejected the configuration: {message}"))]
     CoreRejectedConfig {
         core_kind: Option<CoreErrorKind>,
         message: String,
+        /// The candidate build this failure happened to, kept for inspection
+        /// in this session.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
     },
 
     #[snafu(display("the configuration could not be checked: {reason:?}"))]
-    CheckUnavailable { reason: RuntimeCheckUnavailable },
+    CheckUnavailable {
+        reason: RuntimeCheckUnavailable,
+        /// The candidate build this failure happened to, kept for inspection
+        /// in this session.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
+    },
 
     #[snafu(display("the runtime submission is unobserved: {failure}"))]
     SubmissionUnobserved {
         #[snafu(source)]
         failure: CoreFailure,
+        /// The candidate build this failure happened to, kept for inspection
+        /// in this session.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
     },
 
     #[snafu(display("the service still hosts the core; hand it to local before uninstalling"))]
@@ -220,13 +264,157 @@ impl RuntimeError {
     /// errors must instead enter through their typed `CoreFailure`.
     pub fn new(reason: impl Into<String>) -> Self {
         Self::ConfigurationNotInEffect {
+            candidate_snapshot_id: None,
             reason: reason.into(),
         }
     }
 
+    /// The field that carries the candidate build of a failure that had one;
+    /// `None` for a failure that never relates to a candidate.
+    fn candidate_slot(&mut self) -> Option<&mut Option<CandidateSnapshotId>> {
+        match self {
+            Self::ApplyRuntime {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::ConfigurationNotInEffect {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::BuildRuntime {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::PublishRuntime {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::ResolveCoreBinary {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::CoreRejectedConfig {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::CheckUnavailable {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::CoreRolledBack {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::SubmissionUnobserved {
+                candidate_snapshot_id,
+                ..
+            } => Some(candidate_snapshot_id),
+            Self::ShuttingDown
+            | Self::OwnerUnresponsive { .. }
+            | Self::StopCore { .. }
+            | Self::RecoverRuntime { .. }
+            | Self::RecoverServiceEndpoint { .. }
+            | Self::RefreshStatus { .. }
+            | Self::InstallService { .. }
+            | Self::StartService { .. }
+            | Self::StopService { .. }
+            | Self::RestartService { .. }
+            | Self::AllocateRuntimeRevision { .. }
+            | Self::UninstallService { .. }
+            | Self::MoveHost { .. }
+            | Self::ServiceHostsCore
+            | Self::ResolvePort { .. }
+            | Self::InstallCoreBinary { .. }
+            | Self::PrepareServiceInstallPrompt { .. }
+            | Self::ReadCoreVersion { .. }
+            | Self::NoRuntimeConfig
+            | Self::RuntimeSnapshotChanged
+            | Self::RuntimeNodeNotFound { .. } => None,
+        }
+    }
+
+    /// The candidate build kept for this failure, if one was.
+    pub fn candidate_snapshot_id(&self) -> Option<&CandidateSnapshotId> {
+        match self {
+            Self::ApplyRuntime {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::ConfigurationNotInEffect {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::BuildRuntime {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::PublishRuntime {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::ResolveCoreBinary {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::CoreRejectedConfig {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::CheckUnavailable {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::CoreRolledBack {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::SubmissionUnobserved {
+                candidate_snapshot_id,
+                ..
+            } => candidate_snapshot_id.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Names the candidate build kept for this failure. A failure that never
+    /// relates to a candidate is returned unchanged.
+    #[must_use]
+    pub fn with_candidate_snapshot_id(mut self, id: CandidateSnapshotId) -> Self {
+        if let Some(slot) = self.candidate_slot() {
+            *slot = Some(id);
+        }
+        self
+    }
+
+    /// A wait for a newer committed target cannot offer the superseded build.
+    #[must_use]
+    pub fn without_candidate_snapshot_id(mut self) -> Self {
+        if let Some(slot) = self.candidate_slot() {
+            *slot = None;
+        }
+        self
+    }
+
+    /// Whether this kind of failure can name a candidate, so that keeping
+    /// one for it is worth the write.
+    pub fn carries_candidate_snapshot_id(&self) -> bool {
+        matches!(
+            self,
+            Self::ApplyRuntime { .. }
+                | Self::ConfigurationNotInEffect { .. }
+                | Self::BuildRuntime { .. }
+                | Self::PublishRuntime { .. }
+                | Self::ResolveCoreBinary { .. }
+                | Self::CoreRejectedConfig { .. }
+                | Self::CheckUnavailable { .. }
+                | Self::CoreRolledBack { .. }
+                | Self::SubmissionUnobserved { .. }
+        )
+    }
+
     pub fn core_failure(&self) -> Option<&CoreFailure> {
         match self {
-            Self::ApplyRuntime { failure }
+            Self::ApplyRuntime { failure, .. }
             | Self::StopCore { failure }
             | Self::RecoverRuntime { failure }
             | Self::RecoverServiceEndpoint { failure }
@@ -237,7 +425,7 @@ impl RuntimeError {
             | Self::RestartService { failure }
             | Self::UninstallService { failure }
             | Self::MoveHost { failure, .. }
-            | Self::SubmissionUnobserved { failure } => Some(failure),
+            | Self::SubmissionUnobserved { failure, .. } => Some(failure),
             Self::ShuttingDown
             | Self::OwnerUnresponsive { .. }
             | Self::ConfigurationNotInEffect { .. }
@@ -277,6 +465,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_candidate_id_sits_beside_the_kind_and_only_on_candidate_failures() {
+        use crate::candidate::CandidateSnapshotId;
+        let id = CandidateSnapshotId::parse("a_-012345678901234567").unwrap();
+        let error = RuntimeError::CoreRolledBack {
+            reason: None,
+            candidate_snapshot_id: None,
+        }
+        .with_candidate_snapshot_id(id.clone());
+        assert_eq!(error.candidate_snapshot_id(), Some(&id));
+        assert_eq!(
+            serde_json::to_value(&error).unwrap(),
+            serde_json::json!({
+                "kind": "core_rolled_back",
+                "reason": null,
+                "candidate_snapshot_id": "a_-012345678901234567",
+            })
+        );
+        let unrelated = RuntimeError::NoRuntimeConfig.with_candidate_snapshot_id(id);
+        assert!(unrelated.candidate_snapshot_id().is_none());
+    }
+
+    #[test]
     fn core_failure_retains_kind_operation_id_and_retryability() {
         let cause = CoreFailure {
             kind: Some(CoreErrorKind::ApplyFailed),
@@ -285,6 +495,7 @@ mod tests {
             operation_id: Some("operation-1".into()),
         };
         let error = RuntimeError::ApplyRuntime {
+            candidate_snapshot_id: None,
             failure: cause.clone(),
         };
         assert_eq!(error.core_kind(), cause.kind);
@@ -299,6 +510,7 @@ mod tests {
     #[test]
     fn candidate_check_refusal_and_backend_failure_have_distinct_ref_wire_shapes() {
         let rejected = RuntimeError::CoreRejectedConfig {
+            candidate_snapshot_id: None,
             core_kind: Some(CoreErrorKind::ConfigCheckFailed),
             message: "bad candidate".into(),
         };
@@ -306,6 +518,7 @@ mod tests {
         assert_eq!(rejected_wire["kind"], "core_rejected_config");
         assert_eq!(rejected_wire["core_kind"], "config_check_failed");
         let unavailable = RuntimeError::CheckUnavailable {
+            candidate_snapshot_id: None,
             reason: RuntimeCheckUnavailable::Backend {
                 kind: Some(CoreErrorKind::BackendUnavailable),
                 message: "endpoint offline".into(),
@@ -366,6 +579,7 @@ mod tests {
     #[test]
     fn missing_core_binary_is_typed_and_not_plausibly_retryable() {
         let error = RuntimeError::ResolveCoreBinary {
+            candidate_snapshot_id: None,
             source: crate::core_spec::CoreSpecError::FindCoreBinary {
                 core: chimera_config::application::ClashCore::ChimeraClientAlpha,
                 source: std::io::Error::new(std::io::ErrorKind::NotFound, "missing core"),
