@@ -244,6 +244,27 @@ fn jobs_failure_after_core_and_service_start_returns_ok_then_drains_owners() {
     let _reopened = redb::Database::open(paths.jobs_path()).unwrap();
 }
 
+#[cfg(desktop)]
+#[test]
+fn rpc_failure_uses_the_same_dialog_and_exit_boundary() {
+    let host = Host::default();
+    let result = super::run_setup(
+        StartupOwners::default(),
+        |_| {
+            Err(StartupFailure::from_rpc(
+                &super::UnifiedRpcError::RegisterState,
+            ))
+        },
+        &host,
+    );
+    assert!(result.is_ok());
+    assert_eq!(*host.events.borrow(), ["dialog", "retain", "exit"]);
+    assert_eq!(
+        host.failure.borrow().as_ref().unwrap().kind,
+        FailureKind::Internal
+    );
+}
+
 fn failure() -> StartupFailure {
     StartupFailure {
         stage: StartupStage::Setup,

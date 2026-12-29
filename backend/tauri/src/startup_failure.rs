@@ -132,6 +132,17 @@ impl StartupFailure {
         failure
     }
 
+    #[cfg(desktop)]
+    pub(crate) fn from_rpc(error: &crate::setup::UnifiedRpcError) -> Self {
+        Self {
+            stage: StartupStage::Setup,
+            kind: FailureKind::Internal,
+            path: None,
+            detail: snafu::Report::from_error(error).to_string(),
+            revision: None,
+        }
+    }
+
     pub(crate) fn from_error(
         error: &(dyn StdError + 'static),
         stage: StartupStage,

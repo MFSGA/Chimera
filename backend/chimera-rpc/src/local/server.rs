@@ -54,7 +54,6 @@ impl Default for ConnectionLimits {
 pub struct LocalServer {
     rpc: UnifiedRpc,
     source: Arc<dyn SubscriptionSource>,
-    events: crate::events::EventBus,
     instance: String,
     limits: ConnectionLimits,
 }
@@ -64,7 +63,7 @@ impl LocalServer {
     ///
     /// # Panics
     /// Panics if the configured in-flight or output capacity is zero.
-    pub fn new(rpc: UnifiedRpc, events: crate::events::EventBus, limits: ConnectionLimits) -> Self {
+    pub fn new(rpc: UnifiedRpc, limits: ConnectionLimits) -> Self {
         assert!(
             limits.in_flight > 0 && limits.output > 0,
             "local IO capacities must be positive: {limits:?}"
@@ -72,7 +71,6 @@ impl LocalServer {
         Self {
             source: Arc::new(rpc.dependencies.client.clone()),
             rpc,
-            events,
             instance: uuid::Uuid::new_v4().to_string(),
             limits,
         }
@@ -106,7 +104,6 @@ impl LocalServer {
                                 auth.clone(),
                                 self.rpc.clone(),
                                 self.source.clone(),
-                                self.events.clone(),
                                 self.limits,
                                 shutdown.child_token(),
                                 CancellationToken::new(),
@@ -157,7 +154,6 @@ impl LocalServer {
                                 auth.clone(),
                                 self.rpc.clone(),
                                 self.source.clone(),
-                                self.events.clone(),
                                 self.limits,
                                 force_stop.child_token(),
                                 drain.child_token(),
@@ -235,7 +231,6 @@ enum Completion {
 struct Connection {
     rpc: UnifiedRpc,
     source: Arc<dyn SubscriptionSource>,
-    event_bus: crate::events::EventBus,
     owner: RpcOwner,
     auth: AuthContext,
     session: Session,
@@ -526,9 +521,10 @@ impl Connection {
                     &self.auth.permissions,
                 );
                 self.pending_resources += 1;
+                let rpc = self.rpc.clone();
                 let source = self.source.clone();
                 // Subscribe synchronously, before polling any snapshot future.
-                let mut receiver = self.event_bus.subscribe();
+                let mut receiver = rpc.dependencies.events.subscribe();
                 self.calls.spawn(
                     async move {
                         let mut failure = SubscriptionErrorCode::SnapshotUnavailable;
@@ -817,7 +813,6 @@ async fn serve_stream_with_drain<S>(
     auth: AuthContext,
     rpc: UnifiedRpc,
     source: Arc<dyn SubscriptionSource>,
-    event_bus: crate::events::EventBus,
     limits: ConnectionLimits,
     stop: CancellationToken,
     drain: CancellationToken,
@@ -953,7 +948,6 @@ async fn serve_stream_with_drain<S>(
     let mut connection = Connection {
         rpc,
         source,
-        event_bus,
         owner,
         auth,
         session,

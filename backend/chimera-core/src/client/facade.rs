@@ -601,6 +601,21 @@ impl ChimeraClient {
             .await
     }
 
+    /// Makes all configured listeners follow the committed settings, as at startup.
+    pub async fn reconcile_remote_access(
+        &self,
+    ) -> std::result::Result<
+        chimera_contracts::runtime::MutationOutcome<()>,
+        super::remote_access::SetRemoteAccessError,
+    > {
+        self.inner
+            .remote_access
+            .get()
+            .ok_or(super::remote_access::SetRemoteAccessError::OwnerStopped)?
+            .reconcile()
+            .await
+    }
+
     pub async fn set_remote_access(
         &self,
         config: chimera_config::application::RemoteAccessConfig,

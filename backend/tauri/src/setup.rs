@@ -6,6 +6,8 @@ use chimera_core::traffic::{Profile, TrafficFileStorage, TrafficOwnerFactory};
 use chimera_os::system_dns::OsSystemDnsCache;
 use chimera_owner_support::shutdown::track_until_shutdown;
 use chimera_paths::PathResolver;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use chimera_rpc_protocol::ShellCapability;
 use snafu::ResultExt as _;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -540,10 +542,11 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let socket = tauri::async_runtime::block_on(local_rpc::start(
+            &app_handle,
             &client,
             &paths,
-            rpc_events.clone(),
-            Some(local_rpc::http_server_frontend(&app_handle)),
+            local_rpc::endpoint_override_from_environment(),
+            Some(http_server_frontend(&app_handle)),
         ))
         .context(StartRpcSnafu)?;
         app.manage(socket);
@@ -602,6 +605,90 @@ async fn start_runtime_owners(
     .context(StartJobsSnafu)?;
     Ok((core, service, jobs))
 }
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[derive(Debug, snafu::Snafu)]
+pub(crate) enum UnifiedRpcError {
+    #[snafu(display("failed to build unified RPC"))]
+    BuildRpc {
+        source: chimera_rpc::registry::SetupError,
+    },
+    #[snafu(display("failed to install HTTP routes"))]
+    InstallHttpRoutes {
+        source: chimera_rpc::registry::SetupError,
+    },
+    #[snafu(display("failed to install local RPC routes"))]
+    InstallLocalRoutes {
+        source: chimera_rpc::registry::SetupError,
+    },
+    #[snafu(display("failed to install HTTP authenticator"))]
+    InstallHttpAuthenticator {
+        source: chimera_rpc::registry::SetupError,
+    },
+    #[snafu(display("failed to install the HTTP TLS identity source"))]
+    InstallHttpTls {
+        source: chimera_rpc::registry::SetupError,
+    },
+    #[snafu(display("unified RPC state was already registered"))]
+    RegisterState,
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+/// Registers the unified RPC command table after `resolve_setup` has managed
+/// storage and the other Tauri state dependencies.
+pub(crate) fn setup_unified_rpc<R: tauri::Runtime, M: tauri::Manager<R>>(
+    app: &M,
+) -> Result<(), UnifiedRpcError> {
+    let client = app.state::<ChimeraClient>();
+    let rpc = client
+        .build_rpc_with_events(
+            DESKTOP_RPC_CAPABILITIES,
+            (*app.state::<chimera_rpc::events::EventBus>()).clone(),
+        )
+        .context(BuildRpcSnafu)?;
+    app.state::<Arc<chimera_rpc::http::auth::RpcHttpAuthenticator>>()
+        .install(Arc::new(
+            chimera_rpc::http::auth::ChimeraClientHttpAuthenticator::new(
+                &rpc.dependencies().client,
+            ),
+        ))
+        .context(InstallHttpAuthenticatorSnafu)?;
+    app.state::<Arc<chimera_rpc::http::tls::RpcHttpTls>>()
+        .install(Arc::new(chimera_rpc::http::tls::ChimeraClientHttpTls::new(
+            &rpc.dependencies().client,
+        )))
+        .context(InstallHttpTlsSnafu)?;
+    app.state::<Arc<chimera_rpc::http::routes::RpcHttpRoutes>>()
+        .install(&rpc)
+        .context(InstallHttpRoutesSnafu)?;
+    app.state::<Arc<chimera_rpc::local::control::RpcLocalRoutes>>()
+        .install(&rpc)
+        .context(InstallLocalRoutesSnafu)?;
+    // Chimera's typed IPC and icon adapters still receive the managed client.
+    // Give them the same registry before any listener starts.
+    snafu::ensure!(client.install_rpc(rpc), RegisterStateSnafu);
+    // The routes exist now, so both listeners can follow the persisted remote-access settings.
+    // A listener that cannot start degrades the feature, never the application's startup.
+    match tauri::async_runtime::block_on(app.state::<ChimeraClient>().reconcile_remote_access()) {
+        Ok(outcome) => {
+            for degradation in outcome.degradations() {
+                tracing::warn!(message = %degradation.message, "remote-access listener startup degraded");
+            }
+        }
+        Err(error) => tracing::warn!(%error, "remote-access listener startup failed"),
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+/// Facilities supplied by the desktop composition, not per-call authorization.
+pub(crate) const DESKTOP_RPC_CAPABILITIES: &[ShellCapability] = &[
+    ShellCapability::Clipboard,
+    ShellCapability::Lifecycle,
+    ShellCapability::Presentation,
+    ShellCapability::OsIntegration,
+    ShellCapability::HttpServer,
+];
 
 #[derive(Debug, snafu::Snafu)]
 enum TrafficStoreError {
@@ -768,6 +855,35 @@ fn build_application_effects(
         core_bridge,
     ));
     Ok((executor, widget, system_proxy))
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn http_server_frontend<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> chimera_rpc::http::Frontend {
+    use chimera_rpc::http::{Frontend, FrontendAssets};
+    // Chimera uses Tauri's compile-time dev flag directly.
+    if tauri::is_dev() {
+        if let Some(url) = &app.config().build.dev_url {
+            return Frontend::Dev(url.clone());
+        }
+    }
+    struct TauriFrontendAssets<R: tauri::Runtime>(tauri::AssetResolver<R>);
+    impl<R: tauri::Runtime> FrontendAssets for TauriFrontendAssets<R> {
+        fn get(&self, path: &str) -> Option<(String, Vec<u8>)> {
+            if !self
+                .0
+                .iter()
+                .any(|(key, _)| key.as_ref().trim_start_matches('/') == path)
+            {
+                return None;
+            }
+            self.0
+                .get(path.to_owned())
+                .map(|asset| (asset.mime_type, asset.bytes))
+        }
+    }
+    Frontend::Embedded(Arc::new(TauriFrontendAssets(app.asset_resolver())))
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

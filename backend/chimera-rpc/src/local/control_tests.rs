@@ -9,14 +9,9 @@ fn unavailable_routes() -> Arc<dyn LocalRoutes> {
 #[tokio::test]
 async fn starts_disabled_and_shutdown_does_not_require_routes() {
     let directory = tempfile::tempdir().unwrap();
-    let client = LocalSocketClient::spawn(
-        directory.path().to_owned(),
-        None,
-        unavailable_routes(),
-        crate::events::EventBus::new(),
-    )
-    .await
-    .unwrap();
+    let client = LocalSocketClient::spawn(directory.path().to_owned(), None, unavailable_routes())
+        .await
+        .unwrap();
     assert_eq!(client.status().await.unwrap(), LocalSocketStatus::default());
     assert_eq!(
         client
@@ -39,7 +34,6 @@ async fn missing_routes_release_endpoint_and_report_bind_fault() {
         directory.path().to_owned(),
         None,
         Arc::new(RpcLocalRoutes::default()),
-        crate::events::EventBus::new(),
     )
     .await
     .unwrap();
@@ -74,14 +68,9 @@ async fn bind_conflict_never_displaces_existing_listener() {
     let directory = tempfile::tempdir().unwrap();
     let endpoint = Endpoint::discover(ENDPOINT_NAMESPACE, directory.path(), None).unwrap();
     let existing = EndpointListener::bind(&endpoint).await.unwrap();
-    let client = LocalSocketClient::spawn(
-        directory.path().to_owned(),
-        None,
-        unavailable_routes(),
-        crate::events::EventBus::new(),
-    )
-    .await
-    .unwrap();
+    let client = LocalSocketClient::spawn(directory.path().to_owned(), None, unavailable_routes())
+        .await
+        .unwrap();
     let status = client
         .configure(&LocalSocketAccessConfig { enabled: true })
         .await

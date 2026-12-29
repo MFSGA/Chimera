@@ -444,6 +444,9 @@ pub fn run() -> std::process::ExitCode {
                     #[cfg(desktop)]
                     install_panic_hook(Some(app.handle().clone()));
                     resolve::resolve_setup(app);
+                    #[cfg(desktop)]
+                    setup::setup_unified_rpc(app)
+                        .map_err(|error| startup_failure::StartupFailure::from_rpc(&error))?;
 
                     #[cfg(desktop)]
                     if let Some(url) = &custom_scheme {
