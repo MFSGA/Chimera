@@ -7,8 +7,8 @@
 //! - system-affecting settings (`system`): [`super::SystemSettingsPatch`], including the network
 //!   rules that write them;
 //! - dedicated settings with their own command: `hotkeys` (`set_hotkeys`), `enable_service_mode`
-//!   (`set_service_mode`) and `core`
-//!   (`change_clash_core`).
+//!   (`set_service_mode`), `profile_file_opener` (`set_profile_file_opener`),
+//!   `remote_access` (`set_remote_access`) and `core` (`change_clash_core`).
 //!
 //! Every request type accepts only its own fields, so its fields, and its schema, are exactly the
 //! permitted ones.
@@ -98,6 +98,7 @@ impl TryFrom<ChimeraAppConfigPatch> for ApplicationPreferencesPatch {
             enable_memory_usage,
             lighten_animation_effects,
             enable_service_mode,
+            profile_file_opener,
             enable_auto_launch,
             enable_silent_start,
             enable_system_proxy,
@@ -141,6 +142,7 @@ impl TryFrom<ChimeraAppConfigPatch> for ApplicationPreferencesPatch {
             "preferences";
             hotkeys,
             enable_service_mode,
+            profile_file_opener,
             core,
             enable_auto_launch,
             enable_system_proxy,
@@ -272,6 +274,7 @@ impl From<ApplicationPreferencesPatch> for ChimeraAppConfigPatch {
 
             // Other classes are never written from here.
             enable_service_mode: None,
+            profile_file_opener: None,
             enable_auto_launch: None,
             enable_system_proxy: None,
             enable_proxy_guard: None,
@@ -316,6 +319,13 @@ mod tests {
                 vec![json!([]), json!(["open_or_close_dashboard,Ctrl+Q"])],
             ),
             ("enable_service_mode", vec![json!(false), json!(true)]),
+            (
+                "profile_file_opener",
+                vec![
+                    json!({"type": "system_default"}),
+                    json!({"type": "custom", "path": "editor"}),
+                ],
+            ),
             ("core", vec![json!("mihomo"), json!("clash-rs")]),
             ("enable_auto_launch", vec![json!(false), json!(true)]),
             ("enable_system_proxy", vec![json!(false), json!(true)]),

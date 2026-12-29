@@ -57,6 +57,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             enable_memory_usage,
             lighten_animation_effects,
             enable_service_mode,
+            profile_file_opener,
             enable_auto_launch,
             enable_silent_start,
             enable_system_proxy,
@@ -101,6 +102,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             remote_access,
             hotkeys,
             enable_service_mode,
+            profile_file_opener,
             core,
             app_singleton_port,
             app_log_level,
@@ -221,6 +223,10 @@ mod tests {
             ("hotkeys", json!([])),
             ("enable_service_mode", json!(false)),
             ("enable_service_mode", json!(true)),
+            (
+                "profile_file_opener",
+                json!({"type": "custom", "path": "editor"}),
+            ),
             ("core", json!("mihomo")),
             ("language", json!("en")),
             ("theme_mode", json!("light")),
@@ -235,9 +241,10 @@ mod tests {
         fields
     }
 
-    const REFUSED: [&str; 36] = [
+    const REFUSED: [&str; 37] = [
         "hotkeys",
         "enable_service_mode",
+        "profile_file_opener",
         "core",
         "app_singleton_port",
         "app_log_level",
@@ -383,7 +390,13 @@ mod tests {
     /// the serialized default config, so a newly added field takes part automatically.
     #[test]
     fn every_config_field_has_exactly_one_request_type() {
-        const DEDICATED: [&str; 4] = ["hotkeys", "enable_service_mode", "remote_access", "core"];
+        const DEDICATED: [&str; 5] = [
+            "hotkeys",
+            "enable_service_mode",
+            "remote_access",
+            "core",
+            "profile_file_opener",
+        ];
         let config = serde_json::to_value(ChimeraAppConfig::default()).unwrap();
         for (field, value) in config.as_object().unwrap() {
             // A default `null` (an unset clearable field) is spelled as a write in both requests.

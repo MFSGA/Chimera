@@ -1,6 +1,7 @@
 import {
   getRemoteSource,
   isConfigItem,
+  isTauri,
   type ProfileQueryResultItem,
 } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
@@ -50,6 +51,7 @@ export default function ProfileOverviewCard({
 }) {
   const activeProfile = useActiveProfile(profile);
 
+  const isDesktop = isTauri();
   const showInFileManager = useShowInFileManager(profile);
   const move = useProfileMove(profile.uid);
 
@@ -145,7 +147,7 @@ export default function ProfileOverviewCard({
               </ProfileCardAction>
             )}
 
-            {(hasFile || isConfigItem(profile)) && (
+            {((hasFile && isDesktop) || isConfigItem(profile)) && (
               <DropdownMenu>
                 <div className="w-fit">
                   <DropdownMenuTrigger asChild>
@@ -160,7 +162,7 @@ export default function ProfileOverviewCard({
                 </div>
 
                 <DropdownMenuContent align="end">
-                  {hasFile && (
+                  {hasFile && isDesktop && (
                     <DropdownMenuItem onSelect={showInFileManager}>
                       <FolderOpenOutlineRounded
                         className="size-4"

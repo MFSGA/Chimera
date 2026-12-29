@@ -34,7 +34,7 @@ use crate::{
     enhance::PostProcessingOutput,
     feat,
     network_probe::{NetworkProbeRequest, NetworkProbeResult},
-    utils::{dirs, help, resolve},
+    utils::{dirs, resolve},
 };
 
 type Result<T = ()> = StdResult<T, IpcError>;
@@ -395,20 +395,6 @@ fn ensure_viewable_profile_file(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn view_profile(
-    app_handle: tauri::AppHandle,
-    client: State<'_, ChimeraClient>,
-    uid: String,
-) -> Result {
-    let uid = chimera_config::profile::ProfileId(uid);
-    let path = client.get_profile_materialized_path(uid.clone()).await?;
-    ensure_viewable_profile_file(uid, &path)?;
-    help::open_file(app_handle, path)?;
-    Ok(())
-}
-
-#[tauri::command]
-#[specta::specta]
 pub fn get_verge_config(client: State<'_, ChimeraClient>) -> Result<IVerge> {
     Ok(client.application_config())
 }
@@ -760,6 +746,10 @@ pub async fn get_app_config(
 fn ensure_general_settings_patch_scope(
     patch: &chimera_config::application::ChimeraAppConfigPatch,
 ) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        patch.profile_file_opener.is_none(),
+        "profile file opener edits require the dedicated desktop command"
+    );
     anyhow::ensure!(
         patch.network_automation.is_none(),
         "network automation policy edits require the dedicated authorized settings command"
@@ -2819,6 +2809,19 @@ mod tests {
         }
         assert!(!alias.join("inside").exists());
         assert_eq!(std::fs::read(outside).unwrap(), b"not configuration");
+    }
+
+    #[test]
+    fn generic_settings_patch_rejects_the_desktop_file_opener() {
+        for body in [
+            serde_json::json!({"profile_file_opener": {"type": "system_default"}}),
+            serde_json::json!({"profile_file_opener": {"type": "custom", "path": "editor"}}),
+            serde_json::json!({"profile_file_opener": {"type": "custom", "path": "editor"}, "proxy_layout_column": 97}),
+        ] {
+            let patch = serde_json::from_value(body).unwrap();
+            let error = ensure_general_settings_patch_scope(&patch).unwrap_err();
+            assert!(error.to_string().contains("dedicated desktop command"));
+        }
     }
 
     #[test]

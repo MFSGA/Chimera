@@ -285,6 +285,28 @@ export const mutations = {
     mutationFn: (input: Parameters<typeof commands.viewProfile>) =>
       commands.viewProfile(...input),
   }),
+  openNativeFileDialog: mutationOptions({
+    mutationKey: ['openNativeFileDialog'],
+    mutationFn: async (input: {
+      title: Parameters<typeof commands.openNativeFileDialog>[0];
+      filters: Parameters<typeof commands.openNativeFileDialog>[1];
+    }) =>
+      unwrapResult(
+        await commands.openNativeFileDialog(input.title, input.filters),
+      ),
+  }),
+  openProfile: mutationOptions({
+    mutationKey: ['openProfile'],
+    mutationFn: async (input: {
+      uid: Parameters<typeof commands.openProfile>[0];
+    }) => unwrapResult(await commands.openProfile(input.uid)),
+  }),
+  setProfileFileOpener: mutationOptions({
+    mutationKey: ['setProfileFileOpener'],
+    mutationFn: async (input: {
+      opener: Parameters<typeof commands.setProfileFileOpener>[0];
+    }) => unwrapResult(await commands.setProfileFileOpener(input.opener)),
+  }),
   activateProfile: mutationOptions({
     mutationKey: ['activateProfile'],
     mutationFn: (input: Parameters<typeof commands.activateProfile>) =>

@@ -1,6 +1,8 @@
 import {
   getProfileSource,
   getRemoteSource,
+  invokeMutation,
+  mutations,
   useClashConnections,
   useProfile,
   type ProfileQueryResultItem,
@@ -127,6 +129,17 @@ export const ProfileItem = memo(function ProfileItem({
     }
   });
 
+  const handleOpenFile = useLockFn(async () => {
+    try {
+      await invokeMutation(mutations.openProfile, { uid: item.uid });
+    } catch (error) {
+      await message(formatError(error), {
+        title: m.profile_menu_open_file(),
+        kind: 'error',
+      });
+    }
+  });
+
   const handleDelete = useLockFn(async () => {
     try {
       await item.drop?.();
@@ -142,12 +155,12 @@ export const ProfileItem = memo(function ProfileItem({
     () => ({
       Select: () => handleSelect(),
       'Edit Info': () => setOpen(true),
-      'Open File': () => item?.view?.(),
+      'Open File': () => handleOpenFile(),
       Update: () => handleUpdate(),
       'Update(Proxy)': () => handleUpdate(true),
       Delete: () => handleDelete(),
     }),
-    [handleDelete, handleSelect, handleUpdate, item],
+    [handleDelete, handleOpenFile, handleSelect, handleUpdate],
   );
 
   const menuLabels: Record<string, string> = {

@@ -200,8 +200,15 @@ export const commands = {
         folder,
       }),
     ),
-  viewProfile: (uid: string) =>
+  viewProfile: (uid: ProfileId) =>
     typedError<null, string>(__TAURI_INVOKE('view_profile', { uid })),
+  openProfile: (uid: ProfileId) =>
+    typedError<null, string>(__TAURI_INVOKE('open_profile', { uid })),
+  /**  The selected program is a desktop-only, device-local preference. */
+  setProfileFileOpener: (opener: ProfileFileOpener) =>
+    typedError<MutationOutcome<null>, string>(
+      __TAURI_INVOKE('set_profile_file_opener', { opener }),
+    ),
   reorderProfile: (activeId: string, overId: string) =>
     typedError<MutationOutcome<null>, string>(
       __TAURI_INVOKE('reorder_profile', { activeId, overId }),
@@ -747,6 +754,10 @@ export const commands = {
     typedError<null, string>(__TAURI_INVOKE('set_tray_icon', { mode, path })),
   setWidgetIcon: (mode: TrayIcon, path: string | null) =>
     typedError<null, string>(__TAURI_INVOKE('set_widget_icon', { mode, path })),
+  openNativeFileDialog: (title: string | null, filters: FileDialogFilter[]) =>
+    typedError<string | null, string>(
+      __TAURI_INVOKE('open_native_file_dialog', { title, filters }),
+    ),
   openThat: (path: string) =>
     typedError<null, string>(__TAURI_INVOKE('open_that', { path })),
   cleanupProcesses: () =>
@@ -1693,6 +1704,7 @@ export type ChimeraAppConfigPatch_Deserialize = {
   enable_memory_usage?: boolean | null;
   lighten_animation_effects?: boolean | null;
   enable_service_mode?: boolean | null;
+  profile_file_opener?: ProfileFileOpener | null;
   enable_auto_launch?: boolean | null;
   enable_silent_start?: boolean | null;
   enable_system_proxy?: boolean | null;
@@ -1742,6 +1754,7 @@ export type ChimeraAppConfigPatch_Serialize = {
   enable_memory_usage?: boolean | null;
   lighten_animation_effects?: boolean | null;
   enable_service_mode?: boolean | null;
+  profile_file_opener?: ProfileFileOpener | null;
   enable_auto_launch?: boolean | null;
   enable_silent_start?: boolean | null;
   enable_system_proxy?: boolean | null;
@@ -1803,6 +1816,8 @@ export type ChimeraAppConfig_Deserialize = {
   enable_memory_usage?: boolean;
   lighten_animation_effects?: boolean;
   enable_service_mode?: boolean;
+  /**  Device-local program selection; RPC writes require the desktop-only command. */
+  profile_file_opener?: ProfileFileOpener;
   enable_auto_launch?: boolean;
   enable_silent_start?: boolean;
   enable_system_proxy?: boolean;
@@ -1881,6 +1896,8 @@ export type ChimeraAppConfig_Serialize = {
   enable_memory_usage: boolean;
   lighten_animation_effects: boolean;
   enable_service_mode: boolean;
+  /**  Device-local program selection; RPC writes require the desktop-only command. */
+  profile_file_opener: ProfileFileOpener;
   enable_auto_launch: boolean;
   enable_silent_start: boolean;
   enable_system_proxy: boolean;
@@ -3672,6 +3689,11 @@ export type FieldSupport<T> =
   /**  The core reads the key and fails on any value outside this list. */
   | { kind: 'values'; value: T[] };
 
+export type FileDialogFilter = {
+  name: string;
+  extensions: string[];
+};
+
 export type Filter = {
   levels: Level[];
   target: string | null;
@@ -4866,6 +4888,14 @@ export type ProfileDocument_Serialize = {
   proxy_group_layouts?: { [key in ProfileId]: ProxyGroupLayout };
   items: ProfileItem_Serialize[];
 };
+
+/**  The desktop application's choice of program for opening a profile file. */
+export type ProfileFileOpener =
+  | { type: 'system_default' }
+  | { type: 'vs_code' }
+  | { type: 'zed' }
+  | { type: 'notepad_plus_plus' }
+  | { type: 'custom'; path: string };
 
 /**
  *  A user-named group of Config profiles. A Config profile belongs to at most
