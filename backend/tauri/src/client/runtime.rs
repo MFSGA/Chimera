@@ -70,7 +70,15 @@ mod shared_runtime_values_contract_tests {
 
 impl ChimeraClient {
     pub(crate) async fn reconcile_core(&self) -> anyhow::Result<()> {
-        let result = self.inner.reconciler().reconcile().await;
+        self.finish_core_reconciliation(self.inner.shared.reconcile_core().await)
+    }
+
+    // A compatibility settings refresh is not an explicit start command.
+    pub(super) async fn reconcile_after_config_change(&self) -> anyhow::Result<()> {
+        self.finish_core_reconciliation(self.inner.reconciler().reconcile().await)
+    }
+
+    fn finish_core_reconciliation(&self, result: anyhow::Result<()>) -> anyhow::Result<()> {
         if let Err(error) = result {
             self.inner.ui_sink.refresh_runtime_transform_diagnostics();
             return Err(error);

@@ -37,7 +37,9 @@ impl Round {
         // A successful command alone is not proof that the Core
         // reached Running or Stopped. Publish Converged/Inactive
         // only after sampling the runtime owner.
-        let observed_core = if result.is_ok() && (reconciled || trigger == Trigger::Stop) {
+        let observed_core = if result.is_ok()
+            && (reconciled || matches!(trigger, Trigger::Stop | Trigger::Startup))
+        {
             core.status().await.ok()
         } else {
             None
@@ -55,11 +57,12 @@ impl Round {
         };
         #[cfg(feature = "e2e")]
         tracing::warn!(target: "chimera::e2e_core_mailbox", stage = "completed_running_verified", "CoreLifecycle completion stage");
-        let verified_stopped = trigger == Trigger::Stop
+        let verified_stopped = matches!(trigger, Trigger::Stop | Trigger::Startup)
+            && !final_uncertain
             && observed_core.as_ref().is_some_and(|snapshot| {
                 matches!(
-                    snapshot.state,
-                    chimera_ipc::api::status::CoreState::Stopped(_)
+                    super::startup_policy::runtime_evidence(snapshot).state,
+                    Some(chimera_ipc::api::status::CoreState::Stopped(_))
                 )
             });
         // The upstream reconciler records selection after a
@@ -113,6 +116,32 @@ impl Round {
             connection_effect_observed,
             connection_degradation: round_connection_degradation,
             verdict,
+        }
+    }
+
+    /// The shared mailbox confirms the owner after joining its worker. Save
+    /// the intent here, before settling the command or admitting another one.
+    pub(super) async fn persist_core_run_intent(
+        &self,
+        trigger: Trigger,
+        intent_store: &dyn super::ports::CoreRunIntentStore,
+    ) -> anyhow::Result<()> {
+        use anyhow::Context as _;
+        use chimera_config::application::CoreRunIntent;
+
+        if !matches!(self.verdict, super::attempt::LegacyApplyVerdict::Applied) {
+            return Ok(());
+        }
+        match trigger {
+            Trigger::Start if self.verified_running => intent_store
+                .persist(CoreRunIntent::Running)
+                .await
+                .context("failed to persist running core intent"),
+            Trigger::Stop if self.verified_stopped => intent_store
+                .persist(CoreRunIntent::Stopped)
+                .await
+                .context("failed to persist stopped core intent"),
+            _ => Ok(()),
         }
     }
 

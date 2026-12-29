@@ -21,6 +21,7 @@ pub mod runtime_build;
 
 pub mod reconciler;
 
+mod core_run_intent;
 pub mod core_spec;
 
 pub mod core_lifecycle;

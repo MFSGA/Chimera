@@ -746,6 +746,10 @@ fn ensure_general_settings_patch_scope(
     patch: &chimera_config::application::ChimeraAppConfigPatch,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
+        patch.core_run_intent.is_none(),
+        "core run intent requires the dedicated lifecycle command"
+    );
+    anyhow::ensure!(
         patch.profile_file_opener.is_none(),
         "profile file opener edits require the dedicated desktop command"
     );
@@ -1762,6 +1766,14 @@ pub async fn restart_sidecar(client: State<'_, ChimeraClient>) -> Result {
     Ok(())
 }
 
+/// Explicitly stop the proxy core and keep it stopped across restarts.
+#[tauri::command]
+#[specta::specta]
+pub async fn stop_core(client: State<'_, ChimeraClient>) -> Result {
+    client.stop_core().await?;
+    Ok(())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn fetch_latest_core_versions(
@@ -2674,6 +2686,18 @@ mod tests {
         }
         assert!(!alias.join("inside").exists());
         assert_eq!(std::fs::read(outside).unwrap(), b"not configuration");
+    }
+
+    #[test]
+    fn generic_settings_patch_cannot_change_the_core_run_intent() {
+        for intent in ["running", "stopped"] {
+            let patch = serde_json::from_value(serde_json::json!({
+                "core_run_intent": intent, "enable_silent_start": true,
+            }))
+            .unwrap();
+            let error = ensure_general_settings_patch_scope(&patch).unwrap_err();
+            assert!(error.to_string().contains("dedicated lifecycle command"));
+        }
     }
 
     #[test]

@@ -64,7 +64,8 @@ pub async fn uninstall_service(
     host.service_recovery().lock().suppress();
     transition.uninstall_daemon().await?;
     transition.confirm_stopped().await?;
-    if !host.application_config().enable_service_mode {
+    let app = host.application_config();
+    if !app.enable_service_mode || host.progress().lock().stopped(&app) {
         return Ok(());
     }
 
@@ -95,11 +96,15 @@ pub async fn start_service(
         transition.start_daemon().await?;
     }
     host.service_recovery().lock().rearm();
-    if !host.application_config().enable_service_mode {
+    let app = host.application_config();
+    if !app.enable_service_mode {
         return Ok(());
     }
 
     transition.confirm_ready(ready_timeout).await?;
+    if host.progress().lock().stopped(&app) {
+        return Ok(());
+    }
     let before = host.core().status().await?;
     if !matches!(before.state, CoreState::Running) || before.run_type != RunType::Service {
         host.reconcile_with_trigger(operation_id, Trigger::ServiceOperation)
@@ -125,7 +130,8 @@ pub async fn stop_service(
     host.service_recovery().lock().suppress();
     transition.stop_daemon().await?;
     transition.confirm_stopped().await?;
-    if !host.application_config().enable_service_mode {
+    let app = host.application_config();
+    if !app.enable_service_mode || host.progress().lock().stopped(&app) {
         return Ok(());
     }
 

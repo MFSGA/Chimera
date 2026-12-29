@@ -44,6 +44,7 @@ impl<W, P> Default for RuntimeReconcilerActor<W, P> {
 }
 
 pub struct RuntimeReconcilerArgs<W> {
+    pub(in crate::client) intent_store: Arc<dyn super::ports::CoreRunIntentStore>,
     pub reconciler: tokio::sync::watch::Sender<ReconcilerStatus>,
     pub workflow: W,
     pub host: super::actor_state::HostHooks,
@@ -101,14 +102,20 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
         myself: ActorRef<Self::Msg>,
         args: Self::Arguments,
     ) -> Result<Self::State, ActorProcessingErr> {
-        let mut runtime = RuntimeReconcilerState::default();
-        runtime.service_release_debt.observe_preference(
-            args.workflow
-                .lifecycle()
-                .startup_application_config()
-                .enable_service_mode,
-        );
+        let initial_app = args.workflow.lifecycle().startup_application_config();
+        let initial_run = match initial_app.core_run_intent {
+            chimera_config::application::CoreRunIntent::Running => RunIntent::Running,
+            chimera_config::application::CoreRunIntent::Stopped => RunIntent::Stopped,
+        };
+        let mut runtime = RuntimeReconcilerState {
+            run_intent: initial_run,
+            ..RuntimeReconcilerState::default()
+        };
+        runtime
+            .service_release_debt
+            .observe_preference(initial_app.enable_service_mode);
         Ok(RuntimeReconcilerMailbox {
+            intent_store: args.intent_store,
             mailbox: Mailbox::new(args.status, args.startup_owner_unproven_shared),
             timers: MailboxTimers::new(&myself, RECOVERY_INTERVAL, || Message::ServiceRecoveryTick),
             reconciler: args.reconciler,
@@ -215,6 +222,15 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     .is_some_and(|active| active.response.id == id)
                 {
                     let lifecycle = workflow.lifecycle();
+                    // As in ref, an installed binary may owe a restart for this
+                    // session. Only an explicit Start changes the stored choice.
+                    if let Some(active) = state.mailbox.active.as_mut()
+                        && matches!(active.trigger, Trigger::BinaryReplaced { .. })
+                        && lifecycle.progress().lock().binary_restart
+                    {
+                        state.runtime.run_intent = RunIntent::Running;
+                        active.trigger = Trigger::BinaryReplaced { restart: true };
+                    }
                     let super::completion::CompletedRound {
                         active,
                         result,
@@ -237,6 +253,17 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     )
                     .await
                     .expect("matched active lifecycle operation");
+                    let result = match result {
+                        Ok(()) => {
+                            round
+                                .persist_core_run_intent(
+                                    active.trigger,
+                                    state.intent_store.as_ref(),
+                                )
+                                .await
+                        }
+                        Err(error) => Err(error),
+                    };
                     let verified_running = round.verified_running;
                     state.runtime.service_release_debt.observe_preference(
                         lifecycle.startup_application_config().enable_service_mode,

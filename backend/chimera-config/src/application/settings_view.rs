@@ -15,10 +15,10 @@ use serde::Serialize;
 use specta::Type;
 
 use super::{
-    ChimeraAppConfig, ClashCore, CoreLogSettings, I18nLanguage, IpLookupProvider, LoggingLevel,
-    NetworkStatisticWidgetConfig, NetworkStatisticWidgetLogo, ProxiesSelectorMode, ReleaseChannel,
-    StunServer, ThemeMode, TrafficRetention, TrayLeftClickAction, TrayMenuCloseBehavior,
-    TrayMenuMode, UpdateSource, WindowCloseSettings, WindowType,
+    ChimeraAppConfig, ClashCore, CoreLogSettings, CoreRunIntent, I18nLanguage, IpLookupProvider,
+    LoggingLevel, NetworkStatisticWidgetConfig, NetworkStatisticWidgetLogo, ProxiesSelectorMode,
+    ReleaseChannel, StunServer, ThemeMode, TrafficRetention, TrayLeftClickAction,
+    TrayMenuCloseBehavior, TrayMenuMode, UpdateSource, WindowCloseSettings, WindowType,
 };
 
 /// The secret-free view of [`ChimeraAppConfig`].
@@ -45,6 +45,7 @@ pub struct ApplicationSettings {
     #[specta(type = String)]
     pub theme_color: csscolorparser::Color,
     pub core: ClashCore,
+    pub core_run_intent: CoreRunIntent,
     pub hotkeys: Vec<String>,
     /// Whether a default latency test URL is set. The URL itself is only in the full config; a
     /// probe that omits its URL uses it on the backend.
@@ -102,6 +103,7 @@ impl From<&ChimeraAppConfig> for ApplicationSettings {
             proxy_guard_interval,
             theme_color,
             core,
+            core_run_intent,
             hotkeys,
             default_latency_test,
             enable_builtin_enhanced,
@@ -151,6 +153,7 @@ impl From<&ChimeraAppConfig> for ApplicationSettings {
             proxy_guard_interval: *proxy_guard_interval,
             theme_color: *theme_color,
             core: *core,
+            core_run_intent: *core_run_intent,
             hotkeys: hotkeys.clone(),
             latency_test_configured: !default_latency_test.is_empty(),
             enable_builtin_enhanced: *enable_builtin_enhanced,

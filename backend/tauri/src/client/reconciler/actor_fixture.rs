@@ -634,7 +634,7 @@ impl RuntimeReconcilerClient {
         let service_status_rx = service_status.subscribe();
         #[cfg(test)]
         let lifecycle = CoreLifecycleWorkflow::new(
-            application,
+            application.clone(),
             clash,
             profiles,
             core.clone(),
@@ -648,7 +648,7 @@ impl RuntimeReconcilerClient {
         .with_source_authority(source_authority.clone());
         #[cfg(not(test))]
         let lifecycle = CoreLifecycleWorkflow::new(
-            application,
+            application.clone(),
             (*clash).clone(),
             profiles,
             core.clone(),
@@ -667,6 +667,7 @@ impl RuntimeReconcilerClient {
         let workflow = ApplicationWorkflow::with_lifecycle(lifecycle);
         let client = ActorClient::spawn(
             chimera_core::client::reconciler::client::SpawnArgs {
+                application,
                 workflow,
                 host: super::host_hooks(),
                 core,

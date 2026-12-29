@@ -47,6 +47,14 @@ pub enum ThemeMode {
     System,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CoreRunIntent {
+    #[default]
+    Running,
+    Stopped,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ReleaseChannel {
@@ -205,6 +213,14 @@ pub struct ChimeraAppConfig {
     #[patch(attribute(specta(optional)))]
     #[patch(attribute(serde(alias = "clash_core")))]
     pub core: ClashCore,
+
+    /// Durable desired lifecycle state of the proxy core (`running` or `stopped`).
+    /// Written only by dedicated core lifecycle operations, never by preference or
+    /// system-settings patches.
+    #[serde(default)]
+    #[patch(attribute(specta(optional)))]
+    pub core_run_intent: CoreRunIntent,
+
     /// hotkey map, formatted as `{func},{key}`
     #[patch(attribute(specta(optional)))]
     pub hotkeys: Vec<String>,
@@ -338,6 +354,7 @@ impl Default for ChimeraAppConfig {
             proxy_guard_interval: 10,
             theme_color: CssColor::from_rgba8(24, 103, 192, 255),
             core: ClashCore::default(),
+            core_run_intent: CoreRunIntent::default(),
             hotkeys: Vec::new(),
             default_latency_test: "http://www.gstatic.com/generate_204".into(),
             enable_builtin_enhanced: true,
@@ -414,6 +431,15 @@ mod tests {
             );
             assert!(serde_json::from_value::<SystemSettingsPatch>(request).is_err());
         }
+    }
+
+    #[test]
+    fn core_run_intent_defaults_to_running_when_missing() {
+        let mut value = serde_json::to_value(ChimeraAppConfig::default()).unwrap();
+        assert_eq!(value["core_run_intent"], "running");
+        value.as_object_mut().unwrap().remove("core_run_intent");
+        let config: ChimeraAppConfig = serde_json::from_value(value).unwrap();
+        assert_eq!(config.core_run_intent, CoreRunIntent::Running);
     }
 
     #[test]

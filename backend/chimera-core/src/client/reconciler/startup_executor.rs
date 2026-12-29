@@ -568,15 +568,22 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
             }
         }
 
+        // A stopped intent still needs the normal Service/Local ownership
+        // checks and retirement. Neither receipt reuse nor a fresh apply may
+        // select the running target on this boot.
+        let stopped = lifecycle.progress().lock().stopped(&app);
+        let allow_receipt_reuse = allow_receipt_reuse && !stopped;
         // Recovery uses the shared S3/S4 executor after S2 has proved
         // either selected owner. The existing Service handback branch below
         // consumes its refusal while this same transition lease is held.
-        let recovery_target =
-            if desired == ExecutionHost::Service && lifecycle.canonical_convergence_session() {
-                lifecycle.startup_target_identity().await.ok()
-            } else {
-                None
-            };
+        let recovery_target = if !stopped
+            && desired == ExecutionHost::Service
+            && lifecycle.canonical_convergence_session()
+        {
+            lifecycle.startup_target_identity().await.ok()
+        } else {
+            None
+        };
         let canonical_recovery = if allow_receipt_reuse && current.state_changed_at > 0 {
             lifecycle
                 .recover_committed_startup(operation_id, &current)
@@ -689,6 +696,26 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
                         reason,
                     },
                 };
+            }
+
+            if stopped {
+                let observation = StartupObservation {
+                    desired,
+                    service: Some(service),
+                    runtime,
+                };
+                if !is_running && !matches!(current.state, CoreState::Stopped(_)) {
+                    return StartupReport {
+                        operation_id,
+                        observation: Some(observation),
+                        outcome: StartupOutcome::ReadyDegraded {
+                            health: ConvergenceHealth::WaitingDependency,
+                            reason: "the runtime has not reached an observable stable state".into(),
+                        },
+                    };
+                }
+                self.startup.mark_owner_proven();
+                return self.finish_startup_report(operation_id, observation, Ok(()));
             }
 
             self.startup.mark_owner_proven();

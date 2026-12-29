@@ -34,9 +34,22 @@ pub struct RuntimeProgress {
     attempt: AttemptPolicy,
     applied_selection: Option<Selection>,
     pending: Option<PendingAttempt>,
+    // Snapshot from the single mailbox for this worker only.
+    pub(in crate::client) run: Option<super::plan::RunIntent>,
+    pub(in crate::client) binary_restart: bool,
 }
 
 impl RuntimeProgress {
+    pub(in crate::client) fn stopped(
+        &self,
+        app: &chimera_config::application::ChimeraAppConfig,
+    ) -> bool {
+        match self.run {
+            Some(run) => run == super::plan::RunIntent::Stopped,
+            None => app.core_run_intent == chimera_config::application::CoreRunIntent::Stopped,
+        }
+    }
+
     pub fn selection(&self) -> Option<Selection> {
         self.applied_selection.clone()
     }

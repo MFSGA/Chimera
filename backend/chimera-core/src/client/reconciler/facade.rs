@@ -138,11 +138,13 @@ impl<W: Send + 'static> RuntimeReconciler for ActorClient<W, ProxyHandle> {
     }
 
     async fn start_core(&self) -> anyhow::Result<()> {
-        self.execute(Command::StartCore).await
+        self.execute_core_intent(super::plan::RunIntent::Running)
+            .await
     }
 
     async fn stop_core(&self) -> anyhow::Result<()> {
-        self.execute(Command::StopCore).await
+        self.execute_core_intent(super::plan::RunIntent::Stopped)
+            .await
     }
 
     async fn shutdown(&self) -> anyhow::Result<()> {

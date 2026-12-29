@@ -66,6 +66,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             proxy_guard_interval,
             theme_color,
             core,
+            core_run_intent,
             hotkeys,
             default_latency_test,
             enable_builtin_enhanced,
@@ -104,6 +105,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             enable_service_mode,
             profile_file_opener,
             core,
+            core_run_intent,
             app_singleton_port,
             app_log_level,
             core_logs,
@@ -228,6 +230,7 @@ mod tests {
                 json!({"type": "custom", "path": "editor"}),
             ),
             ("core", json!("mihomo")),
+            ("core_run_intent", json!("stopped")),
             ("language", json!("en")),
             ("theme_mode", json!("light")),
             ("traffic_graph", json!(false)),
@@ -241,11 +244,12 @@ mod tests {
         fields
     }
 
-    const REFUSED: [&str; 37] = [
+    const REFUSED: [&str; 38] = [
         "hotkeys",
         "enable_service_mode",
         "profile_file_opener",
         "core",
+        "core_run_intent",
         "app_singleton_port",
         "app_log_level",
         "core_logs",
@@ -390,11 +394,12 @@ mod tests {
     /// the serialized default config, so a newly added field takes part automatically.
     #[test]
     fn every_config_field_has_exactly_one_request_type() {
-        const DEDICATED: [&str; 5] = [
+        const DEDICATED: [&str; 6] = [
             "hotkeys",
             "enable_service_mode",
             "remote_access",
             "core",
+            "core_run_intent",
             "profile_file_opener",
         ];
         let config = serde_json::to_value(ChimeraAppConfig::default()).unwrap();

@@ -244,6 +244,7 @@ macro_rules! build_builder {
                 crate::ipc::get_core_version,
                 crate::ipc::update_core,
                 crate::ipc::restart_sidecar,
+                crate::ipc::stop_core,
                 crate::ipc::fetch_latest_core_versions,
                 crate::ipc::inspect_updater,
                 crate::ipc::get_storage_item,

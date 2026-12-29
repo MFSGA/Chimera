@@ -5705,6 +5705,99 @@ async fn service_handoff_lease_failure_is_visible_and_clears_after_retry() {
     client.shutdown().await.unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_core_intent_persists_across_restarts_and_resumes_only_on_explicit_start() {
+    use chimera_config::application::{
+        ChimeraAppConfig, ChimeraAppConfigPatch, CoreRunIntent, ReleaseChannel,
+    };
+    use chimera_core::client::reconciler::plan::Conclusion;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = Utf8PathBuf::from_path_buf(dir.path().join("application.yaml")).unwrap();
+    for (boot, expected) in [
+        (1, CoreRunIntent::Running),
+        (2, CoreRunIntent::Stopped),
+        (3, CoreRunIntent::Running),
+    ] {
+        let application = ApplicationClient::new(
+            path.clone(),
+            ChimeraAppConfig::default(),
+            Arc::new(TestApplicationBridge),
+            ReleaseChannel::Stable,
+        )
+        .await
+        .unwrap();
+        assert_eq!(application.get_typed().core_run_intent, expected);
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let core = Arc::new(startup_owner_core(
+            events.clone(),
+            (CoreState::Stopped(None), 1),
+            Arc::new(AtomicBool::new(false)),
+        ));
+        let service = Arc::new(RecordingService { events });
+        let clash = ClashConfigClient::legacy().unwrap();
+        let client = spawn_startup_client_with_application_and_clash(
+            core.clone(),
+            service.clone(),
+            application.clone(),
+            clash.clone(),
+        )
+        .await;
+
+        let completed = client.startup_reconcile().await.unwrap();
+        completed.result.unwrap();
+        assert_eq!(completed.report.outcome, StartupOutcome::Ready);
+        assert_eq!(
+            core.reconciles.load(AtomicOrdering::SeqCst),
+            usize::from(boot != 2)
+        );
+        if boot == 1 {
+            client.shared_handle().stop_core().await.unwrap();
+            assert!(matches!(
+                core.local_status.lock().unwrap().0,
+                CoreState::Stopped(_)
+            ));
+        } else if boot == 2 {
+            assert!(matches!(
+                client.reconciler_status().conclusion,
+                Conclusion::Inactive
+            ));
+            client
+                .patch_application_config(ChimeraAppConfigPatch {
+                    core: Some(ClashCore::ClashRs),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            assert_eq!(application.get_typed().core, ClashCore::ClashRs);
+            assert_eq!(
+                core.reconciles.load(AtomicOrdering::SeqCst),
+                0,
+                "switching core while stopped must not auto-start the core"
+            );
+            let target =
+                startup_target_for(application.clone(), clash, core.clone(), service).await;
+            *core.local_receipt.lock().unwrap() = Some(startup_test_receipt(Some(target)));
+            client.shared_handle().start_core().await.unwrap();
+            assert_eq!(core.reconciles.load(AtomicOrdering::SeqCst), 1);
+            assert!(matches!(
+                client.reconciler_status().conclusion,
+                Conclusion::Converged
+            ));
+        }
+        let saved = if boot == 1 {
+            CoreRunIntent::Stopped
+        } else {
+            CoreRunIntent::Running
+        };
+        assert_eq!(application.get_typed().core_run_intent, saved);
+        client.shutdown().await.unwrap();
+        let persisted: ChimeraAppConfig =
+            serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(persisted.core_run_intent, saved);
+    }
+}
+
 #[tokio::test]
 async fn stop_returning_ok_without_stopped_proof_remains_waiting() {
     use chimera_core::client::reconciler::plan::Conclusion;
@@ -5722,6 +5815,13 @@ async fn stop_returning_ok_without_stopped_proof_remains_waiting() {
     assert!(
         matches!(status.conclusion, Conclusion::Waiting { .. }),
         "a successful stop call is not evidence that Core actually stopped"
+    );
+    let error = client.shared_handle().stop_core().await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Stopped Core state has not been observed"),
+        "{error:#}"
     );
     client.shutdown().await.unwrap();
 }
@@ -5777,6 +5877,48 @@ async fn service_readiness_does_not_restart_core_after_explicit_stop() {
             .iter()
             .any(|event| *event == "rebuild-service"),
         "stopped intent must prohibit a Service Core restart"
+    );
+    client.start_service(Duration::from_secs(1)).await.unwrap();
+    client
+        .restart_service(Duration::from_secs(1))
+        .await
+        .unwrap();
+    client.stop_service().await.unwrap();
+    client.uninstall_service().await.unwrap();
+    assert_eq!(core.reconciles.load(AtomicOrdering::SeqCst), before);
+    assert!(matches!(
+        client.reconciler_status().conclusion,
+        Conclusion::Inactive
+    ));
+    let transitions: Vec<_> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .copied()
+        .filter(|event| {
+            matches!(
+                *event,
+                "service-start"
+                    | "service-restart"
+                    | "service-ready"
+                    | "service-stop"
+                    | "service-uninstall"
+                    | "service-confirm"
+            )
+        })
+        .collect();
+    assert_eq!(
+        transitions,
+        [
+            "service-start",
+            "service-ready",
+            "service-restart",
+            "service-ready",
+            "service-stop",
+            "service-confirm",
+            "service-uninstall",
+            "service-confirm"
+        ]
     );
     client.shutdown().await.unwrap();
 }
@@ -7358,6 +7500,50 @@ async fn startup_lease_failure_caches_an_unsettled_report_and_is_idempotent() {
     );
     assert!(!events.contains(&"service-probe"));
     assert!(!events.contains(&"rebuild"));
+}
+
+#[tokio::test]
+async fn stopped_startup_rechecks_service_ownership_without_launching_core() {
+    use chimera_config::application::{ChimeraAppConfig, CoreRunIntent};
+    use chimera_core::client::reconciler::plan::Conclusion;
+
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let service = Arc::new(ActorEvidenceService {
+        actor_status: Arc::new(Mutex::new(ServiceHostStatus::probing())),
+        probe_failed: AtomicBool::new(true),
+        probes: AtomicUsize::new(0),
+        events: events.clone(),
+    });
+    let core = Arc::new(startup_owner_core(
+        events,
+        (CoreState::Stopped(None), 1),
+        Arc::new(AtomicBool::new(false)),
+    ));
+    let client = spawn_startup_client_with_application(
+        core.clone(),
+        service.clone(),
+        ApplicationClient::static_state(ChimeraAppConfig {
+            core_run_intent: CoreRunIntent::Stopped,
+            ..Default::default()
+        }),
+    )
+    .await;
+
+    assert!(client.startup_reconcile().await.unwrap().result.is_err());
+    assert!(client.startup_recovery_needed());
+    assert!(client.start_core().await.is_err());
+    service.actor_status.lock().unwrap().phase = ServicePhase::DaemonStopped;
+    service.probe_failed.store(false, AtomicOrdering::Release);
+    client.recover_startup().await.unwrap();
+    assert!(!client.startup_recovery_needed());
+    assert!(matches!(
+        client.reconciler_status().conclusion,
+        Conclusion::Inactive
+    ));
+    assert_eq!(core.reconciles.load(AtomicOrdering::SeqCst), 0);
+    client.start_core().await.unwrap();
+    assert_eq!(core.reconciles.load(AtomicOrdering::SeqCst), 1);
+    client.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -13626,7 +13812,11 @@ async fn unavailable_service_status_is_not_treated_as_proven_stopped() {
 #[tokio::test]
 async fn binary_replacement_of_a_stopped_selected_core_installs_then_restarts() {
     let events = Arc::new(Mutex::new(Vec::new()));
-    let application = ApplicationClient::legacy().unwrap();
+    use chimera_config::application::{ChimeraAppConfig, CoreRunIntent};
+    let application = ApplicationClient::static_state(ChimeraAppConfig {
+        core_run_intent: CoreRunIntent::Stopped,
+        ..Default::default()
+    });
     let target = application.get_typed().core;
     let runtime_paths =
         RuntimePaths::from_config_root(std::path::PathBuf::from("test-runtime-root"));
@@ -13635,7 +13825,7 @@ async fn binary_replacement_of_a_stopped_selected_core_installs_then_restarts() 
             events: events.clone(),
             run_type: RunType::Service,
         }),
-        application,
+        application.clone(),
         ClashConfigClient::legacy().unwrap(),
         runtime_paths,
         Arc::new(RecordingInstaller {
@@ -13661,6 +13851,23 @@ async fn binary_replacement_of_a_stopped_selected_core_installs_then_restarts() 
         events.lock().unwrap().as_slice(),
         ["install", "restarting", "rebuild", "finished"]
     );
+    // This fixture still reports a Service owner while policy prefers Local.
+    // A live session must reach the owner fence, neither skip nor force apply.
+    let pending = client
+        .reconcile()
+        .await
+        .expect_err("Service handoff required");
+    assert!(matches!(
+        pending
+            .downcast_ref::<chimera_core::client::reconciler::attempt::OwnershipTransitionPending>()
+            .and_then(|error| error.plan.as_ref()),
+        Some(chimera_core::client::reconciler::plan::OwnerPlan::HandBackToLocal)
+    ));
+    assert_eq!(
+        application.get_typed().core_run_intent,
+        CoreRunIntent::Stopped
+    );
+    client.shutdown().await.unwrap();
 }
 
 #[tokio::test]

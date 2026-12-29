@@ -236,6 +236,7 @@ mod tests {
         before.language = chimera_config::application::I18nLanguage::English;
         let mut after = before.clone();
         after.language = chimera_config::application::I18nLanguage::Japanese;
+        after.core_run_intent = chimera_config::application::CoreRunIntent::Stopped;
         assert!(!reaches_runtime(&before, &after, &[]));
         assert_eq!(application_target(&before), application_target(&after));
         after.enable_builtin_enhanced = !after.enable_builtin_enhanced;

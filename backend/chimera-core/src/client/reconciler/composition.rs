@@ -81,7 +81,7 @@ pub async fn spawn_native_reconciler(
         });
     let service_status = crate::actor_v2::service_status::ServiceHostWatch::new();
     let lifecycle = crate::client::core_lifecycle::state::CoreLifecycleState::new(
-        application,
+        application.clone(),
         clash,
         profiles,
         core.clone(),
@@ -99,6 +99,7 @@ pub async fn spawn_native_reconciler(
         super::application_workflow::NativeApplicationWorkflow::with_lifecycle(lifecycle);
     NativeReconcilerClient::spawn(
         super::client::SpawnArgs {
+            application,
             workflow,
             host,
             core,

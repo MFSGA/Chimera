@@ -84,3 +84,12 @@ impl RuntimeCheckOutcome {
         }
     }
 }
+
+/// Durable storage for the reconciler's explicit start/stop core lifecycle intent.
+#[async_trait]
+pub(in crate::client) trait CoreRunIntentStore: Send + Sync + 'static {
+    async fn persist(
+        &self,
+        intent: chimera_config::application::CoreRunIntent,
+    ) -> anyhow::Result<()>;
+}

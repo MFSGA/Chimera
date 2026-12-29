@@ -336,7 +336,10 @@ impl ReconcilerStatus {
             Conclusion::NotInEffect {
                 cause: cause.clone(),
             }
-        } else if intent == RunIntent::Stopped && trigger == Trigger::Stop && verified_stopped {
+        } else if intent == RunIntent::Stopped
+            && matches!(trigger, Trigger::Stop | Trigger::Startup)
+            && verified_stopped
+        {
             Conclusion::Inactive
         } else if intent == RunIntent::Stopped && trigger == Trigger::Stop {
             Conclusion::Waiting {

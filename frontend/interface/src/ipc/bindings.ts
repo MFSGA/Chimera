@@ -790,6 +790,8 @@ export const commands = {
   /**  restart the sidecar */
   restartSidecar: () =>
     typedError<null, string>(__TAURI_INVOKE('restart_sidecar')),
+  /**  Explicitly stop the proxy core and keep it stopped across restarts. */
+  stopCore: () => typedError<null, string>(__TAURI_INVOKE('stop_core')),
   fetchLatestCoreVersions: () =>
     typedError<ManifestVersionLatest, string>(
       __TAURI_INVOKE('fetch_latest_core_versions'),
@@ -1505,6 +1507,7 @@ export type ApplicationSettings_Deserialize = {
   proxy_guard_interval: number;
   theme_color: string;
   core: ClashCore_Deserialize;
+  core_run_intent: CoreRunIntent;
   hotkeys: string[];
   /**
    *  Whether a default latency test URL is set. The URL itself is only in the full config; a
@@ -1569,6 +1572,7 @@ export type ApplicationSettings_Serialize = {
   proxy_guard_interval: number;
   theme_color: string;
   core: ClashCore_Serialize;
+  core_run_intent: CoreRunIntent;
   hotkeys: string[];
   /**
    *  Whether a default latency test URL is set. The URL itself is only in the full config; a
@@ -1713,6 +1717,7 @@ export type ChimeraAppConfigPatch_Deserialize = {
   proxy_guard_interval?: number | null;
   theme_color?: string;
   core?: ClashCore_Deserialize | null;
+  core_run_intent?: CoreRunIntent | null;
   hotkeys?: string[] | null;
   default_latency_test?: string | null;
   enable_builtin_enhanced?: boolean | null;
@@ -1763,6 +1768,7 @@ export type ChimeraAppConfigPatch_Serialize = {
   proxy_guard_interval?: number | null;
   theme_color?: string;
   core?: ClashCore_Serialize | null;
+  core_run_intent?: CoreRunIntent | null;
   hotkeys?: string[] | null;
   default_latency_test?: string | null;
   enable_builtin_enhanced?: boolean | null;
@@ -1826,6 +1832,12 @@ export type ChimeraAppConfig_Deserialize = {
   proxy_guard_interval?: number;
   theme_color?: string;
   core?: ClashCore_Deserialize;
+  /**
+   *  Durable desired lifecycle state of the proxy core (`running` or `stopped`).
+   *  Written only by dedicated core lifecycle operations, never by preference or
+   *  system-settings patches.
+   */
+  core_run_intent?: CoreRunIntent;
   /**  hotkey map, formatted as `{func},{key}` */
   hotkeys?: string[];
   /**  default URL used for latency tests */
@@ -1906,6 +1918,12 @@ export type ChimeraAppConfig_Serialize = {
   proxy_guard_interval: number;
   theme_color: string;
   core: ClashCore_Serialize;
+  /**
+   *  Durable desired lifecycle state of the proxy core (`running` or `stopped`).
+   *  Written only by dedicated core lifecycle operations, never by preference or
+   *  system-settings patches.
+   */
+  core_run_intent: CoreRunIntent;
   /**  hotkey map, formatted as `{func},{key}` */
   hotkeys: string[];
   /**  default URL used for latency tests */
@@ -3136,6 +3154,8 @@ export type CoreLogSummaryQuery = {
 
 /**  Only status metadata is broadcast; preview bodies are page-local RPC reads. */
 export type CoreLogsChangedEvent = CoreLogStatus;
+
+export type CoreRunIntent = 'running' | 'stopped';
 
 export type CoreState = 'Running' | { Stopped: string | null };
 
