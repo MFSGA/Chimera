@@ -5244,6 +5244,277 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sync_status_summary_survives_an_unreadable_history_page() {
+        let directory = tempdir().unwrap();
+        let uid = ProfileId("r1".into());
+        // A dangling index makes runs() fail while recovery and inspect()
+        // still work. The fixture is a private database, closed before startup.
+        {
+            let db = redb::Database::create(directory.path().join("sync-jobs.redb")).unwrap();
+            let tx = db.begin_write().unwrap();
+            let key = crate::state::profiles::jobs::sync_key(&uid);
+            tx.open_table(redb::TableDefinition::<(&str, u64, &str), &str>::new(
+                "jobs_by_job_v1",
+            ))
+            .unwrap()
+            .insert((key.as_str(), 1, "absent"), "absent")
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        let shutdown = CancellationToken::new();
+        let tasks = TaskTracker::new();
+        let profiles = sync_fixture(
+            &directory,
+            Arc::new(MockSubscriptionFetcher::new()),
+            crate::client::jobs::capture(),
+            &shutdown,
+            &tasks,
+        )
+        .await;
+        let mut data = Profiles::default();
+        data.append_item(remote_config_item("r1"));
+        profiles.replace(data).await.unwrap();
+        assert!(matches!(
+            profiles.profile_sync_status(uid.clone()).await,
+            Err(ProfilesError::ProfileSyncJobs(chimera_jobs::Error::Journal(detail))) if detail == "orphan index"
+        ));
+        assert!(matches!(
+            profiles.profile_sync_runs_summary(uid.clone(), None).await,
+            Err(chimera_core::client::ProfileSyncReadError::Unavailable)
+        ));
+        let summary = profiles.profile_sync_status_summary(uid).await.unwrap();
+        assert_eq!(summary.history_limit, 10);
+        assert!(summary.active.is_empty());
+        drop(profiles);
+        shutdown.cancel();
+        tasks.close();
+        tasks.wait().await;
+    }
+
+    fn sync_caller(role: chimera_contracts::auth::Role) -> chimera_rpc::registry::RpcCaller {
+        use chimera_contracts::auth::{AuthContext, Grant, Principal};
+        chimera_rpc::registry::RpcCaller::new(
+            AuthContext::new(
+                Principal::Token {
+                    id: "sync-reader".into(),
+                    name: "sync-reader".into(),
+                },
+                Grant::Role(role),
+            ),
+            chimera_rpc_protocol::RpcOwner::new("sync-reader".into()),
+        )
+    }
+
+    async fn failed_http_sync(
+        directory: &TempDir,
+        shutdown: &CancellationToken,
+        tasks: &TaskTracker,
+    ) -> ProfilesClient {
+        let mut fetcher = MockSubscriptionFetcher::new();
+        fetcher.expect_fetch().once().returning(|_, _| {
+            Err(SubscriptionFetchError::SubscriptionHttpStatus { status: 503 }.into())
+        });
+        let profiles = sync_fixture(
+            directory,
+            Arc::new(fetcher),
+            crate::client::jobs::capture(),
+            shutdown,
+            tasks,
+        )
+        .await;
+        let mut data = Profiles::default();
+        let mut remote = remote_config_item("r1");
+        let Some(ProfileSource::Remote { url, option, .. }) = remote.definition.source_mut() else {
+            panic!("fixture requires a remote profile");
+        };
+        *url = url::Url::parse("https://sentinel.invalid/?token=fixture-secret").unwrap();
+        option.update_interval_minutes = RemoteSyncInterval::DISABLED;
+        data.append_item(remote);
+        data.append_item(file_config_item("local1"));
+        profiles.replace(data).await.unwrap();
+        let uid = ProfileId("r1".into());
+        assert!(matches!(
+            profiles.refresh(uid.clone(), None).await,
+            Err(ProfilesError::FetchSubscription {
+                source: SubscriptionFetchError::SubscriptionHttpStatus { status: 503 },
+                ..
+            })
+        ));
+        crate::client::jobs::settled(&profiles.jobs()).await;
+        profiles
+    }
+
+    async fn assert_sync_rpc_access(rpc: &chimera_rpc::registry::UnifiedRpc, run_id: &str) {
+        use chimera_contracts::auth::Role;
+        use chimera_rpc::audit::RpcTransport::Http;
+        use serde_json::json;
+
+        let viewer = sync_caller(Role::Viewer);
+        for (command, params) in [
+            ("get_profile_sync_status", json!({"uid":"r1"})),
+            ("get_profile_sync_runs", json!({"uid":"r1","after":null})),
+            (
+                "get_profile_sync_logs",
+                json!({"uid":"r1", "run":run_id, "after":null}),
+            ),
+        ] {
+            assert_eq!(
+                rpc.call(Http, command, viewer.clone(), params)
+                    .await
+                    .unwrap_err()
+                    .kind,
+                "forbidden"
+            );
+        }
+        for (params, kind) in [
+            (
+                json!({"uid":"missing-sentinel", "after":null}),
+                "unknown_profile",
+            ),
+            (json!({"uid":"local1", "after":null}), "not_remote"),
+            (
+                json!({"uid":"r1","after":{"sequence":"sentinel","id":"not-an-id"}}),
+                "invalid_cursor",
+            ),
+        ] {
+            for role in [Role::Viewer, Role::Operator] {
+                let error = rpc
+                    .call(
+                        Http,
+                        "get_profile_sync_runs_summary",
+                        sync_caller(role),
+                        params.clone(),
+                    )
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    error.domain_error.as_deref().map(|failure| &failure.0),
+                    Some(&json!({"domain":"profile_sync_read","error":{"kind":kind}})),
+                    "{role:?} should retain a structured {kind} error"
+                );
+                assert!(!serde_json::to_string(&error).unwrap().contains("sentinel"));
+            }
+        }
+    }
+
+    fn assert_redacted_sync_data(page: &serde_json::Value, summary: &serde_json::Value) {
+        for field in ["source", "registration_error", "latest_run_sequence"] {
+            assert!(summary.get(field).is_none(), "{field}");
+        }
+        for field in [
+            "job",
+            "definition_version",
+            "last_log_sequence",
+            "dropped_log_count",
+        ] {
+            assert!(page["items"][0].get(field).is_none(), "{field}");
+        }
+        for value in [page, summary] {
+            let wire = value.to_string();
+            assert!(!wire.contains("sentinel") && !wire.contains("fixture-secret"));
+        }
+    }
+
+    async fn assert_sync_summaries(
+        client: &super::super::ChimeraClient,
+        uid: ProfileId,
+        run_id: &str,
+        history_limit: usize,
+    ) {
+        use chimera_contracts::auth::Role;
+        use chimera_rpc::audit::RpcTransport::Http;
+        use serde_json::json;
+
+        let rpc = client.rpc().unwrap();
+        let viewer = sync_caller(Role::Viewer);
+        let query = json!({"uid": "r1", "after": null});
+        let page = rpc
+            .call(Http, "get_profile_sync_runs_summary", viewer.clone(), query)
+            .await
+            .unwrap();
+        let summary = rpc
+            .call(
+                Http,
+                "get_profile_sync_status_summary",
+                viewer.clone(),
+                json!({"uid":"r1"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(page["items"][0]["id"], run_id);
+        assert_eq!(page["items"][0]["state"]["outcome"], "failed");
+        assert!(!page.to_string().contains("subscription_http_status"));
+        assert!(!page.to_string().contains("HTTP 503"));
+        assert_eq!(summary["history_limit"], history_limit);
+        assert_eq!(
+            page,
+            serde_json::to_value(
+                client
+                    .profile_sync_runs_summary(uid.clone(), None)
+                    .await
+                    .unwrap()
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            summary,
+            serde_json::to_value(client.profile_sync_status_summary(uid).await.unwrap()).unwrap()
+        );
+        assert_redacted_sync_data(&page, &summary);
+    }
+
+    #[tokio::test]
+    async fn sync_queries_share_the_journal_and_keep_full_details_out_of_public_rpc() {
+        use chimera_contracts::auth::Role;
+        use chimera_rpc::audit::RpcTransport::Http;
+        use serde_json::json;
+
+        let directory = tempdir().unwrap();
+        let shutdown = CancellationToken::new();
+        let tasks = TaskTracker::new();
+        let profiles = failed_http_sync(&directory, &shutdown, &tasks).await;
+        let uid = ProfileId("r1".into());
+        let (mut client, _events) = super::super::tests::recording_client(false).await;
+        client.configure_test_inner(|inner| inner.shared.test_set_typed_profiles(profiles.clone()));
+        let rpc = client.rpc().unwrap();
+        let full = client.profile_sync_runs(uid.clone(), None).await.unwrap();
+        assert_eq!(full.items.len(), 1);
+        let run = &full.items[0];
+        let chimera_jobs::dto::RunStateDto::Finished { completion } = &run.state else {
+            panic!("sync must have completed");
+        };
+        assert!(matches!(
+            &completion.outcome,
+            chimera_jobs::dto::OutcomeDto::Failed { code, message }
+            if code == "subscription_http_status" && message == "Subscription server returned HTTP 503"
+        ));
+        let status = client.profile_sync_status(uid.clone()).await.unwrap();
+        assert_eq!(
+            status.latest_run_sequence.as_ref(),
+            Some(&run.admission_sequence)
+        );
+
+        assert_sync_summaries(&client, uid, &run.id, status.history_limit).await;
+        assert_sync_rpc_access(rpc, &run.id).await;
+        let history = rpc
+            .call(
+                Http,
+                "get_profile_sync_runs",
+                sync_caller(Role::Operator),
+                json!({"uid":"r1","after":null}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(history, serde_json::to_value(&full).unwrap());
+
+        drop(client);
+        drop(profiles);
+        shutdown.cancel();
+        tasks.close();
+        tasks.wait().await;
+    }
+
+    #[tokio::test]
     async fn sync_history_rejects_local_profiles_and_runs_from_other_profiles() {
         let directory = tempdir().unwrap();
         let shutdown = CancellationToken::new();

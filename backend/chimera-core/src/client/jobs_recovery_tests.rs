@@ -84,8 +84,8 @@ async fn a_held_jobs_journal_is_reported_without_rebuilding() {
 
     assert!(
         matches!(&error, crate::client::jobs::Error::OpenStore { .. })
-            && crate::utils::redb_ext::find_failure(&error)
-                == Some(crate::utils::redb_ext::RedbFailure::AlreadyOpen),
+            && crate::redb_ext::find_failure(&error)
+                == Some(crate::redb_ext::RedbFailure::AlreadyOpen),
         "{error:?}"
     );
     assert!(evidence(&path).is_empty());

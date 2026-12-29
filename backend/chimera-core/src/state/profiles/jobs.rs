@@ -91,12 +91,7 @@ impl ProfileJobs {
                 return Err(error.into());
             }
         };
-        let completion = loop {
-            match self.client.wait(run, None).await {
-                Err(chimera_jobs::Error::WaitTimedOut(_)) => continue,
-                result => break result?,
-            }
-        };
+        let completion = crate::client::jobs::wait(&self.client, run).await?;
         let mut journal_unavailable = completion.journal != chimera_jobs::JournalState::Durable;
         if !journal_unavailable {
             // Durable result publication precedes final maintenance. Do not
@@ -218,25 +213,44 @@ impl ProfileJobs {
 }
 
 fn sync_error(error: &ProfilesError) -> JobError {
-    use ProfilesError as Error;
-    use chimera_jobs::Error as JobsError;
-
+    use chimera_contracts::profiles::error::SubscriptionFetchError;
     match error {
-        Error::FetchSubscription { .. } => JobError::new(
+        ProfilesError::FetchSubscription {
+            source: SubscriptionFetchError::SubscriptionHttpStatus { status },
+            ..
+        } => JobError::new(
+            "subscription_http_status",
+            format!("Subscription server returned HTTP {status}"),
+        ),
+        ProfilesError::FetchSubscription { .. } => JobError::new(
             "subscription_download_failed",
             "Could not download the subscription",
         ),
-        Error::ProfileContentRejected { .. } => JobError::new(
+        ProfilesError::ProfileContentRejected { .. } => JobError::new(
             "profile_content_rejected",
             "Downloaded profile failed validation",
         ),
-        Error::RefreshFailed { message } if message.starts_with("download failed:") => {
+        ProfilesError::ProfileChangedDuringRefresh { .. } => JobError::new(
+            "profile_changed",
+            "Profile changed before sync could commit",
+        ),
+        ProfilesError::ProfileDeletedDuringRefresh { .. } => JobError::new(
+            "profile_deleted",
+            "Profile was deleted before sync could commit",
+        ),
+        ProfilesError::ShuttingDown
+        | ProfilesError::ProfileSyncJobs(chimera_jobs::Error::ShuttingDown) => JobError::new(
+            "shutting_down",
+            "Application stopped before sync could commit",
+        ),
+        // Also classify the pre-typed fetch adapter and local admission errors.
+        ProfilesError::RefreshFailed { message } if message.starts_with("download failed:") => {
             JobError::new(
                 "subscription_download_failed",
                 "Could not download the subscription",
             )
         }
-        Error::RefreshFailed { message }
+        ProfilesError::RefreshFailed { message }
             if message.starts_with("downloaded content is not ")
                 || message.starts_with("subscription does not contain ")
                 || message == "downloaded script is empty"
@@ -247,30 +261,20 @@ fn sync_error(error: &ProfilesError) -> JobError {
                 "Downloaded profile failed validation",
             )
         }
-        Error::ProfileDeletedDuringRefresh { .. } => JobError::new(
-            "profile_deleted",
-            "Profile was deleted before sync could commit",
-        ),
-        Error::ProfileChangedDuringRefresh { .. } => JobError::new(
-            "profile_changed",
-            "Profile changed before sync could commit",
-        ),
-        Error::RefreshInProgress { .. } => {
+        ProfilesError::RefreshInProgress { .. } => {
             JobError::new("profile_sync_busy", "A profile sync is already in progress")
         }
-        Error::ProfileNotFound(_) => JobError::new("profile_not_found", "Profile no longer exists"),
-        Error::NotARemoteProfile => JobError::new(
+        ProfilesError::ProfileNotFound(_) => {
+            JobError::new("profile_not_found", "Profile no longer exists")
+        }
+        ProfilesError::NotARemoteProfile => JobError::new(
             "profile_not_remote",
             "Profile is no longer a remote profile",
         ),
-        Error::ShuttingDown | Error::ProfileSyncJobs(JobsError::ShuttingDown) => JobError::new(
-            "shutting_down",
-            "Application stopped before sync could commit",
-        ),
-        Error::ProfileSyncJobs(JobsError::Busy) => {
+        ProfilesError::ProfileSyncJobs(chimera_jobs::Error::Busy) => {
             JobError::new("profile_sync_busy", "A profile sync is already in progress")
         }
-        Error::Rpc(_) => JobError::new(
+        ProfilesError::Rpc(_) => JobError::new(
             "profile_sync_unavailable",
             "Profile sync could not reach the profile service",
         ),
@@ -283,7 +287,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn typed_subscription_errors_keep_existing_safe_job_codes() {
+    fn typed_subscription_errors_keep_http_status_without_owner_text() {
         let source =
             chimera_contracts::profiles::error::SubscriptionFetchError::SubscriptionHttpStatus {
                 status: 503,
@@ -293,7 +297,18 @@ mod tests {
             source,
         };
         let mapped = sync_error(&failure);
-        assert_eq!(mapped.code, "subscription_download_failed");
+        assert_eq!(mapped.code, "subscription_http_status");
+        assert_eq!(mapped.message, "Subscription server returned HTTP 503");
+        let download = ProfilesError::FetchSubscription {
+            url: url::Url::parse("https://secret.example/sub?token=private").unwrap(),
+            source:
+                chimera_contracts::profiles::error::SubscriptionFetchError::RequestSubscription {
+                    source: "private transport detail".into(),
+                },
+        };
+        let generic = sync_error(&download);
+        assert_eq!(generic.code, "subscription_download_failed");
+        assert_eq!(generic.message, "Could not download the subscription");
         let serialized = serde_json::to_string(&mapped).unwrap();
         assert!(!serialized.contains("secret.example"));
         assert!(!serialized.contains("private"));
