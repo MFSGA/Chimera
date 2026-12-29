@@ -77,6 +77,40 @@ fn deadlock_detection() {
     });
 }
 
+/// Shows a panic dialog and saves logs, then exits once the app has shut down
+/// when a handle exists, or at once otherwise.
+#[cfg(desktop)]
+fn install_panic_hook(app_handle: Option<tauri::AppHandle>) {
+    chimera_panics::setup_panic_hook(move |report| {
+        let chimera_panics::PanicReport {
+            payload,
+            location,
+            backtrace,
+        } = report;
+
+        // This is a workaround for the upstream issue: https://github.com/tauri-apps/tauri/issues/10546
+        if let Some(s) = payload
+            && s.contains("PostMessage failed ; is the messages queue full?")
+        {
+            return;
+        }
+
+        let details = panic_reporter::PanicDetails {
+            parent_pid: std::process::id(),
+            payload: payload.map(|text| text.chars().take(8192).collect()),
+            location: location.clone(),
+            backtrace: backtrace.to_string().chars().take(500_000).collect(),
+        };
+        panic_reporter::exit_after_panic(
+            app_handle.as_ref(),
+            utils::main_thread::is_main_thread(),
+            || panic_reporter::spawn_from_hook(&details),
+            || utils::dialog::panic_dialog(&panic_reporter::format_report(&details)),
+            tauri::AppHandle::exit,
+        );
+    });
+}
+
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
 #[specta::specta]
@@ -93,7 +127,7 @@ pub fn run() -> std::process::ExitCode {
         return code;
     }
     #[cfg(desktop)]
-    panic_reporter::install_main_thread_hook();
+    install_panic_hook(None);
 
     rust_i18n::set_locale(utils::help::detect_system_i18n_key());
 
@@ -407,6 +441,8 @@ pub fn run() -> std::process::ExitCode {
                         }
                     }
 
+                    #[cfg(desktop)]
+                    install_panic_hook(Some(app.handle().clone()));
                     resolve::resolve_setup(app);
 
                     #[cfg(desktop)]

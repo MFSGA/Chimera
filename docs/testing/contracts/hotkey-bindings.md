@@ -100,8 +100,8 @@ The L2 desktop change after `dd0dddbb` uses read-only ref
   `Ready(Err(EventLoopLost))` while the shutdown receiver was still
   holding it. The old queue's loss cannot complete a task assigned to
   its replacement. Recheck when ref ties cancellation to the accepting
-  queue. The fatal-panic hook still exits directly at this stage.
-  Its integration with this mechanism is a separate follow-up.
+  queue. See [the panic exit contract](desktop-panic-exit.md) for
+  the subsequent integration of the fatal hook with this mechanism.
 
 ### Regression contracts
 

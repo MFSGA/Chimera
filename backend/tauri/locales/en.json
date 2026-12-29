@@ -44,6 +44,7 @@
     "transparent_proxy": "Transparent Proxy"
   },
   "dialog": {
+    "panic": "Please report this issue to Github issue tracker.",
     "storage_location": {
       "config_dir": "config directory",
       "data_dir": "data directory",

@@ -44,6 +44,7 @@
     "transparent_proxy": "Прозрачный прокси"
   },
   "dialog": {
+    "panic": "Пожалуйста, сообщите об этой проблеме в трекере проблем Github.",
     "storage_location": {
       "config_dir": "каталог настроек",
       "data_dir": "каталог данных",

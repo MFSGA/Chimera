@@ -44,6 +44,7 @@
     "transparent_proxy": "透明代理"
   },
   "dialog": {
+    "panic": "請將此問題回報至 Chimera 的 GitHub Issues。",
     "storage_location": {
       "config_dir": "設定目錄",
       "data_dir": "資料目錄",

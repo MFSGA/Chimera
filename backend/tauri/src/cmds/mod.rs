@@ -11,6 +11,7 @@ use clap::{Parser, Subcommand};
 use serde::Deserialize as _;
 use snafu::ResultExt as _;
 
+pub(crate) mod panic_dialog;
 pub(crate) mod startup_failed;
 
 /// Internal children run before path discovery, the panic hook or any
@@ -55,6 +56,26 @@ pub(crate) struct ReporterOptions {
     /// Use the parent's application language instead of the OS UI language.
     #[arg(long, value_parser = parse_reporter_language)]
     pub(crate) language: Option<I18nLanguage>,
+}
+
+pub(crate) fn reporter_language(
+    name: &str,
+    legacy_flag: &str,
+    mut args: impl Iterator<Item = OsString>,
+) -> Option<Result<Option<I18nLanguage>, ()>> {
+    let command = args.next()?;
+    // Keep the original child invocation strict for older launchers.
+    if command == legacy_flag {
+        return Some(args.next().is_none().then_some(None).ok_or(()));
+    }
+    if command != name {
+        return None;
+    }
+    Some(
+        ReporterOptions::try_parse_from(std::iter::once(command).chain(args))
+            .map(|options| options.language)
+            .map_err(|_| ()),
+    )
 }
 
 fn parse_reporter_language(value: &str) -> Result<I18nLanguage, serde::de::value::Error> {
