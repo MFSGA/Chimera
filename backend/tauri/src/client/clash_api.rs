@@ -48,27 +48,15 @@ impl ChimeraClient {
         ))
     }
 
-    pub async fn select_proxy(
-        &self,
-        group: String,
-        name: String,
-        strategy: chimera_config::clash::config::clash_strategy::ProxyChangeBreakMode,
-    ) -> Result<MutationOutcome<()>> {
+    pub async fn select_proxy(&self, group: String, name: String) -> Result<MutationOutcome<()>> {
         Ok(into_mutation_outcome(
-            self.inner
-                .shared
-                .select_proxy(group, name, strategy)
-                .await?,
+            self.inner.shared.select_proxy(group, name).await?,
         ))
     }
 
-    pub async fn clear_proxy_fixed(
-        &self,
-        group: String,
-        strategy: chimera_config::clash::config::clash_strategy::ProxyChangeBreakMode,
-    ) -> Result<MutationOutcome<()>> {
+    pub async fn clear_proxy_fixed(&self, group: String) -> Result<MutationOutcome<()>> {
         Ok(into_mutation_outcome(
-            self.inner.shared.clear_proxy_fixed(group, strategy).await?,
+            self.inner.shared.clear_proxy_fixed(group).await?,
         ))
     }
 }

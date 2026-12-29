@@ -51,10 +51,7 @@ use crate::{
     },
     enhance::PostProcessingOutput,
     log_err,
-    utils::task::spawn_tracked_on_tauri_runtime,
 };
-
-const SERVICE_API_MONITOR_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn unsupported_transparent_proxy_status()
 -> chimera_ipc::api::network::transparent_proxy::NetworkTransparentProxyStatus {
@@ -343,23 +340,20 @@ impl CoreFacade {
                 ),
             ));
         };
-        let result = self
-            .run_local_mutation("checked runtime reconcile", async move {
-                let verdict = local_runtime
-                    .reconcile_prepared_submission(
-                        &prepared,
-                        core_spec,
-                        endpoint.as_ref(),
-                        owner,
-                        &expected,
-                    )
-                    .await?;
-                let _ = outcome_tx.send(verdict);
-                Ok(())
-            })
-            .await;
-        self.refresh_ws_binding().await;
-        result?;
+        self.run_local_mutation("checked runtime reconcile", async move {
+            let verdict = local_runtime
+                .reconcile_prepared_submission(
+                    &prepared,
+                    core_spec,
+                    endpoint.as_ref(),
+                    owner,
+                    &expected,
+                )
+                .await?;
+            let _ = outcome_tx.send(verdict);
+            Ok(())
+        })
+        .await?;
         match outcome_rx.await {
             Ok(crate::client::core_lifecycle::ports::PreparedSubmission::Applied(
                 mut settlement,
@@ -533,7 +527,6 @@ impl CoreFacade {
             Ok(())
         })
         .await?;
-        self.refresh_ws_binding().await;
         candidate_slot
             .lock()
             .await
@@ -553,7 +546,6 @@ impl CoreFacade {
         local_runtime
             .confirm_profile_runtime(&operation_id, candidate)
             .await?;
-        self.refresh_ws_binding().await;
         Ok(())
     }
 
@@ -583,7 +575,7 @@ impl CoreFacade {
             let service_endpoint = self.service_endpoint.clone();
             let stop_uncertain = self.outcome_uncertain.clone();
             let endpoint = self.endpoint_for_run_type(run_type)?;
-            let result = self
+            return self
                 .run_local_mutation("core reconcile", async move {
                     let expected_owner = if let Some(router) = core_router {
                         let target: Arc<dyn ControlEndpoint> = match run_type {
@@ -649,24 +641,19 @@ impl CoreFacade {
                     }
                 })
                 .await;
-            self.refresh_ws_binding().await;
-            return result;
         }
         // The manager-only compatibility path predates typed Profiles and has
         // no candidate-input contract. Production uses LocalRuntimeHost, where
         // the ref-aligned Profiles snapshot reaches the shared RuntimeBuilder.
         let _ = (profile_source, target);
         let manager = self.manager.clone();
-        let result = self
-            .run_local_mutation("core reconcile", async move {
-                let lease = manager.begin_lifecycle().await;
-                lease
-                    .rebuild_running_config_with(clash, target_core, run_type)
-                    .await
-            })
-            .await;
-        self.refresh_ws_binding().await;
-        result
+        self.run_local_mutation("core reconcile", async move {
+            let lease = manager.begin_lifecycle().await;
+            lease
+                .rebuild_running_config_with(clash, target_core, run_type)
+                .await
+        })
+        .await
     }
 
     pub(crate) async fn stop(&self) -> anyhow::Result<()> {
@@ -748,7 +735,7 @@ impl CoreFacade {
             let local_runtime = local_runtime.clone();
             let endpoint = self.endpoint_for_run_type(local_runtime.run_type())?;
             let router = self.core_router.clone();
-            let result = self
+            return self
                 .run_local_mutation("local core selection", async move {
                     let expected_owner = if let Some(router) = router.as_ref() {
                         let observed = router.refresh_status().await?;
@@ -786,18 +773,13 @@ impl CoreFacade {
                     }
                 })
                 .await;
-            self.refresh_ws_binding().await;
-            return result;
         }
         let manager = self.manager.clone();
-        let result = self
-            .run_local_mutation("core selection", async move {
-                let lease = manager.begin_lifecycle().await;
-                lease.change_core(clash_core).await
-            })
-            .await;
-        self.refresh_ws_binding().await;
-        result
+        self.run_local_mutation("core selection", async move {
+            let lease = manager.begin_lifecycle().await;
+            lease.change_core(clash_core).await
+        })
+        .await
     }
 
     pub(crate) async fn status(&self) -> CoreStatusSnapshot {
@@ -880,7 +862,6 @@ impl CoreFacade {
             local_runtime.select_execution_host(ExecutionHost::Local)
         })
         .await?;
-        self.refresh_ws_binding().await;
         Ok(())
     }
 
@@ -922,7 +903,6 @@ impl CoreFacade {
             local_runtime.select_execution_host(host)
         })
         .await?;
-        self.refresh_ws_binding().await;
         Ok(())
     }
 
@@ -1107,7 +1087,6 @@ impl CoreFacade {
         if result.is_err() {
             runtime_for_invalidation.invalidate_ports();
         }
-        self.refresh_ws_binding().await;
         result
     }
 
@@ -1430,163 +1409,6 @@ impl CoreFacade {
         result
     }
 
-    pub(crate) fn start_service_api_monitor(
-        self: &Arc<Self>,
-        shutdown: CancellationToken,
-        tasks: &TaskTracker,
-    ) {
-        if self.local_runtime.is_none() {
-            return;
-        }
-        let facade = self.clone();
-        let monitor_shutdown = shutdown.child_token();
-        spawn_tracked_on_tauri_runtime(tasks, async move {
-            tokio::select! {
-                _ = monitor_shutdown.cancelled() => {},
-                _ = facade.monitor_service_api_binding() => {},
-            }
-        });
-    }
-
-    async fn monitor_service_api_binding(self: Arc<Self>) {
-        use futures::StreamExt;
-
-        let mut observed_binding = None;
-        let mut query_failed = false;
-        loop {
-            if !self.service_runtime_selected() {
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                continue;
-            }
-            let subscription = tokio::time::timeout(
-                SERVICE_API_MONITOR_TIMEOUT,
-                self.service_endpoint.api_changes(),
-            )
-            .await;
-            let mut changes = match subscription {
-                Ok(Ok(Some(changes))) => changes,
-                Ok(Ok(None)) => {
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    continue;
-                }
-                Ok(Err(error)) => {
-                    tracing::warn!(%error, "failed to subscribe to service core API changes");
-                    if self.service_runtime_selected() {
-                        self.refresh_ws_binding().await;
-                    }
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    continue;
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "service core API change subscription timed out");
-                    if self.service_runtime_selected() {
-                        self.refresh_ws_binding().await;
-                    }
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    continue;
-                }
-            };
-            let mut authority_check = tokio::time::interval(Duration::from_secs(2));
-            let mut host_check = tokio::time::interval(Duration::from_secs(1));
-            loop {
-                tokio::select! {
-                    _ = host_check.tick() => {
-                        if !self.service_runtime_selected() {
-                            break;
-                        }
-                    }
-                    event = changes.next() => match event {
-                        Some(Ok(())) => {
-                            self.refresh_service_api_binding(
-                                &mut observed_binding,
-                                &mut query_failed,
-                            ).await;
-                        }
-                        Some(Err(error)) => {
-                            tracing::warn!(%error, "service core API change stream failed");
-                            break;
-                        }
-                        None => {
-                            tracing::warn!("service core API change stream ended");
-                            break;
-                        }
-                    },
-                    _ = authority_check.tick() => {
-                        self.refresh_service_api_binding(
-                            &mut observed_binding,
-                            &mut query_failed,
-                        ).await;
-                    }
-                }
-            }
-            if self.service_runtime_selected() {
-                self.refresh_ws_binding().await;
-            }
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-    }
-
-    async fn refresh_service_api_binding(
-        &self,
-        observed_binding: &mut Option<chimera_ipc::api::core::v2::CoreApiConnection>,
-        query_failed: &mut bool,
-    ) {
-        match tokio::time::timeout(
-            SERVICE_API_MONITOR_TIMEOUT,
-            self.service_endpoint.api_connection(),
-        )
-        .await
-        {
-            Ok(Ok(current)) => {
-                *query_failed = false;
-                if current != *observed_binding {
-                    *observed_binding = current;
-                    if self.service_runtime_selected() {
-                        self.refresh_ws_binding().await;
-                    }
-                }
-            }
-            Ok(Err(error)) => {
-                tracing::debug!(%error, "service core API binding is not available");
-                if !*query_failed && self.service_runtime_selected() {
-                    self.refresh_ws_binding().await;
-                }
-                *query_failed = true;
-                *observed_binding = None;
-            }
-            Err(error) => {
-                tracing::debug!(%error, "service core API binding query timed out");
-                if !*query_failed && self.service_runtime_selected() {
-                    self.refresh_ws_binding().await;
-                }
-                *query_failed = true;
-                *observed_binding = None;
-            }
-        }
-    }
-
-    fn service_runtime_selected(&self) -> bool {
-        self.local_runtime
-            .as_ref()
-            .is_some_and(|runtime| runtime.run_type() == RunType::Service)
-    }
-
-    async fn refresh_ws_binding(&self) {
-        if self.outcome_uncertain() {
-            return;
-        }
-        let app_handle = crate::core::handle::Handle::global()
-            .app_handle
-            .lock()
-            .clone();
-        let Some(app_handle) = app_handle else {
-            return;
-        };
-        if let Err(error) = crate::core::clash::restart_ws_connector(&app_handle).await {
-            tracing::debug!(%error, "Clash websocket binding is not ready after core mutation");
-        }
-    }
-
     pub(crate) async fn probe_service(
         &self,
     ) -> anyhow::Result<chimera_ipc::types::StatusInfo<'static>> {
@@ -1666,7 +1488,6 @@ impl CoreFacade {
             stop_service_core(endpoint, outcome_uncertain, Some(expected_owner)).await
         })
         .await?;
-        self.refresh_ws_binding().await;
         Ok(())
     }
 
@@ -1713,7 +1534,6 @@ impl CoreFacade {
         if let Some(local_runtime) = self.local_runtime.as_ref() {
             local_runtime.invalidate_ports();
         }
-        self.refresh_ws_binding().await;
         Ok(())
     }
 

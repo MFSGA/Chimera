@@ -182,41 +182,40 @@ impl ChimeraClient {
         self.proxies().providers().await
     }
 
-    pub async fn update_proxy_provider(&self, name: String) -> Result<()> {
-        self.proxies().update_provider(name).await
-    }
-
-    pub async fn healthcheck_proxy_provider(&self, name: String) -> Result<()> {
-        self.proxies().healthcheck_provider(name).await
-    }
-
     pub async fn select_proxy(
         &self,
         group: String,
         name: String,
-        strategy: chimera_config::clash::config::clash_strategy::ProxyChangeBreakMode,
-    ) -> Result<crate::proxies::ProxyMutationOutcome> {
-        self.proxies().select(group, name, strategy).await
+    ) -> Result<chimera_contracts::runtime::MutationOutcome<()>> {
+        let strategy = self.get_clash_config()?.break_connection.on_proxy_change;
+        self.inner.proxies.select(group, name, strategy).await
     }
-
     pub async fn clear_proxy_fixed(
         &self,
         group: String,
-        strategy: chimera_config::clash::config::clash_strategy::ProxyChangeBreakMode,
-    ) -> Result<crate::proxies::ProxyMutationOutcome> {
-        self.proxies().clear_fixed(group, strategy).await
+    ) -> Result<chimera_contracts::runtime::MutationOutcome<()>> {
+        let strategy = self.get_clash_config()?.break_connection.on_proxy_change;
+        self.inner.proxies.clear_fixed(group, strategy).await
+    }
+    pub async fn update_proxy_provider(&self, name: String) -> Result<()> {
+        self.inner.proxies.update_provider(name).await
     }
 
+    pub async fn healthcheck_proxy_provider(&self, name: String) -> Result<()> {
+        self.inner.proxies.healthcheck_provider(name).await
+    }
     pub fn request_proxy_refresh(&self) {
-        self.proxies().request_refresh();
+        self.inner.proxies.request_refresh();
     }
-
+    pub fn proxies_snapshot(&self) -> crate::clash::proxies::Proxies {
+        self.inner.proxies.snapshot()
+    }
     pub fn subscribe_proxy_changes(&self) -> tokio::sync::watch::Receiver<()> {
-        self.proxies().subscribe()
+        self.inner.proxies.subscribe()
     }
 
     pub fn notify_proxy_rearranged(&self) {
-        self.proxies().notify_rearranged();
+        self.inner.proxies.notify_rearranged();
     }
 
     pub async fn proxy_delay(

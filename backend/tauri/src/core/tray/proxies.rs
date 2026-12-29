@@ -192,13 +192,15 @@ pub(super) fn diff_proxies(old_proxies: &TrayProxies, new_proxies: &TrayProxies)
     }
 }
 
-fn current_proxy_group_layout(client: &crate::client::ChimeraClient) -> Option<ProxyGroupLayout> {
-    let profiles = client.get_profiles().ok()?;
-    profiles
-        .current
-        .as_ref()
-        .and_then(|current| profiles.proxy_group_layouts.get(current))
-        .cloned()
+#[instrument(skip(app_handle, client))]
+pub async fn proxies_updated_receiver(
+    app_handle: AppHandle,
+    client: chimera_core::client::ChimeraClient,
+) {
+    let mut rx = client.subscribe_proxy_changes();
+    while rx.changed().await.is_ok() {
+        log_err!(Tray::request(&app_handle, TrayWork::PROXIES));
+    }
 }
 
 /// Brings the tray's proxy selection up to the latest proxy snapshot.
@@ -215,12 +217,12 @@ pub(super) fn repaint_proxies(
     if view.menu.selector_mode == ProxiesSelectorMode::Hidden {
         return Ok(ControlFlow::Continue(()));
     }
-    let client = app_handle.state::<crate::client::ChimeraClient>();
-    let snapshot = client.proxies().snapshot();
+    let client = app_handle.state::<chimera_core::client::ChimeraClient>();
+    let snapshot = client.proxies_snapshot();
     let current = to_tray_proxies(
         view.part.mode,
         &snapshot,
-        current_proxy_group_layout(&client).as_ref(),
+        client.current_proxy_group_layout().as_ref(),
     );
     let update = state.display.lock().update_to(&current);
     match update {
@@ -239,6 +241,19 @@ pub(super) fn repaint_proxies(
         }
         TrayUpdateType::None => Ok(ControlFlow::Continue(())),
     }
+}
+
+pub fn setup_proxies(app_handle: &AppHandle) {
+    let client = app_handle
+        .state::<chimera_core::client::ChimeraClient>()
+        .inner()
+        .clone();
+    client.request_proxy_refresh();
+    let shutdown = client.shutdown_child_token();
+    tauri::async_runtime::spawn(client.track_until_shutdown(
+        &shutdown,
+        proxies_updated_receiver(app_handle.clone(), client.clone()),
+    ));
 }
 
 mod platform_impl {
@@ -341,12 +356,12 @@ mod platform_impl {
             ProxiesSelectorMode::Normal => menu.separator(),
             ProxiesSelectorMode::Submenu => menu,
         };
-        let client = app_handle.state::<crate::client::ChimeraClient>();
-        let proxies = client.proxies().snapshot();
+        let client = app_handle.state::<chimera_core::client::ChimeraClient>();
+        let proxies = client.proxies_snapshot();
         let tray_proxies = super::to_tray_proxies(
             view.part.mode,
             &proxies,
-            super::current_proxy_group_layout(&client).as_ref(),
+            client.current_proxy_group_layout().as_ref(),
         );
         let items = generate_selectors::<R>(app_handle, &tray_proxies)?;
         match selector_mode {
@@ -491,28 +506,17 @@ pub fn on_system_tray_event(app_handle: &AppHandle, event: &str) {
         .clicked(group.clone(), name.clone());
 
     let client = app_handle
-        .state::<crate::client::ChimeraClient>()
+        .state::<chimera_core::client::ChimeraClient>()
         .inner()
         .clone();
     let app_handle = app_handle.clone();
     tauri::async_runtime::spawn(async move {
         debug!("received select proxy event: {} {}", group, name);
-        let strategy = match client.get_clash_config() {
-            Ok(config) => config.break_connection.on_proxy_change,
-            Err(error) => {
-                error!(%error, "failed to read proxy selection strategy");
-                log_err!(Tray::request(&app_handle, TrayWork::PROXIES));
-                return;
-            }
-        };
-        match client
-            .select_proxy(group.clone(), name.clone(), strategy)
-            .await
-        {
+        match client.select_proxy(group.clone(), name.clone()).await {
             Ok(outcome) => {
                 debug!("select proxy success: {} {}", group, name);
                 for degradation in outcome.degradations() {
-                    warn!(code = %degradation.code, message = %degradation.message, "proxy selection degraded");
+                    warn!(reason = ?degradation.reason, message = %degradation.message, "proxy selection degraded");
                 }
             }
             Err(error) => error!("select proxy failed, {} {}: {:#}", group, name, error),
@@ -528,23 +532,16 @@ pub fn on_system_tray_event(app_handle: &AppHandle, event: &str) {
 /// platform menu, so nothing is recorded as clicked.
 fn clear_fixed(app_handle: &AppHandle, group: String) {
     let client = app_handle
-        .state::<crate::client::ChimeraClient>()
+        .state::<chimera_core::client::ChimeraClient>()
         .inner()
         .clone();
     let app_handle = app_handle.clone();
     tauri::async_runtime::spawn(async move {
         debug!("received clear pinned proxy event: {group}");
-        let strategy = match client.get_clash_config() {
-            Ok(config) => config.break_connection.on_proxy_change,
-            Err(error) => {
-                error!(%error, "failed to read proxy selection strategy");
-                return;
-            }
-        };
-        match client.clear_proxy_fixed(group.clone(), strategy).await {
+        match client.clear_proxy_fixed(group.clone()).await {
             Ok(outcome) => {
                 for degradation in outcome.degradations() {
-                    warn!(code = %degradation.code, message = %degradation.message, "clearing the pinned proxy degraded");
+                    warn!(reason = ?degradation.reason, message = %degradation.message, "clearing the pinned proxy degraded");
                 }
             }
             Err(error) => error!("clear pinned proxy failed, {group}: {error:#}"),

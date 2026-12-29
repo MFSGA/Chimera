@@ -6,7 +6,6 @@ use crate::{
     actor_v2::router::CoreStatusProjection,
     client::{
         core_lifecycle::ports::CoreLifecyclePort,
-        profiles::ProfilesClient,
         reconciler::startup_policy::{StartupOutcome, StartupReport},
     },
 };
@@ -15,6 +14,30 @@ use std::future::Future;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 impl ChimeraClient {
+    /// Proves who owns the runtime and applies the committed configuration,
+    /// once per session; a later call returns the first report. Setup blocks
+    /// on it until the workflow answers, with no bound (see `TODO(startup)`
+    /// in `resolve_setup`). An unavailable workflow reports an unsettled startup.
+    pub async fn startup_reconcile(&self) -> StartupReport {
+        startup_report(match self.runtime_reconciler() {
+            Ok(reconciler) => reconciler.startup_reconcile().await,
+            Err(error) => Err(error),
+        })
+    }
+
+    /// Lets the background sources run: scheduled subscription refreshes,
+    /// with a catch-up of the overdue ones, the external file watchers and
+    /// the journal ticker. Setup calls it once `startup_reconcile` returns,
+    /// whatever it reported: anything a source changes queues behind the
+    /// startup command (T10 §2.2).
+    pub async fn start_background_sources(&self) -> anyhow::Result<()> {
+        // The desktop waits for watcher registration before opening a window.
+        if let Some(profiles) = self.typed_profiles() {
+            profiles.start_producers().await?;
+        }
+        Ok(())
+    }
+
     /// A child of the root shutdown token, for Tauri-boundary background
     /// work that is not one of the client's own owners (e.g. per-webview
     /// connection-detail forwarding) but must still end when the root token
@@ -63,13 +86,6 @@ pub fn startup_report(completed: anyhow::Result<CompletedLifecycleOperation>) ->
     };
 
     report
-}
-
-pub async fn start_background_sources(profiles: Option<&ProfilesClient>) -> anyhow::Result<()> {
-    if let Some(profiles) = profiles {
-        profiles.start_producers().await?;
-    }
-    Ok(())
 }
 
 pub fn request_shutdown(shutdown: &CancellationToken, tasks: &TaskTracker) {

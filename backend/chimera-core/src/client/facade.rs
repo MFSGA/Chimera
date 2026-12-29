@@ -23,7 +23,9 @@ use crate::{
 };
 use anyhow::{Context as _, Result, anyhow};
 use chimera_config::{
-    application::ChimeraAppConfig, clash::config::ClashConfig, profile::Profiles,
+    application::ChimeraAppConfig,
+    clash::config::ClashConfig,
+    profile::{Profiles, ProxyGroupLayout},
 };
 use chimera_contracts::{
     bundle_metadata::BundleMetadata,
@@ -123,7 +125,7 @@ pub(super) struct ChimeraClientInner {
     pub(super) core_logs: crate::logs::query::CoreLogReader,
     pub(super) streams: crate::clash::ws::StreamsClient,
     streams_shutdown: tokio_util::sync::CancellationToken,
-    proxies: crate::proxies::ProxiesClient,
+    pub(super) proxies: crate::proxies::ProxiesClient,
     typed_profiles: Option<profiles::ProfilesClient>,
     system_dns: Arc<dyn SystemDnsCache>,
     traffic_store: parking_lot::Mutex<Option<Arc<dyn crate::traffic::TrafficOwnerFactory>>>,
@@ -691,6 +693,17 @@ impl ChimeraClient {
 
     pub fn get_profiles(&self) -> anyhow::Result<Arc<Profiles>> {
         Ok(self.profiles_client()?.snapshot())
+    }
+
+    /// How the proxy groups of the running profile are arranged, if the user
+    /// arranged them.
+    pub fn current_proxy_group_layout(&self) -> Option<ProxyGroupLayout> {
+        let profiles = self.inner.typed_profiles.as_ref()?.snapshot();
+        profiles
+            .current
+            .as_ref()
+            .and_then(|current| profiles.proxy_group_layouts.get(current))
+            .cloned()
     }
 
     /// The secret-free profile listing for read-only consumers. The full
