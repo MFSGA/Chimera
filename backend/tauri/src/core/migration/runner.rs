@@ -243,8 +243,7 @@ mod tests {
     use anyhow::bail;
     use once_cell::sync::Lazy;
 
-    fn runner_with_store(store: MigrationStore, force: bool) -> Runner {
-        let temp = tempfile::tempdir().unwrap().keep();
+    fn runner_with_store(temp: &std::path::Path, store: MigrationStore, force: bool) -> Runner {
         let config_dir = temp.join("config");
         let data_dir = temp.join("data");
         std::fs::create_dir_all(&config_dir).unwrap();
@@ -562,7 +561,8 @@ mod tests {
 
     #[test]
     fn document_steps_do_not_run_without_their_document() {
-        let mut runner = runner_with_store(profiles_at(0, false), false);
+        let temp = tempfile::tempdir().unwrap();
+        let mut runner = runner_with_store(temp.path(), profiles_at(0, false), false);
         let step = TestStep {
             id: "profiles/example",
             module: "profiles",
@@ -576,6 +576,8 @@ mod tests {
             runner.store.task_state(step.id()),
             Some(MigrationState::Skipped)
         );
+        drop(runner);
+        temp.close().unwrap();
     }
 
     #[test]

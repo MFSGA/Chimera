@@ -321,15 +321,21 @@ mod tests {
 
     use super::{SPECTA_BINDINGS_PATH, build_transport_builder, export_typescript_bindings};
 
-    #[test]
-    fn typescript_bindings_are_fresh() {
+    // Use the real output's parent. Prettier may silently skip a system
+    // temp path that matches the Tauri package's tmp/ ignore rule.
+    fn bindings_test_directory() -> tempfile::TempDir {
         let interface_directory = Path::new(SPECTA_BINDINGS_PATH)
             .parent()
             .expect("bindings path must have a parent");
-        let directory = tempfile::Builder::new()
+        tempfile::Builder::new()
             .prefix(".specta-check-")
             .tempdir_in(interface_directory)
-            .expect("failed to create bindings temp directory");
+            .expect("failed to create bindings temp directory")
+    }
+
+    #[test]
+    fn typescript_bindings_are_fresh() {
+        let directory = bindings_test_directory();
         let generated_path = directory.path().join("bindings.ts");
         export_typescript_bindings(&build_transport_builder(), &generated_path)
             .expect("failed to generate TypeScript bindings");
@@ -343,7 +349,7 @@ mod tests {
 
     #[test]
     fn failed_formatting_keeps_the_previous_bindings_and_removes_the_staging_directory() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = bindings_test_directory();
         let path = directory.path().join("bindings.ts");
         let original = b"export const lastGood = true;\n";
         std::fs::write(&path, original).unwrap();

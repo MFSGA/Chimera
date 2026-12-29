@@ -446,10 +446,8 @@ impl Profiles {
     }
 }
 
-#[cfg(all(test, feature = "e2e"))]
+#[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use crate::config::profile::{
         item::{
             local::LocalProfile, merge::MergeProfile, remote::RemoteProfile, script::ScriptProfile,
@@ -460,18 +458,9 @@ mod tests {
 
     use super::*;
 
-    static CONFIG_DIR_LOCK: Mutex<()> = Mutex::new(());
-
     #[test]
     fn delete_item_preserves_materialized_file_before_transaction_commit() {
-        let _guard = CONFIG_DIR_LOCK.lock().expect("config dir lock");
-        let config_dir = tempfile::tempdir().expect("isolated config dir");
-        unsafe {
-            std::env::set_var("CHIMERA_E2E_CONFIG_DIR", config_dir.path());
-        }
-
-        let profile_file = config_dir.path().join("profiles").join("l-delete.yaml");
-        std::fs::create_dir_all(profile_file.parent().expect("profile parent")).unwrap();
+        let profile_file = dirs::app_profiles_dir().unwrap().join("l-delete.yaml");
         std::fs::write(&profile_file, "mode: rule\n").unwrap();
 
         let mut profiles = Profiles {
@@ -494,12 +483,9 @@ mod tests {
         profiles.delete_item("l-delete").unwrap();
 
         assert!(
-            profile_file.exists(),
+            std::fs::read_to_string(&profile_file).unwrap() == "mode: rule\n",
             "the materialized file must remain until the transaction commits"
         );
-        unsafe {
-            std::env::remove_var("CHIMERA_E2E_CONFIG_DIR");
-        }
     }
 
     #[test]
@@ -768,12 +754,6 @@ mod tests {
 
     #[test]
     fn append_item_only_mutates_draft_before_transaction_commit() {
-        let _guard = CONFIG_DIR_LOCK.lock().expect("config dir lock");
-        let config_dir = tempfile::tempdir().expect("isolated config dir");
-        unsafe {
-            std::env::set_var("CHIMERA_E2E_CONFIG_DIR", config_dir.path());
-        }
-
         let mut profiles = Profiles::default();
         profiles
             .append_item(Profile::Local(LocalProfile {
@@ -789,12 +769,9 @@ mod tests {
             }))
             .unwrap();
 
-        let profiles_path = config_dir.path().join("profiles.yaml");
-        unsafe {
-            std::env::remove_var("CHIMERA_E2E_CONFIG_DIR");
-        }
+        let profiles_path = dirs::profiles_path().unwrap();
         assert!(
-            !profiles_path.exists(),
+            !profiles_path.try_exists().unwrap(),
             "profile state must remain unpersisted until the transaction commits"
         );
     }

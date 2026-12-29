@@ -5,7 +5,9 @@ use tauri::{Env, utils::platform::resource_dir};
 
 use std::{borrow::Cow, path::PathBuf};
 
-use crate::{core::handle, host_paths::APP_NAME, log_err};
+#[cfg(not(test))]
+use crate::log_err;
+use crate::{core::handle, host_paths::APP_NAME};
 
 pub static APP_VERSION: &str = env!("CHIMERA_VERSION");
 
@@ -49,10 +51,15 @@ pub fn app_config_dir() -> Result<PathBuf> {
 /// profiles dir
 pub fn app_profiles_dir() -> Result<PathBuf> {
     let path = app_config_dir()?.join("profiles");
-    static INIT: std::sync::Once = std::sync::Once::new();
-    INIT.call_once(|| {
-        log_err!(create_dir_all(&path));
-    });
+    #[cfg(not(test))]
+    {
+        static INIT: std::sync::Once = std::sync::Once::new();
+        INIT.call_once(|| {
+            log_err!(create_dir_all(&path));
+        });
+    }
+    #[cfg(test)]
+    create_dir_all(&path)?;
     Ok(path)
 }
 
@@ -93,10 +100,15 @@ pub fn app_data_dir() -> Result<PathBuf> {
 /// logs dir
 pub fn app_logs_dir() -> Result<PathBuf> {
     let path = app_data_dir()?.join("logs");
-    static INIT: std::sync::Once = std::sync::Once::new();
-    INIT.call_once(|| {
-        log_err!(create_dir_all(&path));
-    });
+    #[cfg(not(test))]
+    {
+        static INIT: std::sync::Once = std::sync::Once::new();
+        INIT.call_once(|| {
+            log_err!(create_dir_all(&path));
+        });
+    }
+    #[cfg(test)]
+    create_dir_all(&path)?;
     Ok(path)
 }
 
