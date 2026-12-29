@@ -88,7 +88,7 @@ impl DesktopRpc {
                                 "native operation unavailable in this window",
                             ));
                         }
-                    } else if !is_window_command(method) {
+                    } else if !is_application_command(method) {
                         return Err(RpcError::unsupported(method));
                     }
                     handler(app, window, webview, visibility, params)
@@ -101,12 +101,21 @@ impl DesktopRpc {
     }
 }
 
-// Window operations use the existing native window manager and lifecycle
-// directly. They do not delegate to a Tauri plugin.
-fn is_window_command(method: &str) -> bool {
+// These operations use application APIs directly. Keep unknown native
+// entries closed until their plugin or application boundary is explicit.
+fn is_application_command(method: &str) -> bool {
     matches!(
         method,
-        "create_debug_tray_menu_window"
+        "open_app_config_dir"
+            | "open_app_data_dir"
+            | "open_core_dir"
+            | "open_logs_dir"
+            | "open_that"
+            | "open_web_url"
+            | "view_profile"
+            | "open_profile"
+            | "set_profile_file_opener"
+            | "create_debug_tray_menu_window"
             | "create_editor_window"
             | "create_main_window"
             | "create_legacy_window"

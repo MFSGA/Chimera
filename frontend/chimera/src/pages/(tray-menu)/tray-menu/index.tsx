@@ -209,16 +209,16 @@ const OpenDirectoryButton = () => {
     async (type: DirectoryType) => {
       switch (type) {
         case 'data':
-          unwrapResult(await commands.openAppDataDir());
+          await rpc.openAppDataDir();
           break;
         case 'config':
-          unwrapResult(await commands.openAppConfigDir());
+          await rpc.openAppConfigDir();
           break;
         case 'core':
-          unwrapResult(await commands.openCoreDir());
+          await rpc.openCoreDir();
           break;
         case 'log':
-          unwrapResult(await commands.openLogsDir());
+          await rpc.openLogsDir();
           break;
       }
     },

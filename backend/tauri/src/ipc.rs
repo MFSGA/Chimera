@@ -1946,15 +1946,6 @@ pub async fn get_runtime_yaml(
         .await?)
 }
 
-#[tauri::command]
-#[specta::specta]
-pub fn open_core_dir() -> Result<()> {
-    let core_dir = tauri::utils::platform::current_exe()?;
-    let core_dir = core_dir.parent().context("failed to get core dir")?;
-    crate::utils::open::that(core_dir)?;
-    Ok(())
-}
-
 #[cfg(windows)]
 pub mod uwp {
     use super::Result;

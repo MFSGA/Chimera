@@ -8,7 +8,9 @@ use chimera_config::{
     application::{ChimeraAppConfigPatch, ProfileFileOpener, WindowType},
     profile::ProfileId,
 };
+use chimera_core::client::ChimeraClient;
 use chimera_paths::PathResolver;
+use chimera_rpc_protocol::types::RpcUnitMutationOutcome;
 use log::debug;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, Webview};
@@ -23,7 +25,7 @@ use crate::{
     adapters::cli_install::{
         self, AgentSkillInstallation, CliInstallation, CliIntegration, SkillAgent,
     },
-    client::{ChimeraClient, MutationOutcome},
+    client::ChimeraClient as DesktopClient,
     desktop::first_run::window_label,
     ipc::{Result, ensure_viewable_profile_file, native_shell_action},
     utils::{help, proxy_env, proxy_env::CopyEnvOption},
@@ -167,7 +169,7 @@ pub async fn ask_native_dialog(
 pub async fn collect_logs(
     app_handle: AppHandle,
     paths: State<'_, PathResolver>,
-    client: State<'_, ChimeraClient>,
+    client: State<'_, DesktopClient>,
 ) -> Result {
     let archive =
         chimera_rpc::commands::archive::logs_archive((*paths).clone(), (**client).clone()).await?;
@@ -197,7 +199,7 @@ pub async fn collect_logs(
 #[specta::specta]
 pub async fn copy_clash_env(
     app_handle: AppHandle,
-    client: State<'_, ChimeraClient>,
+    client: State<'_, DesktopClient>,
     window: tauri::Window,
     env_type: CopyEnvOption,
 ) -> Result {
@@ -213,7 +215,7 @@ pub async fn copy_clash_env(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn flush_system_dns_cache(client: State<'_, ChimeraClient>) -> Result {
+pub async fn flush_system_dns_cache(client: State<'_, DesktopClient>) -> Result {
     client.flush_system_dns_cache().await?;
     Ok(())
 }
@@ -221,7 +223,7 @@ pub async fn flush_system_dns_cache(client: State<'_, ChimeraClient>) -> Result 
 /// Run native CLI operations under the same desktop-only capability and audit
 /// checks as the shell's other filesystem operations. The shell resolves all paths.
 async fn call_native_cli<T, F>(
-    client: &ChimeraClient,
+    client: &DesktopClient,
     window: &str,
     method: &'static str,
     run: impl FnOnce(chimera_paths::PathResolver) -> F + Send + 'static,
@@ -257,7 +259,7 @@ where
 #[tauri::command]
 #[specta::specta]
 pub async fn install_cli(
-    client: State<'_, ChimeraClient>,
+    client: State<'_, DesktopClient>,
     window: tauri::Window,
 ) -> Result<CliInstallation> {
     call_native_cli(
@@ -273,7 +275,7 @@ pub async fn install_cli(
 #[tauri::command]
 #[specta::specta]
 pub async fn set_cli_user_path(
-    client: State<'_, ChimeraClient>,
+    client: State<'_, DesktopClient>,
     window: tauri::Window,
     enabled: bool,
 ) -> Result<()> {
@@ -290,7 +292,7 @@ pub async fn set_cli_user_path(
 #[tauri::command]
 #[specta::specta]
 pub async fn get_cli_integration(
-    client: State<'_, ChimeraClient>,
+    client: State<'_, DesktopClient>,
     window: tauri::Window,
 ) -> Result<CliIntegration> {
     call_native_cli(
@@ -306,7 +308,7 @@ pub async fn get_cli_integration(
 #[tauri::command]
 #[specta::specta]
 pub async fn install_agent_skill(
-    client: State<'_, ChimeraClient>,
+    client: State<'_, DesktopClient>,
     window: tauri::Window,
     agent: SkillAgent,
     force: bool,
@@ -320,6 +322,7 @@ pub async fn install_agent_skill(
     .await
 }
 
+#[chimera_rpc::rpc(capabilities(opener), expose = [])]
 #[tauri::command]
 #[specta::specta]
 pub fn open_app_config_dir(paths: State<'_, PathResolver>) -> Result<()> {
@@ -327,6 +330,7 @@ pub fn open_app_config_dir(paths: State<'_, PathResolver>) -> Result<()> {
     Ok(())
 }
 
+#[chimera_rpc::rpc(capabilities(opener), expose = [])]
 #[tauri::command]
 #[specta::specta]
 pub fn open_app_data_dir(paths: State<'_, PathResolver>) -> Result<()> {
@@ -334,6 +338,7 @@ pub fn open_app_data_dir(paths: State<'_, PathResolver>) -> Result<()> {
     Ok(())
 }
 
+#[chimera_rpc::rpc(capabilities(opener), expose = [])]
 #[tauri::command]
 #[specta::specta]
 pub fn open_logs_dir(paths: State<'_, PathResolver>) -> Result<()> {
@@ -409,10 +414,19 @@ pub async fn open_native_folder_dialog(
     }
 }
 
+#[chimera_rpc::rpc(capabilities(opener), expose = [])]
 #[tauri::command]
 #[specta::specta]
 pub fn open_that(path: String) -> Result {
     (crate::utils::open::that(path))?;
+    Ok(())
+}
+
+#[chimera_rpc::rpc(capabilities(opener), expose = [])]
+#[tauri::command]
+#[specta::specta]
+pub fn open_web_url(url: String) -> Result<()> {
+    (crate::utils::open::that(url))?;
     Ok(())
 }
 
@@ -495,6 +509,7 @@ pub async fn show_native_notification(
     Ok(())
 }
 
+#[chimera_rpc::rpc(capabilities(opener), expose = [])]
 #[tauri::command]
 #[specta::specta]
 pub async fn view_profile(client: State<'_, ChimeraClient>, uid: ProfileId) -> Result {
@@ -504,6 +519,7 @@ pub async fn view_profile(client: State<'_, ChimeraClient>, uid: ProfileId) -> R
     Ok(())
 }
 
+#[chimera_rpc::rpc(capabilities(opener), expose = [])]
 #[tauri::command]
 #[specta::specta]
 pub async fn open_profile(client: State<'_, ChimeraClient>, uid: ProfileId) -> Result {
@@ -514,26 +530,51 @@ pub async fn open_profile(client: State<'_, ChimeraClient>, uid: ProfileId) -> R
 }
 
 /// The selected program is a desktop-only, device-local preference.
+#[chimera_rpc::rpc(privacy, capabilities(opener), expose = [])]
 #[tauri::command]
 #[specta::specta]
-pub async fn set_profile_file_opener(
+async fn set_profile_file_opener(
     client: State<'_, ChimeraClient>,
     opener: ProfileFileOpener,
-) -> Result<MutationOutcome<()>> {
+) -> Result<RpcUnitMutationOutcome> {
     help::validate_profile_file_opener(&opener)?;
     Ok(client
         .patch_app_config(ChimeraAppConfigPatch {
             profile_file_opener: Some(opener),
             ..Default::default()
         })
-        .await?)
+        .await?
+        .into())
+}
+
+// The old Specta contract has a different degradation type. Project the
+// typed outcome before serialization until the legacy receipts converge.
+pub mod compat {
+    use super::{ChimeraClient, ProfileFileOpener, Result, State};
+    use crate::client::MutationOutcome;
+    use chimera_rpc_protocol::types::RpcMutationOutcome;
+
+    /// The selected program is a desktop-only, device-local preference.
+    #[tauri::command]
+    #[specta::specta]
+    pub async fn set_profile_file_opener(
+        client: State<'_, ChimeraClient>,
+        opener: ProfileFileOpener,
+    ) -> Result<MutationOutcome<()>> {
+        match super::set_profile_file_opener(client, opener).await?.0 {
+            RpcMutationOutcome::Full(outcome) => Ok(outcome.into()),
+            RpcMutationOutcome::Public(_) => Err("expected a full desktop mutation receipt"
+                .to_string()
+                .into()),
+        }
+    }
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn get_pending_deep_links(
     webview: Webview,
-    client: State<'_, ChimeraClient>,
+    client: State<'_, DesktopClient>,
     pending: State<'_, PendingDeepLinks>,
 ) -> Result<Vec<PendingDeepLinkEntry>> {
     Ok(pending
@@ -546,7 +587,7 @@ pub async fn get_pending_deep_links(
 #[specta::specta]
 pub async fn claim_pending_deep_link(
     webview: Webview,
-    client: State<'_, ChimeraClient>,
+    client: State<'_, DesktopClient>,
     pending: State<'_, PendingDeepLinks>,
     id: u32,
 ) -> Result<bool> {
@@ -589,8 +630,8 @@ mod tests {
                 )
                 .await
                 .unwrap_err();
-            // Dedicated desktop IPC commands are absent from the shared registry.
-            assert_eq!(error.kind, "unknown_method");
+            // The inventory knows this desktop operation. Neither transport may run it.
+            assert_eq!(error.kind, "unsupported");
         }
     }
 

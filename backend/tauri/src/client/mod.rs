@@ -236,6 +236,7 @@ impl ChimeraClient {
                         chimera_rpc_protocol::ShellCapability::Clipboard,
                         chimera_rpc_protocol::ShellCapability::Dialog,
                         chimera_rpc_protocol::ShellCapability::Notification,
+                        chimera_rpc_protocol::ShellCapability::Opener,
                         chimera_rpc_protocol::ShellCapability::Window,
                         chimera_rpc_protocol::ShellCapability::CallerWebview,
                         chimera_rpc_protocol::ShellCapability::OsIntegration,
@@ -246,6 +247,7 @@ impl ChimeraClient {
                         chimera_rpc_protocol::ShellCapability::Clipboard,
                         chimera_rpc_protocol::ShellCapability::Dialog,
                         chimera_rpc_protocol::ShellCapability::Notification,
+                        chimera_rpc_protocol::ShellCapability::Opener,
                         chimera_rpc_protocol::ShellCapability::Window,
                         chimera_rpc_protocol::ShellCapability::CallerWebview,
                     ]
@@ -2786,6 +2788,15 @@ pub(crate) mod tests {
         let description = rpc.describe(RpcTarget::Desktop, owner.auth());
         assert!(!linked_command_names().any(|name| name == "simulate_crash"));
         for method in [
+            "open_app_config_dir",
+            "open_app_data_dir",
+            "open_core_dir",
+            "open_logs_dir",
+            "open_that",
+            "open_web_url",
+            "view_profile",
+            "open_profile",
+            "set_profile_file_opener",
             "create_debug_tray_menu_window",
             "create_editor_window",
             "create_main_window",
