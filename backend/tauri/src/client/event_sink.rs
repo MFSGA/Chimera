@@ -9,7 +9,6 @@ use chimera_config::profile::ProfileId;
 use chimera_config::runtime::executor::ResolvedPortBindings;
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, Runtime};
-use tauri_specta::Event as _;
 
 use super::effects::{
     plan::{ApplicationEffectFields, ClashEffectFields, EffectKind},
@@ -168,38 +167,16 @@ impl<R: Runtime> UiEventSink for TauriUiEventSink<R> {
         ) {
             tracing::warn!(%error, "RPC configuration status summary publication failed");
         }
-        crate::log_err!(ConfigurationStatusSummaryChanged(status).emit(&self.app_handle));
-    }
-
-    fn core_status_changed(&self, status: chimera_core::actor_v2::router::CoreStatusInfo) {
-        let summary = chimera_runtime_values::observation::CoreStatusSummary::from(&status);
-        if let Err(error) = self.rpc_events.publish_serialized(
-            chimera_rpc_protocol::EventName::CoreStatusSummaryChanged,
-            &summary,
-        ) {
-            tracing::warn!(%error, "RPC Core status summary publication failed");
-        }
-        if let Err(error) = self
-            .rpc_events
-            .publish_serialized(chimera_rpc_protocol::EventName::CoreStatusChanged, &status)
-        {
-            tracing::warn!(%error, "local RPC Core status publication failed");
-        }
-        crate::log_err!(CoreStatusChangedEvent(status).emit(&self.app_handle));
     }
 
     fn state_changed(&self, state: StateChanged) {
-        if let Err(error) = self
-            .rpc_events
-            .publish_serialized(chimera_rpc_protocol::EventName::StateChanged, &state)
-        {
-            tracing::warn!(%error, "RPC state invalidation publication failed");
-        }
+        use chimera_core::client::UiEventSink as _;
+
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         if matches!(state, StateChanged::NyanpasuConfig) {
             crate::desktop::deep_link::wake_pending(&self.app_handle);
         }
-        crate::log_err!(StateChangedEvent(state).emit(&self.app_handle));
+        chimera_rpc::events::BusUiEventSink::new(self.rpc_events.clone()).state_changed(state);
     }
 
     fn notice_message(&self, message: &Message) {

@@ -5,10 +5,8 @@ use once_cell::sync::OnceCell;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tauri_specta::Event as _;
 
 pub use crate::client::event_sink::StateChanged;
-use crate::client::event_sink::StateChangedEvent;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, Wry};
 
 #[derive(Debug, Default, Clone)]
@@ -93,7 +91,9 @@ impl Handle {
 
     pub fn emit_state_changed(state: StateChanged) -> Result<()> {
         let app = Self::app_handle().ok_or_else(|| anyhow::anyhow!("app_handle is not exist"))?;
-        StateChangedEvent(state).emit(&app)?;
+        app.try_state::<chimera_rpc::events::EventBus>()
+            .ok_or_else(|| anyhow::anyhow!("event bus is not ready"))?
+            .publish_serialized(chimera_rpc_protocol::EventName::StateChanged, &state)?;
         Ok(())
     }
 

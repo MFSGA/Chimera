@@ -47,80 +47,38 @@ pub fn setup<R: Runtime, M: Manager<R>>(manager: &M) -> anyhow::Result<()> {
         .clone();
     let shutdown = owners.shutdown.child_token();
     let tasks = owners.tasks.clone();
-    let mut proxy_changes = client.subscribe_proxy_changes();
-    let proxy_shutdown = shutdown.clone();
-    spawn_tracked_on_tauri_runtime(&tasks, async move {
-        loop {
-            let changed = tokio::select! {
-                _ = proxy_shutdown.cancelled() => break,
-                changed = proxy_changes.changed() => changed,
-            };
-            if changed.is_err() {
-                break;
-            }
-            crate::core::handle::Handle::mutate_proxies();
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            if let Some(app_handle) = crate::core::handle::Handle::app_handle() {
-                if let Err(error) = crate::core::tray::Tray::request(
-                    &app_handle,
-                    crate::core::tray::TrayWork::PROXIES,
-                ) {
-                    tracing::debug!(%error, "failed to schedule tray proxy refresh");
-                }
-            }
-        }
-    });
-    if let Err(error) = client.start_traffic(client.streams().subscribe_connection_frames()) {
-        tracing::error!(%error, "failed to start optional traffic recording");
-    }
-    let app_handle = manager.app_handle().clone();
-    let rpc_events = manager
-        .try_state::<chimera_rpc::events::EventBus>()
-        .map(|bus| bus.inner().clone());
+    // Shared invalidation runs in chimera_rpc::forward::proxy_changes.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        let mut status = client.subscribe_core_logs();
-        let log_handle = app_handle.clone();
-        let log_shutdown = shutdown.clone();
-        let log_events = rpc_events.clone();
+        let mut proxy_changes = client.subscribe_proxy_changes();
+        let proxy_shutdown = shutdown.clone();
         spawn_tracked_on_tauri_runtime(&tasks, async move {
             loop {
                 let changed = tokio::select! {
-                    _ = log_shutdown.cancelled() => break,
-                    changed = status.changed() => changed,
+                    _ = proxy_shutdown.cancelled() => break,
+                    changed = proxy_changes.changed() => changed,
                 };
                 if changed.is_err() {
                     break;
                 }
-                let value =
-                    chimera_core::logs::query::safe_status(status.borrow_and_update().clone());
-                if let Some(bus) = &log_events {
-                    let summary = chimera_contracts::logs::CoreLogStatusSummary::from(&value);
-                    if let Err(error) = bus.publish_serialized(
-                        chimera_rpc_protocol::EventName::CoreLogsSummaryChanged,
-                        &chimera_rpc_protocol::types::CoreLogsSummaryChanged { status: summary },
+                if let Some(app_handle) = crate::core::handle::Handle::app_handle() {
+                    if let Err(error) = crate::core::tray::Tray::request(
+                        &app_handle,
+                        crate::core::tray::TrayWork::PROXIES,
                     ) {
-                        tracing::warn!(%error, "RPC log summary publication failed");
+                        tracing::debug!(%error, "failed to schedule tray proxy refresh");
                     }
-                    if let Err(error) = bus.publish_serialized(
-                        chimera_rpc_protocol::EventName::CoreLogsChanged,
-                        &chimera_rpc_protocol::types::CoreLogsChanged {
-                            status: value.clone(),
-                        },
-                    ) {
-                        tracing::warn!(%error, "local RPC log status publication failed");
-                    }
-                }
-                if let Err(error) = CoreLogsChangedEvent(value).emit(&log_handle) {
-                    tracing::debug!(%error, "failed to emit Core log status");
                 }
             }
         });
     }
-    let stream_shutdown = shutdown.clone();
-    let stream_tasks = tasks.clone();
-
+    if let Err(error) = client.start_traffic(client.streams().subscribe_connection_frames()) {
+        tracing::error!(%error, "failed to start optional traffic recording");
+    }
+    let app_handle = manager.app_handle().clone();
+    // Only the additional legacy connection event stays on this adapter.
+    let stream_shutdown = shutdown;
     let mut connections = client.subscribe_clash_connections();
-    let mut events = client.subscribe_clash_ws();
     spawn_tracked_on_tauri_runtime(&tasks, async move {
         if stream_shutdown.is_cancelled() {
             return;
@@ -132,32 +90,6 @@ pub fn setup<R: Runtime, M: Manager<R>>(manager: &M) -> anyhow::Result<()> {
         if stream_shutdown.is_cancelled() {
             return;
         }
-
-        let ws_app_handle = app_handle.clone();
-        let ws_shutdown = stream_shutdown.clone();
-        spawn_tracked_on_tauri_runtime(&stream_tasks, async move {
-            loop {
-                let event = tokio::select! {
-                    _ = ws_shutdown.cancelled() => break,
-                    event = events.recv() => event,
-                };
-                let event = match event {
-                    Ok(event) => event,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                };
-                if let Some(bus) = &rpc_events {
-                    if let Err(error) =
-                        bus.publish_serialized(chimera_rpc_protocol::EventName::ClashWs, &event)
-                    {
-                        tracing::warn!(%error, "local RPC traffic publication failed");
-                    }
-                }
-                if let Err(error) = ws::ClashWsEvent(event).emit(&ws_app_handle) {
-                    tracing::debug!(%error, "failed to emit Clash WebSocket event");
-                }
-            }
-        });
 
         loop {
             let event = tokio::select! {

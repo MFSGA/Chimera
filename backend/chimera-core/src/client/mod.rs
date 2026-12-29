@@ -37,6 +37,7 @@ pub mod session_state;
 
 pub mod core_events;
 pub mod event_sink;
+pub use event_sink::{StateChanged, UiEventSink};
 
 pub mod application;
 pub mod clash_config;

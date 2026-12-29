@@ -4,6 +4,7 @@ pub(crate) mod connection_details;
 mod connection_details_tests;
 pub(crate) mod core_version;
 pub(crate) mod elevation;
+pub(crate) mod event_delivery;
 pub(crate) mod events;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) mod hotkey;
