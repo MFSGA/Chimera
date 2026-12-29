@@ -44,6 +44,7 @@
     "script_mode": "스크립트 모드"
   },
   "dialog": {
+    "panic": "이 문제를 Github 이슈 트래커에 신고해 주세요.",
     "startup_failure": {
       "unresolved_path": "경로를 확인할 수 없습니다. 아래 세부 정보를 확인하세요.",
       "heading": "시작하지 못했습니다",

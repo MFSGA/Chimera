@@ -2,19 +2,15 @@
 //! `cmds/startup_failed.rs`. A reporter process reads a structured JSON
 //! report until EOF and displays it without constructing Tauri owners.
 use std::{
-    ffi::{OsStr, OsString},
     io::Write as _,
     process::{Command, ExitCode, Stdio},
 };
 
 use anyhow::{Context as _, bail};
 
-use chimera_config::application::I18nLanguage;
-use clap::Parser as _;
-
 use crate::{
     cmds::{
-        ReporterOptions,
+        reporter_language,
         startup_failed::{self, MAX_INPUT_BYTES},
     },
     startup_failure::Report,
@@ -26,38 +22,21 @@ const STARTUP_FAILED: &str = "startup-failed";
 /// This dispatch must run before path discovery, and hence before the
 /// Tauri application, single-instance hook, windows or client are started.
 pub fn maybe_run_from_command_line() -> Option<ExitCode> {
-    let language = match reporter_language(std::env::args_os().skip(1))? {
-        Ok(language) => language,
-        Err(()) => {
-            eprintln!("invalid startup failure reporter arguments");
-            return Some(ExitCode::FAILURE);
-        }
-    };
+    let language =
+        match reporter_language(STARTUP_FAILED, REPORTER_FLAG, std::env::args_os().skip(1))? {
+            Ok(language) => language,
+            Err(()) => {
+                eprintln!("invalid startup failure reporter arguments");
+                return Some(ExitCode::FAILURE);
+            }
+        };
     Some(match startup_failed::show(language) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("failed to display Chimera startup failure: {error:#}");
+            eprintln!("failed to display Chimera startup failure: {error}");
             ExitCode::FAILURE
         }
     })
-}
-
-fn reporter_language(
-    mut args: impl Iterator<Item = OsString>,
-) -> Option<Result<Option<I18nLanguage>, ()>> {
-    let command = args.next()?;
-    // Keep the original child invocation strict for older launchers.
-    if command == OsStr::new(REPORTER_FLAG) {
-        return Some(args.next().is_none().then_some(None).ok_or(()));
-    }
-    if command != OsStr::new(STARTUP_FAILED) {
-        return None;
-    }
-    Some(
-        ReporterOptions::try_parse_from(std::iter::once(command).chain(args))
-            .map(|options| options.language)
-            .map_err(|_| ()),
-    )
 }
 
 /// Wait until the independent reporter dialog is dismissed, as upstream does.
@@ -97,10 +76,18 @@ pub(crate) fn show_in_subprocess(report: &Report) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chimera_config::application::I18nLanguage;
+    use std::ffi::OsString;
 
     #[test]
     fn startup_reporter_accepts_host_languages_and_preserves_the_original_flag() {
-        let parse = |args: &[&str]| reporter_language(args.iter().map(OsString::from));
+        let parse = |args: &[&str]| {
+            reporter_language(
+                STARTUP_FAILED,
+                REPORTER_FLAG,
+                args.iter().map(OsString::from),
+            )
+        };
         assert_eq!(parse(&[REPORTER_FLAG]), Some(Ok(None)));
         assert_eq!(parse(&[REPORTER_FLAG, "extra"]), Some(Err(())));
         assert_eq!(parse(&["launch", "--", STARTUP_FAILED]), None);

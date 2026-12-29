@@ -44,6 +44,7 @@
     "transparent_proxy": "透過プロキシ"
   },
   "dialog": {
+    "panic": "この問題を GitHub の Issue トラッカーに報告してください。",
     "storage_location": {
       "config_dir": "設定ディレクトリ",
       "data_dir": "データディレクトリ",

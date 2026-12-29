@@ -44,6 +44,7 @@
     "transparent_proxy": "透明代理"
   },
   "dialog": {
+    "panic": "请将此问题汇报到 GitHub Issues。",
     "storage_location": {
       "config_dir": "配置目录",
       "data_dir": "数据目录",
