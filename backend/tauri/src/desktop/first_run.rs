@@ -9,7 +9,7 @@ use crate::{
     consts::{LEGACY_WINDOW_LABEL, MAIN_WINDOW_LABEL},
     ipc::system::os::PendingDeepLinks,
     window::{
-        WindowManager,
+        WindowManager, WindowPresentation,
         kinds::{LegacyWindow, MainWindow},
     },
 };
@@ -45,6 +45,24 @@ fn entry_window(
 
 /// Every entry into the app's main UI goes through this decision, including silent startup.
 pub fn open_app_entry(app: &AppHandle, trigger: EntryTrigger) -> Result<()> {
+    if let Some(presentation) = request_entry(app, trigger)? {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            crate::log_err!(complete_handoff(&app, presentation).await);
+        });
+    }
+    Ok(())
+}
+
+/// For RPC callers, carry presentation failure back to the requesting UI.
+pub async fn open_app_entry_and_wait(app: &AppHandle, trigger: EntryTrigger) -> Result<()> {
+    if let Some(presentation) = request_entry(app, trigger)? {
+        complete_handoff(app, presentation).await?;
+    }
+    Ok(())
+}
+
+fn request_entry(app: &AppHandle, trigger: EntryTrigger) -> Result<Option<WindowPresentation>> {
     let windows = app
         .try_state::<WindowManager>()
         .context("window manager is not ready")?;
@@ -54,18 +72,30 @@ pub fn open_app_entry(app: &AppHandle, trigger: EntryTrigger) -> Result<()> {
     let config = client.app_config_snapshot();
     let pending = trigger == EntryTrigger::Startup && app.state::<PendingDeepLinks>().has_pending();
     let Some(window_type) = entry_window(&config, trigger, pending) else {
-        return Ok(());
+        return Ok(None);
     };
     let label = window_label(window_type);
     if trigger == EntryTrigger::Hotkey && windows.is_wanted(label) {
         windows.close(label);
-        return Ok(());
+        return Ok(None);
+    }
+    if trigger == EntryTrigger::User {
+        return match window_type {
+            WindowType::Legacy => windows.open_presented(&LegacyWindow).map(Some),
+            WindowType::Main => windows.open_presented(&MainWindow).map(Some),
+        };
     }
     match window_type {
         WindowType::Legacy => windows.open(&LegacyWindow, None)?,
         WindowType::Main => windows.open(&MainWindow, None)?,
     };
-    Ok(())
+    Ok(None)
+}
+
+async fn complete_handoff(_app: &AppHandle, presentation: WindowPresentation) -> Result<()> {
+    // Chimera's UI switch closes the source only after committing the new
+    // selection. There is no separate first-run notice window to dismiss.
+    presentation.wait().await
 }
 
 #[cfg(test)]

@@ -1,11 +1,11 @@
-import { commands, unwrapResult } from '@chimera/interface';
+import { nativeCommands as rpc } from '@chimera/interface';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 
 const currentWindow = getCurrentWebviewWindow();
 
 export const saveCurrentWindowState = async () => {
   try {
-    unwrapResult(await commands.saveWindowSizeState(currentWindow.label));
+    await rpc.saveWindowSizeState(currentWindow.label);
   } catch (error) {
     console.error('Failed to save window state before close', error);
   }

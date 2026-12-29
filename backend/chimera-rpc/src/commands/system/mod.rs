@@ -10,3 +10,4 @@ pub mod os;
 pub mod proxy;
 pub mod service;
 pub mod status;
+pub mod window;

@@ -79,15 +79,17 @@ impl DesktopRpc {
                 .call_native(method, caller, |visibility| {
                     // Keep the caller's original Tauri plugin ACL (including
                     // the origin and webview) when crossing the native bridge.
-                    let (plugin, command) =
-                        plugin_command(method).ok_or_else(|| RpcError::unsupported(method))?;
-                    if !matches!(
-                        webview.resolve_command_scope::<Value>(plugin, command),
-                        Ok(Some(_))
-                    ) {
-                        return Err(RpcError::forbidden(
-                            "native operation unavailable in this window",
-                        ));
+                    if let Some((plugin, command)) = plugin_command(method) {
+                        if !matches!(
+                            webview.resolve_command_scope::<Value>(plugin, command),
+                            Ok(Some(_))
+                        ) {
+                            return Err(RpcError::forbidden(
+                                "native operation unavailable in this window",
+                            ));
+                        }
+                    } else if !is_window_command(method) {
+                        return Err(RpcError::unsupported(method));
                     }
                     handler(app, window, webview, visibility, params)
                 })
@@ -97,6 +99,22 @@ impl DesktopRpc {
             .call(RpcTransport::TauriIpc, method, caller, params)
             .await
     }
+}
+
+// Window operations use the existing native window manager and lifecycle
+// directly. They do not delegate to a Tauri plugin.
+fn is_window_command(method: &str) -> bool {
+    matches!(
+        method,
+        "create_debug_tray_menu_window"
+            | "create_editor_window"
+            | "create_main_window"
+            | "create_legacy_window"
+            | "quit_application"
+            | "report_window_ready"
+            | "restart_application"
+            | "save_window_size_state"
+    )
 }
 
 fn plugin_command(method: &str) -> Option<(&'static str, &'static str)> {

@@ -1,4 +1,4 @@
-import { commands, unwrapResult } from '@chimera/interface';
+import { nativeCommands as rpc } from '@chimera/interface';
 import { EmptyState } from '@chimera/ui/empty-state';
 import { Modal, ModalTrigger } from '@chimera/ui/modal';
 import { SearchField } from '@chimera/ui/search-field';
@@ -121,9 +121,7 @@ function LibraryRow({
           label={m.profile_global_library_open_editor({ name: profile.name })}
           data-slot="profile-transform-library-open-editor"
           onClick={async () => {
-            unwrapResult(
-              await commands.createEditorWindow('profile', profile.uid),
-            );
+            await rpc.createEditorWindow('profile', profile.uid);
           }}
         >
           <EditSquareOutlineRounded className="size-5" aria-hidden />

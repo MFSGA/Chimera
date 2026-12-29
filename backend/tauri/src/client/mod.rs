@@ -236,6 +236,8 @@ impl ChimeraClient {
                         chimera_rpc_protocol::ShellCapability::Clipboard,
                         chimera_rpc_protocol::ShellCapability::Dialog,
                         chimera_rpc_protocol::ShellCapability::Notification,
+                        chimera_rpc_protocol::ShellCapability::Window,
+                        chimera_rpc_protocol::ShellCapability::CallerWebview,
                         chimera_rpc_protocol::ShellCapability::OsIntegration,
                         chimera_rpc_protocol::ShellCapability::Lifecycle,
                     ]
@@ -244,6 +246,8 @@ impl ChimeraClient {
                         chimera_rpc_protocol::ShellCapability::Clipboard,
                         chimera_rpc_protocol::ShellCapability::Dialog,
                         chimera_rpc_protocol::ShellCapability::Notification,
+                        chimera_rpc_protocol::ShellCapability::Window,
+                        chimera_rpc_protocol::ShellCapability::CallerWebview,
                     ]
                 },
             )
@@ -304,8 +308,6 @@ impl ChimeraClient {
             "set_tray_icon",
             "set_widget_icon",
             "copy_clash_env",
-            "quit_application",
-            "restart_application",
         ]);
         Ok(rpc)
     }
@@ -2772,7 +2774,7 @@ pub(crate) mod tests {
     // Exercise the actual native inventory and shared admission without
     // asking the OS to open a dialog or touching the host clipboard.
     #[tokio::test]
-    async fn native_dialogs_and_clipboard_are_desktop_only() {
+    async fn migrated_native_commands_are_desktop_only() {
         use crate::unified_rpc::native::{DesktopRpc, linked_command_names};
         use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
         use chimera_rpc_protocol::RpcTarget;
@@ -2782,7 +2784,16 @@ pub(crate) mod tests {
         let rpc = desktop.rpc();
         let owner = RpcCaller::desktop("main");
         let description = rpc.describe(RpcTarget::Desktop, owner.auth());
+        assert!(!linked_command_names().any(|name| name == "simulate_crash"));
         for method in [
+            "create_debug_tray_menu_window",
+            "create_editor_window",
+            "create_main_window",
+            "create_legacy_window",
+            "quit_application",
+            "report_window_ready",
+            "restart_application",
+            "save_window_size_state",
             "ask_native_dialog",
             "open_native_file_dialog",
             "open_native_folder_dialog",

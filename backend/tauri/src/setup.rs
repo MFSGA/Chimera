@@ -722,6 +722,8 @@ pub(crate) const DESKTOP_RPC_CAPABILITIES: &[ShellCapability] = &[
     ShellCapability::Clipboard,
     ShellCapability::Dialog,
     ShellCapability::Notification,
+    ShellCapability::Window,
+    ShellCapability::CallerWebview,
     ShellCapability::Lifecycle,
     ShellCapability::Presentation,
     ShellCapability::OsIntegration,

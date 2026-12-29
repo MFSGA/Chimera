@@ -1,6 +1,5 @@
 import {
-  commands,
-  unwrapResult,
+  nativeCommands as rpc,
   type ProfileQueryResultItem,
 } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
@@ -19,7 +18,7 @@ export default function ViewContent({
 }) {
   const task = useBlockTask(`open-profile-editor-${profile.uid}`, async () => {
     try {
-      unwrapResult(await commands.createEditorWindow('profile', profile.uid));
+      await rpc.createEditorWindow('profile', profile.uid);
     } catch (error) {
       await message(formatError(error), {
         title: m.common_error(),

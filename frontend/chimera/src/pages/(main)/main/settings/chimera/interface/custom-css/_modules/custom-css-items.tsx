@@ -1,4 +1,4 @@
-import { commands, unwrapResult } from '@chimera/interface';
+import { nativeCommands as rpc } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
 import {
   DropdownMenu,
@@ -197,7 +197,7 @@ function CustomCssItemsContent() {
   >(null);
 
   const openEditor = useLockFn(async (id: string) => {
-    unwrapResult(await commands.createEditorWindow('css-editor', id));
+    await rpc.createEditorWindow('css-editor', id);
   });
 
   const moveItem = (index: number, offset: number) => {

@@ -2,6 +2,7 @@ import {
   commands,
   ProxyMode as ProxyModeType,
   restartSidecar,
+  nativeCommands as rpc,
   unwrapResult,
   useProxyMode,
   type CopyEnvOption,
@@ -44,7 +45,7 @@ export const Route = createFileRoute('/(tray-menu)/tray-menu/')({
 
 const OpenDashboardButton = () => {
   const handleClick = useLockFn(async () => {
-    unwrapResult(await commands.createMainWindow());
+    await rpc.createMainWindow();
   });
 
   return (
@@ -261,7 +262,7 @@ const RestartButton = () => {
   const handleRestart = useTrayClickHandler(async (type: RestartType) => {
     switch (type) {
       case 'app':
-        unwrapResult(await commands.restartApplication());
+        await rpc.restartApplication();
         break;
       case 'core':
         await restartSidecar();
@@ -298,7 +299,7 @@ const RestartButton = () => {
 
 const QuitActionButton = () => {
   const handleClick = useLockFn(async () => {
-    unwrapResult(await commands.quitApplication());
+    await rpc.quitApplication();
   });
 
   return (

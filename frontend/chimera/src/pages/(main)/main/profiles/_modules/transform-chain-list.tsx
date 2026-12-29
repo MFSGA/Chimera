@@ -1,4 +1,4 @@
-import { commands, unwrapResult, type LogSpan } from '@chimera/interface';
+import { nativeCommands as rpc, type LogSpan } from '@chimera/interface';
 import { AnimatedItem } from '@chimera/ui/animated-item';
 import { Button } from '@chimera/ui/button';
 import { cardVariants } from '@chimera/ui/card';
@@ -124,9 +124,7 @@ function ItemContent({
             label={m.profile_chain_editor_open_editor()}
             data-slot="profile-chain-editor-open-editor"
             onClick={async () => {
-              unwrapResult(
-                await commands.createEditorWindow('profile', profile.uid),
-              );
+              await rpc.createEditorWindow('profile', profile.uid);
             }}
           >
             <EditSquareOutlineRounded className="size-5" aria-hidden />
