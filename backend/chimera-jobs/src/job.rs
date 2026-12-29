@@ -230,9 +230,17 @@ impl Job {
             let handler = handler.clone();
             let context = ctx.clone();
             async move {
-                tokio::task::spawn_blocking(move || context.in_scope(|| handler(ctx, input)))
-                    .await
-                    .map_err(|_| JobError::new("panicked", "Blocking handler panicked"))?
+                let panicked = || JobError::new("panicked", "Blocking handler panicked");
+                tokio::task::spawn_blocking(move || {
+                    // The async handler's recoverable marker is thread-local.
+                    // Install it on the worker that actually runs the handler.
+                    chimera_panics::catch_recoverable(std::panic::AssertUnwindSafe(|| {
+                        context.in_scope(|| handler(ctx, input))
+                    }))
+                })
+                .await
+                .map_err(|_| panicked())?
+                .map_err(|_| panicked())?
             }
         })
     }
