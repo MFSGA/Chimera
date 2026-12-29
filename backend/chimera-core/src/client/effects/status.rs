@@ -93,6 +93,7 @@ const fn phase_of(kind: EffectKind) -> DegradationPhase {
     match kind {
         EffectKind::Locale
         | EffectKind::Logger
+        | EffectKind::CoreLogLevel
         | EffectKind::CoreLogStorage
         | EffectKind::Widget
         | EffectKind::WidgetLogo
@@ -205,10 +206,11 @@ pub fn healthy(kind: EffectKind, revision: EffectRevision) -> EffectStatus {
     }
 }
 
+/// Accept the typed owner codes while legacy owners still report static strings.
 pub fn degraded(
     kind: EffectKind,
     revision: EffectRevision,
-    code: &'static str,
+    code: impl Into<&'static str>,
     message: String,
     retryable: bool,
 ) -> EffectStatus {
@@ -217,7 +219,7 @@ pub fn degraded(
         desired_revision: revision,
         applied_revision: EffectRevision::default(),
         health: EffectHealth::Degraded {
-            code,
+            code: code.into(),
             message,
             retryable,
         },

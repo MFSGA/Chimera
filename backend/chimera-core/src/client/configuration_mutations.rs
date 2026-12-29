@@ -114,6 +114,7 @@ impl super::ChimeraClient {
                 .patch_overrides(patch)
                 .await?
         };
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         self.refresh_stream_log_level().await;
         self.request_proxy_refresh();
         Ok(outcome)
@@ -124,6 +125,8 @@ impl super::ChimeraClient {
         self.patch_runtime_overrides(mode.into()).await
     }
 
+    // Mobile has no desktop effects actor to observe a Clash commit.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     pub async fn refresh_stream_log_level(&self) {
         match self.get_clash_config() {
             Ok(config) => {

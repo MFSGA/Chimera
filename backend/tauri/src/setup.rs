@@ -39,16 +39,13 @@ use crate::{
             TauriWindowControl,
         },
         main_thread::TauriMainThread,
-        ui_effects::adapters::TracingLoggerRefresher,
-    },
-    client::{
-        effects::{
-            adapters::TauriApplicationEffectAdapters, executor::ApplicationEffectExecutor,
-            widget::TauriWidgetController,
+        ui_effects::adapters::{
+            RustI18nLocaleSink, TauriTrayRefresher, TauriWidgetController, TracingLoggerRefresher,
         },
-        system_proxy::{SystemProxyArgs, SystemProxyClient},
     },
+    client::system_proxy::{SystemProxyArgs, SystemProxyClient},
     desktop::{
+        effects::{ports::LocaleSink, presentation::PresentationEffectExecutor},
         hotkey::{HotkeyArgs, HotkeyClient},
         main_thread::MainThreadExecutor,
     },
@@ -56,7 +53,9 @@ use crate::{
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use chimera_contracts::system_proxy::OsProxyPort;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use chimera_core::client::hotkey::ports::WindowControl;
+use chimera_core::client::{
+    effects::executor::ApplicationEffectExecutor, hotkey::ports::WindowControl,
+};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use chimera_os::{
     autostart::{AutoLaunchBackend, AutoLaunchConfig},
@@ -248,7 +247,7 @@ pub(crate) enum Error {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     #[snafu(display("failed to install widget"))]
     InstallWidget {
-        source: crate::client::effects::widget::InstallError,
+        source: crate::adapters::ui_effects::adapters::InstallError,
     },
     #[snafu(display("failed to resolve the desktop shutdown helper"))]
     LocateShutdownHelper { source: std::io::Error },
@@ -415,8 +414,6 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         &paths,
         hotkey_tx,
         logger_reload,
-        #[cfg(test)]
-        core_bridge.clone(),
         &shutdown,
         &tasks,
     )?;
@@ -524,6 +521,9 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     .context(BuildClientSnafu)?;
     // The tray menu and the first window render with the process locale, so
     // the configured language replaces the system default before either exists.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    RustI18nLocaleSink.set_locale(client.app_config_snapshot().language);
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     rust_i18n::set_locale(client.app_config_snapshot().language.as_str());
     // Seeded before anything can build the tray, so the first menu is rendered
     // from the committed configuration rather than from defaults.
@@ -800,7 +800,6 @@ fn build_application_effects(
     paths: &PathResolver,
     hotkey_tx: tokio::sync::mpsc::UnboundedSender<HotkeyAction>,
     logger_reload: std::sync::mpsc::Sender<ReloadSignal>,
-    #[cfg(test)] core_bridge: Arc<dyn crate::client::core_lifecycle::CoreLifecyclePort>,
     shutdown: &CancellationToken,
     tasks: &TaskTracker,
 ) -> Result<
@@ -856,18 +855,17 @@ fn build_application_effects(
     .context(SpawnHotkeysSnafu)?;
 
     let widget = Arc::new(TauriWidgetController::new(paths.clone()));
-    let adapters = Arc::new(TauriApplicationEffectAdapters::new(
-        app_handle.clone(),
-        widget.clone(),
-        TracingLoggerRefresher::new(logger_reload),
-    ));
-    let executor = Arc::new(ApplicationEffectExecutor::new(
-        system_proxy.clone(),
+    let presentation = Arc::new(PresentationEffectExecutor::new(
         hotkeys,
         Arc::new(PlatformAcceleratorValidator),
-        adapters,
-        #[cfg(test)]
-        core_bridge,
+        Arc::new(RustI18nLocaleSink),
+        widget.clone(),
+        Arc::new(TauriTrayRefresher::<tauri::Wry>::new(app_handle.clone())),
+    ));
+    let executor = Arc::new(ApplicationEffectExecutor::new(
+        Some(system_proxy.clone()),
+        Arc::new(TracingLoggerRefresher::new(logger_reload)),
+        Some(presentation),
     ));
     Ok((executor, widget, system_proxy))
 }

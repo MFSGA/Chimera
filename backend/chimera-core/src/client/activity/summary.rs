@@ -43,6 +43,7 @@ fn project(value: &Notice, id: SummaryId, revision: Revision) -> Option<SummaryR
             EffectKind::ProxyGuard => SummaryArea::Guard,
             EffectKind::Locale
             | EffectKind::Logger
+            | EffectKind::CoreLogLevel
             | EffectKind::CoreLogStorage
             | EffectKind::AutoLaunch
             | EffectKind::Hotkeys
