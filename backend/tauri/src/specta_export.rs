@@ -8,12 +8,63 @@ use tauri_specta::{collect_commands, collect_events};
 #[cfg(feature = "agent")]
 use crate::features;
 
-/// Align Specta output with serde's flattened Profile enum representation.
 #[cfg(any(test, all(debug_assertions, not(feature = "e2e"))))]
-pub(crate) fn normalize_typescript_bindings(path: impl AsRef<Path>) -> io::Result<()> {
-    // Profile domain types now carry the reference serde representation
-    // directly, so generation needs no Chimera-specific flattening rewrite.
-    let _ = path.as_ref();
+pub(crate) const SPECTA_BINDINGS_PATH: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../frontend/interface/src/ipc/bindings.ts"
+);
+
+/// Generate and format alongside the destination. A failed export must leave
+/// the last usable bindings intact, even when debug startup exits early.
+#[cfg(any(test, all(debug_assertions, not(feature = "e2e"))))]
+pub(crate) fn export_typescript_bindings(
+    transport_builder: &tauri_specta::Builder<tauri::Wry>,
+    path: &Path,
+) -> anyhow::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("no interface directory"))?;
+    let directory = tempfile::Builder::new()
+        .prefix(".specta-export-")
+        .tempdir_in(parent)?;
+    let generated_path = directory.path().join("bindings.ts");
+    transport_builder.export(
+        specta_typescript::Typescript::default().header("/* oxlint-disable */\n// @ts-nocheck"),
+        &generated_path,
+    )?;
+    format_bindings(&generated_path)?;
+    match std::fs::read(path) {
+        Ok(current) if current == std::fs::read(&generated_path)? => return Ok(()),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    std::fs::rename(generated_path, path)?;
+    Ok(())
+}
+
+#[cfg(any(test, all(debug_assertions, not(feature = "e2e"))))]
+fn format_bindings(path: &Path) -> io::Result<()> {
+    let prettier_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/.bin")
+        .join(if cfg!(target_os = "windows") {
+            "prettier.cmd"
+        } else {
+            "prettier"
+        });
+    let mut prettier = if cfg!(target_os = "windows") {
+        let mut command = std::process::Command::new("cmd");
+        command.arg("/C").arg(prettier_path);
+        command
+    } else {
+        std::process::Command::new(prettier_path)
+    };
+    let output = prettier.arg("--write").arg(path).output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(format!(
+            "Prettier failed for generated bindings ({})",
+            output.status
+        )));
+    }
     Ok(())
 }
 
@@ -153,8 +204,8 @@ macro_rules! build_builder {
                 crate::ipc::get_core_log_status,
                 crate::ipc::get_core_log_status_summary,
                 crate::ipc::clear_core_logs,
-                crate::ipc::subscribe_clash_connection_details,
-                crate::ipc::unsubscribe_clash_connection_details,
+                crate::ipc::traffic::connections::subscribe_clash_connection_details,
+                crate::ipc::traffic::connections::unsubscribe_clash_connection_details,
                 crate::ipc::get_app_update_state,
                 crate::ipc::get_app_update_changelog,
                 crate::ipc::get_release_channel,
@@ -242,7 +293,7 @@ macro_rules! build_builder {
     };
 }
 
-pub(crate) fn build_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
+pub(crate) fn build_transport_builder() -> tauri_specta::Builder<tauri::Wry> {
     #[cfg(feature = "agent")]
     let builder = build_builder![
         features::agent::commands::agent_get_manifest,
@@ -267,41 +318,11 @@ pub(crate) fn build_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 mod tests {
     use std::path::Path;
 
-    use super::{build_specta_builder, normalize_typescript_bindings};
-
-    const BINDINGS_PATH: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../frontend/interface/src/ipc/bindings.ts"
-    );
-    const PRETTIER_CONFIG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.prettierrc.cjs");
-
-    fn export_bindings(path: &Path) {
-        build_specta_builder()
-            .export(
-                specta_typescript::Typescript::default()
-                    .header("/* oxlint-disable */\n// @ts-nocheck"),
-                path,
-            )
-            .expect("failed to export TypeScript bindings");
-    }
-
-    fn format_bindings(path: &Path) {
-        let formatter = if cfg!(target_os = "windows") {
-            "pnpm.cmd"
-        } else {
-            "pnpm"
-        };
-        let status = std::process::Command::new(formatter)
-            .args(["exec", "prettier", "--config", PRETTIER_CONFIG, "--write"])
-            .arg(path)
-            .status()
-            .expect("failed to run Prettier");
-        assert!(status.success(), "Prettier failed for generated bindings");
-    }
+    use super::{SPECTA_BINDINGS_PATH, build_transport_builder, export_typescript_bindings};
 
     #[test]
     fn typescript_bindings_are_fresh() {
-        let interface_directory = Path::new(BINDINGS_PATH)
+        let interface_directory = Path::new(SPECTA_BINDINGS_PATH)
             .parent()
             .expect("bindings path must have a parent");
         let directory = tempfile::Builder::new()
@@ -309,16 +330,29 @@ mod tests {
             .tempdir_in(interface_directory)
             .expect("failed to create bindings temp directory");
         let generated_path = directory.path().join("bindings.ts");
-        export_bindings(&generated_path);
-        format_bindings(&generated_path);
-        normalize_typescript_bindings(&generated_path)
-            .expect("failed to normalize generated TypeScript bindings");
+        export_typescript_bindings(&build_transport_builder(), &generated_path)
+            .expect("failed to generate TypeScript bindings");
         let generated = read_bindings_with_normalized_line_endings(generated_path);
-        let checked_in = read_bindings_with_normalized_line_endings(BINDINGS_PATH);
+        let checked_in = read_bindings_with_normalized_line_endings(SPECTA_BINDINGS_PATH);
         assert_eq!(
             checked_in, generated,
             "TypeScript bindings are stale; run the ignored update_typescript_bindings test"
         );
+    }
+
+    #[test]
+    fn failed_formatting_keeps_the_previous_bindings_and_removes_the_staging_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("bindings.ts");
+        let original = b"export const lastGood = true;\n";
+        std::fs::write(&path, original).unwrap();
+        std::fs::write(directory.path().join(".prettierrc.json"), b"{invalid").unwrap();
+
+        let error = export_typescript_bindings(&build_transport_builder(), &path).unwrap_err();
+
+        assert!(error.to_string().contains("Prettier failed"), "{error:#}");
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 2);
     }
 
     fn read_bindings_with_normalized_line_endings(path: impl AsRef<Path>) -> String {
@@ -330,10 +364,8 @@ mod tests {
     #[test]
     #[ignore = "writes frontend/interface/src/ipc/bindings.ts"]
     fn update_typescript_bindings() {
-        let path = Path::new(BINDINGS_PATH);
-        export_bindings(path);
-        format_bindings(path);
-        normalize_typescript_bindings(path)
-            .expect("failed to normalize generated TypeScript bindings");
+        let path = Path::new(SPECTA_BINDINGS_PATH);
+        export_typescript_bindings(&build_transport_builder(), path)
+            .expect("failed to update TypeScript bindings");
     }
 }

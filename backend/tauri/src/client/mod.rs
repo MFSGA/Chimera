@@ -1204,6 +1204,118 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn log_clear_updates_the_persistent_store_and_emits_one_history_event() {
+        use chimera_core::clash::ws::{ClashWsKind, ClashWsUpdate};
+        use std::time::Duration;
+
+        let directory = tempfile::tempdir().unwrap();
+        let store =
+            chimera_core::logs::RedbCoreLogStore::open(directory.path().join("core-logs").into())
+                .unwrap();
+        let (client, _) = recording_client_with_logs(false, Some(Box::new(store))).await;
+        let logs = client.streams().core_logs();
+        logs.set_instance(Some("isolated".into())).await.unwrap();
+        logs.append(chimera_core::logs::query::CoreLogRecord {
+            source: serde_json::from_value(serde_json::json!({
+                "capture": "test",
+                "instance_id": "isolated",
+                "core_kind": "Mihomo",
+            }))
+            .unwrap(),
+            received_at: 1234,
+            time: None,
+            log_type: "info".into(),
+            payload: "isolated record".into(),
+        })
+        .await
+        .unwrap();
+        logs.flush().await.unwrap();
+        let cursor = logs.status().await.unwrap().head.unwrap();
+        assert_eq!(
+            client.get_core_log(cursor.clone()).await.unwrap().payload,
+            "isolated record"
+        );
+        let mut packets = client.subscribe_clash_ws();
+
+        client.clear_core_logs().await.unwrap();
+
+        let packet = tokio::time::timeout(Duration::from_secs(3), packets.recv())
+            .await
+            .expect("history clear must reach existing websocket consumers")
+            .unwrap();
+        assert!(matches!(
+            packet.update,
+            ClashWsUpdate::HistoryCleared(ClashWsKind::Logs)
+        ));
+        assert_eq!(
+            client.clash_ws_snapshot().await.unwrap().sequence,
+            packet.sequence
+        );
+        assert!(matches!(
+            packets.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+        assert_eq!(
+            client.get_core_log(cursor).await.unwrap_err(),
+            chimera_core::logs::query::CoreLogError::RecordGone
+        );
+        assert!(logs.status().await.unwrap().head.is_none());
+        assert!(
+            client
+                .get_core_log_status_summary()
+                .await
+                .unwrap()
+                .head
+                .is_none()
+        );
+        client.request_shutdown();
+        client.tasks().wait().await;
+    }
+
+    #[tokio::test]
+    async fn failed_log_clear_does_not_emit_success_or_expose_the_store_error() {
+        let store = chimera_core::logs::UnavailableCoreLogStore("private-store-sentinel".into());
+        let (client, _) = recording_client_with_logs(false, Some(Box::new(store))).await;
+        let mut packets = client.subscribe_clash_ws();
+        let before = client.clash_ws_snapshot().await.unwrap();
+
+        let raw = client.subscribe_core_logs().borrow().clone();
+        assert!(
+            raw.error
+                .as_deref()
+                .unwrap()
+                .contains("private-store-sentinel")
+        );
+        let public = chimera_core::logs::query::safe_status(raw);
+        assert_eq!(
+            public.error.as_deref(),
+            Some("core log storage unavailable")
+        );
+        assert_eq!(client.get_core_log_status().await.unwrap(), public);
+        let summary = client.get_core_log_status_summary().await.unwrap();
+        assert!(summary.has_error);
+        assert!(
+            !serde_json::to_string(&summary)
+                .unwrap()
+                .contains("sentinel")
+        );
+
+        let error = client.clear_core_logs().await.unwrap_err();
+
+        assert!(!format!("{error:?}").contains("sentinel"));
+        assert_eq!(
+            client.clash_ws_snapshot().await.unwrap().sequence,
+            before.sequence
+        );
+        assert!(matches!(
+            packets.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+        client.request_shutdown();
+        client.tasks().wait().await;
+    }
+
+    #[tokio::test]
     async fn http_rpc_desktop_registry_authenticates_filters_and_revokes() {
         use crate::state::profiles::ports::{
             MaterializationReconcileReport, MockProfileFsPort, MockProfileMaterializationPort,

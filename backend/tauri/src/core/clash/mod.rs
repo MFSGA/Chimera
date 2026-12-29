@@ -7,12 +7,8 @@ use tauri_specta::Event;
 
 use crate::utils::task::spawn_tracked_on_tauri_runtime;
 
-/// 2
 pub mod api;
-pub mod connection_details;
-/// 1
 pub mod core;
-/// 3
 pub mod proxies;
 pub(crate) mod transaction;
 pub mod ws;
@@ -37,7 +33,7 @@ pub async fn restart_ws_connector<R: Runtime>(manager: &impl Manager<R>) -> anyh
         .ok_or_else(|| anyhow::anyhow!("ChimeraClient is not managed"))?
         .inner()
         .clone();
-    client.streams().start().await
+    client.start_clash_streams().await
 }
 
 pub fn setup<R: Runtime, M: Manager<R>>(manager: &M) -> anyhow::Result<()> {
@@ -74,18 +70,15 @@ pub fn setup<R: Runtime, M: Manager<R>>(manager: &M) -> anyhow::Result<()> {
             }
         }
     });
-    let streams = client.streams().clone();
-    if let Err(error) = client.start_traffic(streams.subscribe_connection_frames()) {
+    if let Err(error) = client.start_traffic(client.streams().subscribe_connection_frames()) {
         tracing::error!(%error, "failed to start optional traffic recording");
     }
-    manager.manage(connection_details::ConnectionDetailSubscriptions::new());
     let app_handle = manager.app_handle().clone();
     let rpc_events = manager
         .try_state::<chimera_rpc::events::EventBus>()
         .map(|bus| bus.inner().clone());
     {
-        let logs = streams.core_logs();
-        let mut status = logs.subscribe();
+        let mut status = client.subscribe_core_logs();
         let log_handle = app_handle.clone();
         let log_shutdown = shutdown.clone();
         let log_events = rpc_events.clone();
@@ -126,15 +119,16 @@ pub fn setup<R: Runtime, M: Manager<R>>(manager: &M) -> anyhow::Result<()> {
     let stream_shutdown = shutdown.clone();
     let stream_tasks = tasks.clone();
 
+    let mut connections = client.subscribe_clash_connections();
+    let mut events = client.subscribe_clash_ws();
     spawn_tracked_on_tauri_runtime(&tasks, async move {
-        let mut connections = streams.subscribe();
-        let mut events = streams.subscribe_ws();
         if stream_shutdown.is_cancelled() {
             return;
         }
-        if let Err(error) = streams.start().await {
+        if let Err(error) = client.start_clash_streams().await {
             tracing::error!(%error, "Clash streams actor failed to start");
         }
+        drop(client);
         if stream_shutdown.is_cancelled() {
             return;
         }

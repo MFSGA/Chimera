@@ -677,10 +677,10 @@ export const commands = {
   subscribeClashConnectionDetails: (
     onFrame: Channel<ClashConnectionDetails_Deserialize>,
   ) =>
-    typedError<number, string>(
+    typedError<SubscriptionId, string>(
       __TAURI_INVOKE('subscribe_clash_connection_details', { onFrame }),
     ),
-  unsubscribeClashConnectionDetails: (id: number) =>
+  unsubscribeClashConnectionDetails: (id: SubscriptionId) =>
     typedError<null, string>(
       __TAURI_INVOKE('unsubscribe_clash_connection_details', { id }),
     ),
@@ -6307,6 +6307,12 @@ export type StunServerTest = {
 };
 
 export type StunTransport = 'udp' | 'tcp';
+
+/**
+ *  Identifies one `subscribe_clash_connection_details` call, for a later
+ *  `unsubscribe_clash_connection_details`.
+ */
+export type SubscriptionId = number;
 
 export type SubscriptionInfo =
   SubscriptionInfo_Serialize | SubscriptionInfo_Deserialize;

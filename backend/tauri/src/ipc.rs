@@ -1,3 +1,5 @@
+pub mod traffic;
+
 use chimera_core::client::{
     agent_skills::{CoreAgentSkill, CoreAgentSkillSummary},
     runtime_inspection::{RuntimeInspection, RuntimeInspectionContent},
@@ -125,6 +127,12 @@ pub enum IpcError {
         uid: chimera_config::profile::ProfileId,
         path: PathBuf,
     },
+}
+
+impl From<chimera_core::client::ClashReadError> for IpcError {
+    fn from(error: chimera_core::client::ClashReadError) -> Self {
+        Self::Anyhow(error.into())
+    }
 }
 
 impl serde::Serialize for IpcError {
@@ -2315,7 +2323,7 @@ pub fn clear_storage(app_handle: AppHandle) -> Result {
 pub async fn get_clash_ws_connections_state(
     client: State<'_, ChimeraClient>,
 ) -> Result<chimera_core::clash::ws::ClashConnectionsConnectorState> {
-    Ok(client.streams().snapshot().await?.state)
+    Ok(client.clash_ws_snapshot().await?.state)
 }
 
 #[tauri::command]
@@ -2323,7 +2331,7 @@ pub async fn get_clash_ws_connections_state(
 pub async fn get_clash_ws_snapshot(
     client: State<'_, ChimeraClient>,
 ) -> Result<chimera_core::clash::ws::ClashWsSnapshot> {
-    Ok(client.streams().snapshot().await?)
+    Ok(client.clash_ws_snapshot().await?)
 }
 
 #[tauri::command]
@@ -2333,7 +2341,7 @@ pub async fn set_clash_ws_recording(
     kind: chimera_core::clash::ws::ClashWsKind,
     enabled: bool,
 ) -> Result<chimera_core::clash::ws::ClashWsRecording> {
-    Ok(client.streams().set_recording(kind, enabled).await?)
+    Ok(client.set_clash_ws_recording(kind, enabled).await?)
 }
 
 #[tauri::command]
@@ -2342,7 +2350,7 @@ pub async fn clear_clash_ws_history(
     client: State<'_, ChimeraClient>,
     kind: chimera_core::clash::ws::ClashWsKind,
 ) -> Result {
-    client.streams().clear_history(kind).await?;
+    client.clear_clash_ws_history(kind).await?;
     Ok(())
 }
 
@@ -2417,21 +2425,13 @@ pub fn report_frontend_events(
     report(&TracingFrontendLogSink, window.label(), batch);
 }
 
-fn core_log_reader(
-    client: &ChimeraClient,
-) -> chimera_core::logs::query::CoreLogResult<chimera_core::logs::query::CoreLogReader> {
-    Ok(chimera_core::logs::query::CoreLogReader::new(
-        client.streams().core_logs(),
-    ))
-}
-
 #[tauri::command]
 #[specta::specta]
 pub async fn query_core_logs(
     client: State<'_, ChimeraClient>,
     query: chimera_core::logs::query::CoreLogQuery,
 ) -> chimera_core::logs::query::CoreLogResult<chimera_core::logs::query::CoreLogPage> {
-    core_log_reader(&client)?.query(query).await
+    client.query_core_logs(query).await
 }
 
 #[tauri::command]
@@ -2440,7 +2440,10 @@ pub async fn query_core_logs_summary(
     client: State<'_, ChimeraClient>,
     query: chimera_core::logs::query::CoreLogSummaryQuery,
 ) -> chimera_core::logs::query::CoreLogResult<chimera_core::logs::query::CoreLogPageSummary> {
-    core_log_reader(&client)?.summary(query).await
+    client
+        .query_core_logs_summary(query)
+        .await
+        .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -2449,7 +2452,7 @@ pub async fn get_core_log(
     client: State<'_, ChimeraClient>,
     cursor: chimera_contracts::logs::CoreLogCursor,
 ) -> chimera_core::logs::query::CoreLogResult<chimera_core::logs::query::CoreLogRecord> {
-    core_log_reader(&client)?.detail(cursor).await
+    client.get_core_log(cursor).await
 }
 
 #[tauri::command]
@@ -2457,7 +2460,7 @@ pub async fn get_core_log(
 pub async fn get_core_log_status(
     client: State<'_, ChimeraClient>,
 ) -> chimera_core::logs::query::CoreLogResult<chimera_contracts::logs::CoreLogStatus> {
-    core_log_reader(&client)?.status().await
+    client.get_core_log_status().await
 }
 
 #[tauri::command]
@@ -2465,7 +2468,10 @@ pub async fn get_core_log_status(
 pub async fn get_core_log_status_summary(
     client: State<'_, ChimeraClient>,
 ) -> chimera_core::logs::query::CoreLogResult<chimera_contracts::logs::CoreLogStatusSummary> {
-    core_log_reader(&client)?.status_summary().await
+    client
+        .get_core_log_status_summary()
+        .await
+        .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -2473,44 +2479,7 @@ pub async fn get_core_log_status_summary(
 pub async fn clear_core_logs(
     client: State<'_, ChimeraClient>,
 ) -> chimera_core::logs::query::CoreLogResult<()> {
-    let _ = core_log_reader(&client)?;
-    client
-        .streams()
-        .clear_history(chimera_core::clash::ws::ClashWsKind::Logs)
-        .await
-        .map_err(|_| {
-            chimera_core::logs::query::CoreLogError::Unavailable(
-                "core log storage unavailable".into(),
-            )
-        })
-}
-
-// Only a page that consumes full connection rows opens a native Channel.
-// Each subscriber is owned by its window and the connector keeps only the latest frame.
-#[tauri::command]
-#[specta::specta]
-pub async fn subscribe_clash_connection_details(
-    window: tauri::Window,
-    client: State<'_, ChimeraClient>,
-    subscriptions: State<'_, crate::core::clash::connection_details::ConnectionDetailSubscriptions>,
-    on_frame: tauri::ipc::Channel<std::sync::Arc<chimera_core::clash::ws::ClashConnectionDetails>>,
-) -> Result<crate::core::clash::connection_details::SubscriptionId> {
-    let receiver = client.streams().subscribe_connection_details().await?;
-    let task = tokio::spawn(crate::core::clash::connection_details::forward_details(
-        receiver, on_frame,
-    ));
-    Ok(subscriptions.register(window.label().to_owned(), task))
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn unsubscribe_clash_connection_details(
-    window: tauri::Window,
-    subscriptions: State<'_, crate::core::clash::connection_details::ConnectionDetailSubscriptions>,
-    id: crate::core::clash::connection_details::SubscriptionId,
-) -> Result {
-    subscriptions.unsubscribe(id, window.label())?;
-    Ok(())
+    client.clear_core_logs().await
 }
 
 #[tauri::command]

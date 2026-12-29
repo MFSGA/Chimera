@@ -78,7 +78,7 @@ pub struct ClientParts {
 
 #[derive(Clone)]
 pub struct ChimeraClient {
-    inner: Arc<ChimeraClientInner>,
+    pub(super) inner: Arc<ChimeraClientInner>,
 }
 
 #[derive(Clone)]
@@ -91,7 +91,7 @@ impl WeakChimeraClient {
     }
 }
 
-struct ChimeraClientInner {
+pub(super) struct ChimeraClientInner {
     paths: chimera_paths::PathResolver,
     activity: super::activity::ActivityLogClient,
     remote_access: std::sync::OnceLock<super::remote_access::RemoteAccessClient>,
@@ -119,10 +119,11 @@ struct ChimeraClientInner {
     service_actor: Option<ServiceClient>,
     ref_facade: Option<crate::actor_v2::facade::CoreFacade>,
     core: Arc<dyn CoreLifecyclePort>,
-    shutdown: tokio_util::sync::CancellationToken,
-    tasks: tokio_util::task::TaskTracker,
+    pub(super) shutdown: tokio_util::sync::CancellationToken,
+    pub(super) tasks: tokio_util::task::TaskTracker,
     file_logs: Option<crate::client::logs::FileLogsClient>,
-    streams: crate::clash::ws::StreamsClient,
+    pub(super) core_logs: crate::logs::query::CoreLogReader,
+    pub(super) streams: crate::clash::ws::StreamsClient,
     streams_shutdown: tokio_util::sync::CancellationToken,
     proxies: crate::proxies::ProxiesClient,
     typed_profiles: Option<profiles::ProfilesClient>,
@@ -222,6 +223,7 @@ impl ChimeraClient {
                 shutdown: parts.shutdown,
                 tasks: parts.tasks,
                 file_logs: parts.file_logs,
+                core_logs: crate::logs::query::CoreLogReader::new(parts.streams.core_logs()),
                 streams: parts.streams,
                 streams_shutdown: parts.streams_shutdown,
                 proxies: parts.proxies,
@@ -633,10 +635,6 @@ impl ChimeraClient {
             return Some(facade.service_status());
         }
         self.inner.service_actor.as_ref().map(ServiceClient::status)
-    }
-
-    pub fn shutdown_child_token(&self) -> tokio_util::sync::CancellationToken {
-        crate::client::app_lifecycle::shutdown_child_token(&self.inner.shutdown)
     }
 
     pub fn spawn_tracked(

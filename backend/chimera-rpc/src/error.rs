@@ -53,15 +53,23 @@ pub fn application_error_for(
             }
             break;
         }
-        if let Some(log) = cause.downcast_ref::<chimera_core::logs::query::CoreLogError>() {
-            use chimera_core::logs::query::CoreLogError as E;
+        if let Some(log) = cause
+            .downcast_ref::<chimera_core::client::CoreLogReadError>()
+            .copied()
+            .or_else(|| {
+                cause
+                    .downcast_ref::<chimera_core::logs::query::CoreLogError>()
+                    .map(Into::into)
+            })
+        {
+            use chimera_core::client::CoreLogReadError as E;
             use chimera_rpc_protocol::types::PublicCoreLogReadError as P;
             let projected = match log {
                 E::InvalidRequest => P::InvalidRequest,
                 E::CursorExpired => P::CursorExpired,
                 E::RecordGone => P::RecordGone,
                 E::TooLarge => P::TooLarge,
-                E::Unavailable(_) => P::Unavailable,
+                E::Unavailable => P::Unavailable,
             };
             if visibility == ResponseVisibility::Public {
                 result.domain_error = encode(PublicFailure::CoreLogRead(projected));
@@ -109,5 +117,43 @@ fn project_system_dns_error(error: &SystemDnsError) -> PublicSystemDnsError {
             PublicSystemDnsError::FlushRejected { exit_code: *code }
         }
         SystemDnsError::Unsupported => PublicSystemDnsError::Unsupported,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chimera_core::{client::CoreLogReadError, logs::query::CoreLogError};
+    use chimera_rpc_protocol::ResponseVisibility;
+    use serde_json::json;
+
+    use super::application_error_for;
+
+    #[test]
+    fn public_log_failures_match_for_full_queries_and_summaries_without_storage_details() {
+        for (error, kind) in [
+            (
+                CoreLogError::Unavailable("/private/store-sentinel.redb".into()),
+                "unavailable",
+            ),
+            (CoreLogError::InvalidRequest, "invalid_request"),
+            (CoreLogError::CursorExpired, "cursor_expired"),
+            (CoreLogError::RecordGone, "record_gone"),
+            (CoreLogError::TooLarge, "too_large"),
+        ] {
+            let summary = CoreLogReadError::from(&error);
+            let restored = CoreLogError::from(summary);
+            assert!(!restored.to_string().contains("sentinel"));
+            for failure in [
+                application_error_for(ResponseVisibility::Public, error),
+                application_error_for(ResponseVisibility::Public, summary),
+                application_error_for(ResponseVisibility::Public, restored),
+            ] {
+                assert_eq!(failure.message, "application command failed");
+                assert_eq!(
+                    failure.domain_error.as_deref().unwrap().0,
+                    json!({"domain": "core_log_read", "error": {"kind": kind}}),
+                );
+            }
+        }
     }
 }

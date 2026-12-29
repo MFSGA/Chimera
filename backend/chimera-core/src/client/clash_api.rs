@@ -1,6 +1,7 @@
 //! Running-core Clash operations and protocol-to-application DTO projections.
 
 use super::ChimeraClient;
+pub use super::error::ClashReadError;
 use crate::{
     actor_v2::api::ApiClient,
     clash::{
@@ -70,34 +71,6 @@ pub fn rule_provider_item(provider: clash_api::RuleProvider) -> Result<RuleProvi
         vehicle_type: provider.vehicle_type.map(|value| value.as_str().to_owned()),
         updated_at: provider.updated_at.map(|value| value.to_rfc3339()),
     })
-}
-
-/// Why a Clash read or probe has no result, in a redacted response.
-///
-/// The messages are fixed and carry no source: the core's response, the request it failed on and
-/// the private URLs behind a probe stay out of the error, and the raw diagnostics stay on the
-/// protected full queries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error, serde::Serialize, specta::Type)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ClashReadError {
-    #[error("the Clash core settings are unavailable")]
-    SettingsUnavailable,
-    #[error("the proxies are unavailable")]
-    ProxiesUnavailable,
-    #[error("the proxy group does not exist")]
-    UnknownGroup,
-    #[error("the delay test could not be completed")]
-    DelayTestFailed,
-    #[error("the Clash core version is unavailable")]
-    VersionUnavailable,
-    #[error("the rules are unavailable")]
-    RulesUnavailable,
-    #[error("the rule providers are unavailable")]
-    RuleProvidersUnavailable,
-    #[error("the proxy providers are unavailable")]
-    ProxyProvidersUnavailable,
-    #[error("the Clash streams are unavailable")]
-    StreamsUnavailable,
 }
 
 impl ChimeraClient {

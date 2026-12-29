@@ -1,6 +1,7 @@
 //! Application lifecycle, following ref's root token and tracked owner drain.
 //! The composition root supplies the already-created Core owner; no new owner
 //! or synthetic shutdown success is created here.
+use super::ChimeraClient;
 use crate::{
     actor_v2::router::CoreStatusProjection,
     client::{
@@ -9,8 +10,31 @@ use crate::{
         reconciler::startup_policy::{StartupOutcome, StartupReport},
     },
 };
+use chimera_owner_support::shutdown;
 use std::future::Future;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
+
+impl ChimeraClient {
+    /// A child of the root shutdown token, for Tauri-boundary background
+    /// work that is not one of the client's own owners (e.g. per-webview
+    /// connection-detail forwarding) but must still end when the root token
+    /// does, and needs its own narrower cancellation besides (e.g. one child
+    /// per subscription).
+    pub fn shutdown_child_token(&self) -> CancellationToken {
+        self.inner.shutdown.child_token()
+    }
+
+    /// Registers `producer` before returning its future for the caller to spawn.
+    /// It ends when `token` is cancelled, and `wait_shutdown` waits for it.
+    /// `token` must be `shutdown_child_token()` or one of its descendants.
+    pub fn track_until_shutdown(
+        &self,
+        token: &CancellationToken,
+        producer: impl Future<Output = ()> + Send + 'static,
+    ) -> impl Future<Output = ()> + Send + 'static {
+        shutdown::track_until_shutdown(&self.inner.tasks, token, producer)
+    }
+}
 
 pub struct CompletedLifecycleOperation {
     pub result: anyhow::Result<()>,

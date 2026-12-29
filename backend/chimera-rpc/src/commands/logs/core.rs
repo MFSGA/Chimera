@@ -4,17 +4,13 @@ use anyhow::Result;
 use chimera_contracts::logs::{CoreLogCursor, CoreLogStatus, CoreLogStatusSummary};
 use chimera_core::client::ChimeraClient;
 use chimera_core::logs::query::{
-    CoreLogError, CoreLogPage, CoreLogPageSummary, CoreLogQuery, CoreLogReader, CoreLogRecord,
-    CoreLogResult, CoreLogSummaryQuery,
+    CoreLogPage, CoreLogPageSummary, CoreLogQuery, CoreLogRecord, CoreLogResult,
+    CoreLogSummaryQuery,
 };
 
 #[chimera_rpc::rpc(result, expose = [http])]
 pub async fn clear_core_logs(client: RpcState<'_, ChimeraClient>) -> CoreLogResult<()> {
-    client
-        .streams()
-        .clear_history(chimera_core::clash::ws::ClashWsKind::Logs)
-        .await
-        .map_err(|_| CoreLogError::Unavailable("core log storage unavailable".into()))
+    client.clear_core_logs().await
 }
 
 #[chimera_rpc::rpc(result, query, expose = [http], sensitive)]
@@ -22,27 +18,21 @@ pub async fn get_core_log(
     client: RpcState<'_, ChimeraClient>,
     cursor: CoreLogCursor,
 ) -> CoreLogResult<CoreLogRecord> {
-    CoreLogReader::new(client.streams().core_logs())
-        .detail(cursor)
-        .await
+    client.get_core_log(cursor).await
 }
 
 #[chimera_rpc::rpc(result, query, expose = [http], sensitive)]
 pub async fn get_core_log_status(
     client: RpcState<'_, ChimeraClient>,
 ) -> CoreLogResult<CoreLogStatus> {
-    CoreLogReader::new(client.streams().core_logs())
-        .status()
-        .await
+    client.get_core_log_status().await
 }
 
 #[chimera_rpc::rpc(query, expose = [http])]
 pub async fn get_core_log_status_summary(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<CoreLogStatusSummary> {
-    Ok(CoreLogReader::new(client.streams().core_logs())
-        .status_summary()
-        .await?)
+    Ok(client.get_core_log_status_summary().await?)
 }
 
 #[chimera_rpc::rpc(expose = [http, local], result, query, sensitive)]
@@ -50,9 +40,7 @@ pub async fn query_core_logs(
     client: RpcState<'_, ChimeraClient>,
     query: CoreLogQuery,
 ) -> CoreLogResult<CoreLogPage> {
-    CoreLogReader::new(client.streams().core_logs())
-        .query(query)
-        .await
+    client.query_core_logs(query).await
 }
 
 #[chimera_rpc::rpc(query, expose = [http])]
@@ -60,7 +48,5 @@ pub async fn query_core_logs_summary(
     client: RpcState<'_, ChimeraClient>,
     query: CoreLogSummaryQuery,
 ) -> Result<CoreLogPageSummary> {
-    Ok(CoreLogReader::new(client.streams().core_logs())
-        .summary(query)
-        .await?)
+    Ok(client.query_core_logs_summary(query).await?)
 }
