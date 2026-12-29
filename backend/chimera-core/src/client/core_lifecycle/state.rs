@@ -49,7 +49,7 @@ pub struct CoreLifecycleState {
     pub service_recovery: Arc<parking_lot::Mutex<ServiceRecovery>>,
     pub service_recovery_reconnected: Arc<AtomicBool>,
     pub shutdown: CancellationToken,
-    pub(super) profiles_dir: fn() -> anyhow::Result<std::path::PathBuf>,
+    pub(super) profiles_dir: Arc<dyn Fn() -> anyhow::Result<std::path::PathBuf> + Send + Sync>,
     pub(super) legacy_service_connected: fn() -> bool,
     pub(super) allow_legacy_fixture: bool,
 }
@@ -81,17 +81,17 @@ impl CoreLifecycleState {
             service_recovery: Arc::new(parking_lot::Mutex::new(ServiceRecovery::default())),
             service_recovery_reconnected: Arc::new(AtomicBool::new(false)),
             shutdown: CancellationToken::new(),
-            profiles_dir: || anyhow::bail!("managed profile directory is not installed"),
+            profiles_dir: Arc::new(|| anyhow::bail!("managed profile directory is not installed")),
             legacy_service_connected: || false,
             allow_legacy_fixture: false,
         }
     }
     pub fn with_host_inputs(
         mut self,
-        profiles_dir: fn() -> anyhow::Result<std::path::PathBuf>,
+        profiles_dir: impl Fn() -> anyhow::Result<std::path::PathBuf> + Send + Sync + 'static,
         legacy_service_connected: fn() -> bool,
     ) -> Self {
-        self.profiles_dir = profiles_dir;
+        self.profiles_dir = Arc::new(profiles_dir);
         self.legacy_service_connected = legacy_service_connected;
         self
     }

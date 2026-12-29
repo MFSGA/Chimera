@@ -4,7 +4,7 @@
 use std::{
     ffi::OsString,
     fs,
-    io::Read as _,
+    io::{Read as _, Seek as _},
     path::{Path, PathBuf},
     process::{Command, ExitCode, ExitStatus, Stdio},
 };
@@ -201,44 +201,52 @@ fn verified_backup(
 /// open the user's redb databases.
 pub(crate) fn run_subprocess(
     paths: &PathResolver,
+    file: fs::File,
     capture: &parking_lot::Mutex<Option<Report>>,
 ) -> anyhow::Result<Option<BackupInfo>> {
-    run_with_spawn(paths, capture, |result_file, stderr_path| {
-        let stderr = fs::File::create(stderr_path)?;
-        let executable =
-            std::env::current_exe().context("failed to locate migration executable")?;
-        Command::new(executable)
-            .arg(CHILD_FLAG)
-            .arg(paths.app_config_dir())
-            .arg(paths.app_data_dir())
-            .arg(result_file)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::from(stderr))
-            .status()
-            .context("failed to spawn or wait for migration child")
+    let executable = std::env::current_exe().context("failed to locate migration executable")?;
+    let executable =
+        dunce::canonicalize(executable).context("failed to resolve migration executable")?;
+    let mut command = Command::new(executable);
+    command
+        .arg(CHILD_FLAG)
+        .arg(paths.app_config_dir())
+        .arg(paths.app_data_dir());
+    run_with_spawn(paths, capture, file, |result, log| {
+        command.arg(result);
+        run_migration_command(command, log)
     })
 }
 
-/// Same parent/result path for production and an actual separate test process.
+/// Send both streams directly to the same private file. The structured
+/// outcome is authoritative, so the parent needs no pipe reader threads.
+fn run_migration_command(mut command: Command, file: &fs::File) -> anyhow::Result<ExitStatus> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(file.try_clone()?))
+        .stderr(Stdio::from(file.try_clone()?))
+        .status()
+        .context("failed to spawn or wait for migration child")
+}
+
 /// A failed child must never be converted into a successful startup merely
 /// because it wrote an apparently valid JSON file.
 fn run_with_spawn(
     paths: &PathResolver,
     capture: &parking_lot::Mutex<Option<Report>>,
-    spawn: impl FnOnce(&Path, &Path) -> anyhow::Result<ExitStatus>,
+    mut file: fs::File,
+    spawn: impl FnOnce(&Path, &fs::File) -> anyhow::Result<ExitStatus>,
 ) -> anyhow::Result<Option<BackupInfo>> {
     let result = (|| -> anyhow::Result<Option<BackupInfo>> {
         let temp =
             tempfile::tempdir().context("failed to prepare private migration result directory")?;
         let result_file = temp.path().join("result.json");
-        let stderr_path = temp.path().join("child-stderr.log");
-        let status = spawn(&result_file, &stderr_path)?;
+        let status = spawn(&result_file, &file)?;
         let outcome = read_outcome(&result_file).with_context(|| {
-            // The child can crash without writing its result; keep the exit
-            // status in the parent error instead of guessing a success.
+            // Read only a bounded excerpt from the already-open file. Do not
+            // re-open a path that could have been replaced while the child ran.
             let mut diagnostics = Vec::new();
-            if let Ok(file) = fs::File::open(&stderr_path) {
+            if file.rewind().is_ok() {
                 let _ = file.take(4096).read_to_end(&mut diagnostics);
             }
             let excerpt = String::from_utf8_lossy(&diagnostics);
@@ -464,6 +472,7 @@ mod process_tests {
             return;
         };
         if mode == "crash" {
+            eprintln!("fixture crashed before result");
             std::process::exit(73);
         }
         let config = PathBuf::from(std::env::var_os("CHIMERA_CHILD_TEST_CONFIG").unwrap());
@@ -477,21 +486,21 @@ mod process_tests {
     fn child_spawn(
         paths: &PathResolver,
         result: &Path,
-        stderr: &Path,
+        log: &fs::File,
         mode: &str,
     ) -> anyhow::Result<ExitStatus> {
-        let output = fs::File::create(stderr)?;
-        Command::new(std::env::current_exe()?)
+        let mut command = Command::new(std::env::current_exe()?);
+        command
             .args(["--exact", CHILD_TEST, "--nocapture"])
             .env(FIXTURE_MARKER, mode)
             .env("CHIMERA_CHILD_TEST_CONFIG", paths.app_config_dir())
             .env("CHIMERA_CHILD_TEST_DATA", paths.app_data_dir())
-            .env("CHIMERA_CHILD_TEST_RESULT", result)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::from(output))
-            .status()
-            .map_err(Into::into)
+            .env("CHIMERA_CHILD_TEST_RESULT", result);
+        run_migration_command(command, log)
+    }
+
+    fn migration_log(paths: &PathResolver) -> fs::File {
+        crate::utils::init::open_migration_log(&paths.app_data_dir().join("migration.log")).unwrap()
     }
 
     #[test]
@@ -526,12 +535,14 @@ mod process_tests {
         }
         let original_storage = fs::read(&storage).unwrap();
         let capture = parking_lot::Mutex::new(None);
-        let snapshot = run_with_spawn(&paths, &capture, |result, stderr| {
-            child_spawn(&paths, result, stderr, "success")
+        let snapshot = run_with_spawn(&paths, &capture, migration_log(&paths), |result, log| {
+            child_spawn(&paths, result, log, "success")
         })
         .unwrap()
         .expect("the real child must create a verified pre-migration backup");
         assert!(snapshot.is_available());
+        let log = fs::read_to_string(paths.app_data_dir().join("migration.log")).unwrap();
+        assert!(log.contains("Running migrations up to version"), "{log}");
         assert_eq!(
             fs::read(snapshot.path.join("config/chimera-config.yaml")).unwrap(),
             LEGACY.as_bytes()
@@ -567,8 +578,8 @@ mod process_tests {
         let original = b"invalid: [";
         fs::write(paths.chimera_config_path(), original).unwrap();
         let capture = parking_lot::Mutex::new(None);
-        let error = run_with_spawn(&paths, &capture, |result, stderr| {
-            child_spawn(&paths, result, stderr, "failure")
+        let error = run_with_spawn(&paths, &capture, migration_log(&paths), |result, log| {
+            child_spawn(&paths, result, log, "failure")
         })
         .unwrap_err();
         assert!(error.to_string().contains("migration subprocess reported"));
@@ -592,8 +603,8 @@ mod process_tests {
         let original = b"store_schema_version: 99\napp:\n  last_succeeded: 9.9.9\n";
         fs::write(&state_path, original).unwrap();
         let capture = parking_lot::Mutex::new(None);
-        let err = run_with_spawn(&paths, &capture, |result, stderr| {
-            child_spawn(&paths, result, stderr, "failure")
+        let err = run_with_spawn(&paths, &capture, migration_log(&paths), |result, log| {
+            child_spawn(&paths, result, log, "failure")
         })
         .unwrap_err();
         assert!(err.to_string().contains("NewerVersion"));
@@ -623,8 +634,8 @@ mod process_tests {
         let original = b"invalid: [";
         fs::write(paths.chimera_config_path(), original).unwrap();
         let capture = parking_lot::Mutex::new(None);
-        let _ = run_with_spawn(&paths, &capture, |result, stderr| {
-            let status = child_spawn(&paths, result, stderr, "failure")?;
+        let _ = run_with_spawn(&paths, &capture, migration_log(&paths), |result, log| {
+            let status = child_spawn(&paths, result, log, "failure")?;
             let committed = fs::read_dir(paths.backups_dir())?.next().unwrap()?.path();
             fs::write(
                 committed.join("config/chimera-config.yaml"),
@@ -651,11 +662,14 @@ mod process_tests {
         fs::create_dir_all(paths.app_config_dir()).unwrap();
         fs::create_dir_all(paths.app_data_dir()).unwrap();
         let capture = parking_lot::Mutex::new(None);
-        let error = run_with_spawn(&paths, &capture, |result, stderr| {
-            child_spawn(&paths, result, stderr, "crash")
+        let error = run_with_spawn(&paths, &capture, migration_log(&paths), |result, log| {
+            child_spawn(&paths, result, log, "crash")
         })
         .unwrap_err();
         assert!(format!("{error:#}").contains("without a valid result"));
+        assert!(format!("{error:#}").contains("fixture crashed before result"));
+        let log = fs::read_to_string(paths.app_data_dir().join("migration.log")).unwrap();
+        assert!(log.contains("fixture crashed before result"));
         let report = capture.lock().clone().unwrap();
         assert_eq!(report.failure.stage, StartupStage::MigrationRun);
         assert!(report.backups_dir.is_none());

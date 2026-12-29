@@ -13001,7 +13001,7 @@ async fn installed_production_authority_verifies_real_source_before_core_submit(
                 events: events.clone(),
             }),
             service: Arc::new(RecordingService { events }),
-            profiles_dir: crate::utils::dirs::app_profiles_dir,
+            profiles_dir: || anyhow::bail!("this fixture injects EmptyManagedFiles"),
             host: super::super::host_hooks(),
             shutdown: shutdown.clone(),
             tasks: &tasks,

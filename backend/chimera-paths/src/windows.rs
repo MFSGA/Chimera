@@ -5,32 +5,42 @@ use crate::{
 use camino::Utf8PathBuf;
 use snafu::ResultExt as _;
 
-/// Portable layout, then the registry's custom config dir, then the OS defaults. A registry
-/// that cannot be read counts as no custom dir, and the data dir never uses it.
-pub(super) fn base_dirs(inputs: &HostInputs) -> Result<(Utf8PathBuf, Utf8PathBuf), DiscoverError> {
-    if inputs.portable {
-        let install_dir = inputs
-            .install_dir
-            .as_deref()
-            .map_err(Clone::clone)
-            .context(PortableInstallDirSnafu)?;
-        return Ok((
-            install_dir.join(".config").join(&inputs.app_name),
-            install_dir.join(".data").join(&inputs.app_name),
-        ));
+type Dirs = (Utf8PathBuf, Utf8PathBuf);
+
+/// The OS defaults of the config and data dirs.
+pub(super) fn default_dirs(
+    app_name: &str,
+) -> (
+    Result<Utf8PathBuf, DiscoverError>,
+    Result<Utf8PathBuf, DiscoverError>,
+) {
+    let name = directory_name(app_name);
+    (
+        suggested(Root::Config, chimera_utils::dirs::suggest_config_dir(&name)),
+        suggested(Root::Data, chimera_utils::dirs::suggest_data_dir(&name)),
+    )
+}
+
+/// Both directories beside the executable, when the package is portable.
+pub(super) fn portable_dirs(inputs: &HostInputs) -> Result<Option<Dirs>, DiscoverError> {
+    if !inputs.portable {
+        return Ok(None);
     }
-    let name = directory_name(&inputs.app_name);
-    let config_dir = match registry::custom_config_dir(&inputs.app_name).ok().flatten() {
-        Some(dir) => dir,
-        None => suggested(
-            Root::Config,
-            chimera_utils::dirs::suggest_config_dir(&name),
-        )?,
-    };
-    Ok((
-        config_dir,
-        suggested(Root::Data, chimera_utils::dirs::suggest_data_dir(&name))?,
-    ))
+    let install_dir = inputs
+        .install_dir
+        .as_deref()
+        .map_err(Clone::clone)
+        .context(PortableInstallDirSnafu)?;
+    Ok(Some((
+        install_dir.join(".config").join(&inputs.app_name),
+        install_dir.join(".data").join(&inputs.app_name),
+    )))
+}
+
+/// The custom config dir older versions wrote to the registry. A registry that cannot be
+/// read counts as unset.
+pub(super) fn legacy_config_dir(app_name: &str) -> Option<Utf8PathBuf> {
+    registry::custom_config_dir(app_name).ok().flatten()
 }
 
 pub(super) fn executable_name(name: &str) -> String {
@@ -54,10 +64,11 @@ mod tests {
 
     fn inputs(install_dir: Result<Utf8PathBuf, InstallDirError>) -> HostInputs {
         HostInputs {
-            app_name: "clash-chimera".into(),
+            app_name: "clash-chimera-paths-test".into(),
             install_dir,
             portable: true,
             development_binaries: BTreeMap::new(),
+            environment: Default::default(),
         }
     }
 
@@ -70,11 +81,11 @@ mod tests {
 
         assert_eq!(
             resolver.app_config_dir(),
-            install.join(".config").join("clash-chimera")
+            install.join(".config").join("clash-chimera-paths-test")
         );
         assert_eq!(
             resolver.app_data_dir(),
-            install.join(".data").join("clash-chimera")
+            install.join(".data").join("clash-chimera-paths-test")
         );
         assert_eq!(resolver.app_install_dir().unwrap(), install);
     }

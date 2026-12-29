@@ -13,12 +13,18 @@ pub struct PathResolver {
     data_dir: PathBuf,
 }
 
+impl From<&chimera_paths::PathResolver> for PathResolver {
+    fn from(paths: &chimera_paths::PathResolver) -> Self {
+        Self::with_base_dirs(
+            paths.app_config_dir().as_std_path().to_owned(),
+            paths.app_data_dir().as_std_path().to_owned(),
+        )
+    }
+}
+
 impl PathResolver {
     pub fn from_env() -> Result<Self> {
-        Ok(Self {
-            config_dir: dirs::discover_config_dir()?,
-            data_dir: dirs::discover_data_dir()?,
-        })
+        Ok(Self::from(&crate::host_paths::current()?))
     }
 
     pub fn with_base_dirs(config_dir: PathBuf, data_dir: PathBuf) -> Self {
@@ -26,26 +32,6 @@ impl PathResolver {
             config_dir,
             data_dir,
         }
-    }
-
-    /// As in ref, only the two base roots are required. Leaf directories are
-    /// best-effort and can be recreated by their individual consumers.
-    pub fn create_base_dirs(&self) -> Result<()> {
-        // Unlike the legacy directory helper, never delete a non-directory
-        // occupying a required root. Startup must fail without losing data.
-        std::fs::create_dir_all(&self.config_dir)?;
-        std::fs::create_dir_all(&self.data_dir)?;
-        for path in [
-            self.app_profiles_dir(),
-            self.app_logs_dir(),
-            self.cache_dir(),
-        ] {
-            // Do not remove a user's file if an optional leaf is obstructed.
-            if let Err(error) = std::fs::create_dir_all(&path) {
-                tracing::error!(%error, path = %path.display(), "failed to prepare optional startup directory");
-            }
-        }
-        Ok(())
     }
 
     pub fn app_config_dir(&self) -> &Path {
@@ -121,12 +107,19 @@ mod tests {
         PathResolver::with_base_dirs(PathBuf::from("/cfg"), PathBuf::from("/data"))
     }
 
+    fn startup_paths(config: PathBuf, data: PathBuf) -> chimera_paths::PathResolver {
+        chimera_paths::PathResolver::with_base_dirs(
+            config.try_into().unwrap(),
+            data.try_into().unwrap(),
+        )
+    }
+
     #[test]
     fn base_directory_creation_is_explicit_and_idempotent() {
         let temp = tempfile::tempdir().unwrap();
         let config = temp.path().join("configuration");
         let data = temp.path().join("application-data");
-        let r = PathResolver::with_base_dirs(config.clone(), data.clone());
+        let r = startup_paths(config.clone(), data.clone());
 
         assert!(
             !config.exists(),
@@ -152,7 +145,7 @@ mod tests {
         let blocker = temp.path().join("not-a-directory");
         std::fs::write(&blocker, b"preserve me").unwrap();
         let data = temp.path().join("new-data");
-        let r = PathResolver::with_base_dirs(blocker.join("config"), data.clone());
+        let r = startup_paths(blocker.join("config"), data.clone());
 
         assert!(r.create_base_dirs().is_err());
         assert_eq!(std::fs::read(&blocker).unwrap(), b"preserve me");
@@ -167,7 +160,7 @@ mod tests {
             let data = temp.path().join("data");
             let blocked = temp.path().join(blocked_root);
             std::fs::write(&blocked, b"preserve original user bytes").unwrap();
-            let r = PathResolver::with_base_dirs(config, data);
+            let r = startup_paths(config, data);
 
             assert!(r.create_base_dirs().is_err());
             assert_eq!(
@@ -184,7 +177,7 @@ mod tests {
         let data = temp.path().join("data");
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("cache"), b"original cache file").unwrap();
-        let r = PathResolver::with_base_dirs(config, data.clone());
+        let r = startup_paths(config, data.clone());
 
         r.create_base_dirs().unwrap();
         assert_eq!(

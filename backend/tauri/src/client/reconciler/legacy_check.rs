@@ -24,6 +24,7 @@ pub(crate) struct CandidateCheck {
     clash: super::super::clash_config::ClashConfigClient,
     profile_content: crate::state::mutation::ProfileContentReader,
     profiles: StateSnapshot<Profiles>,
+    profiles_dir: tempfile::TempDir,
     lifecycle: std::sync::Arc<dyn chimera_core::client::reconciler::facade::RuntimeReconciler>,
 }
 
@@ -43,6 +44,7 @@ impl CandidateCheck {
             clash,
             profile_content,
             profiles,
+            profiles_dir: tempfile::tempdir().expect("isolated candidate profiles"),
             lifecycle,
         }
     }
@@ -71,7 +73,7 @@ impl crate::state::mutation::RuntimeGate for CandidateCheck {
             Some(&self.profile_content),
             candidate,
             crate::core::service::ipc::get_ipc_state().is_connected(),
-            crate::utils::dirs::app_profiles_dir,
+            || Ok(self.profiles_dir.path().to_owned()),
         )
         .await
     }

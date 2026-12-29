@@ -12,6 +12,28 @@ use crate::endpoint::{
     tests::{TEST, connect, exchange, location},
 };
 
+#[test]
+fn dropping_the_owner_releases_the_claim_even_with_a_duplicate_descriptor() {
+    let (_directory, endpoint) = location();
+    let owner = Claim::acquire(endpoint.path()).unwrap();
+    // Model a process spawn after descriptor duplication and before exec
+    // closes its copy. Only the listener's Claim owns the instance.
+    let duplicate = owner.lock.try_clone().unwrap();
+    assert!(matches!(
+        Claim::acquire(endpoint.path()),
+        Err(EndpointError::AlreadyServing { .. })
+    ));
+    drop(owner);
+    let next = Claim::acquire(endpoint.path()).expect("the previous owner released its claim");
+    drop(duplicate);
+    assert!(matches!(
+        Claim::acquire(endpoint.path()),
+        Err(EndpointError::AlreadyServing { .. })
+    ));
+    drop(next);
+    Claim::acquire(endpoint.path()).unwrap();
+}
+
 #[tokio::test]
 async fn default_endpoint_uses_a_secure_directory_chain() {
     let directory = tempfile::tempdir().unwrap();

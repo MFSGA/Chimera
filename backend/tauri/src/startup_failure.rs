@@ -27,6 +27,8 @@ use chimera_migration::{
 #[serde(rename_all = "snake_case")]
 pub(crate) enum FailureKind {
     Directories,
+    StorageLocation,
+    Logging,
     MigrationFailed,
     NewerVersion,
     UserConfig,
@@ -325,7 +327,6 @@ impl Report {
 
 /// Annotate only the currently identifiable startup boundaries. The original
 /// source error remains in the anyhow chain for the existing Tauri caller.
-/// A dedicated crash-reporter window and pre-Tauri paths are *not* implemented.
 pub(crate) fn report_boundary<T>(
     result: anyhow::Result<T>,
     stage: StartupStage,
@@ -395,7 +396,7 @@ pub(crate) fn show_report(report: &Report) {
         revision = ?report.failure.revision,
         backups_dir = ?report.backups_dir,
         detail = %report.failure.detail,
-        "application startup failed during Tauri setup"
+        "application startup failed"
     );
     eprintln!("{message}");
     // Upstream presents the startup failure from an independent command so
@@ -433,25 +434,92 @@ pub(crate) fn report_message(report: &Report) -> String {
     )
 }
 
-/// Resolve the process roots before constructing Tauri. Chimera has no
-/// relocatable storage yet, so none of its discovery errors are retryable.
+/// Report a failure after the logging worker started but before Tauri can
+/// own shutdown. Keep only a still-available, verified migration backup.
+pub(crate) fn show_internal(
+    error: &(dyn StdError + 'static),
+    paths: &PathResolver,
+    backup: Option<&BackupInfo>,
+    logging: &crate::utils::init::logging::LoggingShutdown,
+) {
+    let report = Report::from_error_with_backup(error, StartupStage::Setup, paths, backup);
+    logging.record_startup_failure(report.failure.detail.clone());
+    show_report(&report);
+    logging.finish_blocking();
+}
+
+/// Resolves the directories. While the location file names a directory that is missing,
+/// such as one on an unplugged drive, `retry` decides whether to look again; the app never
+/// starts with an empty directory in its place. Any other failure is shown, and `None`
+/// returned.
 pub(crate) fn discover_paths(
     mut discover: impl FnMut() -> Result<chimera_paths::PathResolver, chimera_paths::DiscoverError>,
+    mut retry: impl FnMut(&chimera_paths::location::StorageLocationError) -> bool,
 ) -> Option<chimera_paths::PathResolver> {
-    use chimera_paths::{DiscoverError, InstallDirError};
-    let error = match discover() {
-        Ok(paths) => return Some(paths),
-        Err(error) => error,
+    use chimera_paths::{DiscoverError, InstallDirError, location::StorageLocationError};
+    loop {
+        let error = match discover() {
+            Ok(paths) => return Some(paths),
+            Err(error) => error,
+        };
+        let (kind, path) = match &error {
+            DiscoverError::StorageLocation {
+                source: source @ StorageLocationError::DirUnavailable { .. },
+            } => {
+                if retry(source) {
+                    continue;
+                }
+                return None;
+            }
+            DiscoverError::StorageLocation { source } => {
+                (FailureKind::StorageLocation, source.path())
+            }
+            DiscoverError::NotUtf8 { path, .. } => (FailureKind::Directories, Some(path.clone())),
+            DiscoverError::PortableInstallDir {
+                source: InstallDirError::NotUtf8 { path },
+            } => (FailureKind::Directories, Some(path.clone())),
+            _ => (FailureKind::Directories, None),
+        };
+        show_one_shot(kind, path, &error, None);
+        return None;
+    }
+}
+
+/// Asks whether to look for a missing directory again, naming it and the file that set it.
+pub(crate) fn ask_retry_unavailable_dir(
+    error: &chimera_paths::location::StorageLocationError,
+) -> bool {
+    use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
+    use rust_i18n::t;
+    let chimera_paths::location::StorageLocationError::DirUnavailable { root, file, path } = error
+    else {
+        return false;
     };
-    let path = match &error {
-        DiscoverError::NotUtf8 { path, .. } => Some(path.clone()),
-        DiscoverError::PortableInstallDir {
-            source: InstallDirError::NotUtf8 { path },
-        } => Some(path.clone()),
-        _ => None,
+    let dir = match root {
+        chimera_paths::Root::Config => t!("dialog.storage_location.config_dir"),
+        chimera_paths::Root::Data => t!("dialog.storage_location.data_dir"),
     };
-    show_one_shot(FailureKind::Directories, path, &error, None);
-    None
+    let message = t!(
+        "dialog.storage_location.unavailable",
+        dir = dir,
+        path = path,
+        file = file
+    );
+    tracing::error!(%root, %path, %file, "a relocated directory is unavailable");
+    eprintln!("{message}");
+    let retry = t!("dialog.storage_location.retry").into_owned();
+    let exit = t!("dialog.startup_failure.exit").into_owned();
+    match MessageDialog::new()
+        .set_level(MessageLevel::Error)
+        .set_title("Clash Chimera")
+        .set_description(message)
+        .set_buttons(MessageButtons::OkCancelCustom(retry.clone(), exit))
+        .show()
+    {
+        MessageDialogResult::Ok => true,
+        MessageDialogResult::Custom(label) => label == retry,
+        _ => false,
+    }
 }
 
 /// Presents pre-Tauri failures without starting a reporter or event loop.
@@ -497,6 +565,51 @@ mod tests {
         runner::RevisionError,
         store::{MigrationStore, SchemaError},
     };
+
+    #[test]
+    fn unavailable_storage_retries_discovery_or_exits_without_creating_defaults() {
+        use chimera_paths::{DiscoverError, Root, location::StorageLocationError};
+        let temp = tempfile::tempdir().unwrap();
+        let root = camino::Utf8Path::from_path(temp.path()).unwrap();
+        let file = root.join("storage-location.yaml");
+        let data = root.join("detached-disk");
+        let discover = || {
+            if data.is_dir() {
+                Ok(chimera_paths::PathResolver::with_base_dirs(
+                    root.join("config"),
+                    data.clone(),
+                ))
+            } else {
+                Err(DiscoverError::StorageLocation {
+                    source: StorageLocationError::DirUnavailable {
+                        root: Root::Data,
+                        file: file.clone(),
+                        path: data.clone(),
+                    },
+                })
+            }
+        };
+        let mut asked = 0;
+        assert!(
+            discover_paths(discover, |err| {
+                asked += 1;
+                assert_eq!(err.path().as_deref(), Some(data.as_std_path()));
+                false
+            })
+            .is_none()
+        );
+        assert_eq!(asked, 1);
+        assert_eq!(std::fs::read_dir(root).unwrap().count(), 0);
+        let paths = discover_paths(discover, |_| {
+            asked += 1;
+            std::fs::create_dir(&data).unwrap();
+            true
+        })
+        .unwrap();
+        assert_eq!(asked, 2);
+        assert_eq!(paths.app_data_dir(), data);
+        assert!(!paths.app_config_dir().exists());
+    }
 
     fn fixture() -> (tempfile::TempDir, PathResolver) {
         let temp = tempfile::tempdir().unwrap();

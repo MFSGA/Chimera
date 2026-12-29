@@ -42,5 +42,16 @@
       "disabled": "無効"
     },
     "transparent_proxy": "透過プロキシ"
+  },
+  "dialog": {
+    "storage_location": {
+      "config_dir": "設定ディレクトリ",
+      "data_dir": "データディレクトリ",
+      "unavailable": "%{dir} %{path} を利用できません。%{file} で指定されています。\n\nリムーバブルドライブ上にある場合は、ドライブを接続してから「再試行」を選んでください。Clash Chimera は空のディレクトリで代わりに起動しません。",
+      "retry": "再試行"
+    },
+    "startup_failure": {
+      "exit": "終了"
+    }
   }
 }

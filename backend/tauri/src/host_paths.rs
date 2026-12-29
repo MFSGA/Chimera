@@ -1,11 +1,11 @@
 //! GUI package inputs for the frontend-independent directory resolver.
 use camino::Utf8PathBuf;
-#[cfg(not(feature = "e2e"))]
-use chimera_paths::HostInputs;
 use chimera_paths::InstallDirError;
 #[cfg(feature = "e2e")]
 use chimera_paths::Root;
 use chimera_paths::{DiscoverError, PathResolver};
+#[cfg(not(feature = "e2e"))]
+use chimera_paths::{HostInputs, StorageEnvironment};
 #[cfg(not(feature = "e2e"))]
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -22,6 +22,20 @@ pub(crate) const INSTANCE_NAMESPACE: chimera_single_instance::endpoint::Namespac
 #[cfg(all(desktop, feature = "verge-dev"))]
 pub(crate) const INSTANCE_NAMESPACE: chimera_single_instance::endpoint::Namespace =
     chimera_single_instance::endpoint::Namespace::new("clash-chimera-dev-instance");
+
+// Legacy callers cannot receive a Tauri state handle. Share the resolver
+// selected by this process even if the location file changes while it runs.
+static STARTUP_PATHS: std::sync::OnceLock<PathResolver> = std::sync::OnceLock::new();
+
+pub(crate) fn install(paths: &PathResolver) {
+    STARTUP_PATHS
+        .set(paths.clone())
+        .expect("startup paths already installed");
+}
+
+pub(crate) fn current() -> Result<PathResolver, DiscoverError> {
+    STARTUP_PATHS.get().cloned().map_or_else(discover, Ok)
+}
 
 /// Collects the host inputs once and resolves the process's directories from them. `run()`
 /// calls this once and passes the resolver down.
@@ -56,6 +70,7 @@ pub fn discover() -> Result<PathResolver, DiscoverError> {
         install_dir,
         portable,
         development_binaries: development_binaries(),
+        environment: StorageEnvironment::from_process(APP_NAME),
     })
 }
 
@@ -94,6 +109,81 @@ fn e2e_roots_for(
         data,
         install_dir,
     ))
+}
+
+// Installing the process resolver is irreversible. Keep the process-global
+// fixture and its conflicting discovery inputs out of the other tests.
+#[cfg(test)]
+#[tokio::test]
+async fn legacy_consumers_keep_the_installed_pair_for_the_process_lifetime() {
+    use crate::utils::{dirs, path};
+    const CHILD: &str = "CHIMERA_TEST_STARTUP_ROOT";
+    const CASE: &str =
+        "host_paths::legacy_consumers_keep_the_installed_pair_for_the_process_lifetime";
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = std::path::PathBuf::from(root);
+        // Avoid consulting the host registry or location file during a test.
+        #[cfg(not(feature = "e2e"))]
+        let discovered = {
+            let environment = StorageEnvironment::from_process(APP_NAME);
+            PathResolver::with_base_dirs(
+                environment.config.unwrap().into_string().unwrap().into(),
+                environment.data.unwrap().into_string().unwrap().into(),
+            )
+        };
+        #[cfg(feature = "e2e")]
+        let discovered = discover().unwrap();
+        assert_eq!(
+            discovered.app_config_dir().as_std_path(),
+            root.join("other-config")
+        );
+        assert_eq!(
+            discovered.app_data_dir().as_std_path(),
+            root.join("other-data")
+        );
+        let selected = PathResolver::with_base_dirs(
+            root.join("selected-config").try_into().unwrap(),
+            root.join("selected-data").try_into().unwrap(),
+        );
+        install(&selected);
+        let legacy = path::PathResolver::from_env().unwrap();
+        assert_eq!(
+            legacy.app_config_dir(),
+            selected.app_config_dir().as_std_path()
+        );
+        assert_eq!(legacy.app_data_dir(), selected.app_data_dir().as_std_path());
+        assert_eq!(
+            dirs::discover_config_dir().unwrap(),
+            legacy.app_config_dir()
+        );
+        assert_eq!(dirs::discover_data_dir().unwrap(), legacy.app_data_dir());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+        println!("startup resolver verified");
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+    let root = temp.path();
+    command
+        .args(["--exact", CASE, "--nocapture"])
+        .env(CHILD, root);
+    for prefix in ["CLASH_CHIMERA", "CLASH_CHIMERA_DEV", "CHIMERA_E2E"] {
+        command
+            .env(format!("{prefix}_CONFIG_DIR"), root.join("other-config"))
+            .env(format!("{prefix}_DATA_DIR"), root.join("other-data"));
+    }
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        command.kill_on_drop(true).output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout).contains("startup resolver verified"),
+        "{output:?}"
+    );
 }
 
 #[cfg(all(test, feature = "e2e"))]

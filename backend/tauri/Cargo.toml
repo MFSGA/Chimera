@@ -135,7 +135,6 @@ snafu = "0.9"
 convert_case = "0.12.0"
 chimera-utils = { workspace = true, features = ['atomic_fs'] }
 
-fs_extra = "1.3.0"
 
 axum = "0.8"
 

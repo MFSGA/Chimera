@@ -105,7 +105,10 @@ pub fn run() -> std::process::ExitCode {
 
     // The one resolver: every later stage is given it, none looks the directories up again.
     // Every stage needs both roots, so a host that has none ends the process here.
-    let Some(paths) = startup_failure::discover_paths(host_paths::discover) else {
+    let Some(paths) = startup_failure::discover_paths(
+        host_paths::discover,
+        startup_failure::ask_retry_unavailable_dir,
+    ) else {
         return std::process::ExitCode::FAILURE;
     };
     let mut profilers = utils::profiling::Profilers::default();
@@ -149,7 +152,7 @@ pub fn run() -> std::process::ExitCode {
         )) {
             Ok(desktop::instance::Acquired::Primary(launches)) => launches,
             Ok(desktop::instance::Acquired::HandedOff) => return std::process::ExitCode::SUCCESS,
-            // Chimera still runs migrations in setup. Never write without ownership.
+            // Never run migrations without primary ownership.
             Ok(desktop::instance::Acquired::Unchecked(error)) => {
                 startup_failure::show_one_shot(
                     startup_failure::FailureKind::Internal,
@@ -166,15 +169,90 @@ pub fn run() -> std::process::ExitCode {
         }
     };
 
+    // A secondary launch has already handed off, so only the owner can
+    // initialize these roots and migrate the user's original documents.
+    if let Err(error) = paths.create_base_dirs() {
+        startup_failure::show_one_shot(
+            startup_failure::FailureKind::Directories,
+            Some(error.path.clone().into_std_path_buf()),
+            &error,
+            None,
+        );
+        return std::process::ExitCode::FAILURE;
+    }
+    host_paths::install(&paths);
+    let startup_paths = PathResolver::from(&paths);
+    let setup_failure_capture = parking_lot::Mutex::new(None);
+    let backup = match init::run_pending_migrations(&paths, &setup_failure_capture) {
+        Ok(backup) => backup,
+        Err(error) => {
+            let report = setup_failure_capture.lock().take().unwrap_or_else(|| {
+                startup_failure::Report::from_error(
+                    error.as_ref(),
+                    startup_failure::StartupStage::MigrationRun,
+                    &startup_paths,
+                )
+            });
+            if report.failure.kind == startup_failure::FailureKind::Logging {
+                startup_failure::show_one_shot(
+                    report.failure.kind,
+                    report.failure.path,
+                    error.as_ref(),
+                    None,
+                );
+            } else {
+                startup_failure::show_report(&report);
+            }
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+
+    let (logger_reload, jobs_capture) = match init::logging::init(&mut profilers, &paths) {
+        Ok(logging) => logging,
+        Err(error) => {
+            let path = match &error {
+                init::logging::Error::CreateWriter { path, .. }
+                | init::logging::Error::CreateDirectory { path, .. } => path.clone(),
+                _ => paths.app_logs_dir().into_std_path_buf(),
+            };
+            let mut report = startup_failure::Report::from_error_with_backup(
+                &error,
+                startup_failure::StartupStage::Setup,
+                &startup_paths,
+                backup.as_ref(),
+            );
+            report.failure.kind = startup_failure::FailureKind::Logging;
+            report.failure.path = Some(path);
+            startup_failure::show_report(&report);
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    let startup_logging = init::logging::LoggingShutdown(logger_reload.clone());
+    tracing::info!(
+        pre_logging_ms = started.elapsed().as_millis(),
+        "logging initialized"
+    );
+    let prepare_span = tracing::info_span!("prepare_app").entered();
+    if let Err(error) = init::init_config(&paths) {
+        startup_failure::show_internal(
+            error.as_ref(),
+            &startup_paths,
+            backup.as_ref(),
+            &startup_logging,
+        );
+        return std::process::ExitCode::FAILURE;
+    }
+    init::logging::refresh_from_config();
+
     let mut context = tauri::generate_context!();
     let executable_dir = match paths.app_install_dir() {
         Ok(directory) => directory.as_std_path(),
         Err(error) => {
-            startup_failure::show_one_shot(
-                startup_failure::FailureKind::Internal,
-                None,
+            startup_failure::show_internal(
                 &error,
-                None,
+                &startup_paths,
+                backup.as_ref(),
+                &startup_logging,
             );
             return std::process::ExitCode::FAILURE;
         }
@@ -185,11 +263,11 @@ pub fn run() -> std::process::ExitCode {
         }) {
             Ok(metadata) => metadata,
             Err(error) => {
-                startup_failure::show_one_shot(
-                    startup_failure::FailureKind::Internal,
-                    None,
+                startup_failure::show_internal(
                     &error,
-                    None,
+                    &startup_paths,
+                    backup.as_ref(),
+                    &startup_logging,
                 );
                 return std::process::ExitCode::FAILURE;
             }
@@ -197,11 +275,11 @@ pub fn run() -> std::process::ExitCode {
     let updater = match bundle::setup(&metadata, context.config_mut()) {
         Ok(updater) => updater,
         Err(error) => {
-            startup_failure::show_one_shot(
-                startup_failure::FailureKind::Internal,
-                None,
+            startup_failure::show_internal(
                 &error,
-                None,
+                &startup_paths,
+                backup.as_ref(),
+                &startup_logging,
             );
             return std::process::ExitCode::FAILURE;
         }
@@ -213,6 +291,9 @@ pub fn run() -> std::process::ExitCode {
     let exit_boundary = utils::exit::ExitBoundary::with_primary(launches.primary());
     #[cfg(any(not(desktop), feature = "e2e"))]
     let exit_boundary = utils::exit::ExitBoundary::default();
+    let setup_paths = startup_paths.clone();
+    let setup_backup = backup.clone();
+    let setup_logging = init::logging::LoggingShutdown(logger_reload);
     let mut builder = tauri::Builder::default()
         .manage(exit_boundary)
         // Deep links wait here until a frontend takes them; macOS can deliver
@@ -277,14 +358,6 @@ pub fn run() -> std::process::ExitCode {
             }
         })
         .setup(move |app| {
-            // Only the primary instance reaches this callback. Keep the legacy
-            // implementation's PathBuf API as a narrow compatibility adapter:
-            // both owners use the exact roots discovered once by chimera-paths.
-            let setup_paths = PathResolver::with_base_dirs(
-                paths.app_config_dir().as_std_path().to_path_buf(),
-                paths.app_data_dir().as_std_path().to_path_buf(),
-            );
-            let setup_failure_capture = parking_lot::Mutex::new(None);
             let failure_host = setup::TauriStartupFailureHost {
                 handle: app.handle().clone(),
             };
@@ -292,17 +365,6 @@ pub fn run() -> std::process::ExitCode {
             let result = setup::run_setup(
                 setup::StartupOwners::default(),
                 |owners| {
-                    // Do not use the reference directory helper here: it can remove a
-                    // file obstructing a root. Chimera must preserve user data on error.
-                    setup_paths.create_base_dirs()?;
-                    // Before Migration, initialize only the logger. Default
-                    // YAML files would alter baselines and snapshot contents.
-                    init::init_logging(&setup_paths)?;
-                    tracing::info!(
-                        pre_logging_ms = started.elapsed().as_millis(),
-                        "logging initialized"
-                    );
-
                     #[cfg(all(debug_assertions, not(feature = "e2e")))]
                     {
                         const SPECTA_BINDINGS_PATH: &str = "../../frontend/interface/src/ipc/bindings.ts";
@@ -338,8 +400,9 @@ pub fn run() -> std::process::ExitCode {
                     specta_builder.mount_events(app);
                     setup::setup(
                         app,
-                        setup_paths.clone(),
-                        paths.clone(),
+                        paths,
+                        jobs_capture,
+                        setup_backup.as_ref(),
                         metadata,
                         owners,
                         &setup_failure_capture,
@@ -411,13 +474,16 @@ pub fn run() -> std::process::ExitCode {
                     Ok(())
                 },
                 |error| {
-                    setup_failure_capture.lock().take().unwrap_or_else(|| {
-                        startup_failure::Report::from_error(
+                    let report = setup_failure_capture.lock().take().unwrap_or_else(|| {
+                        startup_failure::Report::from_error_with_backup(
                             error.as_ref(),
                             startup_failure::StartupStage::Setup,
                             &setup_paths,
+                            setup_backup.as_ref(),
                         )
-                    })
+                    });
+                    setup_logging.record_startup_failure(report.failure.detail.clone());
+                    report
                 },
                 &failure_host,
             );
@@ -426,14 +492,15 @@ pub fn run() -> std::process::ExitCode {
             result
         });
 
+    drop(prepare_span);
     let app = match builder.build(context) {
         Ok(app) => app,
         Err(error) => {
-            startup_failure::show_one_shot(
-                startup_failure::FailureKind::Internal,
-                None,
+            startup_failure::show_internal(
                 &error,
-                None,
+                &startup_paths,
+                backup.as_ref(),
+                &startup_logging,
             );
             return std::process::ExitCode::FAILURE;
         }
@@ -448,6 +515,7 @@ pub fn run() -> std::process::ExitCode {
         }
         tauri::RunEvent::Exit => {
             profilers.finish();
+            startup_logging.finish_blocking();
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             // The event loop can no longer complete scheduled UI work.
             // Release hotkey actors awaiting a main-thread result.

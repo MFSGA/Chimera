@@ -42,5 +42,16 @@
       "disabled": "Disabled"
     },
     "transparent_proxy": "Transparent Proxy"
+  },
+  "dialog": {
+    "storage_location": {
+      "config_dir": "config directory",
+      "data_dir": "data directory",
+      "unavailable": "The %{dir} %{path} is not available. It was set in %{file}.\n\nIf it is on a removable drive, connect the drive and choose Retry. Clash Chimera does not start with an empty directory in its place.",
+      "retry": "Retry"
+    },
+    "startup_failure": {
+      "exit": "Exit"
+    }
   }
 }

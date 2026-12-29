@@ -58,7 +58,13 @@ impl CoreLifecycleState {
         std::collections::BTreeMap<String, String>,
     )> {
         self.source_transaction()
-            .capture_reconcile_target(self.profiles_dir, app, clash, profiles, staged_content)
+            .capture_reconcile_target(
+                self.profiles_dir.as_ref(),
+                app,
+                clash,
+                profiles,
+                staged_content,
+            )
             .await
     }
 
@@ -70,7 +76,13 @@ impl CoreLifecycleState {
         staged_content: std::collections::BTreeMap<String, String>,
     ) -> anyhow::Result<RuntimeInputs> {
         self.source_transaction()
-            .capture_profile_inputs_for(self.profiles_dir, app, clash, profiles, staged_content)
+            .capture_profile_inputs_for(
+                self.profiles_dir.as_ref(),
+                app,
+                clash,
+                profiles,
+                staged_content,
+            )
             .await
     }
 
@@ -83,7 +95,7 @@ impl CoreLifecycleState {
         clash: chimera_config::clash::config::ClashConfig,
     ) -> anyhow::Result<RuntimeInputs> {
         self.source_transaction()
-            .capture_committed_profile_inputs_for(self.profiles_dir, app, clash)
+            .capture_committed_profile_inputs_for(self.profiles_dir.as_ref(), app, clash)
             .await
     }
 
@@ -107,7 +119,7 @@ impl CoreLifecycleState {
 
     pub async fn startup_target_identity(&self) -> anyhow::Result<String> {
         self.source_transaction()
-            .startup_target_identity(self.profiles_dir)
+            .startup_target_identity(self.profiles_dir.as_ref())
             .await
     }
 
@@ -265,7 +277,7 @@ impl CoreLifecycleState {
             self.content_reader.as_ref(),
             candidate,
             service_connected,
-            self.profiles_dir,
+            self.profiles_dir.as_ref(),
         )
         .await
         .map(|()| None)
@@ -328,7 +340,7 @@ impl CoreLifecycleState {
     ) -> anyhow::Result<()> {
         self.source_transaction()
             .reconcile_profiles(
-                self.profiles_dir,
+                self.profiles_dir.as_ref(),
                 || (self.legacy_service_connected)(),
                 profiles,
                 staged_content,

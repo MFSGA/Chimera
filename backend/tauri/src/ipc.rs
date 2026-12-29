@@ -1789,27 +1789,14 @@ pub fn get_custom_app_dir() -> Result<Option<String>> {
 pub async fn set_custom_app_dir(_app_handle: AppHandle, path: String) -> Result {
     #[cfg(windows)]
     {
-        let target = PathBuf::from(path);
-        if !target.is_absolute() {
-            return Err(IpcError::from(anyhow!("custom app dir must be absolute")));
-        }
-        let current = dirs::app_config_dir()?;
-        if current != target {
-            if target.starts_with(&current) {
-                return Err(IpcError::from(anyhow!(
-                    "custom app dir cannot be inside the current app config dir"
-                )));
-            }
-            fs_extra::dir::create_all(&target, false)
-                .map_err(|err| anyhow!("failed to create custom app dir: {err:?}"))?;
-            let mut options = fs_extra::dir::CopyOptions::new();
-            options.overwrite = true;
-            options.copy_inside = true;
-            fs_extra::dir::copy(&current, &target, &options)
-                .map_err(|err| anyhow!("failed to migrate app config dir: {err:?}"))?;
-        }
-        crate::utils::winreg::set_app_dir(&target)?;
-        return Ok(());
+        let paths = crate::host_paths::current().map_err(anyhow::Error::from)?;
+        set_custom_app_dir_for(
+            paths.config_location(),
+            paths.app_data_dir().as_std_path(),
+            std::path::Path::new(&path),
+            crate::utils::winreg::set_app_dir,
+        )
+        .map_err(IpcError::from)
     }
     #[cfg(not(windows))]
     {
@@ -1818,6 +1805,128 @@ pub async fn set_custom_app_dir(_app_handle: AppHandle, path: String) -> Result 
             "custom app dir is only supported on Windows"
         )))
     }
+}
+
+#[cfg(any(windows, test))]
+fn set_custom_app_dir_for(
+    config: &chimera_paths::ResolvedDir,
+    data: &std::path::Path,
+    target: &std::path::Path,
+    set_app_dir: impl FnOnce(&std::path::Path) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    use chimera_paths::DirSource;
+
+    anyhow::ensure!(target.is_absolute(), "custom app dir must be absolute");
+    // This compatibility command only writes AppDir. Reject stronger sources
+    // before copying anything until the storage relocation API owns this change.
+    match &config.source {
+        DirSource::Default | DirSource::LegacyRegistry => {}
+        DirSource::Portable => {
+            anyhow::bail!("the portable layout fixes the config directory beside the executable")
+        }
+        DirSource::Environment { variable } => {
+            anyhow::bail!("cannot change the config directory while {variable} is set")
+        }
+        DirSource::LocationFile { .. } => {
+            anyhow::bail!(
+                "cannot change the config directory while it is set by {}",
+                chimera_paths::LOCATION_FILE
+            )
+        }
+    }
+
+    let current = config.path.as_std_path();
+    if current != target {
+        check_config_copy_target(current, data, target)?;
+        dirs::create_dir_all(target)?;
+        let location_file = config.default.join(chimera_paths::LOCATION_FILE);
+        copy_config_contents(current, target, location_file.as_std_path())
+            .context("Copy failed. The original configuration is intact. Check the destination and retry with an empty directory.")?;
+    }
+    set_app_dir(target).context(
+        "Could not register the configuration directory. The original files are intact. Check the destination and retry with an empty directory.",
+    )
+}
+
+// This compatibility command can only copy into an empty directory. It
+// has no relocation transaction for merging or adopting another config.
+#[cfg(any(windows, test))]
+fn check_config_copy_target(
+    current: &std::path::Path,
+    data: &std::path::Path,
+    target: &std::path::Path,
+) -> anyhow::Result<()> {
+    use std::{fs, path::Component};
+    anyhow::ensure!(
+        target.parent().is_some() && !target.components().any(|part| part == Component::ParentDir),
+        "select a directory below the volume root without parent references"
+    );
+    let fold_case = |path: PathBuf| {
+        if cfg!(any(windows, target_os = "macos")) {
+            PathBuf::from(path.to_string_lossy().to_lowercase())
+        } else {
+            path
+        }
+    };
+    let mut ancestor = target;
+    while !ancestor.try_exists()? {
+        ancestor = ancestor.parent().context("unavailable config directory")?;
+    }
+    let resolved = fold_case(dunce::canonicalize(ancestor)?.join(target.strip_prefix(ancestor)?));
+    let current = fold_case(dunce::canonicalize(current)?);
+    let data = fold_case(dunce::canonicalize(data)?);
+    anyhow::ensure!(
+        !data.starts_with(&current),
+        "cannot copy the config directory when it contains the data directory"
+    );
+    for root in [current, data] {
+        anyhow::ensure!(
+            !resolved.starts_with(&root) && !root.starts_with(&resolved),
+            "custom app dir cannot overlap the current config or data directory"
+        );
+    }
+    if target.try_exists()? {
+        anyhow::ensure!(
+            fs::read_dir(target)?.next().transpose()?.is_none(),
+            "select an empty directory for the configuration"
+        );
+    }
+    Ok(())
+}
+
+// Copy the contents directly under AppDir. Never follow a link or replace
+// another file, including one created after the empty-directory check.
+#[cfg(any(windows, test))]
+fn copy_config_contents(
+    current: &std::path::Path,
+    target: &std::path::Path,
+    location_file: &std::path::Path,
+) -> anyhow::Result<()> {
+    use std::fs;
+    for entry in fs::read_dir(current)? {
+        let entry = entry?;
+        let source = entry.path();
+        if source == location_file {
+            continue;
+        }
+        let destination = target.join(entry.file_name());
+        let meta = fs::symlink_metadata(&source)?;
+        anyhow::ensure!(
+            !chimera_persistence::is_link(&meta) && (meta.is_file() || meta.is_dir()),
+            "cannot migrate linked or special config entry {}",
+            source.display()
+        );
+        if meta.is_dir() {
+            fs::create_dir(&destination)?;
+            copy_config_contents(&source, &destination, location_file)?;
+        } else {
+            let mut input = fs::File::open(&source)?;
+            let mut output = fs::File::create_new(&destination)?;
+            std::io::copy(&mut input, &mut output)?;
+            output.sync_all()?;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -2723,6 +2832,200 @@ mod tests {
         remove_web_storage_item,
     };
     use crate::core::storage::{Storage, StorageOperationError, StorageRevision, WebStorage};
+
+    #[test]
+    fn custom_app_dir_rejects_stronger_sources_before_copying_or_writing_app_dir() {
+        use chimera_paths::{DirSource, ResolvedDir};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = camino::Utf8Path::from_path(temp.path()).unwrap();
+        let current = root.join("current");
+        let target = root.join("target");
+        std::fs::create_dir(&current).unwrap();
+        std::fs::write(current.join("profiles.yaml"), b"original").unwrap();
+        for (source, reason) in [
+            (DirSource::Portable, "portable"),
+            (
+                DirSource::Environment {
+                    variable: "CLASH_CHIMERA_CONFIG_DIR".into(),
+                },
+                "CLASH_CHIMERA_CONFIG_DIR",
+            ),
+            (
+                DirSource::LocationFile {
+                    file: root.join("storage-location.yaml"),
+                },
+                "storage-location.yaml",
+            ),
+        ] {
+            let config = ResolvedDir {
+                source,
+                path: current.clone(),
+                default: root.join("default"),
+                shadowed: Vec::new(),
+            };
+            let error = super::set_custom_app_dir_for(
+                &config,
+                root.join("data").as_std_path(),
+                target.as_std_path(),
+                |_| panic!("must not change the registry for a fixed config directory"),
+            )
+            .unwrap_err();
+
+            assert!(error.to_string().contains(reason), "{error}");
+            assert!(!target.exists());
+            assert_eq!(
+                std::fs::read(current.join("profiles.yaml")).unwrap(),
+                b"original"
+            );
+        }
+    }
+
+    #[test]
+    fn custom_app_dir_allows_default_and_legacy_registry_sources() {
+        use chimera_paths::{DirSource, ResolvedDir};
+
+        for source in [DirSource::Default, DirSource::LegacyRegistry] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = camino::Utf8Path::from_path(temp.path()).unwrap();
+            let current = root.join("current");
+            let target = root.join("target");
+            let config = ResolvedDir {
+                source,
+                path: current.clone(),
+                default: current.clone(),
+                shadowed: Vec::new(),
+            };
+            std::fs::create_dir(&current).unwrap();
+            std::fs::write(current.join("profiles.yaml"), b"original").unwrap();
+            std::fs::create_dir(current.join("profiles")).unwrap();
+            std::fs::write(current.join("profiles/profile.yaml"), b"nested").unwrap();
+            std::fs::create_dir(&target).unwrap();
+            std::fs::create_dir(root.join("data")).unwrap();
+            let mut written = None;
+
+            super::set_custom_app_dir_for(
+                &config,
+                root.join("data").as_std_path(),
+                target.as_std_path(),
+                |path| {
+                    assert_eq!(
+                        std::fs::read(path.join("profiles.yaml")).unwrap(),
+                        b"original"
+                    );
+                    assert_eq!(
+                        std::fs::read(path.join("profiles/profile.yaml")).unwrap(),
+                        b"nested"
+                    );
+                    assert!(!path.join("current").exists());
+                    written = Some(path.to_owned());
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+            assert_eq!(written.as_deref(), Some(target.as_std_path()));
+            assert_eq!(
+                std::fs::read(current.join("profiles.yaml")).unwrap(),
+                b"original"
+            );
+        }
+    }
+
+    #[test]
+    fn custom_app_dir_failure_keeps_source_and_reports_how_to_retry() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = camino::Utf8Path::from_path(temp.path()).unwrap();
+        let paths =
+            chimera_paths::PathResolver::with_base_dirs(root.join("config"), root.join("data"));
+        paths.create_base_dirs().unwrap();
+        std::fs::write(paths.profiles_path(), b"original").unwrap();
+        std::fs::write(paths.location_file(), b"stays at default").unwrap();
+        let target = root.join("new");
+        let error = super::set_custom_app_dir_for(
+            paths.config_location(),
+            paths.app_data_dir().as_std_path(),
+            target.as_std_path(),
+            |_| anyhow::bail!("simulated registry write failure"),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("empty directory"));
+        assert!(
+            error
+                .root_cause()
+                .to_string()
+                .contains("registry write failure")
+        );
+        assert_eq!(std::fs::read(paths.profiles_path()).unwrap(), b"original");
+        assert_eq!(
+            std::fs::read(target.join("profiles.yaml")).unwrap(),
+            b"original"
+        );
+        assert_eq!(
+            std::fs::read(paths.location_file()).unwrap(),
+            b"stays at default"
+        );
+        assert!(!target.join(chimera_paths::LOCATION_FILE).exists());
+    }
+
+    #[test]
+    fn custom_app_dir_preserves_nonempty_and_overlapping_targets() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = camino::Utf8Path::from_path(temp.path()).unwrap();
+        let paths =
+            chimera_paths::PathResolver::with_base_dirs(root.join("config"), root.join("data"));
+        paths.create_base_dirs().unwrap();
+        let other = root.join("other");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("profiles.yaml"), b"other user's data").unwrap();
+        for target in [
+            other.clone(),
+            root.to_owned(),
+            root.join("config/inside"),
+            root.join("data/inside"),
+        ] {
+            super::set_custom_app_dir_for(
+                paths.config_location(),
+                paths.app_data_dir().as_std_path(),
+                target.as_std_path(),
+                |_| panic!("must not switch to an unsafe target"),
+            )
+            .unwrap_err();
+        }
+        assert_eq!(
+            std::fs::read(other.join("profiles.yaml")).unwrap(),
+            b"other user's data"
+        );
+        assert!(!root.join("config/inside").exists());
+        assert!(!root.join("data/inside").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn custom_app_dir_does_not_copy_through_links_or_publish_a_partial_copy() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = camino::Utf8Path::from_path(temp.path()).unwrap();
+        let paths =
+            chimera_paths::PathResolver::with_base_dirs(root.join("config"), root.join("data"));
+        paths.create_base_dirs().unwrap();
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(paths.app_config_dir(), &alias).unwrap();
+        let outside = root.join("outside");
+        std::fs::write(&outside, b"not configuration").unwrap();
+        std::os::unix::fs::symlink(&outside, paths.profiles_path()).unwrap();
+        for target in [alias.join("inside"), root.join("new-dir")] {
+            super::set_custom_app_dir_for(
+                paths.config_location(),
+                paths.app_data_dir().as_std_path(),
+                target.as_std_path(),
+                |_| panic!("must not register a failed copy"),
+            )
+            .unwrap_err();
+            assert!(!target.join("profiles.yaml").exists());
+        }
+        assert!(!alias.join("inside").exists());
+        assert_eq!(std::fs::read(outside).unwrap(), b"not configuration");
+    }
 
     #[test]
     fn generic_settings_patch_cannot_edit_sensitive_network_automation_policy() {

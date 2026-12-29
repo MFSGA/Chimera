@@ -159,9 +159,12 @@ fn startup_migrates_a_fresh_install_before_creating_stamped_profile_defaults() {
     let temp = tempfile::tempdir().unwrap();
     let config = temp.path().join("config");
     let data = temp.path().join("data");
-    std::fs::create_dir_all(&config).unwrap();
-    std::fs::create_dir_all(&data).unwrap();
-    let paths = PathResolver::with_base_dirs(config, data);
+    let resolved = chimera_paths::PathResolver::with_base_dirs(
+        config.try_into().unwrap(),
+        data.try_into().unwrap(),
+    );
+    resolved.create_base_dirs().unwrap();
+    let paths = PathResolver::from(&resolved);
     let capture = parking_lot::Mutex::new(None);
     assert!(!paths.chimera_config_path().exists());
     assert!(!paths.profiles_path().exists());
