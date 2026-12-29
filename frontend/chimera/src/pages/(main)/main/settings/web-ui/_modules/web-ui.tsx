@@ -1,5 +1,5 @@
 import {
-  openThat,
+  nativeCommands as commands,
   useClashInfo,
   useClashSetting,
   useSetting,
@@ -187,7 +187,11 @@ const WebUIItem = ({ url, index }: { url: string; index: number }) => {
         className="flex shrink-0 items-center gap-1"
         data-slot="web-ui-item-actions"
       >
-        <Button icon variant="flat" onClick={() => void openThat(formattedUrl)}>
+        <Button
+          icon
+          variant="flat"
+          onClick={() => void commands.openWebUrl(formattedUrl)}
+        >
           <OpenInNewRounded className="size-5" />
         </Button>
         <EditItemButton defaultUrl={url} index={index}>

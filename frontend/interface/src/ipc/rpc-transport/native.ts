@@ -3,7 +3,10 @@ import type {
   FileDialogFilter,
   NativeDialogButtons,
   NativeDialogKind,
+  ProfileFileOpener,
+  ProfileId,
 } from '../bindings';
+import type { SharedUnitMutationOutcome } from './client';
 import { createCommandTransport } from './command-transport';
 import { detectRuntime } from './runtime';
 
@@ -21,6 +24,16 @@ async function invoke<T>(method: string, params?: Record<string, unknown>) {
 }
 
 export const nativeCommands = {
+  openAppConfigDir: () => invoke<null>('open_app_config_dir'),
+  openAppDataDir: () => invoke<null>('open_app_data_dir'),
+  openCoreDir: () => invoke<null>('open_core_dir'),
+  openLogsDir: () => invoke<null>('open_logs_dir'),
+  openWebUrl: (url: string) => invoke<null>('open_web_url', { url }),
+  openThat: (path: string) => invoke<null>('open_that', { path }),
+  viewProfile: (uid: ProfileId) => invoke<null>('view_profile', { uid }),
+  openProfile: (uid: ProfileId) => invoke<null>('open_profile', { uid }),
+  setProfileFileOpener: (opener: ProfileFileOpener) =>
+    invoke<SharedUnitMutationOutcome>('set_profile_file_opener', { opener }),
   saveWindowSizeState: (label: string) =>
     invoke<null>('save_window_size_state', { label }),
   createMainWindow: () => invoke<null>('create_main_window'),

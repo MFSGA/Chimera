@@ -12,6 +12,7 @@ import {
   PROFILES_QUERY_KEY,
   TRANSPARENT_PROXY_STATUS_QUERY_KEY,
 } from './consts.js';
+import { nativeCommands } from './rpc-transport/native.js';
 
 /**
  * Application query and mutation descriptors, parallel to ref's
@@ -282,30 +283,28 @@ export const mutations = {
   }),
   viewProfile: mutationOptions({
     mutationKey: ['viewProfile'],
-    mutationFn: (input: Parameters<typeof commands.viewProfile>) =>
-      commands.viewProfile(...input),
-  }),
-  openNativeFileDialog: mutationOptions({
-    mutationKey: ['openNativeFileDialog'],
-    mutationFn: async (input: {
-      title: Parameters<typeof commands.openNativeFileDialog>[0];
-      filters: Parameters<typeof commands.openNativeFileDialog>[1];
-    }) =>
-      unwrapResult(
-        await commands.openNativeFileDialog(input.title, input.filters),
-      ),
+    mutationFn: (input: {
+      uid: Parameters<typeof nativeCommands.viewProfile>[0];
+    }) => nativeCommands.viewProfile(input.uid),
   }),
   openProfile: mutationOptions({
     mutationKey: ['openProfile'],
-    mutationFn: async (input: {
-      uid: Parameters<typeof commands.openProfile>[0];
-    }) => unwrapResult(await commands.openProfile(input.uid)),
+    mutationFn: (input: {
+      uid: Parameters<typeof nativeCommands.openProfile>[0];
+    }) => nativeCommands.openProfile(input.uid),
   }),
   setProfileFileOpener: mutationOptions({
     mutationKey: ['setProfileFileOpener'],
-    mutationFn: async (input: {
-      opener: Parameters<typeof commands.setProfileFileOpener>[0];
-    }) => unwrapResult(await commands.setProfileFileOpener(input.opener)),
+    mutationFn: (input: {
+      opener: Parameters<typeof nativeCommands.setProfileFileOpener>[0];
+    }) => nativeCommands.setProfileFileOpener(input.opener),
+  }),
+  openNativeFileDialog: mutationOptions({
+    mutationKey: ['openNativeFileDialog'],
+    mutationFn: (input: {
+      title: Parameters<typeof nativeCommands.openNativeFileDialog>[0];
+      filters: Parameters<typeof nativeCommands.openNativeFileDialog>[1];
+    }) => nativeCommands.openNativeFileDialog(input.title, input.filters),
   }),
   activateProfile: mutationOptions({
     mutationKey: ['activateProfile'],

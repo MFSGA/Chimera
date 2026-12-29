@@ -42,17 +42,6 @@ const PathButton = ({
   );
 };
 
-const runCommand = async (
-  command: () => Promise<
-    { status: 'ok'; data: unknown } | { status: 'error'; error: string }
-  >,
-) => {
-  const result = await command();
-  if (result.status === 'error') {
-    throw new Error(result.error);
-  }
-};
-
 export const SettingChimeraPath = () => {
   const handleMigrateConfigDir = () =>
     migrateConfigDir(m.settings_migrate_config_dir());
@@ -61,23 +50,23 @@ export const SettingChimeraPath = () => {
     { label: m.settings_migrate_config_dir(), onClick: handleMigrateConfigDir },
     {
       label: m.settings_debug_utils_open_config_directory(),
-      onClick: () => runCommand(openAppConfigDir),
+      onClick: openAppConfigDir,
     },
     {
       label: m.settings_debug_utils_open_data_directory(),
-      onClick: () => runCommand(openAppDataDir),
+      onClick: openAppDataDir,
     },
     {
       label: m.settings_debug_utils_open_core_directory(),
-      onClick: () => runCommand(openCoreDir),
+      onClick: openCoreDir,
     },
     {
       label: m.settings_debug_utils_open_log_directory(),
-      onClick: () => runCommand(openLogsDir),
+      onClick: openLogsDir,
     },
     {
       label: m.header_help_action_collect_logs(),
-      onClick: () => runCommand(collectLogs),
+      onClick: collectLogs,
     },
   ];
 

@@ -1,4 +1,4 @@
-import { commands, unwrapResult } from '@chimera/interface';
+import { openThat } from '@chimera/interface';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
 import { message } from '@/utils/notification';
@@ -11,7 +11,7 @@ export async function openExternal(href: string) {
     return;
   }
   try {
-    unwrapResult(await commands.openThat(href));
+    await openThat(href);
   } catch (error) {
     await message(formatError(error), {
       kind: 'error',

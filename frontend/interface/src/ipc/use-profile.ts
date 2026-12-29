@@ -196,8 +196,7 @@ export const useProfile = (options?: {
         ...result,
         items: items.map((item) => ({
           ...item,
-          view: async () =>
-            unwrapResult(await invokeMutation(viewProfile, [item.uid])),
+          view: () => invokeMutation(viewProfile, { uid: item.uid }),
           update: (option?: RemoteProfileOptionsPatch_Deserialize | null) =>
             update.mutateAsync({ uid: item.uid, option: option ?? null }),
           drop: () => drop.mutateAsync(item.uid),

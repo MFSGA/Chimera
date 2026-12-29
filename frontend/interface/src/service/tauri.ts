@@ -4,6 +4,7 @@ import {
   type UpdaterSummary,
 } from '../ipc/bindings';
 import { restartCoreSidecar } from '../ipc/core-mutation';
+import { nativeCommands } from '../ipc/rpc-transport/native';
 import { unwrapResult } from '../utils';
 
 export type IPSBResponse = IpsbResponse;
@@ -13,7 +14,7 @@ export const isAppImage = async () => {
 };
 
 export const openThat = async (path: string) => {
-  unwrapResult(await commands.openThat(path));
+  await nativeCommands.openThat(path);
 };
 
 export const collectEnvs = async (): Promise<string> => {

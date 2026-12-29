@@ -74,11 +74,12 @@ export * from './use-service-prompt';
 
 // manually added
 export const openUWPTool = commands.invokeUwpTool;
-export const openAppConfigDir = commands.openAppConfigDir;
-export const openAppDataDir = commands.openAppDataDir;
-export const openCoreDir = commands.openCoreDir;
-export const openLogsDir = commands.openLogsDir;
-export const collectLogs = commands.collectLogs;
+export const openAppConfigDir = nativeCommands.openAppConfigDir;
+export const openAppDataDir = nativeCommands.openAppDataDir;
+export const openCoreDir = nativeCommands.openCoreDir;
+export const openLogsDir = nativeCommands.openLogsDir;
+export const collectLogs = async () =>
+  unwrapResult(await commands.collectLogs());
 export const getCustomAppDir = commands.getCustomAppDir;
 export const setCustomAppDir = commands.setCustomAppDir;
 export async function migrateConfigDir(title: string) {
