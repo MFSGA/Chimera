@@ -40,6 +40,8 @@
 - 扫描成功时仍可能存在 `PR Edited (Blocked)`。从 [Dependency Dashboard](https://github.com/MFSGA/Chimera/issues/30) 核对分支，先备份并分离人工提交，获授权后逐个通过 Renovate 的 `rebase` 标签恢复。核验新提交的实际差异和 CI，不复用旧结果。原始报告仅留在本次 runner，报告缺失时工作流发出警告。
 - 如果 PR 由 Mend App 创建，检查 PR 作者、最新提交和 App 日志。自托管实例可能把另一实例的提交标为人工编辑。不要全局忽略作者或对已恢复的分支反复请求重建。
 - `serde_yaml_ng` 的 Cargo 版本条件 `0.10` 并非 Git 引用。仅对这个 fork 查询 `feat/specta-update` 的提交，保留版本条件、固定 SHA 和人工审查。更新时核对 runtime 的依赖与 Specta 类型。迁移解析器或 Renovate 原生支持指定引用后移除专用规则。
+- 开发版 Windows NSIS 和 Linux x86_64 AppImage 在打包后、上传前使用应用版本重签。安装包版本保持原有格式。macOS 沿用原签名。五个更新目标均在上传前核对签名版本和本次构建提交。`updater:nightly` 在替换直连和代理清单前检查每个签名中的版本及构建哈希。签名异常时需从同一提交重新构建对应产物，不能只改清单版本。
+- Linux 和 macOS 的开发版文件服务器镜像为可选项。`FILE_SERVER_TOKEN` 缺失或只有空白时跳过镜像上传和结果归档。配置后写入 `nightly/<七位提交哈希>`，镜像工具准备、上传或结果归档失败会告警。GitHub 主产物上传与签名检查仍为必需步骤。
 - 更改工作流的外部 Action 后，运行 `gh actions-lock` 更新 `.github/workflows/actions.lock`，审查版本和 SHA 差异，再执行 `gh actions-lock --no-fix` 与 `actionlint`。
 - PR/push 执行权限不等于有发布授权；Release/Dev 发布流程可能修改 Git tag、draft Release、资产、manifest 或签名，不能把预发布说成纯只读构建。
 

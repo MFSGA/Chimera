@@ -1,10 +1,14 @@
 {
   "extends": "./tsconfig.prepare.json",
   "files": [
+    "src/updater/updater-platforms.ts",
+    "src/updater/updater-platforms_test.ts",
     "src/updater/updater-nightly.ts",
     "src/updater/updater-nightly_test.ts"
   ],
   "include": [
+    "src/updater/updater-platforms.ts",
+    "src/updater/updater-platforms_test.ts",
     "src/updater/updater-nightly.ts",
     "src/updater/updater-nightly_test.ts",
     "src/updater/updater-manifest.ts",
