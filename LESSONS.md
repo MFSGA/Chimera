@@ -1667,3 +1667,18 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - Deriving an expected error with the same translation helper as the application hid missing interpolation. Independent checks produced `Invalid hotkey: {hotkey}` and `Hotkey is already assigned: {hotkey}`. The desktop translations needed the rust-i18n placeholder syntax `%{hotkey}`.
 - From `backend`, run `cargo test --offline --locked -p chimera --lib -- adapters::hotkey::`. Assert the submitted shortcut in the actual rejection and check that the persisted configuration and committed bindings stay unchanged. Check the entry, function, invalid shortcut and duplicate shortcut against independent values in all six locales. All 24 interpolation checks and both rejection cases passed. This [test fixture](docs/testing/contracts/hotkey-bindings.md) did not register global shortcuts.
+
+### 2026-12-29 — Subscription fetch panics reached fatal cleanup
+
+- Before `5ae61b2e`, an isolated subscription fetcher yielded then panicked. Import returned an error but the process hook had already requested fatal cleanup once. Refresh invoked it too and the caller was still waiting at the five-second limit. Catching the unwind alone did not prevent the hook from running.
+- Guard only the fetch and validation polls shared by both operations in `state/profiles/actor.rs::spawn_download`. Retain the actor's normal completion, cancellation and retry paths. From `backend`, run `cargo test --offline --locked -p chimera --lib fetch_panic_`. Both [isolated cases](docs/testing/contracts/profile-download-shutdown.md) returned the expected failure, preserved the prior state, allowed a successful next operation and recorded zero fatal callbacks. The fetcher was injected.
+
+### 2026-12-29 — A failed blocking Job could also request shutdown
+
+- In the separate Jobs test process before `bf022e8a`, the blocking handler panicked. Jobs recorded the failure and the retry succeeded, yet the process hook counted one fatal callback. Handling the join error was too late. The handler used another thread with its own panic policy.
+- Run the recoverable guard on that worker for the handler's duration. From `backend`, run `cargo test --offline --locked -p chimera-jobs --test panic_policy -- --nocapture`. The [blocking case](docs/testing/contracts/jobs-blocking-panic.md) checked the exact failure, retry, shutdown and original journal entry after reopening the temporary store. Fatal callbacks fell to zero. The test substituted the fatal callback and did not shut down the desktop.
+
+### 2026-12-29 — Temporary storage did not isolate legacy desktop tests
+
+- At `bf022e8a`, the Main and Legacy switch test passed but a temporary RPC database remained after exit. Redirecting temporary files alone left the legacy path facade free to discover the installed configuration. Two installed mirror timestamps matched the test runs. There was no earlier byte comparison. With disposable destinations the switch wrote the application mirror, and the client suite also wrote the clash guard overrides. The migration runner fixture kept a separate directory with its skipped step.
+- With `8098e5b5`, use an explicitly installed resolver or private unit-test roots, avoid global environment edits, keep the migration directory guard and let the parent remove the window fixture after child exit. Run the [desktop isolation checks](docs/testing/contracts/desktop-test-isolation.md) in default and all-feature builds. Both former isolation failures passed, and six repetitions of the five focused cases left empty roots. Reproducing the old lookup requires a disposable account or VM. Do not infer the content of previous settings from timestamps.
