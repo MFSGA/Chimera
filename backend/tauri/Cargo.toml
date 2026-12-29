@@ -273,6 +273,10 @@ objc2-app-kit = { version = "0.3.1", features = [
 objc2-foundation = { version = "0.3.1", features = ["NSGeometry"] }
 
 [dev-dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_System_Console",
+  "Win32_UI_WindowsAndMessaging",
+] }
 chimera-rpc-protocol = { path = '../chimera-rpc-protocol', features = ['local-client'] }
 chimera-scripts = { path = "../chimera-scripts", features = ["test-support"] }
 chimera-core = { path = "../chimera-core", features = ["test-support"] }

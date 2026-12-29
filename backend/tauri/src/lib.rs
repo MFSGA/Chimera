@@ -30,7 +30,7 @@ mod feat;
 mod features;
 mod service;
 mod setup;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 mod shutdown_hook;
 mod specta_export;
 mod startup_failure;
@@ -362,8 +362,9 @@ pub fn run() -> std::process::ExitCode {
                 setup::StartupOwners::default(),
                 |owners| {
                     transport_builder.mount_events(app);
-                    setup::setup(app, metadata, jobs_capture, paths.clone(), owners)
-                        .map_err(|error| startup_failure::StartupFailure::from_setup(&error, &paths))?;
+                    setup::setup(app, metadata, jobs_capture, paths.clone(), owners).map_err(
+                        |error| startup_failure::StartupFailure::from_setup(&error, &paths),
+                    )?;
                     app.manage(owners.clone());
                     core::updater::recover_interrupted_update();
                     let setup_failure = |error: anyhow::Error| {
@@ -407,25 +408,6 @@ pub fn run() -> std::process::ExitCode {
                     }
 
                     resolve::resolve_setup(app);
-
-                    #[cfg(windows)]
-                    {
-                        let app_handle = app.handle().clone();
-                        let stop_strategy = std::sync::Arc::clone(
-                            app.state::<std::sync::Arc<chimera_utils::process::AtomicStopStrategy>>()
-                                .inner(),
-                        );
-                        shutdown_hook::setup_shutdown_hook(move || {
-                            // Forced Windows session shutdown must not wait for a graceful core exit.
-                            stop_strategy.store(
-                                chimera_utils::process::StopStrategy::Kill,
-                                std::sync::atomic::Ordering::Release,
-                            );
-                            crate::log_err!(utils::exit::shutdown_before_exit_blocking(
-                                &app_handle
-                            ));
-                        }).map_err(setup_failure)?;
-                    }
 
                     #[cfg(desktop)]
                     if let Some(url) = &custom_scheme {
