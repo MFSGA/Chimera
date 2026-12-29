@@ -3,10 +3,7 @@
 
 use std::sync::Arc;
 
-use chimera_core::client::{
-    app_update::AppUpdateEventSink,
-    event_sink::{StateChanged, UiEventSink},
-};
+use chimera_core::client::{StateChanged, UiEventSink, app_update::AppUpdateEventSink};
 use chimera_rpc_protocol::EventName;
 use chimera_runtime_values::app_update::AppUpdateSnapshot;
 use serde::Serialize;

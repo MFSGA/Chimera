@@ -14,7 +14,7 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use crate::{
     bridge::{clash::LegacyClashBridge, verge::LegacyVergeBridge, window::LegacyWindowBridge},
     client::{ChimeraClient, ClientSetupArgs, LegacyBridgeSet, RuntimePaths, TauriUiEventSink},
-    utils::{init, path::PathResolver as LegacyPathResolver, task::spawn_tracked_on_tauri_runtime},
+    utils::{init, path::PathResolver as LegacyPathResolver},
 };
 
 const RESTART_BUDGET: u8 = 3;
@@ -272,7 +272,9 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     owners: &mut StartupOwners,
 ) -> Result<(), Error> {
     let app_handle = app.app_handle().clone();
-    let rpc_events = chimera_rpc::events::EventBus::new();
+    let rpc_events = chimera_rpc::events::EventBus::new_with_native(Arc::new(
+        crate::adapters::event_delivery::TauriEventDelivery::new(app_handle.clone()),
+    ));
     app.manage(rpc_events.clone());
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let main_thread_handoff = Arc::new(crate::desktop::main_thread::MainThreadHandoff::default());
@@ -420,8 +422,6 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let window: Arc<dyn WindowControl> = Arc::new(TauriWindowControl::new(app_handle.clone()));
 
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let service_updates = service.subscribe();
     let update_proxy_port = Arc::new(LegacySelfProxyPort);
     let app_update_backend: Arc<dyn chimera_core::client::app_update::AppUpdateBackend> =
         Arc::new(crate::adapters::app_update::TauriAppUpdateBackend::new(
@@ -430,11 +430,9 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
             bundle_metadata,
             system_proxy_source.clone(),
         ));
-    let app_update_events: Arc<dyn chimera_core::client::app_update::AppUpdateEventSink> =
-        Arc::new(crate::adapters::app_update::TauriAppUpdateEventSink::new(
-            app_handle.clone(),
-            rpc_events.clone(),
-        ));
+    let app_update_events: Arc<dyn chimera_core::client::app_update::AppUpdateEventSink> = Arc::new(
+        chimera_rpc::events::BusAppUpdateEventSink::new(rpc_events.clone()),
+    );
     let storage = chimera_core::storage::Storage::try_new(paths.storage_path().as_std_path())
         .context(OpenStorageSnafu)?;
     app.manage(storage.clone());
@@ -479,6 +477,8 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
             ))
         }),
     };
+    let ui_sink: Arc<dyn chimera_core::client::UiEventSink> =
+        Arc::new(chimera_rpc::events::BusUiEventSink::new(rpc_events.clone()));
     let client = ChimeraClient::try_new_with_args(ClientSetupArgs {
         storage,
         paths: paths.clone(),
@@ -520,6 +520,11 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     })
     .context(BuildClientSnafu)?;
     rust_i18n::set_locale(client.app_config_snapshot().language.as_str());
+    // Construction takes the shared subscriptions before reconciliation, stream
+    // activation or listener admission. The root owns every forwarding task.
+    for forwarder in chimera_rpc::forward::forwarders(&client, &rpc_events, ui_sink) {
+        tauri::async_runtime::spawn(track_until_shutdown(&tasks, &shutdown, forwarder));
+    }
     app.manage(crate::adapters::connection_details::ConnectionDetailSubscriptions::new());
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     tauri::async_runtime::spawn(track_until_shutdown(
@@ -550,15 +555,6 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         ))
         .context(StartRpcSnafu)?;
         app.manage(socket);
-        spawn_tracked_on_tauri_runtime(
-            &tasks,
-            local_rpc::observe_service(
-                service_updates,
-                rpc_events,
-                app_handle.clone(),
-                shutdown.child_token(),
-            ),
-        );
     }
     app.manage(client);
     owners.core = None;

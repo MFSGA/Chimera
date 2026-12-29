@@ -9,14 +9,11 @@ use chimera_config::application::UpdateSource;
 use chimera_contracts::bundle_metadata::BundleMetadata;
 use chimera_contracts::net::{SelfProxyPortSource, SystemProxySource};
 use chimera_core::client::app_update::{
-    AppUpdateBackend, AppUpdateDownloadProgress, AppUpdateEventSink, AppUpdateRelease,
-    AppUpdateSettings, AppUpdateSnapshot, PreparedAppUpdate, VerifiedAppUpdate,
+    AppUpdateBackend, AppUpdateDownloadProgress, AppUpdateRelease, AppUpdateSettings,
+    PreparedAppUpdate, VerifiedAppUpdate,
 };
 use tauri_plugin_updater::{Update, UpdaterExt};
-use tauri_specta::Event as _;
 use tokio_util::sync::CancellationToken;
-
-use crate::adapters::events::AppUpdateStateChanged;
 
 struct DownloadCandidates(Vec<(UpdateSource, Update)>);
 
@@ -227,26 +224,6 @@ where
         "All update package sources failed:\n{}",
         errors.join("\n")
     ))
-}
-
-pub(crate) struct TauriAppUpdateEventSink(tauri::AppHandle, chimera_rpc::events::EventBus);
-
-impl TauriAppUpdateEventSink {
-    pub fn new(app: tauri::AppHandle, events: chimera_rpc::events::EventBus) -> Self {
-        Self(app, events)
-    }
-}
-
-impl AppUpdateEventSink for TauriAppUpdateEventSink {
-    fn publish(&self, snapshot: AppUpdateSnapshot) {
-        if let Err(error) = self.1.publish_serialized(
-            chimera_rpc_protocol::EventName::AppUpdateStateChanged,
-            &snapshot,
-        ) {
-            tracing::warn!(%error, "local RPC app update publication failed");
-        }
-        crate::log_err!(AppUpdateStateChanged(snapshot).emit(&self.0));
-    }
 }
 
 #[cfg(test)]

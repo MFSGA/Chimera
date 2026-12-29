@@ -641,6 +641,20 @@ impl ChimeraClient {
         self.inner.core_api.as_ref().map(CoreClientV2::status)
     }
 
+    pub fn subscribe_core_events(
+        &self,
+    ) -> Option<tokio::sync::broadcast::Receiver<CoreStatusProjection>> {
+        self.core_api().as_ref().map(|core| core.subscribe_events())
+    }
+
+    pub fn subscribe_service_events(
+        &self,
+    ) -> Option<tokio::sync::watch::Receiver<ServiceHostStatus>> {
+        self.service_actor()
+            .as_ref()
+            .map(|service| service.subscribe())
+    }
+
     /// Read the ref Service Actor directly, without asking the old Facade to
     /// reconstruct its own Service phase from a separate IPC status cache.
     pub fn service_actor_status(&self) -> Option<ServiceHostStatus> {

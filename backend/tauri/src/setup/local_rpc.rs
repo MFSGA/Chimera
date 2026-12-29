@@ -1,15 +1,11 @@
 //! Desktop composition of the reference local RPC owner.
-use crate::{adapters::events::ServiceStatusSummaryChangedEvent, client::ChimeraClient};
+use crate::client::ChimeraClient;
 use chimera_rpc::{
-    events::EventBus,
     http::{Frontend, HttpServerClient},
     local::control::LocalSocketClient,
 };
-use chimera_rpc_protocol::EventName;
-use chimera_runtime_values::observation::ServiceStatusSummary;
 use std::{path::PathBuf, sync::Arc};
 use tauri::Manager as _;
-use tauri_specta::Event as _;
 
 pub(super) fn endpoint_override_from_environment() -> Option<PathBuf> {
     std::env::var_os("CHIMERA_LOCAL_RPC_ENDPOINT")
@@ -89,30 +85,6 @@ async fn spawn_remote_auth(
     .await
 }
 
-pub(super) async fn observe_service(
-    mut updates: tokio::sync::watch::Receiver<
-        chimera_core::actor_v2::service_router::ServiceHostStatus,
-    >,
-    events: EventBus,
-    app: tauri::AppHandle,
-    shutdown: tokio_util::sync::CancellationToken,
-) {
-    loop {
-        let status = updates.borrow_and_update().clone();
-        if let Err(error) = events.publish_serialized(EventName::ServiceStatusChanged, &status) {
-            tracing::warn!(%error, "local RPC service status publication failed");
-        }
-        // Only the summary is safe to broadcast to all desktop windows.
-        let summary = ServiceStatusSummary::from(&status);
-        crate::log_err!(ServiceStatusSummaryChangedEvent(summary).emit(&app));
-        tokio::select! {
-            biased;
-            () = shutdown.cancelled() => break,
-            result = updates.changed() => if result.is_err() { break; },
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,8 +94,10 @@ mod tests {
         tests::test_paths,
     };
     use chimera_contracts::auth::{CreateAccessTokenRequest, Grant, Role, TokenName};
+    use chimera_rpc::events::EventBus;
     use chimera_rpc::http::{HttpRoutes, routes::RpcHttpRoutes};
     use chimera_rpc::local::control::{LocalRoutes, RpcLocalRoutes};
+    use chimera_rpc_protocol::EventName;
     use std::time::Duration;
     use tauri::Manager;
     use tokio_util::{sync::CancellationToken, task::TaskTracker};

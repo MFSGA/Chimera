@@ -1,0 +1,167 @@
+//! Publishes the application's shared observations on the [`EventBus`], so
+//! every frontend of every shell receives them: core and service status,
+//! proxy changes, the Clash stream and the core log status.
+//!
+//! The sources are the facade's own subscriptions, so a
+//! shell only chooses where to run the returned futures. Which runtime spawns
+//! them and which owner tracks them until shutdown is the shell's decision.
+
+use std::{future::Future, pin::Pin, sync::Arc};
+
+use chimera_contracts::logs::CoreLogStatusSummary;
+use chimera_core::{
+    clash::ws::{ClashWsPacket, ClashWsUpdate},
+    client::{ChimeraClient, StateChanged, UiEventSink},
+};
+use chimera_rpc_protocol::{
+    EventName,
+    types::{CoreLogsChanged, CoreLogsSummaryChanged},
+};
+use chimera_runtime_values::{
+    core_status::CoreStatusInfo,
+    observation::{CoreStatusSummary, ServiceStatusSummary},
+};
+use serde::Serialize;
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::events::EventBus;
+
+/// One forwarding loop. It ends when its source closes.
+pub type Forwarder = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
+
+fn publish(events: &EventBus, name: EventName, payload: &impl Serialize) {
+    match serde_json::to_value(payload) {
+        Ok(payload) => events.publish(name.as_str(), payload),
+        Err(error) => {
+            tracing::warn!(%error, event = name.as_str(), "failed to serialize a shared event")
+        }
+    }
+}
+
+/// Subscribes to every shared source now and returns one forwarder per source.
+///
+/// Subscribing here closes the subscription gap before a forwarder first runs.
+/// Existing watch coalescing and bounded broadcast lag semantics are unchanged.
+/// `ui` receives the state-change hint a proxy change produces, like every other state hint.
+pub fn forwarders(
+    client: &ChimeraClient,
+    events: &EventBus,
+    ui: Arc<dyn UiEventSink>,
+) -> Vec<Forwarder> {
+    vec![
+        Box::pin(core_status(client, events.clone())),
+        Box::pin(proxy_changes(client, ui)),
+        Box::pin(service_status(client, events.clone())),
+        Box::pin(core_logs(client, events.clone())),
+        Box::pin(clash_ws(client.clone(), events.clone())),
+    ]
+}
+
+fn core_status(
+    client: &ChimeraClient,
+    events: EventBus,
+) -> impl Future<Output = ()> + Send + use<> {
+    let core_events = client.subscribe_core_events();
+    async move {
+        let Some(mut core_events) = core_events else {
+            return;
+        };
+        loop {
+            match core_events.recv().await {
+                Ok(status) => {
+                    let status = CoreStatusInfo::from(status);
+                    publish(&events, EventName::CoreStatusChanged, &status);
+                    publish(
+                        &events,
+                        EventName::CoreStatusSummaryChanged,
+                        &CoreStatusSummary::from(&status),
+                    );
+                }
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => break,
+            }
+        }
+    }
+}
+
+fn proxy_changes(
+    client: &ChimeraClient,
+    ui: Arc<dyn UiEventSink>,
+) -> impl Future<Output = ()> + Send + use<> {
+    let mut proxy_changes = client.subscribe_proxy_changes();
+    async move {
+        while proxy_changes.changed().await.is_ok() {
+            ui.state_changed(StateChanged::Proxies);
+        }
+    }
+}
+
+fn service_status(
+    client: &ChimeraClient,
+    events: EventBus,
+) -> impl Future<Output = ()> + Send + use<> {
+    let service_events = client.subscribe_service_events();
+    async move {
+        let Some(mut service_events) = service_events else {
+            return;
+        };
+        // The desktop also announces the initial Service observation.
+        service_events.mark_changed();
+        while service_events.changed().await.is_ok() {
+            let status = service_events.borrow_and_update().clone();
+            publish(&events, EventName::ServiceStatusChanged, &status);
+            publish(
+                &events,
+                EventName::ServiceStatusSummaryChanged,
+                &ServiceStatusSummary::from(&status),
+            );
+        }
+    }
+}
+
+fn core_logs(client: &ChimeraClient, events: EventBus) -> impl Future<Output = ()> + Send + use<> {
+    let mut logs = client.subscribe_core_logs();
+    async move {
+        while logs.changed().await.is_ok() {
+            let status = chimera_core::logs::query::safe_status(logs.borrow_and_update().clone());
+            publish(
+                &events,
+                EventName::CoreLogsChanged,
+                &CoreLogsChanged {
+                    status: status.clone(),
+                },
+            );
+            publish(
+                &events,
+                EventName::CoreLogsSummaryChanged,
+                &CoreLogsSummaryChanged {
+                    status: CoreLogStatusSummary::from(&status),
+                },
+            );
+        }
+    }
+}
+
+/// A receiver that fell behind is told the whole state again, as a reset.
+fn clash_ws(client: ChimeraClient, events: EventBus) -> impl Future<Output = ()> + Send + use<> {
+    let mut packets = client.subscribe_clash_ws();
+    async move {
+        loop {
+            let packet = match packets.recv().await {
+                Ok(packet) => packet,
+                Err(RecvError::Lagged(_)) => match client.clash_ws_snapshot().await {
+                    Ok(snapshot) => ClashWsPacket {
+                        sequence: snapshot.sequence,
+                        update: ClashWsUpdate::Reset(Box::new(snapshot)),
+                    },
+                    Err(error) => {
+                        tracing::warn!(%error, "failed to resync Clash streams");
+                        continue;
+                    }
+                },
+                Err(RecvError::Closed) => break,
+            };
+            publish(&events, EventName::ClashWs, &packet);
+        }
+    }
+}
