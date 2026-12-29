@@ -1526,10 +1526,22 @@ impl ProfileFileService {
     }
 }
 
+// The startup scan reads both sides without a user action. Follow valid
+// profile links, but avoid opening a FIFO or device as a regular file.
+fn read_profile_file(path: &Path) -> std::io::Result<String> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "profile must be a regular file",
+        ));
+    }
+    std::fs::read_to_string(path)
+}
+
 impl ProfileFsPort for ProfileFileService {
     fn read(&self, path: &ManagedProfilePath) -> Result<String> {
         let full = self.resolve(path)?;
-        std::fs::read_to_string(&full).context(ReadFileSnafu { path: &full })
+        read_profile_file(&full).context(ReadFileSnafu { path: &full })
     }
 
     fn write_atomic(&self, path: &ManagedProfilePath, content: &str) -> Result<()> {
@@ -1548,7 +1560,7 @@ impl ProfileFsPort for ProfileFileService {
     }
 
     fn read_external(&self, target: &ExternalProfilePath) -> Result<String> {
-        std::fs::read_to_string(target.as_path()).context(ReadExternalTargetSnafu {
+        read_profile_file(target.as_path()).context(ReadExternalTargetSnafu {
             target: target.clone(),
         })
     }
@@ -2108,6 +2120,33 @@ mod tests {
         assert_eq!(service.read(&path).unwrap(), "proxies: []\n");
         service.write_atomic(&path, "mode: rule\n").unwrap();
         assert_eq!(service.read(&path).unwrap(), "mode: rule\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn profile_reads_follow_regular_links_but_refuse_special_files() {
+        use std::os::unix::fs::symlink;
+
+        let (temp, service) = service();
+        service.ensure_profiles_root().unwrap();
+        let path = managed("mirror.yaml");
+        let linked = service.resolve(&path).unwrap();
+        let target = ExternalProfilePath::new(linked.to_string_lossy()).unwrap();
+        let regular = temp.path().join("source.yaml");
+        std::fs::write(&regular, "proxies: []\n").unwrap();
+        symlink(&regular, &linked).unwrap();
+        assert_eq!(service.read(&path).unwrap(), "proxies: []\n");
+        assert_eq!(service.read_external(&target).unwrap(), "proxies: []\n");
+
+        // Like a FIFO, a character device is not a regular profile file.
+        // /dev/null makes an accidental open return promptly in this test.
+        std::fs::remove_file(&linked).unwrap();
+        symlink("/dev/null", &linked).unwrap();
+        assert!(matches!(service.read(&path),
+            Err(ProfileFileError::ReadFile { source, .. }) if source.kind() == std::io::ErrorKind::InvalidInput));
+        assert!(matches!(service.read_external(&target),
+            Err(ProfileFileError::ReadExternalTarget { source, .. }) if source.kind() == std::io::ErrorKind::InvalidInput));
+        assert_eq!(std::fs::read_to_string(regular).unwrap(), "proxies: []\n");
     }
 
     #[test]
