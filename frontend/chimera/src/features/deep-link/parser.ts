@@ -1,4 +1,5 @@
 import { locales, type Locale } from '../../paraglide/runtime';
+import { parseInstallConfigDeepLink } from '../../utils/deep-link';
 
 export type SystemProxyDeepLinkMode = 'on' | 'off' | 'toggle';
 
@@ -47,24 +48,6 @@ const decodeSearchParam = (value: string | null) => {
   }
 };
 
-const parseInstallConfig = (url: URL): DeepLinkCommand => {
-  const subscribeUrl = url.searchParams.get('url');
-  if (!subscribeUrl) {
-    throw new Error('install-config requires a url parameter');
-  }
-
-  const parsedSubscribeUrl = new URL(subscribeUrl);
-  if (!['http:', 'https:'].includes(parsedSubscribeUrl.protocol)) {
-    throw new Error('subscription URL must use http or https');
-  }
-
-  return {
-    type: 'install-config',
-    url: subscribeUrl,
-    name: decodeSearchParam(url.searchParams.get('name')),
-  };
-};
-
 const parseSystemProxy = (url: URL): DeepLinkCommand => {
   const mode = url.searchParams.get('mode');
   if (mode !== 'on' && mode !== 'off' && mode !== 'toggle') {
@@ -89,9 +72,23 @@ export const parseDeepLink = (raw: string): DeepLinkCommand => {
     throw new Error(`unsupported deep-link protocol: ${url.protocol}`);
   }
 
-  switch (normalizeSchemePath(url)) {
-    case 'install-config':
-      return parseInstallConfig(url);
+  const path = normalizeSchemePath(url);
+  if (path.replace(/^\/+/, '').toLowerCase() === 'install-config') {
+    const parsed = parseInstallConfigDeepLink(raw);
+    if (!parsed) {
+      if (!url.searchParams.get('url')) {
+        throw new Error('install-config requires a url parameter');
+      }
+      throw new Error('subscription URL must use http or https');
+    }
+    return {
+      type: 'install-config',
+      url: parsed.url,
+      name: parsed.name ?? undefined,
+    };
+  }
+
+  switch (path) {
     case 'subscribe-remote-profile':
       return {
         type: 'subscribe-remote-profile',

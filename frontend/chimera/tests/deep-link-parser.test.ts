@@ -52,3 +52,44 @@ test('validates install-config URLs before execution', () => {
     /must use http or https/,
   );
 });
+
+test('the shared installer parser accepts platform URL shapes and decodes names once', () => {
+  for (const action of [
+    '//install-config',
+    '/install-config',
+    '//INSTALL-CONFIG/',
+  ]) {
+    assert.deepEqual(
+      parseDeepLink(
+        'chimera:' +
+          action +
+          '?url=https%3A%2F%2Fexample.org%2Fsub%3Fx%3D%252B&name=one%2520two',
+      ),
+      {
+        type: 'install-config',
+        url: 'https://example.org/sub?x=%2B',
+        name: 'one%20two',
+      },
+    );
+  }
+  assert.deepEqual(
+    parseDeepLink(
+      'chimera://install-config?url=http%3A%2F%2Fexample.org&name=%20',
+    ),
+    { type: 'install-config', url: 'http://example.org', name: undefined },
+  );
+});
+
+test('installer parsing keeps product routing and rejects unsupported URLs', () => {
+  for (const command of [
+    'clash://install-config?url=https%3A%2F%2Fexample.org',
+    'clash-nyanpasu://install-config?url=https%3A%2F%2Fexample.org',
+    'chimera://install-config/extra?url=https%3A%2F%2Fexample.org',
+    'chimera://install-config',
+    'chimera:/install-config?url=ftp%3A%2F%2Fexample.org',
+    'chimera://install-config?url=not%20a%20URL',
+    'chimera://install-config?url=javascript%3Avoid(0)',
+  ]) {
+    assert.throws(() => parseDeepLink(command));
+  }
+});

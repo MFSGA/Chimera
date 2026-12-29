@@ -4,7 +4,6 @@
 use std::{str::FromStr, sync::Arc};
 
 use anyhow::Context;
-use tauri::Manager;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use super::main_thread::{MainThreadError, MainThreadExecutor, MainThreadHandoff, MainThreadTask};
@@ -12,6 +11,7 @@ use super::ports::{
     AcceleratorValidator, HotkeyAction, HotkeyActionSink, HotkeyParseError, ShortcutRegistrar,
     WindowControl, has_super_key,
 };
+use crate::desktop::first_run::{self, EntryTrigger};
 
 /// The accelerator rules the platform actually enforces: the shortcut plugin's
 /// own parser, plus the super-key requirement on top.
@@ -206,7 +206,7 @@ impl HotkeyActionSink for ChannelActionSink {
     }
 }
 
-/// The dashboard window, through the existing window helpers.
+/// The dashboard window, through the window manager.
 pub struct TauriWindowControl {
     app_handle: tauri::AppHandle,
 }
@@ -219,26 +219,10 @@ impl TauriWindowControl {
 
 #[async_trait::async_trait]
 impl WindowControl for TauriWindowControl {
+    /// Awaited by the hotkey pump, so two quick presses cannot interleave into
+    /// a no-op. Not on the main thread: building a window from a main-thread
+    /// handler can deadlock on Windows.
     async fn toggle_dashboard(&self) -> anyhow::Result<()> {
-        let app_handle = self.app_handle.clone();
-        let (done, wait) = tokio::sync::oneshot::channel();
-        // Window work belongs on the main thread; the caller is the hotkey
-        // pump, which runs on the async runtime.
-        self.app_handle
-            .run_on_main_thread(move || {
-                let label = crate::utils::resolve::configured_window_label(&app_handle);
-                if let Some(window) = app_handle.get_webview_window(label) {
-                    if let Err(error) = window.close() {
-                        tracing::warn!(%error, label, "failed to close dashboard window");
-                    }
-                } else {
-                    crate::utils::resolve::create_window(&app_handle);
-                }
-                let _ = done.send(());
-            })
-            .context("failed to schedule the dashboard toggle on the main thread")?;
-        // Awaited so two quick presses cannot interleave into a no-op.
-        wait.await
-            .context("the dashboard toggle did not run to completion")
+        first_run::open_app_entry(&self.app_handle, EntryTrigger::Hotkey)
     }
 }

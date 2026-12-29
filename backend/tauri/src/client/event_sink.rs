@@ -195,6 +195,10 @@ impl<R: Runtime> UiEventSink for TauriUiEventSink<R> {
         {
             tracing::warn!(%error, "RPC state invalidation publication failed");
         }
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        if matches!(state, StateChanged::NyanpasuConfig) {
+            crate::desktop::deep_link::wake_pending(&self.app_handle);
+        }
         crate::log_err!(StateChangedEvent(state).emit(&self.app_handle));
     }
 

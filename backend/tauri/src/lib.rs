@@ -1,6 +1,4 @@
 use tauri::Manager;
-#[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
-use tauri_plugin_deep_link::DeepLinkExt;
 
 use crate::utils::{init, path::PathResolver, resolve};
 
@@ -26,7 +24,6 @@ mod cmds {
 mod config;
 mod consts;
 mod core;
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod desktop;
 mod enhance;
 mod feat;
@@ -332,12 +329,10 @@ pub fn run() -> std::process::ExitCode {
         .manage(init::logging::LoggingShutdown(logger_reload.clone()))
         // Deep links wait here until a frontend takes them; macOS can deliver
         // one before setup runs.
-        .manage(crate::ipc::PendingDeepLink::default())
+        .manage(crate::ipc::system::os::PendingDeepLinks::default())
         .invoke_handler(invoke_handler);
     #[cfg(feature = "e2e")]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
-    #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_deep_link::init());
     let builder = builder
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_shell::init())
@@ -430,14 +425,30 @@ pub fn run() -> std::process::ExitCode {
                         })?;
                     }
 
-                    #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
-                    app.deep_link().register_all()?;
-
                     #[cfg(desktop)]
                     if let Some(url) = &custom_scheme {
                         desktop::deep_link::deliver(app.handle(), url);
                     }
-
+                    // The Windows installer owns release registration. E2E
+                    // binaries must never become the desktop's scheme handler.
+                    #[cfg(all(desktop, not(feature = "e2e"), any(not(windows), debug_assertions)))]
+                    match tauri::utils::platform::current_exe() {
+                        Ok(executable) => {
+                            if let Err(error) = desktop::deep_link::register(
+                                &executable,
+                                &app.config().identifier,
+                                app.package_info().name.as_str(),
+                            ) {
+                                tracing::warn!(
+                                    error = %snafu::Report::from_error(&error),
+                                    "deep links are not registered"
+                                );
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "deep links are not registered");
+                        }
+                    }
                     Ok(())
                 },
                 |error| {
@@ -526,7 +537,10 @@ pub fn run() -> std::process::ExitCode {
         }
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Reopen { .. } => {
-            resolve::create_window(app_handle);
+            log_err!(desktop::first_run::open_app_entry(
+                app_handle,
+                desktop::first_run::EntryTrigger::User,
+            ));
         }
         _ => {}
     });

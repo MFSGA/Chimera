@@ -136,7 +136,6 @@ export const commands = {
     typedError<StunServerTest, string>(
       __TAURI_INVOKE('test_stun_server', { host, port }),
     ),
-  /**  later: check in the frontend */
   getPendingDeepLinks: () =>
     typedError<PendingDeepLinkEntry[], string>(
       __TAURI_INVOKE('get_pending_deep_links'),
@@ -919,6 +918,9 @@ export const events = {
   ),
   coreStatusChangedEvent: makeEvent<CoreStatusChangedEvent>(
     'core-status-changed-event',
+  ),
+  schemeRequestReceivedEvent: makeEvent<SchemeRequestReceivedEvent>(
+    'scheme-request-received-event',
   ),
   serviceStatusSummaryChangedEvent: makeEvent<ServiceStatusSummaryChangedEvent>(
     'service-status-summary-changed-event',
@@ -5975,6 +5977,15 @@ export type RuntimeTransformFailureDiagnostics = {
   script_type: ScriptType | null;
   message: string;
 };
+
+/**
+ *  Emitted to the frontend after a `chimera` custom-scheme deep
+ *  link joins [`PendingDeepLinks`]. It carries no URL: it only asks a listening
+ *  frontend to take the queue through [`get_pending_deep_links`].
+ *
+ *  Event name: `scheme-request-received-event` (derived by `tauri_specta`).
+ */
+export type SchemeRequestReceivedEvent = null;
 
 export type ScriptRuntime = 'javascript' | 'lua';
 
