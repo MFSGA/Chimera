@@ -3,6 +3,7 @@ import { unwrapResult } from '../utils';
 import { commands } from './bindings.js';
 import {
   CLASH_CONFIG_QUERY_KEY,
+  CLASH_CORE_QUERY_KEY,
   CLASH_PROXIES_PROVIDER_QUERY_KEY,
   CLASH_PROXIES_QUERY_KEY,
   CLASH_RULES_PROVIDER_QUERY_KEY,
@@ -20,6 +21,11 @@ import { nativeCommands } from './rpc-transport/native.js';
  * only, so keep typed query metadata outside generated bindings.
  */
 export const queries = {
+  getCoreVersion: (...args: Parameters<typeof nativeCommands.getCoreVersion>) =>
+    queryOptions({
+      queryKey: [CLASH_CORE_QUERY_KEY, ...args],
+      queryFn: () => nativeCommands.getCoreVersion(...args),
+    }),
   isTrayIconSet: (mode: Parameters<typeof commands.isTrayIconSet>[0]) =>
     queryOptions({
       queryKey: ['isTrayIconSet', mode],

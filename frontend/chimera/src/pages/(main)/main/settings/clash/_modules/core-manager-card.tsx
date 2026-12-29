@@ -1,5 +1,6 @@
 import {
-  inspectUpdater,
+  canUpdateCoreVersion,
+  hasNewerCoreVersion,
   useClashConnections,
   useClashCores,
   useCoreActorStatus,
@@ -10,15 +11,19 @@ import {
 } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
 import { CircularProgress } from '@chimera/ui/progress';
+import { Skeleton } from '@chimera/ui/skeleton';
 import TextMarquee from '@chimera/ui/text-marquee';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@chimera/ui/tooltip';
 import { cn } from '@chimera/utils';
 import ArrowRightAltRounded from '~icons/material-symbols/arrow-right-alt-rounded';
 import DeployedCodeUpdateOutlineRounded from '~icons/material-symbols/deployed-code-update-outline-rounded';
 import RestartAltRounded from '~icons/material-symbols/restart-alt-rounded';
-import { filesize } from 'filesize';
 import { AnimatePresence, motion } from 'motion/react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useState } from 'react';
+import {
+  run,
+  useCoreUpdateProgress,
+} from '@/components/activity/bridges/core-download';
 import {
   useBlockTask,
   useBlockTaskContext,
@@ -43,34 +48,14 @@ function useCoreUpdateTask(
   core?: ClashCore_Serialize | null,
   item?: ClashCoresDetail | null,
 ) {
-  const { query, updateCore } = useClashCores();
+  const api = useClashCores();
   const [updater, setUpdater] = useState<UpdaterSummary>();
 
   const task = useBlockTask(`core-manager-update-${core}`, async () => {
     try {
       if (!core) return;
       setUpdater(undefined);
-      const updaterId = await updateCore.mutateAsync(core);
-
-      if (updaterId == null) {
-        throw new Error('Failed to update');
-      }
-
-      // Ref polls serially: one inspection must finish before the next.
-      for (;;) {
-        const result = await inspectUpdater(updaterId);
-        setUpdater(result);
-        if (typeof result.state === 'object') {
-          throw new Error(result.state.failed);
-        }
-        if (typeof result.downloader.state === 'object') {
-          throw new Error(result.downloader.state.failed);
-        }
-        if (result.state === 'done') break;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-
-      await query.refetch();
+      await run({ core, api }, setUpdater);
 
       message(m.settings_clash_core_update_success() + (item?.name ?? ''), {
         kind: 'info',
@@ -84,49 +69,10 @@ function useCoreUpdateTask(
     }
   });
 
-  const progress = useMemo(() => {
-    if (!updater || !task.isPending) {
-      return 0;
-    }
-
-    const { downloaded, total } = updater.downloader;
-    if (total <= 0) {
-      return 0;
-    }
-
-    return Math.min((downloaded / total) * 100, 100);
-  }, [updater, task.isPending]);
-
-  const stateLabel = useMemo(() => {
-    if (!updater || !task.isPending) {
-      return null;
-    }
-
-    const state = updater.state;
-
-    if (state === 'downloading') {
-      const { downloaded, total, speed } = updater.downloader;
-      return `${filesize(downloaded, { standard: 'iec' })} / ${filesize(total, { standard: 'iec' })} · ${filesize(speed ?? 0, { standard: 'iec' })}/s`;
-    }
-
-    if (state === 'decompressing') {
-      return m.settings_clash_core_manager_card_decompressing();
-    }
-
-    if (state === 'replacing') {
-      return m.settings_clash_core_manager_card_replacing();
-    }
-
-    if (state === 'restarting') {
-      return m.settings_clash_core_manager_card_restarting();
-    }
-
-    if (state === 'done') {
-      return m.settings_clash_core_manager_card_done();
-    }
-
-    return null;
-  }, [updater, task.isPending]);
+  const { progress, stateLabel } = useCoreUpdateProgress(
+    updater,
+    task.isPending,
+  );
 
   return { task, progress, stateLabel };
 }
@@ -153,23 +99,64 @@ function UpdateProgressBar({
   );
 }
 
-const SkeletonLine = ({
-  className,
-  children,
+const CoreVersion = ({
+  core,
+  item,
+  isLoading,
+  updaterStateLabel,
+  skeletonClassName,
 }: {
-  className?: string;
-  children?: ReactNode;
-}) => (
-  <span
-    data-slot="core-manager-skeleton"
-    className={cn(
-      'bg-on-surface/10 inline-block animate-pulse rounded-full',
-      className,
-    )}
-  >
-    {children}
-  </span>
-);
+  core?: ClashCore_Serialize | null;
+  item?: ClashCoresDetail | null;
+  isLoading: boolean;
+  updaterStateLabel: string | null;
+  skeletonClassName: string;
+}) => {
+  if (updaterStateLabel) {
+    return <span className="text-ok">{updaterStateLabel}</span>;
+  }
+
+  if (isLoading) {
+    return (
+      <>
+        <Skeleton
+          variant="rounded"
+          className={cn('inline-block h-4', skeletonClassName)}
+          data-slot="core-manager-skeleton"
+        />
+        <span className="sr-only">
+          {m.settings_clash_core_manager_card_loading()}
+        </span>
+      </>
+    );
+  }
+
+  if (item?.versionReadError) {
+    return (
+      <span className="text-error">
+        {m.settings_clash_core_manager_card_version_read_error()}
+      </span>
+    );
+  }
+
+  if (
+    hasNewerCoreVersion(
+      core ?? undefined,
+      item?.currentVersion,
+      item?.latestVersion,
+    )
+  ) {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-x-1">
+        <span>{item?.currentVersion}</span>
+        <ArrowRightAltRounded />
+        <span className="text-ok">{item?.latestVersion}</span>
+      </span>
+    );
+  }
+
+  return item?.currentVersion;
+};
 
 function CoreItem({
   core,
@@ -187,9 +174,19 @@ function CoreItem({
   const { value: currentCore } = useSetting('core');
   const icon = useCoreIcon(core);
   const isSelected = core === currentCore;
-  const haveNewVersion = item.latestVersion
-    ? item.latestVersion !== item.currentVersion
-    : false;
+  // The current core is updated from the current-core panel above the list.
+  const canUpdate =
+    !isSelected &&
+    canUpdateCoreVersion(
+      core,
+      item.currentVersion,
+      item.latestVersion,
+      item.versionReadError,
+    );
+  const updateActionLabel = item.versionReadError
+    ? m.settings_clash_core_manager_card_reinstall_core()
+    : m.settings_clash_core_manager_card_click_to_update();
+
   const {
     task: updateCoreTask,
     progress,
@@ -226,27 +223,17 @@ function CoreItem({
         <TextMarquee>{item.name}</TextMarquee>
 
         <TextMarquee className="text-sm">
-          {updateCoreTask.isPending && updaterStateLabel ? (
-            <span className="text-emerald-700">{updaterStateLabel}</span>
-          ) : isLoading ? (
-            <SkeletonLine className="h-4 w-24">
-              <span className="sr-only">
-                {m.settings_clash_core_manager_card_loading()}
-              </span>
-            </SkeletonLine>
-          ) : haveNewVersion ? (
-            <span className="flex items-center gap-1">
-              <span>{item.currentVersion}</span>
-              <ArrowRightAltRounded />
-              <span className="text-emerald-700">{item.latestVersion}</span>
-            </span>
-          ) : (
-            item.currentVersion
-          )}
+          <CoreVersion
+            core={core}
+            item={item}
+            isLoading={isLoading}
+            updaterStateLabel={updaterStateLabel}
+            skeletonClassName="w-24"
+          />
         </TextMarquee>
       </div>
 
-      {haveNewVersion && (
+      {canUpdate && (
         <div className="m-2">
           <Tooltip>
             <TooltipTrigger asChild>
@@ -254,7 +241,7 @@ function CoreItem({
                 className="size-8"
                 variant="stroked"
                 icon
-                aria-label={m.settings_clash_core_manager_card_click_to_update()}
+                aria-label={updateActionLabel}
                 onClick={(event) => {
                   event.preventDefault();
                   event.stopPropagation();
@@ -270,9 +257,7 @@ function CoreItem({
               </Button>
             </TooltipTrigger>
 
-            <TooltipContent>
-              {m.settings_clash_core_manager_card_click_to_update()}
-            </TooltipContent>
+            <TooltipContent>{updateActionLabel}</TooltipContent>
           </Tooltip>
         </div>
       )}
@@ -373,9 +358,16 @@ export default function CoreManagerCard() {
     switchCoreTask.isPending ||
     restartSidecarTask.isPending ||
     actorTransition;
-  const haveNewVersion = currentCore?.latestVersion
-    ? currentCore.latestVersion !== currentCore.currentVersion
-    : false;
+  const canUpdate = canUpdateCoreVersion(
+    currentCoreKey,
+    currentCore?.currentVersion,
+    currentCore?.latestVersion,
+    currentCore?.versionReadError,
+  );
+  const updateActionLabel = currentCore?.versionReadError
+    ? m.settings_clash_core_manager_card_reinstall_core()
+    : m.settings_clash_core_manager_card_click_to_update();
+
   const currentCoreUpdate = useCoreUpdateTask(currentCoreKey, currentCore);
 
   return (
@@ -430,40 +422,25 @@ export default function CoreManagerCard() {
             <p className="truncate font-medium">{currentCore?.name ?? '-'}</p>
 
             <p className="flex items-center gap-1 text-sm">
-              {currentCoreUpdate.task.isPending &&
-              currentCoreUpdate.stateLabel ? (
-                <span className="text-emerald-700">
-                  {currentCoreUpdate.stateLabel}
-                </span>
-              ) : isLoading ? (
-                <SkeletonLine className="h-4 w-16">
-                  <span className="sr-only">
-                    {m.settings_clash_core_manager_card_loading()}
-                  </span>
-                </SkeletonLine>
-              ) : haveNewVersion ? (
-                <>
-                  <span>{currentCore?.currentVersion}</span>
-                  <ArrowRightAltRounded />
-                  <span className="text-emerald-700">
-                    {currentCore?.latestVersion}
-                  </span>
-                </>
-              ) : (
-                (currentCore?.currentVersion ?? '-')
-              )}
+              <CoreVersion
+                core={currentCoreKey}
+                item={currentCore}
+                isLoading={isLoading}
+                updaterStateLabel={currentCoreUpdate.stateLabel}
+                skeletonClassName="w-16"
+              />
             </p>
           </div>
 
           <div className="relative mr-2 flex items-center gap-3">
-            {haveNewVersion && (
+            {canUpdate && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     variant="stroked"
                     icon
                     disabled={isLocked}
-                    aria-label={m.settings_clash_core_manager_card_click_to_update()}
+                    aria-label={updateActionLabel}
                     onClick={() => void currentCoreUpdate.task.execute()}
                     loading={currentCoreUpdate.task.isPending}
                   >
@@ -471,9 +448,7 @@ export default function CoreManagerCard() {
                   </Button>
                 </TooltipTrigger>
 
-                <TooltipContent>
-                  {m.settings_clash_core_manager_card_click_to_update()}
-                </TooltipContent>
+                <TooltipContent>{updateActionLabel}</TooltipContent>
               </Tooltip>
             )}
 

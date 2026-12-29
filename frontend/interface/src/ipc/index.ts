@@ -43,6 +43,7 @@ export * from './use-native-proxies';
 export * from './use-proxy-group-icons';
 export * from './use-native-proxy-actions';
 /** 9 */
+export * from './core-version';
 export * from './use-clash-cores';
 export * from './use-config-features';
 /** 10 */

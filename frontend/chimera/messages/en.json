@@ -189,6 +189,8 @@
   "settings_clash_core_manager_card_restart_sidecar_success": "Restart core successfully",
   "settings_clash_core_manager_card_fetch_remote": "Check Updates",
   "settings_clash_core_manager_card_click_to_update": "Click to update",
+  "settings_clash_core_manager_card_version_read_error": "Could not read core version",
+  "settings_clash_core_manager_card_reinstall_core": "Reinstall core",
   "settings_clash_core_manager_card_decompressing": "Decompressing...",
   "settings_clash_core_manager_card_replacing": "Replacing...",
   "settings_clash_core_manager_card_restarting": "Restarting...",

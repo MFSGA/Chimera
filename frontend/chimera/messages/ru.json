@@ -189,6 +189,8 @@
   "settings_clash_core_manager_card_restart_sidecar_success": "Перезапуск ядра успешно",
   "settings_clash_core_manager_card_fetch_remote": "Проверить обновления",
   "settings_clash_core_manager_card_click_to_update": "Нажмите для обновления",
+  "settings_clash_core_manager_card_version_read_error": "Не удалось прочитать версию ядра",
+  "settings_clash_core_manager_card_reinstall_core": "Переустановить ядро",
   "settings_clash_core_manager_card_decompressing": "Распаковка...",
   "settings_clash_core_manager_card_replacing": "Замена...",
   "settings_clash_core_manager_card_restarting": "Перезапуск...",

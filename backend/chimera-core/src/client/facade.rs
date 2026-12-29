@@ -32,6 +32,7 @@ use chimera_contracts::{
     net::{ChangelogHttp, DirectEgress, DirectEgressProbe, NetworkDiagnostics},
     system_dns::SystemDnsCache,
 };
+use chimera_runtime_values::runtime_error::RuntimeError;
 use chimera_traffic::{
     ClosedCursor, ClosedPage, Dimension, Metric, ReportRequest, TrafficFilter, TrafficQuery,
     TrafficRange, TrafficReport, TrafficSummary, UsageCursor, UsageGroup, UsagePage,
@@ -58,6 +59,7 @@ pub struct ClientParts {
     pub app_updater: Option<AppUpdateClient>,
     pub changelog_http: Option<Arc<dyn ChangelogHttp>>,
     pub network_diagnostics: Arc<dyn NetworkDiagnostics>,
+    pub core_versions: Arc<dyn chimera_contracts::core_version::CoreVersionReader>,
     pub rule_provider_files: Arc<dyn chimera_contracts::rule_providers::RuleProviderFilePort>,
     pub icons: crate::service::icon::IconService,
     pub bundle_metadata: Option<BundleMetadata>,
@@ -113,6 +115,7 @@ pub(super) struct ChimeraClientInner {
     app_updater: Option<AppUpdateClient>,
     changelog_http: Option<Arc<dyn ChangelogHttp>>,
     network_diagnostics: Arc<dyn NetworkDiagnostics>,
+    core_versions: Arc<dyn chimera_contracts::core_version::CoreVersionReader>,
     rule_provider_files: Arc<dyn chimera_contracts::rule_providers::RuleProviderFilePort>,
     rule_provider_cache: Arc<super::rule_provider_content::RuleProviderContentCache>,
     icons: crate::service::icon::IconService,
@@ -214,6 +217,7 @@ impl ChimeraClient {
                 app_updater: parts.app_updater,
                 changelog_http: parts.changelog_http,
                 network_diagnostics: parts.network_diagnostics,
+                core_versions: parts.core_versions,
                 rule_provider_files: parts.rule_provider_files,
                 rule_provider_cache: Arc::new(
                     super::rule_provider_content::RuleProviderContentCache::default(),
@@ -305,6 +309,16 @@ impl ChimeraClient {
             .session_state
             .queue_window_save(label, geometry)?;
         Ok(())
+    }
+
+    pub async fn get_core_version(
+        &self,
+        core: chimera_config::application::ClashCore,
+    ) -> std::result::Result<String, RuntimeError> {
+        snafu::ResultExt::context(
+            self.inner.core_versions.read(core).await,
+            chimera_runtime_values::runtime_error::ReadCoreVersionSnafu,
+        )
     }
 
     pub async fn reconcile_core(&self) -> Result<()> {
@@ -1236,6 +1250,18 @@ mod tests {
         let mutations = Arc::new(recording_hotkeys::RecordingMutations::default());
         let mut window = crate::client::hotkey::ports::MockWindowControl::new();
         window.expect_toggle_dashboard().once().returning(|| Ok(()));
+        use chimera_contracts::core_version::CoreVersionError;
+        let mut reader = chimera_contracts::core_version::MockCoreVersionReader::new();
+        reader
+            .expect_read()
+            .withf(|core| *core == chimera_config::application::ClashCore::ChimeraClient)
+            .times(1)
+            .returning(|_| Ok("0.22.0".to_owned()));
+        reader
+            .expect_read()
+            .withf(|core| *core == chimera_config::application::ClashCore::ClashRs)
+            .times(1)
+            .returning(|core| Err(CoreVersionError::CoreVersionNotReported { core }));
         let client = ChimeraClient::with_parts(ClientParts {
             paths: paths.clone(),
             activity: crate::client::activity::ActivityLogClient::spawn_local(&shutdown, &tasks)
@@ -1254,6 +1280,7 @@ mod tests {
             app_updater: None,
             changelog_http: None,
             network_diagnostics: Arc::new(network),
+            core_versions: Arc::new(reader),
             rule_provider_files: Arc::new(
                 chimera_profile_io::rule_provider_fs::FsRuleProviderFileReader::new(paths.clone()),
             ),
@@ -1274,6 +1301,21 @@ mod tests {
             system_dns: Arc::new(dns),
             direct_egress: Arc::new(MockDirectEgressProbe::new()),
         });
+        assert_eq!(
+            client
+                .get_core_version(chimera_config::application::ClashCore::ChimeraClient)
+                .await
+                .unwrap(),
+            "0.22.0"
+        );
+        assert!(matches!(
+            client
+                .get_core_version(chimera_config::application::ClashCore::ClashRs)
+                .await,
+            Err(RuntimeError::ReadCoreVersion {
+                source: CoreVersionError::CoreVersionNotReported { .. }
+            })
+        ));
         assert_eq!(
             client.url_delay_test("https://example.test/", 204).await,
             Some(13)

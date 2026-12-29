@@ -1,7 +1,8 @@
 import {
+  ClashCores,
   isTauri,
   useClashConfig,
-  useClashCores,
+  useClashCoreVersion,
   useClashSetting,
   useCoreActorStatus,
   useCoreStatus,
@@ -324,10 +325,13 @@ const CurrentCoreCard = ({
   config: WidgetConfigs[WidgetId.CoreShortcuts];
 }) => {
   const interactive = useWidgetInteractive();
-  const { query: clashCores } = useClashCores();
   const { value: currentCoreKey } = useSetting('core');
   const currentCoreIcon = useCoreIcon(currentCoreKey);
-  const currentCore = currentCoreKey && clashCores.data?.[currentCoreKey];
+  const { data: currentVersion } = useClashCoreVersion(currentCoreKey);
+  const currentCoreName =
+    currentCoreKey && currentCoreKey in ClashCores
+      ? ClashCores[currentCoreKey as keyof typeof ClashCores]
+      : undefined;
   const actorStatusQuery = useCoreActorStatus();
   const coreStatusQuery = useCoreStatus({ enabled: !actorStatusQuery.data });
   const actorStatus = actorStatusQuery.data;
@@ -381,21 +385,21 @@ const CurrentCoreCard = ({
           <div className="min-w-0 flex-1" data-slot="core-info">
             <div
               className="flex min-w-0 items-center gap-2 text-base leading-5 font-semibold"
-              title={currentCore?.name || undefined}
+              title={currentCoreName || undefined}
               data-slot="core-name"
             >
               <TextMarquee className="min-w-0">
-                {currentCore?.name || '—'}
+                {currentCoreName || '—'}
               </TextMarquee>
             </div>
             {config.showVersion && (
               <div
                 className="text-on-surface-variant truncate text-xs leading-4 font-normal"
-                title={currentCore?.currentVersion || undefined}
+                title={currentVersion || undefined}
                 data-slot="core-version"
               >
                 <TextMarquee className="w-full">
-                  {currentCore?.currentVersion ?? '—'}
+                  {currentVersion ?? '—'}
                 </TextMarquee>
               </div>
             )}

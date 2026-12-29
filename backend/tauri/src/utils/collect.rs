@@ -1,18 +1,28 @@
 //! Desktop adapters for the shared ref diagnosis, with no separate log capture.
 use crate::client::ChimeraClient;
-use chimera_contracts::core_version::CoreVersionReader;
 use chimera_diagnose::{
     Action, Event, Step,
     archive::Archive,
     report::{CoreInfo, PageCapabilities, Report},
 };
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::path::{Path, PathBuf};
 
 fn home() -> Option<String> {
     dirs::home_dir().map(|path| path.to_string_lossy().into_owned())
+}
+
+fn add_core(
+    report: &mut Report,
+    core: chimera_config::application::ClashCore,
+    version: Result<String, String>,
+) -> Result<(), String> {
+    let error = version.as_ref().err().cloned();
+    report.core(CoreInfo {
+        name: core.binary_name().into(),
+        version: version.ok(),
+        error: error.clone(),
+    });
+    error.map_or(Ok(()), Err)
 }
 
 fn initial_report(page: PageCapabilities) -> Report {
@@ -61,19 +71,13 @@ fn diagnose(
             Step::Core,
             Box::new(|_, report, _| {
                 let core = client.get_app_config().map_err(|e| e.to_string())?.core;
-                let reader = chimera_os::core_version::SidecarCoreVersionReader::new(Arc::new(
-                    crate::adapters::core_version::TauriCoreVersionExecutableSource,
-                ));
-                let version = runtime
-                    .block_on(reader.read(core))
-                    .map_err(|e| e.to_string());
-                let error = version.as_ref().err().cloned();
-                report.core(CoreInfo {
-                    name: core.binary_name().into(),
-                    version: version.ok(),
-                    error: error.clone(),
-                });
-                error.map_or(Ok(()), Err)
+                add_core(
+                    report,
+                    core,
+                    runtime
+                        .block_on(client.get_core_version(core))
+                        .map_err(|e| e.to_string()),
+                )
             }),
         ),
     ];

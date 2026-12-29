@@ -1,5 +1,6 @@
 import type {
   AgentSkillInstallation,
+  ClashCore_Deserialize,
   CliInstallation,
   CliIntegration,
   CopyEnvOption,
@@ -29,6 +30,8 @@ async function invoke<T>(method: string, params?: Record<string, unknown>) {
 }
 
 export const nativeCommands = {
+  getCoreVersion: (coreType: ClashCore_Deserialize) =>
+    invoke<string>('get_core_version', { coreType }),
   getCliIntegration: () => invoke<CliIntegration>('get_cli_integration'),
   installCli: () => invoke<CliInstallation>('install_cli'),
   setCliUserPath: (enabled: boolean) =>

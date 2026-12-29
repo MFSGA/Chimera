@@ -1,7 +1,8 @@
 import {
+  canUpdateCoreVersion,
   ClashCore,
   ClashCoresDetail,
-  inspectUpdater,
+  hasNewerCoreVersion,
   useClashCores,
   type UpdaterSummary,
 } from '@chimera/interface';
@@ -12,12 +13,15 @@ import { Box, Button } from '@mui/material';
 import ListItem from '@mui/material/ListItem';
 import ListItemButton from '@mui/material/ListItemButton';
 import Tooltip from '@mui/material/Tooltip';
-import { isObject } from 'lodash-es';
 import { motion } from 'motion/react';
 import { useState } from 'react';
 import ClashRs from '@/assets/image/core/clash-rs.png';
 import ClashMeta from '@/assets/image/core/clash.meta.png';
 import Clash from '@/assets/image/core/clash.png';
+import {
+  run,
+  useCoreUpdateProgress,
+} from '@/components/activity/bridges/core-download';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
 import { message } from '@/utils/notification';
@@ -43,13 +47,6 @@ export const getImage = (core: ClashCore) => {
   }
 };
 
-const calcProgress = (data?: UpdaterSummary) => {
-  return (
-    (Number(data?.downloader?.downloaded) / Number(data?.downloader?.total)) *
-    100
-  );
-};
-
 const CardProgress = ({
   data,
   show,
@@ -57,15 +54,11 @@ const CardProgress = ({
   data?: UpdaterSummary;
   show?: boolean;
 }) => {
-  const parsedState = () => {
-    if (data?.downloader?.state) {
-      return 'waiting';
-    } else if (isObject(data?.downloader.state)) {
-      return data?.downloader.state.failed;
-    } else {
-      return data?.downloader.state;
-    }
-  };
+  const { progress, stateLabel } = useCoreUpdateProgress(data, !!show);
+  const phase =
+    data?.state === 'downloading'
+      ? m.settings_about_update_status_downloading()
+      : (stateLabel ?? m.settings_clash_core_manager_card_loading());
 
   return (
     <Box
@@ -96,14 +89,14 @@ const CardProgress = ({
         className="absolute left-0 h-full rounded-2xl transition-all"
         sx={(theme) => ({
           backgroundColor: alpha(theme.vars.palette.primary.main, 0.3),
-          width: `${calcProgress(data) < 10 ? 10 : calcProgress(data)}%`,
+          width: `${progress}%`,
         })}
       />
 
-      <div className="truncate capitalize">{parsedState()}</div>
+      <div className="truncate capitalize">{phase}</div>
 
       <div className="truncate">
-        {calcProgress(data).toFixed(0)}%{''}
+        {progress.toFixed(0)}%{' '}
         <span>({parseTraffic(data?.downloader.speed || 0)}/s)</span>
       </div>
     </Box>
@@ -138,11 +131,22 @@ export const ClashCoreItem = ({
   onClick,
   disabled = false,
 }: ClashCoreItemProps) => {
-  const { query, updateCore } = useClashCores();
+  const api = useClashCores();
 
-  const haveNewVersion = data.latestVersion
-    ? data.latestVersion !== data.currentVersion
-    : false;
+  const haveNewVersion = hasNewerCoreVersion(
+    core,
+    data.currentVersion,
+    data.latestVersion,
+  );
+  const canUpdate = canUpdateCoreVersion(
+    core,
+    data.currentVersion,
+    data.latestVersion,
+    data.versionReadError,
+  );
+  const updateActionLabel = data.versionReadError
+    ? m.settings_clash_core_manager_card_reinstall_core()
+    : m.settings_clash_core_update_tooltip();
 
   const [downloadState, setDownloadState] = useState(false);
 
@@ -151,38 +155,9 @@ export const ClashCoreItem = ({
   const handleUpdateCore = async () => {
     try {
       setDownloadState(true);
+      setUpdater(undefined);
 
-      const updaterId = await updateCore.mutateAsync(core);
-
-      if (!updaterId) {
-        throw new Error('Failed to update');
-      }
-
-      await new Promise<void>((resolve, reject) => {
-        const interval = setInterval(async () => {
-          const result = await inspectUpdater(updaterId);
-
-          setUpdater(result);
-
-          if (
-            isObject(result.downloader.state) &&
-            Object.prototype.hasOwnProperty.call(
-              result.downloader.state,
-              'failed',
-            )
-          ) {
-            reject(result.downloader.state.failed);
-            clearInterval(interval);
-          }
-
-          if (result.state === 'done') {
-            resolve();
-            clearInterval(interval);
-          }
-        }, 100);
-      });
-
-      await query.refetch();
+      await run({ core, api }, setUpdater);
 
       message(m.settings_clash_core_update_success() + data.name, {
         kind: 'info',
@@ -237,7 +212,11 @@ export const ClashCoreItem = ({
               )}
             </div>
 
-            <div className="truncate text-sm">{data.currentVersion}</div>
+            <div className="truncate text-sm">
+              {data.versionReadError
+                ? m.settings_clash_core_manager_card_version_read_error()
+                : data.currentVersion}
+            </div>
 
             {haveNewVersion && (
               <div className="truncate text-sm">
@@ -248,9 +227,10 @@ export const ClashCoreItem = ({
             )}
           </div>
 
-          {haveNewVersion && (
-            <Tooltip title={m.settings_clash_core_update_tooltip()}>
+          {canUpdate && (
+            <Tooltip title={updateActionLabel}>
               <Button
+                aria-label={updateActionLabel}
                 variant="text"
                 className="!size-8 !min-w-0"
                 loading={downloadState}
