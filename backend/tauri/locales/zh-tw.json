@@ -51,7 +51,72 @@
       "retry": "重試"
     },
     "startup_failure": {
-      "exit": "結束"
-    }
+      "unresolved_path": "無法解析路徑，請查看下方詳細資訊。",
+      "heading": "啟動失敗",
+      "path": "路徑",
+      "details": "詳細資訊",
+      "open_containing": "開啟所在目錄",
+      "open_backups": "開啟備份目錄",
+      "open_logs": "開啟記錄目錄",
+      "copy": "複製詳細資訊",
+      "copied": "已複製",
+      "copy_failed": "無法複製詳細資訊",
+      "open_failed": "無法開啟目錄",
+      "exit": "結束",
+      "directories": {
+        "description": "應用程式目錄無法使用。",
+        "recovery": "請檢查權限和剩餘磁碟空間。可攜版可移至可寫入的位置。"
+      },
+      "migration_failed": {
+        "description": "設定遷移未能完成。",
+        "recovery": "請修正回報的問題，或從可用備份還原設定。"
+      },
+      "newer_version": {
+        "description": "這些檔案由較新版本寫入。",
+        "recovery": "請安裝較新版本的 Clash Chimera，或還原相容的備份。"
+      },
+      "user_config": {
+        "description": "無法讀取或驗證設定檔。",
+        "recovery": "請修正下方檔案，或從備份目錄還原。"
+      },
+      "core_runtime_directory": {
+        "description": "核心執行目錄無法使用。",
+        "recovery": "請先檢查目錄權限。結束所有 Clash Chimera 程序後，可刪除此目錄並重新啟動。"
+      },
+      "jobs_database": {
+        "description": "工作資料庫無法使用。",
+        "recovery": "此檔案僅儲存工作歷程。可刪除或移走 jobs.redb 後重新啟動。"
+      },
+      "web_view2": {
+        "description": "WebView2 執行階段無法使用。",
+        "recovery": "請重新下載可攜版，或重新安裝 Clash Chimera。",
+        "portable_recovery": "請重新下載可攜式套件。",
+        "installed_recovery": "請重新安裝 Clash Chimera。"
+      },
+      "logging": {
+        "description": "應用程式記錄無法使用。",
+        "recovery": "請檢查記錄位置的權限和剩餘磁碟空間。"
+      },
+      "storage_location": {
+        "description": "儲存位置設定無法使用。",
+        "recovery": "請更正或刪除下方指出的環境變數或 storage-location.yaml，然後重新啟動。"
+      },
+      "permission": {
+        "description": "存取所需檔案或目錄遭拒。",
+        "recovery": "請檢查下方路徑的權限，確保目前帳戶可以讀寫。"
+      },
+      "busy": {
+        "description": "所需檔案或目錄正被佔用。",
+        "recovery": "請結束其他 Clash Chimera 程序並解除檔案佔用，然後重新啟動。"
+      },
+      "internal": {
+        "description": "內部錯誤導致應用程式無法啟動。",
+        "recovery": "請複製詳細資訊，並附上版本與記錄回報問題。"
+      }
+    },
+    "verified_migration_backup": "已驗證的遷移備份",
+    "startup_stage": "啟動階段",
+    "client_initialization": "應用程式初始化失敗。",
+    "check_startup_path": "請檢查下方路徑及錯誤詳情，並保留現有設定檔。"
   }
 }

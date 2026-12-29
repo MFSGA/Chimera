@@ -27,12 +27,15 @@ use chimera_migration::{
 #[serde(rename_all = "snake_case")]
 pub(crate) enum FailureKind {
     Directories,
-    StorageLocation,
-    Logging,
     MigrationFailed,
     NewerVersion,
     UserConfig,
+    CoreRuntimeDirectory,
     JobsDatabase,
+    WebView2,
+    Logging,
+    /// An environment variable or the location file names a directory that cannot be used.
+    StorageLocation,
     Permission,
     Busy,
     Internal,
@@ -50,6 +53,7 @@ pub(crate) struct StartupFailure {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum StartupStage {
+    PreTauri,
     Setup,
     Jobs,
     MigrationPrepare,
@@ -78,7 +82,7 @@ impl StartupFailure {
         paths: &PathResolver,
     ) -> Self {
         let default_kind = match stage {
-            StartupStage::Setup => FailureKind::Internal,
+            StartupStage::PreTauri | StartupStage::Setup => FailureKind::Internal,
             StartupStage::Jobs => FailureKind::JobsDatabase,
             StartupStage::MigrationPrepare | StartupStage::MigrationRun => {
                 FailureKind::MigrationFailed
@@ -203,7 +207,7 @@ impl StartupFailure {
             _ => default_kind,
         };
         let path = path.or_else(|| match stage {
-            StartupStage::Setup => None,
+            StartupStage::PreTauri | StartupStage::Setup => None,
             StartupStage::Jobs => Some(paths.jobs_path()),
             StartupStage::Storage => Some(paths.storage_path()),
             StartupStage::MigrationPrepare
@@ -248,6 +252,19 @@ pub(crate) fn migration_io_failure(error: &(dyn StdError + 'static)) -> Option<I
 }
 
 impl Report {
+    pub(crate) fn new(failure: StartupFailure, paths: &PathResolver) -> Self {
+        Self {
+            failure,
+            version: format!(
+                "Clash Chimera {} ({})",
+                crate::consts::BUILD_INFO.pkg_version,
+                crate::consts::BUILD_INFO.commit_hash
+            ),
+            logs_dir: paths.app_logs_dir(),
+            backups_dir: None,
+        }
+    }
+
     /// Convert a v2 migration-only Failure into the unchanged host-facing
     /// startup report. Never trust the child-provided root or backup hint as
     /// proof of recovery: the caller validates roots and the backup manifest.
@@ -279,20 +296,17 @@ impl Report {
             .or_else(|| failure.paths.last().cloned())
             .or_else(|| Some(paths.app_config_dir().to_owned()));
         let detail = failure.chain.join("\nCaused by: ");
-        Self {
-            failure: StartupFailure {
+        Self::new(
+            StartupFailure {
                 stage,
                 kind,
                 path,
                 detail,
                 revision: failure.revision,
             },
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-            logs_dir: paths.app_logs_dir(),
-            backups_dir: backup
-                .filter(|backup| backup.is_available())
-                .and_then(|backup| backup.path.parent().map(|path| path.to_owned())),
-        }
+            paths,
+        )
+        .with_verified_backup(backup)
     }
 
     pub(crate) fn from_error(
@@ -300,12 +314,7 @@ impl Report {
         stage: StartupStage,
         paths: &PathResolver,
     ) -> Self {
-        Self {
-            failure: StartupFailure::from_error(error, stage, paths),
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-            logs_dir: paths.app_logs_dir(),
-            backups_dir: None,
-        }
+        Self::new(StartupFailure::from_error(error, stage, paths), paths)
     }
 
     pub(crate) fn from_error_with_backup(
@@ -314,14 +323,17 @@ impl Report {
         paths: &PathResolver,
         backup: Option<&BackupInfo>,
     ) -> Self {
-        let mut report = Self::from_error(error, stage, paths);
+        Self::from_error(error, stage, paths).with_verified_backup(backup)
+    }
+
+    fn with_verified_backup(mut self, backup: Option<&BackupInfo>) -> Self {
         // Report the root only after the migration Runner has a committed,
         // still-present snapshot with a manifest. Never infer availability
         // from an existing backups directory alone.
-        report.backups_dir = backup
+        self.backups_dir = backup
             .filter(|backup| backup.is_available())
             .and_then(|backup| backup.path.parent().map(|path| path.to_owned()));
-        report
+        self
     }
 }
 
@@ -414,23 +426,39 @@ pub(crate) fn show_report(report: &Report) {
 }
 
 pub(crate) fn report_message(report: &Report) -> String {
+    let text = crate::cmds::startup_failed::report_text(report, rust_i18n::locale().as_ref());
+    report_message_with_text(report, &text)
+}
+
+pub(crate) fn report_message_with_text(
+    report: &Report,
+    text: &crate::cmds::startup_failed::StartupFailureText,
+) -> String {
     let failure = &report.failure;
     let location = failure
         .path
-        .as_deref()
+        .as_ref()
         .map(|path| path.display().to_string())
-        .unwrap_or_else(|| "unresolved path".to_owned());
-    let recovery = report
+        .unwrap_or_else(|| text.unresolved_path.clone());
+    let backup = report
         .backups_dir
         .as_ref()
-        .map(|path| format!("Verified migration backup: {}", path.display()))
-        .unwrap_or_else(|| {
-            "Check the reported path and permissions; do not remove existing configuration files."
-                .to_owned()
-        });
+        .map(|path| format!("\n\n{}: {}", text.verified_migration_backup, path.display()))
+        .unwrap_or_default();
     format!(
-        "Clash Chimera could not start during {:?} ({:?}).\n\nPath: {location}\n\n{recovery}\n\n{}",
-        failure.stage, failure.kind, failure.detail
+        "{}\n\n{}\n\n{}\n\n{}: {}{}\n\n{}: {} {} {:?} ({:?})\n\n{}",
+        text.heading,
+        text.description,
+        text.recovery,
+        text.path,
+        location,
+        backup,
+        text.details,
+        report.version,
+        text.during,
+        failure.stage,
+        failure.kind,
+        failure.detail
     )
 }
 
@@ -529,32 +557,35 @@ pub(crate) fn show_one_shot(
     error: &(dyn StdError + 'static),
     recovery_key: Option<&str>,
 ) {
-    let detail = snafu::Report::from_error(error).to_string();
-    tracing::error!(?kind, ?path, %detail, "application startup failed before Tauri setup");
-    let message = one_shot_message(kind, path.as_deref(), &detail, recovery_key);
+    let failure = StartupFailure {
+        stage: StartupStage::PreTauri,
+        revision: None,
+        kind,
+        path,
+        detail: snafu::Report::from_error(error).to_string(),
+    };
+    tracing::error!(kind = ?failure.kind, path = ?failure.path, error = %failure.detail, "application startup failed");
+    let message = one_shot_message(&failure, rust_i18n::locale().as_ref(), recovery_key);
     eprintln!("{message}");
     crate::utils::dialog::error_dialog(message);
 }
 
-/// The pre-Tauri discovery stage has no Setup owner or migration revision.
-/// Keep it distinct from the structured reports created at actual Setup boundaries.
-fn one_shot_message(
-    kind: FailureKind,
-    path: Option<&std::path::Path>,
-    detail: &str,
-    recovery_key: Option<&str>,
-) -> String {
-    let location = path
+fn one_shot_message(failure: &StartupFailure, locale: &str, recovery_key: Option<&str>) -> String {
+    let text = crate::cmds::startup_failed::text(failure.kind, locale);
+    let recovery = recovery_key.map_or(text.recovery, |key| {
+        let key = format!("dialog.startup_failure.{key}");
+        rust_i18n::t!(&key, locale = locale).into_owned()
+    });
+    let path = failure
+        .path
+        .as_ref()
         .map(|path| path.display().to_string())
-        .unwrap_or_else(|| "unresolved path".to_owned());
-    let recovery = recovery_key
-        .map(|key| format!("Recovery action: {key}"))
         .unwrap_or_else(|| {
-            "Check the reported path and permissions; do not remove existing configuration files."
-                .to_owned()
+            rust_i18n::t!("dialog.startup_failure.unresolved_path", locale = locale).into_owned()
         });
     format!(
-        "Clash Chimera could not start ({kind:?}).\n\nPath: {location}\n\n{recovery}\n\n{detail}"
+        "{}\n\n{}\n\n{}\n\n{}: {}\n\n{}",
+        text.heading, text.description, recovery, text.path, path, failure.detail
     )
 }
 
@@ -565,6 +596,66 @@ mod tests {
         runner::RevisionError,
         store::{MigrationStore, SchemaError},
     };
+
+    #[test]
+    fn webview_recovery_distinguishes_portable_and_installed_packages() {
+        let failure = StartupFailure {
+            stage: StartupStage::PreTauri,
+            kind: FailureKind::WebView2,
+            path: Some("package/WebView2".into()),
+            detail: "missing msedgewebview2.exe".to_owned(),
+            revision: None,
+        };
+        let portable = one_shot_message(&failure, "zh-cn", Some("web_view2.portable_recovery"));
+        let installed = one_shot_message(&failure, "zh-cn", Some("web_view2.installed_recovery"));
+        for message in [&portable, &installed] {
+            assert!(message.starts_with("启动失败"));
+            assert!(message.contains("WebView2 运行时不可用"));
+            assert!(message.contains("package/WebView2"));
+            assert!(message.contains("missing msedgewebview2.exe"));
+            assert!(!message.contains("web_view2."));
+        }
+        assert!(portable.contains("请重新下载便携版软件包。"));
+        assert!(!portable.contains("重新安装"));
+        assert!(installed.contains("请重新安装 Clash Chimera。"));
+        assert!(!installed.contains("便携版"));
+    }
+
+    #[test]
+    fn pre_tauri_errors_use_localized_recovery_even_without_a_path() {
+        for (locale, heading) in [
+            ("en", "Startup failed"),
+            ("ja", "起動できませんでした"),
+            ("ko", "시작하지 못했습니다"),
+            ("ru", "Не удалось запустить приложение"),
+            ("zh-cn", "启动失败"),
+            ("zh-tw", "啟動失敗"),
+        ] {
+            for kind in [
+                FailureKind::Directories,
+                FailureKind::StorageLocation,
+                FailureKind::Logging,
+                FailureKind::Internal,
+                FailureKind::WebView2,
+            ] {
+                let failure = StartupFailure {
+                    stage: StartupStage::PreTauri,
+                    kind,
+                    path: None,
+                    detail: "source error".into(),
+                    revision: None,
+                };
+                let message = one_shot_message(&failure, locale, None);
+                assert!(message.starts_with(heading), "{locale} {kind:?}: {message}");
+                assert!(message.ends_with("source error"));
+                assert!(!message.contains("dialog.startup_failure"));
+                assert!(!message.contains("Nyanpasu"));
+                if locale == "zh-cn" {
+                    assert!(message.contains("无法解析路径，请查看下方详情。"));
+                }
+            }
+        }
+    }
 
     #[test]
     fn unavailable_storage_retries_discovery_or_exits_without_creating_defaults() {
@@ -979,6 +1070,21 @@ mod tests {
         assert_eq!(user.failure.kind, FailureKind::UserConfig);
         assert_eq!(user.failure.path, Some(paths.app_config_dir().to_owned()));
         assert!(!user.failure.detail.is_empty());
+        let expected = format!(
+            "Clash Chimera {} ({})",
+            env!("CHIMERA_VERSION"),
+            env!("COMMIT_HASH")
+        );
+        assert_eq!(user.version, expected);
+        let labels = crate::cmds::startup_failed::report_text(&user, "zh-cn");
+        let message = report_message_with_text(&user, &labels);
+        assert!(message.contains(&expected));
+        assert!(message.contains("应用初始化失败"));
+        assert!(message.contains("请检查下方路径和错误详情"));
+        assert!(message.contains(&paths.app_config_dir().display().to_string()));
+        assert!(!message.contains("下方文件"));
+        assert!(!message.contains("备份目录"));
+        assert!(!message.contains("Clash Chimera Clash Chimera"));
 
         let setup = Report::from_error(&error, StartupStage::Setup, &paths);
         assert_eq!(setup.failure.kind, FailureKind::Internal);
@@ -1007,6 +1113,12 @@ mod tests {
         assert_eq!(report.failure.kind, FailureKind::UserConfig);
         assert_eq!(report.failure.path, Some(typed_config));
         assert!(report.failure.detail.contains("failed to read core kind"));
+        assert!(report.backups_dir.is_none());
+        let labels = crate::cmds::startup_failed::report_text(&report, "zh-cn");
+        let message = report_message_with_text(&report, &labels);
+        assert!(message.contains("无法读取或验证配置文件"));
+        assert!(message.contains("请检查下方路径和错误详情"));
+        assert!(!message.contains("备份目录"));
     }
 
     #[test]
@@ -1048,6 +1160,17 @@ mod tests {
             Some(&backup),
         );
         assert_eq!(report.backups_dir, Some(paths.backups_dir()));
+        let client = Report::from_error_with_backup(
+            &error,
+            StartupStage::TypedClient,
+            &paths,
+            Some(&backup),
+        );
+        let labels = crate::cmds::startup_failed::report_text(&client, "zh-cn");
+        let message = report_message_with_text(&client, &labels);
+        assert!(message.contains("已验证的迁移备份"));
+        assert!(message.contains("请检查下方路径和错误详情"));
+        assert!(!message.contains("下方文件"));
         let backed_up = backup.path.join("config/chimera-config.yaml");
         assert_eq!(std::fs::read(&backed_up).unwrap(), b"legacy yaml");
         std::fs::write(&backed_up, b"tampered!!!").unwrap();

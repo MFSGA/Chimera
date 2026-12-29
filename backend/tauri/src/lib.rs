@@ -19,21 +19,20 @@ mod bridge;
 mod client;
 #[cfg(desktop)]
 mod cmds;
+#[cfg(not(desktop))]
+mod cmds {
+    pub(crate) mod startup_failed;
+}
 mod config;
-/// 5
 mod consts;
-/// 3
 mod core;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod desktop;
-/// 7
 mod enhance;
-/// 6
 mod feat;
 mod features;
 mod service;
 mod setup;
-/// 8
 #[cfg(windows)]
 mod shutdown_hook;
 mod specta_export;
@@ -45,11 +44,9 @@ pub mod panic_reporter;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod startup_reporter;
 mod state;
-/// 4
 mod utils;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod widget;
-/// 9
 mod window;
 
 mod host_paths;
@@ -248,12 +245,18 @@ pub fn run() -> std::process::ExitCode {
     let executable_dir = match paths.app_install_dir() {
         Ok(directory) => directory.as_std_path(),
         Err(error) => {
-            startup_failure::show_internal(
+            let path = match &error {
+                chimera_paths::InstallDirError::NotUtf8 { path } => Some(path.clone()),
+                _ => None,
+            };
+            startup_logging.record_startup_failure(snafu::Report::from_error(&error).to_string());
+            startup_failure::show_one_shot(
+                startup_failure::FailureKind::Directories,
+                path,
                 &error,
-                &startup_paths,
-                backup.as_ref(),
-                &startup_logging,
+                None,
             );
+            startup_logging.finish_blocking();
             return std::process::ExitCode::FAILURE;
         }
     };
@@ -263,12 +266,25 @@ pub fn run() -> std::process::ExitCode {
         }) {
             Ok(metadata) => metadata,
             Err(error) => {
-                startup_failure::show_internal(
+                let path = match &error {
+                    bundle::Error::InspectWebview { path, .. }
+                    | bundle::Error::ValidateWebview { path } => Some(path.clone()),
+                    _ => None,
+                };
+                let recovery = if bundle::is_portable(executable_dir) {
+                    "web_view2.portable_recovery"
+                } else {
+                    "web_view2.installed_recovery"
+                };
+                startup_logging
+                    .record_startup_failure(snafu::Report::from_error(&error).to_string());
+                startup_failure::show_one_shot(
+                    startup_failure::FailureKind::WebView2,
+                    path,
                     &error,
-                    &startup_paths,
-                    backup.as_ref(),
-                    &startup_logging,
+                    Some(recovery),
                 );
+                startup_logging.finish_blocking();
                 return std::process::ExitCode::FAILURE;
             }
         };

@@ -51,7 +51,72 @@
       "retry": "重试"
     },
     "startup_failure": {
-      "exit": "退出"
-    }
+      "unresolved_path": "无法解析路径，请查看下方详情。",
+      "heading": "启动失败",
+      "path": "路径",
+      "details": "详情",
+      "open_containing": "打开所在目录",
+      "open_backups": "打开备份目录",
+      "open_logs": "打开日志目录",
+      "copy": "复制详情",
+      "copied": "已复制",
+      "copy_failed": "无法复制详情",
+      "open_failed": "无法打开目录",
+      "exit": "退出",
+      "directories": {
+        "description": "应用目录不可用。",
+        "recovery": "请检查权限和剩余磁盘空间。便携版可移至可写位置。"
+      },
+      "migration_failed": {
+        "description": "配置迁移未能完成。",
+        "recovery": "请修正报告的问题，或从可用备份恢复配置。"
+      },
+      "newer_version": {
+        "description": "这些文件由更新版本写入。",
+        "recovery": "请安装更新版本的 Clash Chimera，或恢复兼容的备份。"
+      },
+      "user_config": {
+        "description": "无法读取或验证配置文件。",
+        "recovery": "请修正下方文件，或从备份目录恢复。"
+      },
+      "core_runtime_directory": {
+        "description": "内核运行目录不可用。",
+        "recovery": "请先检查目录权限。退出所有 Clash Chimera 进程后，可删除此目录并重启。"
+      },
+      "jobs_database": {
+        "description": "任务数据库不可用。",
+        "recovery": "此文件仅保存任务历史。可删除或移走 jobs.redb 后重启。"
+      },
+      "web_view2": {
+        "description": "WebView2 运行时不可用。",
+        "recovery": "请重新下载便携版，或重新安装 Clash Chimera。",
+        "portable_recovery": "请重新下载便携版软件包。",
+        "installed_recovery": "请重新安装 Clash Chimera。"
+      },
+      "logging": {
+        "description": "应用日志不可用。",
+        "recovery": "请检查日志位置的权限和剩余磁盘空间。"
+      },
+      "storage_location": {
+        "description": "存储位置设置无法使用。",
+        "recovery": "请更正或删除下方指出的环境变量或 storage-location.yaml，然后重新启动。"
+      },
+      "permission": {
+        "description": "访问所需文件或目录被拒绝。",
+        "recovery": "请检查下方路径的权限，确保当前账户可以读写。"
+      },
+      "busy": {
+        "description": "所需文件或目录正被占用。",
+        "recovery": "请退出其他 Clash Chimera 进程并解除文件占用，然后重启。"
+      },
+      "internal": {
+        "description": "内部错误阻止了应用启动。",
+        "recovery": "请复制详情，并附上版本与日志提交问题。"
+      }
+    },
+    "verified_migration_backup": "已验证的迁移备份",
+    "startup_stage": "启动阶段",
+    "client_initialization": "应用初始化失败。",
+    "check_startup_path": "请检查下方路径和错误详情，并保留现有配置文件。"
   }
 }

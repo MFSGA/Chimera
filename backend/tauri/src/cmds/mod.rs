@@ -5,9 +5,13 @@ use std::{
     process::{Command, ExitCode},
 };
 
+use chimera_config::application::I18nLanguage;
 use chimera_paths::PathResolver;
 use clap::{Parser, Subcommand};
+use serde::Deserialize as _;
 use snafu::ResultExt as _;
+
+pub(crate) mod startup_failed;
 
 /// Internal children run before path discovery, the panic hook or any
 /// instance claim. In particular the migration child uses the parent's roots.
@@ -43,6 +47,18 @@ enum Commands {
         #[arg(raw = true)]
         args: Vec<OsString>,
     },
+}
+
+#[derive(clap::Parser, Debug)]
+#[command(disable_help_flag = true)]
+pub(crate) struct ReporterOptions {
+    /// Use the parent's application language instead of the OS UI language.
+    #[arg(long, value_parser = parse_reporter_language)]
+    pub(crate) language: Option<I18nLanguage>,
+}
+
+fn parse_reporter_language(value: &str) -> Result<I18nLanguage, serde::de::value::Error> {
+    I18nLanguage::deserialize(serde::de::value::StrDeserializer::new(value))
 }
 
 #[derive(Debug, snafu::Snafu)]
