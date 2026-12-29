@@ -1,3 +1,145 @@
+## [0.31.0] - 2026-12-29 13:11:08
+
+### ✅ Testing
+
+- **ci:** Retain Rust binding checks for Prettier upgrades by @MFSGA
+
+- **config:** Account for remote access as a dedicated settings command by @MFSGA
+
+- **e2e:** Verify the reloaded editor and selected file root by @MFSGA
+
+- **e2e:** Verify active controls and applied state across desktop transitions by @MFSGA
+
+- **frontend:** Align Vitest and Chromium suites with the pinned reference by @MFSGA
+
+- **profiles:** Resolve visible import controls before pointer actions by @MFSGA in [#643](https://github.com/MFSGA/Chimera/pull/643)
+
+- **rpc:** Include remote access and TLS reset in privacy projections by @MFSGA
+
+- **settings:** Verify desktop navigation groups and new settings pages by @MFSGA
+
+- **updater:** Reacquire the auto-check switch and verify reloads by @MFSGA
+
+- **webui:** Restore built browser coverage from 1221latest by @MFSGA
+
+### ✨ Features
+
+- **activity:** Retain session history with separate desktop and summary views by @MFSGA
+
+- **cli:** Inspect agent skills and safely refresh managed installations by @MFSGA
+
+- **cli:** Add capability-aware socket client and isolate verge-dev discovery by @MFSGA
+
+- **desktop:** Wire persisted RPC settings and bundle native CLI installation by @MFSGA
+
+- **desktop:** Opt in to same-user RPC and forward desktop events until shutdown by @MFSGA
+
+- **interface:** Share RPC transport and capability-aware browser hooks by @MFSGA
+
+- **ipc:** Authorize desktop CLI integration and expose core skill summaries by @MFSGA
+
+- **providers:** Align responsive cards and desktop inspection themes by @MFSGA
+
+- **providers:** Show provider nodes, delay history and subscription details by @MFSGA
+
+- **providers:** Inspect and search rule sets from the active runtime by @MFSGA
+
+- **rpc:** Integrate authenticated remote access, TLS, grants and session management by @MFSGA
+
+- **rpc:** Port same-user socket dispatch and event subscriptions by @MFSGA
+
+- **settings:** Add CLI and agent integrations with a read-only WebUI guide by @MFSGA
+
+- **webui:** Integrate authenticated browser pages and remote access settings by @MFSGA
+
+### 🐛 Bug Fixes
+
+- **ci:** Verify nightly updater versions and gate optional mirrors by @MFSGA
+
+- **ci:** Isolate frozen Deno tests from pnpm dependency updates by @MFSGA
+
+- **ci:** Mount CLI skills, verify bundle inputs and isolate PR closure by @MFSGA
+
+- **core:** Complete icon cache writes before returning by @MFSGA
+
+- **credits:** Attribute reviewed Lix binaries and caniuse-lite data by @MFSGA
+
+- **credits:** Account for the bundled Chimera CLI sidecar by @MFSGA
+
+- **deps:** Resolve the pinned YAML fork against its Specta branch by @MFSGA
+
+- **deps:** Satisfy the CSS parser peers required by lint updates by @MFSGA
+
+- **e2e:** Isolate provider cleanup from layout and locale checks by @MFSGA
+
+- **e2e:** Verify dashboard document replacement before reading restored state by @MFSGA
+
+- **e2e:** Wait for the traffic sidebar to settle before pointer actions by @MFSGA
+
+- **e2e:** Dismiss layout popups before testing tooltip hover by @MFSGA
+
+- **e2e:** Isolate main layout window size and preserve the cached language by @MFSGA
+
+- **e2e:** Recheck live controls and preserve evidence before cleanup by @MFSGA
+
+- **editor:** Wrap footer actions together at narrow widths as in upstream by @MFSGA
+
+- **frontend:** Keep subscription and provider update failures retryable (#641) by @MFSGA in [#641](https://github.com/MFSGA/Chimera/pull/641)
+
+- **legacy:** Defer log and rule measurements during resize by @MFSGA
+
+- **linux:** Route service elevation through the desktop polkit agent by @MFSGA
+
+- **manifest:** Use published Chimera Client stable and refresh the alpha revision by @MFSGA
+
+- **profiles:** Keep lifecycle task results consistent with committed changes (#642) by @MFSGA in [#642](https://github.com/MFSGA/Chimera/pull/642)
+
+- **profiles:** Isolate the sticky detail header below the side panel by @MFSGA
+
+- **providers:** Wait for profile identity and isolate health checks by @MFSGA
+
+- **router:** Freeze outgoing matches by route ID during transitions by @MFSGA
+
+- **rpc:** Align TLS connection limits, live certificate names and asset negotiation with ref by @MFSGA
+
+- **service:** Release the daemon only when leaving service mode by @MFSGA
+
+- **service:** Wait for mode changes and host handoff before showing fallback by @MFSGA
+
+- **service:** Distinguish confirmed user stops from failed core attempts by @MFSGA
+
+- **service:** Bind Unix updates to the desktop owner and retain the Windows update contract by @MFSGA
+
+- **service:** Require the 1.13 daemon contract and upgrade older running services by @MFSGA
+
+- **settings:** Follow upstream service actions and status events by @MFSGA
+
+- **settings:** Align service status and recovery actions across both interfaces by @MFSGA in [#644](https://github.com/MFSGA/Chimera/pull/644)
+
+- **ui:** Satisfy the lint rule on Windows platform detection by @MFSGA
+
+- **webui:** Keep navigation, log cursors and event refresh dependencies current by @MFSGA
+
+### 📚 Documentation
+
+- **ci:** Document Ubuntu and Windows validation and macOS packaging by @MFSGA
+
+- **ref:** Pin beddab478 and document desktop migration boundaries by @MFSGA
+
+- Record icon readback and service handoff regressions by @MFSGA
+
+### 🔨 Refactor
+
+- **scripts:** Organize generation release and updater modules by reference layout by @MFSGA
+
+### 🧹 Miscellaneous Tasks
+
+- **ui:** Regenerate data slots after desktop and remote settings migration by @MFSGA
+
+---
+
+**Full Changelog**: https://github.com/MFSGA/Chimera/compare/v0.30.1...v0.31.0
+
 ## [0.30.1] - 2026-12-24 07:00:49
 
 ### ✅ Testing
