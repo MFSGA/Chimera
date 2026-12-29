@@ -23,7 +23,7 @@ use super::{
     ChimeraAppConfigPatch, CoreLogSettings, I18nLanguage, IpLookupProvider, LoggingLevel,
     NetworkStatisticWidgetConfig, NetworkStatisticWidgetLogo, ProxiesSelectorMode, ReleaseChannel,
     StunServer, ThemeMode, TrafficRetention, TrayLeftClickAction, TrayMenuCloseBehavior,
-    TrayMenuMode, UpdateSource, WindowCloseSettingsPatch, WindowType,
+    TrayMenuMode, TrayNormalIconTone, UpdateSource, WindowCloseSettingsPatch, WindowType,
 };
 
 /// A patch of the ordinary preferences.
@@ -65,6 +65,7 @@ pub struct ApplicationPreferencesPatch {
     pub always_on_top: Option<bool>,
     pub tray_menu_mode: Option<TrayMenuMode>,
     pub tray_left_click_action: Option<TrayLeftClickAction>,
+    pub tray_normal_icon_tone: Option<TrayNormalIconTone>,
     pub window_close: WindowCloseSettingsPatch,
     pub network_statistic_widget: Option<NetworkStatisticWidgetConfig>,
     pub network_statistic_widget_logo: Option<NetworkStatisticWidgetLogo>,
@@ -122,6 +123,7 @@ impl TryFrom<ChimeraAppConfigPatch> for ApplicationPreferencesPatch {
             always_on_top,
             tray_menu_mode,
             tray_left_click_action,
+            tray_normal_icon_tone,
             window_close,
             network_statistic_widget,
             network_statistic_widget_logo,
@@ -180,6 +182,7 @@ impl TryFrom<ChimeraAppConfigPatch> for ApplicationPreferencesPatch {
             always_on_top,
             tray_menu_mode,
             tray_left_click_action,
+            tray_normal_icon_tone,
             window_close,
             network_statistic_widget,
             network_statistic_widget_logo,
@@ -223,6 +226,7 @@ impl From<ApplicationPreferencesPatch> for ChimeraAppConfigPatch {
             always_on_top,
             tray_menu_mode,
             tray_left_click_action,
+            tray_normal_icon_tone,
             window_close,
             network_statistic_widget,
             network_statistic_widget_logo,
@@ -261,6 +265,7 @@ impl From<ApplicationPreferencesPatch> for ChimeraAppConfigPatch {
             always_on_top,
             tray_menu_mode,
             tray_left_click_action,
+            tray_normal_icon_tone,
             window_close,
             network_statistic_widget,
             network_statistic_widget_logo,

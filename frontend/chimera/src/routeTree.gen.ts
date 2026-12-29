@@ -66,6 +66,7 @@ import { Route as mainMainProvidersRulesKeyRouteImport } from './pages/(main)/ma
 import { Route as mainMainProxiesGroupNameRouteImport } from './pages/(main)/main/proxies/group/$name'
 import { Route as mainMainSettingsAboutIndexRouteImport } from './pages/(main)/main/settings/about/index'
 import { Route as mainMainSettingsChimeraInterfaceRouteRouteImport } from './pages/(main)/main/settings/chimera/interface/route'
+import { Route as mainMainSettingsChimeraTrayRouteRouteImport } from './pages/(main)/main/settings/chimera/tray/route'
 import { Route as mainMainSettingsDebugIndexRouteImport } from './pages/(main)/main/settings/debug/index'
 import { Route as mainMainTopologyExitIndexRouteImport } from './pages/(main)/main/topology/exit/index'
 import { Route as mainMainTopologyFlowIndexRouteImport } from './pages/(main)/main/topology/flow/index'
@@ -97,6 +98,7 @@ import { Route as mainMainSettingsSystemProxyIndexRouteImport } from './pages/(m
 import { Route as mainMainSettingsSystemServiceIndexRouteImport } from './pages/(main)/main/settings/system/service/index'
 import { Route as mainMainSettingsChimeraInterfaceCustomCssIndexRouteImport } from './pages/(main)/main/settings/chimera/interface/custom-css/index'
 import { Route as mainMainSettingsChimeraInterfacePresetsIndexRouteImport } from './pages/(main)/main/settings/chimera/interface/presets/index'
+import { Route as mainMainSettingsChimeraTrayIconIndexRouteImport } from './pages/(main)/main/settings/chimera/tray/icon/index'
 
 const legacyRouteRoute = legacyRouteRouteImport.update({
   id: '/(legacy)',
@@ -404,6 +406,12 @@ const mainMainSettingsChimeraInterfaceRouteRoute =
     path: '/interface',
     getParentRoute: () => mainMainSettingsChimeraRouteRoute,
   } as any)
+const mainMainSettingsChimeraTrayRouteRoute =
+  mainMainSettingsChimeraTrayRouteRouteImport.update({
+    id: '/tray',
+    path: '/tray',
+    getParentRoute: () => mainMainSettingsChimeraRouteRoute,
+  } as any)
 const mainMainSettingsDebugIndexRoute =
   mainMainSettingsDebugIndexRouteImport.update({
     id: '/',
@@ -514,9 +522,9 @@ const mainMainSettingsChimeraShortcutsIndexRoute =
   } as any)
 const mainMainSettingsChimeraTrayIndexRoute =
   mainMainSettingsChimeraTrayIndexRouteImport.update({
-    id: '/tray/',
-    path: '/tray/',
-    getParentRoute: () => mainMainSettingsChimeraRouteRoute,
+    id: '/',
+    path: '/',
+    getParentRoute: () => mainMainSettingsChimeraTrayRouteRoute,
   } as any)
 const mainMainSettingsChimeraUpdatesIndexRoute =
   mainMainSettingsChimeraUpdatesIndexRouteImport.update({
@@ -590,6 +598,12 @@ const mainMainSettingsChimeraInterfacePresetsIndexRoute =
     path: '/presets/',
     getParentRoute: () => mainMainSettingsChimeraInterfaceRouteRoute,
   } as any)
+const mainMainSettingsChimeraTrayIconIndexRoute =
+  mainMainSettingsChimeraTrayIconIndexRouteImport.update({
+    id: '/icon/',
+    path: '/icon/',
+    getParentRoute: () => mainMainSettingsChimeraTrayRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof legacyIndexRoute
@@ -641,6 +655,7 @@ export interface FileRoutesByFullPath {
   '/main/topology/': typeof mainMainTopologyIndexRoute
   '/tray-menu/proxies/': typeof trayMenuTrayMenuProxiesIndexRoute
   '/main/settings/chimera/interface': typeof mainMainSettingsChimeraInterfaceRouteRouteWithChildren
+  '/main/settings/chimera/tray': typeof mainMainSettingsChimeraTrayRouteRouteWithChildren
   '/main/providers/proxies/$key': typeof mainMainProvidersProxiesKeyRoute
   '/main/providers/rules/$key': typeof mainMainProvidersRulesKeyRoute
   '/main/proxies/group/$name': typeof mainMainProxiesGroupNameRoute
@@ -678,6 +693,7 @@ export interface FileRoutesByFullPath {
   '/main/settings/system/service/': typeof mainMainSettingsSystemServiceIndexRoute
   '/main/settings/chimera/interface/custom-css/': typeof mainMainSettingsChimeraInterfaceCustomCssIndexRoute
   '/main/settings/chimera/interface/presets/': typeof mainMainSettingsChimeraInterfacePresetsIndexRoute
+  '/main/settings/chimera/tray/icon/': typeof mainMainSettingsChimeraTrayIconIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof legacyIndexRoute
@@ -752,6 +768,7 @@ export interface FileRoutesByTo {
   '/main/settings/system/service': typeof mainMainSettingsSystemServiceIndexRoute
   '/main/settings/chimera/interface/custom-css': typeof mainMainSettingsChimeraInterfaceCustomCssIndexRoute
   '/main/settings/chimera/interface/presets': typeof mainMainSettingsChimeraInterfacePresetsIndexRoute
+  '/main/settings/chimera/tray/icon': typeof mainMainSettingsChimeraTrayIconIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -806,6 +823,7 @@ export interface FileRoutesById {
   '/(main)/main/topology/': typeof mainMainTopologyIndexRoute
   '/(tray-menu)/tray-menu/proxies/': typeof trayMenuTrayMenuProxiesIndexRoute
   '/(main)/main/settings/chimera/interface': typeof mainMainSettingsChimeraInterfaceRouteRouteWithChildren
+  '/(main)/main/settings/chimera/tray': typeof mainMainSettingsChimeraTrayRouteRouteWithChildren
   '/(main)/main/providers/proxies/$key': typeof mainMainProvidersProxiesKeyRoute
   '/(main)/main/providers/rules/$key': typeof mainMainProvidersRulesKeyRoute
   '/(main)/main/proxies/group/$name': typeof mainMainProxiesGroupNameRoute
@@ -843,6 +861,7 @@ export interface FileRoutesById {
   '/(main)/main/settings/system/service/': typeof mainMainSettingsSystemServiceIndexRoute
   '/(main)/main/settings/chimera/interface/custom-css/': typeof mainMainSettingsChimeraInterfaceCustomCssIndexRoute
   '/(main)/main/settings/chimera/interface/presets/': typeof mainMainSettingsChimeraInterfacePresetsIndexRoute
+  '/(main)/main/settings/chimera/tray/icon/': typeof mainMainSettingsChimeraTrayIconIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -896,6 +915,7 @@ export interface FileRouteTypes {
     | '/main/topology/'
     | '/tray-menu/proxies/'
     | '/main/settings/chimera/interface'
+    | '/main/settings/chimera/tray'
     | '/main/providers/proxies/$key'
     | '/main/providers/rules/$key'
     | '/main/proxies/group/$name'
@@ -933,6 +953,7 @@ export interface FileRouteTypes {
     | '/main/settings/system/service/'
     | '/main/settings/chimera/interface/custom-css/'
     | '/main/settings/chimera/interface/presets/'
+    | '/main/settings/chimera/tray/icon/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -1007,6 +1028,7 @@ export interface FileRouteTypes {
     | '/main/settings/system/service'
     | '/main/settings/chimera/interface/custom-css'
     | '/main/settings/chimera/interface/presets'
+    | '/main/settings/chimera/tray/icon'
   id:
     | '__root__'
     | '/(legacy)'
@@ -1060,6 +1082,7 @@ export interface FileRouteTypes {
     | '/(main)/main/topology/'
     | '/(tray-menu)/tray-menu/proxies/'
     | '/(main)/main/settings/chimera/interface'
+    | '/(main)/main/settings/chimera/tray'
     | '/(main)/main/providers/proxies/$key'
     | '/(main)/main/providers/rules/$key'
     | '/(main)/main/proxies/group/$name'
@@ -1097,6 +1120,7 @@ export interface FileRouteTypes {
     | '/(main)/main/settings/system/service/'
     | '/(main)/main/settings/chimera/interface/custom-css/'
     | '/(main)/main/settings/chimera/interface/presets/'
+    | '/(main)/main/settings/chimera/tray/icon/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1507,6 +1531,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof mainMainSettingsChimeraInterfaceRouteRouteImport
       parentRoute: typeof mainMainSettingsChimeraRouteRoute
     }
+    '/(main)/main/settings/chimera/tray': {
+      id: '/(main)/main/settings/chimera/tray'
+      path: '/tray'
+      fullPath: '/main/settings/chimera/tray'
+      preLoaderRoute: typeof mainMainSettingsChimeraTrayRouteRouteImport
+      parentRoute: typeof mainMainSettingsChimeraRouteRoute
+    }
     '/(main)/main/settings/debug/': {
       id: '/(main)/main/settings/debug/'
       path: '/'
@@ -1635,10 +1666,10 @@ declare module '@tanstack/react-router' {
     }
     '/(main)/main/settings/chimera/tray/': {
       id: '/(main)/main/settings/chimera/tray/'
-      path: '/tray'
+      path: '/'
       fullPath: '/main/settings/chimera/tray/'
       preLoaderRoute: typeof mainMainSettingsChimeraTrayIndexRouteImport
-      parentRoute: typeof mainMainSettingsChimeraRouteRoute
+      parentRoute: typeof mainMainSettingsChimeraTrayRouteRoute
     }
     '/(main)/main/settings/chimera/updates/': {
       id: '/(main)/main/settings/chimera/updates/'
@@ -1723,6 +1754,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/main/settings/chimera/interface/presets/'
       preLoaderRoute: typeof mainMainSettingsChimeraInterfacePresetsIndexRouteImport
       parentRoute: typeof mainMainSettingsChimeraInterfaceRouteRoute
+    }
+    '/(main)/main/settings/chimera/tray/icon/': {
+      id: '/(main)/main/settings/chimera/tray/icon/'
+      path: '/icon'
+      fullPath: '/main/settings/chimera/tray/icon/'
+      preLoaderRoute: typeof mainMainSettingsChimeraTrayIconIndexRouteImport
+      parentRoute: typeof mainMainSettingsChimeraTrayRouteRoute
     }
   }
 }
@@ -1904,14 +1942,32 @@ const mainMainSettingsChimeraInterfaceRouteRouteWithChildren =
     mainMainSettingsChimeraInterfaceRouteRouteChildren,
   )
 
+interface mainMainSettingsChimeraTrayRouteRouteChildren {
+  mainMainSettingsChimeraTrayIndexRoute: typeof mainMainSettingsChimeraTrayIndexRoute
+  mainMainSettingsChimeraTrayIconIndexRoute: typeof mainMainSettingsChimeraTrayIconIndexRoute
+}
+
+const mainMainSettingsChimeraTrayRouteRouteChildren: mainMainSettingsChimeraTrayRouteRouteChildren =
+  {
+    mainMainSettingsChimeraTrayIndexRoute:
+      mainMainSettingsChimeraTrayIndexRoute,
+    mainMainSettingsChimeraTrayIconIndexRoute:
+      mainMainSettingsChimeraTrayIconIndexRoute,
+  }
+
+const mainMainSettingsChimeraTrayRouteRouteWithChildren =
+  mainMainSettingsChimeraTrayRouteRoute._addFileChildren(
+    mainMainSettingsChimeraTrayRouteRouteChildren,
+  )
+
 interface mainMainSettingsChimeraRouteRouteChildren {
   mainMainSettingsChimeraInterfaceRouteRoute: typeof mainMainSettingsChimeraInterfaceRouteRouteWithChildren
+  mainMainSettingsChimeraTrayRouteRoute: typeof mainMainSettingsChimeraTrayRouteRouteWithChildren
   mainMainSettingsChimeraIntegrationsIndexRoute: typeof mainMainSettingsChimeraIntegrationsIndexRoute
   mainMainSettingsChimeraLogsIndexRoute: typeof mainMainSettingsChimeraLogsIndexRoute
   mainMainSettingsChimeraPublicIpIndexRoute: typeof mainMainSettingsChimeraPublicIpIndexRoute
   mainMainSettingsChimeraRemoteAccessIndexRoute: typeof mainMainSettingsChimeraRemoteAccessIndexRoute
   mainMainSettingsChimeraShortcutsIndexRoute: typeof mainMainSettingsChimeraShortcutsIndexRoute
-  mainMainSettingsChimeraTrayIndexRoute: typeof mainMainSettingsChimeraTrayIndexRoute
   mainMainSettingsChimeraUpdatesIndexRoute: typeof mainMainSettingsChimeraUpdatesIndexRoute
   mainMainSettingsChimeraWidgetIndexRoute: typeof mainMainSettingsChimeraWidgetIndexRoute
 }
@@ -1920,6 +1976,8 @@ const mainMainSettingsChimeraRouteRouteChildren: mainMainSettingsChimeraRouteRou
   {
     mainMainSettingsChimeraInterfaceRouteRoute:
       mainMainSettingsChimeraInterfaceRouteRouteWithChildren,
+    mainMainSettingsChimeraTrayRouteRoute:
+      mainMainSettingsChimeraTrayRouteRouteWithChildren,
     mainMainSettingsChimeraIntegrationsIndexRoute:
       mainMainSettingsChimeraIntegrationsIndexRoute,
     mainMainSettingsChimeraLogsIndexRoute:
@@ -1930,8 +1988,6 @@ const mainMainSettingsChimeraRouteRouteChildren: mainMainSettingsChimeraRouteRou
       mainMainSettingsChimeraRemoteAccessIndexRoute,
     mainMainSettingsChimeraShortcutsIndexRoute:
       mainMainSettingsChimeraShortcutsIndexRoute,
-    mainMainSettingsChimeraTrayIndexRoute:
-      mainMainSettingsChimeraTrayIndexRoute,
     mainMainSettingsChimeraUpdatesIndexRoute:
       mainMainSettingsChimeraUpdatesIndexRoute,
     mainMainSettingsChimeraWidgetIndexRoute:

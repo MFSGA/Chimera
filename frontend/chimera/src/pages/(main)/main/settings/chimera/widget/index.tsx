@@ -4,6 +4,8 @@ import {
 } from '@chimera/interface';
 import { createFileRoute } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
+import { ProviderCapabilities } from '@/components/auth/provider-capabilities';
+import { ReadOnlyScope } from '@/components/auth/read-only-scope';
 import { PageTitle } from '@/components/page-title';
 import { m } from '@/paraglide/messages';
 import { formatError } from '@/utils';
@@ -80,7 +82,11 @@ function RouteComponent() {
           </SettingsGroup>
 
           {enabled && logo?.source === 'widget' && (
-            <NetworkStatisticWidgetIconConfig />
+            <ProviderCapabilities>
+              <ReadOnlyScope permissions={['system:write']}>
+                <NetworkStatisticWidgetIconConfig />
+              </ReadOnlyScope>
+            </ProviderCapabilities>
           )}
         </div>
       </div>

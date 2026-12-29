@@ -1410,6 +1410,7 @@ export type ApplicationPreferencesPatch_Deserialize = {
   always_on_top?: boolean | null;
   tray_menu_mode?: TrayMenuMode | null;
   tray_left_click_action?: TrayLeftClickAction | null;
+  tray_normal_icon_tone?: TrayNormalIconTone | null;
   window_close?: WindowCloseSettingsPatch_Deserialize;
   network_statistic_widget?: NetworkStatisticWidgetConfig | null;
   network_statistic_widget_logo?: NetworkStatisticWidgetLogo | null;
@@ -1459,6 +1460,7 @@ export type ApplicationPreferencesPatch_Serialize = {
   always_on_top?: boolean | null;
   tray_menu_mode?: TrayMenuMode | null;
   tray_left_click_action?: TrayLeftClickAction | null;
+  tray_normal_icon_tone?: TrayNormalIconTone | null;
   window_close: WindowCloseSettingsPatch_Serialize;
   network_statistic_widget?: NetworkStatisticWidgetConfig | null;
   network_statistic_widget_logo?: NetworkStatisticWidgetLogo | null;
@@ -1525,6 +1527,7 @@ export type ApplicationSettings_Deserialize = {
   always_on_top: boolean;
   tray_menu_mode: TrayMenuMode;
   tray_left_click_action: TrayLeftClickAction;
+  tray_normal_icon_tone: TrayNormalIconTone;
   window_close: WindowCloseSettings;
   network_statistic_widget: NetworkStatisticWidgetConfig;
   network_statistic_widget_logo: NetworkStatisticWidgetLogo;
@@ -1590,6 +1593,7 @@ export type ApplicationSettings_Serialize = {
   always_on_top: boolean;
   tray_menu_mode: TrayMenuMode;
   tray_left_click_action: TrayLeftClickAction;
+  tray_normal_icon_tone: TrayNormalIconTone;
   window_close: WindowCloseSettings;
   network_statistic_widget: NetworkStatisticWidgetConfig;
   network_statistic_widget_logo: NetworkStatisticWidgetLogo;
@@ -1732,6 +1736,7 @@ export type ChimeraAppConfigPatch_Deserialize = {
   always_on_top?: boolean | null;
   tray_menu_mode?: TrayMenuMode | null;
   tray_left_click_action?: TrayLeftClickAction | null;
+  tray_normal_icon_tone?: TrayNormalIconTone | null;
   window_close?: WindowCloseSettingsPatch_Deserialize;
   tray_menu_close_behavior?: TrayMenuCloseBehavior | null;
   network_statistic_widget?: NetworkStatisticWidgetConfig | null;
@@ -1783,6 +1788,7 @@ export type ChimeraAppConfigPatch_Serialize = {
   always_on_top?: boolean | null;
   tray_menu_mode?: TrayMenuMode | null;
   tray_left_click_action?: TrayLeftClickAction | null;
+  tray_normal_icon_tone?: TrayNormalIconTone | null;
   window_close?: WindowCloseSettingsPatch_Serialize;
   tray_menu_close_behavior?: TrayMenuCloseBehavior | null;
   network_statistic_widget?: NetworkStatisticWidgetConfig | null;
@@ -1859,6 +1865,8 @@ export type ChimeraAppConfig_Deserialize = {
   tray_menu_mode?: TrayMenuMode;
   /**  What a left click on the tray icon does. */
   tray_left_click_action?: TrayLeftClickAction;
+  /**  Which bundled logo the tray shows while no proxy is on. */
+  tray_normal_icon_tone?: TrayNormalIconTone;
   /**  Ref-style window close policy. A missing field preserves Destroy. */
   window_close?: WindowCloseSettings;
   tray_menu_close_behavior?: TrayMenuCloseBehavior;
@@ -1945,6 +1953,8 @@ export type ChimeraAppConfig_Serialize = {
   tray_menu_mode: TrayMenuMode;
   /**  What a left click on the tray icon does. */
   tray_left_click_action: TrayLeftClickAction;
+  /**  Which bundled logo the tray shows while no proxy is on. */
+  tray_normal_icon_tone: TrayNormalIconTone;
   /**  Ref-style window close policy. A missing field preserves Destroy. */
   window_close: WindowCloseSettings;
   tray_menu_close_behavior: TrayMenuCloseBehavior;
@@ -6654,6 +6664,22 @@ export type TrayMenuCloseBehavior = 'hide' | 'close';
 
 /**  Whether the tray menu uses the system-native menu or the WebView menu. */
 export type TrayMenuMode = 'native' | 'webview';
+
+/**
+ *  Which bundled logo the tray shows while no proxy is on. A normal icon the
+ *  user stored replaces it whatever this says.
+ */
+export type TrayNormalIconTone =
+  /**
+   *  The black logo on a light taskbar or menu bar and the white logo on a
+   *  dark one. Linux has no reliable way to tell a panel's color, so it
+   *  shows the white logo.
+   */
+  | 'auto'
+  /**  Always the white logo, for a dark bar. */
+  | 'white'
+  /**  Always the black logo, for a light bar. */
+  | 'black';
 
 /**  mihomo `tun.congestion-controller`, read only by the mips stack. */
 export type TunCongestionController = 'cubic' | 'reno' | 'bbr' | 'bbr3';

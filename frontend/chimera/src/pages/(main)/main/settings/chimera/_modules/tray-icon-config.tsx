@@ -1,44 +1,50 @@
-import { invokeMutation } from '@chimera/interface';
-import { Button } from '@chimera/ui/button';
-import { MaterialShape } from '@chimera/ui/material-shape';
+import {
+  invokeMutation,
+  useSetting,
+  type TrayNormalIconTone,
+} from '@chimera/interface';
 import { CircularProgress } from '@chimera/ui/progress';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@chimera/ui/tooltip';
+import { RadioCard, RadioGroup } from '@chimera/ui/radio-group';
 import { cn } from '@chimera/utils';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import ArrowForwardIosRounded from '~icons/material-symbols/arrow-forward-ios-rounded';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import CheckRounded from '~icons/material-symbols/check-rounded';
-import DeviceResetRounded from '~icons/material-symbols/device-reset-rounded';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import TuneRounded from '~icons/material-symbols/tune-rounded';
+import { motion, useReducedMotion } from 'motion/react';
 import { useMemo, useState, type ReactNode } from 'react';
-import chimeraIcon from '@root/backend/tauri/icons/32x32.png';
 import { OS } from '@/consts';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import { m } from '@/paraglide/messages';
 import { pickFile, type SelectedFile } from '@/utils/file-picker';
 import { message } from '@/utils/notification';
-import {
-  SettingsCard,
-  SettingsCardContent,
-  SettingsLabel,
-} from '../../_modules/settings-card';
+import { SettingsLabel } from '../../_modules/settings-card';
+import { IconPlate } from './icon-plate';
 import {
   ICON_SET_MODES,
+  iconLibrary,
+  stateLabels,
+  type IconPreview,
+  type IconSetPreset,
+  type TrayIconStateMode,
+  type UploadPreset,
+} from './icon-set-presets';
+import {
+  IconSetSelectionProvider,
+  type ActivePreset,
+} from './icon-set-selection';
+import {
   IconSetStoreProvider,
   TRAY_ICON_STORE,
   useIconSetStore,
   type IconSetStore,
-  type TrayIconStateMode,
 } from './icon-set-store';
 import { TrayIconEditor, type TrayIconLibraryItem } from './tray-icon-editor';
 
-const TRAY_PRESETS = {
-  chimera: {
-    normal: chimeraIcon,
-    tun: chimeraIcon,
-    system_proxy: chimeraIcon,
-    transparent_proxy: chimeraIcon,
-  },
-} as const;
+const NO_REVISIONS: Record<TrayIconStateMode, number> = {
+  normal: 0,
+  tun: 0,
+  system_proxy: 0,
+  transparent_proxy: 0,
+};
 
 const bytesToBase64 = (bytes: Uint8Array) => {
   let binary = '';
@@ -78,11 +84,6 @@ const IMAGE_FILTERS = [
   { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'ico'] },
 ];
 
-type TrayPreset = keyof typeof TRAY_PRESETS;
-type ActivePreset = TrayPreset | 'custom';
-
-// The backend re-encodes saved icons, so presets are matched on decoded pixels
-// rather than file bytes.
 const imagePixels = async (src: string) => {
   const image = await new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image();
@@ -105,9 +106,19 @@ const isSamePixels = (a: ImageData, b: ImageData) =>
   a.height === b.height &&
   a.data.every((value, index) => value === b.data[index]);
 
+// With no icon stored, the bundled logos show in the configured tone. Otherwise
+// the stored icons are matched against the upload presets on decoded pixels,
+// as the backend re-encodes what it saves.
 const useActivePreset = (revisions: Record<TrayIconStateMode, number>) => {
   const store = useIconSetStore();
 
+  const { value: tone } = useSetting('tray_normal_icon_tone');
+
+  const isSet = useQueries({
+    queries: store.modes.map((mode) => store.isSetQuery(mode)),
+  });
+
+  // A runtime that serves no icons has no URL to match.
   const icons: Record<TrayIconStateMode, string | undefined> = {
     normal: store.useIcon('normal', revisions.normal),
     tun: store.useIcon('tun', revisions.tun),
@@ -118,65 +129,149 @@ const useActivePreset = (revisions: Record<TrayIconStateMode, number>) => {
     ),
   };
   const urls = store.modes.map((mode) => icons[mode]);
+  const stored = isSet.map(({ data }) => data);
 
-  return useQuery({
-    queryKey: ['iconSetActivePreset', store.kind, ...urls],
-    enabled: urls.every(Boolean),
+  const tonePreset = store.presets.find(
+    (preset) => preset.kind === 'tone' && preset.tone === tone,
+  );
+  const detected = useQuery({
+    queryKey: ['iconSetActivePreset', store.kind, urls, { tone, stored }],
+    enabled:
+      urls.every(Boolean) &&
+      stored.every((value) => value !== undefined) &&
+      tone !== undefined,
     queryFn: async (): Promise<ActivePreset> => {
-      const current = await Promise.all(urls.map((url) => imagePixels(url!)));
+      if (tonePreset && !stored.some(Boolean)) return tonePreset.id;
+      // Chimera's raw icon service serves the full-color source for missing
+      // states. Pixels alone cannot distinguish a partial reset from a preset.
+      if (tonePreset && !stored.every(Boolean)) return 'custom';
 
-      for (const preset of Object.keys(TRAY_PRESETS) as TrayPreset[]) {
+      const current = await Promise.all(
+        urls.filter((url) => url !== undefined).map((url) => imagePixels(url)),
+      );
+
+      for (const preset of store.presets) {
+        if (preset.kind !== 'upload') continue;
+
         const candidates = await Promise.all(
-          store.modes.map((mode) => imagePixels(TRAY_PRESETS[preset][mode])),
+          store.modes.map((mode) => imagePixels(preset.icons[mode])),
         );
         if (candidates.every((pixels, i) => isSamePixels(pixels, current[i]))) {
-          return preset;
+          return preset.id;
         }
       }
 
       return 'custom';
     },
   });
+  return {
+    detectedPreset: detected.data,
+    normalPreset:
+      stored[store.modes.indexOf('normal')] === false ? tonePreset : undefined,
+  };
 };
 
-const stateLabels = (): Record<TrayIconStateMode, string> => ({
-  normal: m.settings_chimera_tray_icon_normal(),
-  tun: m.settings_chimera_tray_icon_tun(),
-  system_proxy: m.settings_chimera_tray_icon_system_proxy(),
-  transparent_proxy: m.settings_chimera_tray_icon_transparent_proxy(),
-});
+const PresetPlates = ({ previews }: { previews: IconPreview[] }) => (
+  <span
+    data-slot="tray-icon-mode-previews"
+    className="flex shrink-0 items-center gap-1.5"
+  >
+    {previews.map(({ src, bar, alt, filter }, index) => (
+      <IconPlate
+        key={ICON_SET_MODES[index]}
+        bar={bar}
+        altBar={alt?.bar}
+        className="size-10"
+        icon={<img src={src} style={{ filter }} alt="" className="size-5" />}
+        altIcon={
+          alt && (
+            <img
+              src={alt.src}
+              style={{ filter: alt.filter }}
+              alt=""
+              className="size-5"
+            />
+          )
+        }
+      />
+    ))}
+  </span>
+);
 
 const ModeCard = ({
+  value,
   selected,
   disabled,
   loading,
   title,
-  onSelect,
-  children,
+  description,
+  icon,
 }: {
+  value: ActivePreset;
   selected: boolean;
   disabled?: boolean;
   loading?: boolean;
   title: string;
-  onSelect: () => void;
-  children: ReactNode;
+  description?: string;
+  icon: ReactNode;
 }) => {
   const reducedMotion = useReducedMotion();
 
   return (
-    <Button
+    <RadioCard
+      value={value}
       data-slot="tray-icon-mode"
       data-selected={selected}
-      role="radio"
-      aria-checked={selected}
       disabled={disabled}
-      onClick={onSelect}
+      icon={icon}
+      title={
+        <span className="flex w-full items-center justify-between gap-2">
+          <span className="text-base leading-6 font-semibold">{title}</span>
+
+          <span
+            data-slot="tray-icon-mode-check"
+            className={cn(
+              'bg-primary text-on-primary flex size-6 shrink-0 items-center justify-center rounded-full',
+              !selected && !loading && 'invisible',
+            )}
+          >
+            {loading ? (
+              <CircularProgress className="size-4" indeterminate />
+            ) : (
+              <CheckRounded className="size-4" />
+            )}
+          </span>
+        </span>
+      }
+      description={
+        description && (
+          <span
+            className={cn(
+              'text-xs leading-4',
+              selected
+                ? 'text-on-primary-container/80'
+                : 'text-on-surface-variant',
+            )}
+          >
+            {description}
+          </span>
+        )
+      }
       className={cn(
-        'relative isolate h-auto flex-col items-stretch gap-3 rounded-3xl p-4 text-left',
+        [
+          'rounded-extra-large relative isolate h-auto min-h-0 min-w-0',
+          'items-center gap-4 border-0 px-4 py-3 text-left',
+          'sm:min-h-40 sm:flex-col sm:items-stretch sm:justify-between sm:gap-3.5 sm:p-4',
+          '[&>[data-slot=radio-card-ring]]:hidden',
+          'sm:[&>[data-slot=radio-card-icon]]:justify-start',
+        ],
         // The sliding indicator paints the selected background.
         selected
           ? 'text-on-primary-container! bg-transparent!'
-          : 'text-on-surface-variant! bg-surface-variant/40! hover:brightness-95',
+          : [
+              'bg-surface-container-lowest! dark:bg-surface-container!',
+              'text-on-surface! hover:brightness-95',
+            ],
       )}
     >
       {selected && (
@@ -188,204 +283,37 @@ const ModeCard = ({
               ? { duration: 0 }
               : { type: 'spring', stiffness: 520, damping: 40 }
           }
-          className="bg-primary-container absolute inset-0 -z-10 rounded-3xl"
+          className="bg-primary-container rounded-extra-large absolute inset-0 -z-10"
         />
       )}
-
-      <span className="flex items-center justify-between gap-2">
-        <span className="font-semibold">{title}</span>
-
-        <span
-          data-slot="tray-icon-mode-check"
-          className={cn(
-            'bg-primary text-on-primary flex size-5 items-center justify-center rounded-full',
-            !selected && !loading && 'invisible',
-          )}
-        >
-          {loading ? (
-            <CircularProgress className="size-4" indeterminate />
-          ) : (
-            <CheckRounded className="size-4" />
-          )}
-        </span>
-      </span>
-
-      {children}
-    </Button>
+    </RadioCard>
   );
 };
 
-const TrayIconItem = ({
-  mode,
-  disabled,
-  onBusyChange,
-  version,
-  onRefresh,
-}: {
-  mode: TrayIconStateMode;
-  disabled: boolean;
-  onBusyChange: (busy: boolean) => void;
-  version: number;
-  onRefresh: (modes: TrayIconStateMode[]) => Promise<unknown>;
-}) => {
-  const store = useIconSetStore();
-
-  const isIconSetQuery = store.isSetQuery(mode);
-  const isIconSet = useQuery(isIconSetQuery);
-
-  const [isLoading, setIsLoading] = useState(false);
-
-  const handleChangeIcon = useLockFn(async () => {
-    onBusyChange(true);
-    let attempted = false;
-    try {
-      const selected = await pickFile(null, IMAGE_FILTERS);
-
-      if (!selected) return null;
-
-      setIsLoading(true);
-      attempted = true;
-
-      await setIconFromSelection(store, mode, selected);
-
-      message(store.messages.setSuccess(), {
-        kind: 'info',
-      });
-    } catch (e) {
-      console.error(e);
-      message(store.messages.setFailed(), {
-        kind: 'error',
-      });
-    } finally {
-      if (attempted) await onRefresh([mode]);
-      setIsLoading(false);
-      onBusyChange(false);
-    }
-  });
-
-  const handleResetIcon = useLockFn(async () => {
-    onBusyChange(true);
-    try {
-      // null means reset
-      await invokeMutation(store.setIcon, { mode, path: null });
-
-      message(m.settings_chimera_tray_icon_reset_success(), {
-        kind: 'info',
-      });
-    } catch (e) {
-      console.error(e);
-      message(m.settings_chimera_tray_icon_reset_failed(), {
-        kind: 'error',
-      });
-    } finally {
-      await onRefresh([mode]);
-      onBusyChange(false);
-    }
-  });
-
-  const messages = stateLabels();
-
-  return (
-    <SettingsCard
-      className="relative"
-      data-mode={mode}
-      data-is-set={isIconSet.data}
-    >
-      <AnimatePresence initial={false}>
-        {isLoading && (
-          <motion.div
-            data-slot="core-manager-card-mask"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className={cn(
-              'bg-primary/10 absolute inset-0 z-50 backdrop-blur-3xl',
-              'flex items-center justify-center gap-4',
-            )}
-          >
-            <CircularProgress className="size-8" indeterminate />
-
-            <p className="text-sm">{m.settings_chimera_tray_icon_loading()}</p>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <SettingsCardContent className="flex-row items-center" asChild>
-        <Button
-          className="text-on-surface! h-auto w-full rounded-none px-5 text-left text-base"
-          onClick={handleChangeIcon}
-          disabled={disabled}
-        >
-          <MaterialShape className="bg-surface-variant size-12 shrink-0">
-            <store.Image className="size-8" mode={mode} version={version} />
-          </MaterialShape>
-
-          <div className="flex flex-1 flex-col">
-            <span className="text-base font-semibold">{messages[mode]}</span>
-
-            <span className="text-on-surface-variant text-xs">
-              {isIconSet.data
-                ? m.settings_chimera_tray_icon_customized()
-                : m.settings_chimera_tray_icon_default()}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  disabled={disabled || !isIconSet.data}
-                  variant="raised"
-                  className="hover:bg-inverse-on-surface"
-                  icon
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleResetIcon();
-                  }}
-                  asChild
-                >
-                  <span>
-                    <DeviceResetRounded />
-                  </span>
-                </Button>
-              </TooltipTrigger>
-
-              <TooltipContent>
-                {m.settings_chimera_tray_icon_reset()}
-              </TooltipContent>
-            </Tooltip>
-
-            <span className="text-sm">
-              {m.settings_chimera_tray_icon_edit()}
-            </span>
-            <ArrowForwardIosRounded />
-          </div>
-        </Button>
-      </SettingsCardContent>
-    </SettingsCard>
-  );
-};
-
-function TrayIconConfigContent() {
+function TrayIconConfigContent({ preview }: { preview?: ReactNode }) {
   const queryClient = useQueryClient();
 
   const store = useIconSetStore();
 
-  const [isEditing, setIsEditing] = useState(false);
-  const [applyingPreset, setApplyingPreset] = useState<TrayPreset>();
-  const [pendingMode, setPendingMode] = useState<TrayIconStateMode>();
-  const [revisions, setRevisions] = useState<Record<TrayIconStateMode, number>>(
-    { normal: 0, tun: 0, system_proxy: 0, transparent_proxy: 0 },
+  const { value: currentTone, upsert: upsertTone } = useSetting(
+    'tray_normal_icon_tone',
   );
+
+  const [applyingPreset, setApplyingPreset] = useState<string>();
+  const [pendingMode, setPendingMode] = useState<TrayIconStateMode>();
+  const [revisions, setRevisions] =
+    useState<Record<TrayIconStateMode, number>>(NO_REVISIONS);
   // The mode the user picked. Until then it follows the preset the saved icons
   // match, so a custom mix that happens to equal a preset is not mistaken for
   // that preset after the user chose to edit it.
   const [chosenMode, setChosenMode] = useState<ActivePreset>();
+  const [selectedState, setSelectedState] =
+    useState<TrayIconStateMode>('normal');
 
-  const detectedPreset = useActivePreset(revisions).data;
+  const { detectedPreset, normalPreset } = useActivePreset(revisions);
   const activeMode = chosenMode ?? detectedPreset;
   const isCustom = activeMode === 'custom';
-  const busy = isEditing || applyingPreset != null || pendingMode != null;
+  const busy = applyingPreset != null || pendingMode != null;
 
   const lock = useLockFn(async (task: () => Promise<void>) => task());
 
@@ -404,17 +332,47 @@ function TrayIconConfigContent() {
     );
   };
 
-  const applyPreset = (preset: TrayPreset) =>
+  // Removing every stored icon brings back the bundled logos.
+  const applyTone = async (tone: TrayNormalIconTone) => {
+    for (const mode of store.modes) {
+      await invokeMutation(store.setIcon, { mode, path: null });
+    }
+    await upsertTone(tone);
+  };
+
+  const uploadPreset = async (preset: UploadPreset) => {
+    // Load all assets before changing any saved icon.
+    const icons = await Promise.all(
+      store.modes.map(async (mode) => ({
+        mode,
+        base64: await imageBase64(preset.icons[mode]),
+      })),
+    );
+    for (const { mode, base64 } of icons) {
+      await invokeMutation(store.setIconFromBytes, {
+        mode,
+        bytesBase64: base64,
+      });
+    }
+  };
+
+  const applyPreset = (preset: IconSetPreset) =>
     lock(async () => {
-      setApplyingPreset(preset);
+      // useSetting cannot persist a patch before its snapshot is available.
+      if (preset.kind === 'tone' && currentTone == null) return;
+      setApplyingPreset(preset.id);
       try {
-        // The only built-in preset is the bundled set: reset all states.
-        for (const mode of store.modes) {
-          await invokeMutation(store.setIcon, { mode, path: null });
+        if (preset.kind === 'tone') {
+          await applyTone(preset.tone);
+        } else {
+          await uploadPreset(preset);
         }
-        setChosenMode(preset);
-        message(store.messages.setSuccess(), { kind: 'info' });
+        setChosenMode(preset.id);
       } catch (error) {
+        console.error(error);
+        setChosenMode((current) =>
+          current === 'custom' ? current : undefined,
+        );
         message(store.messages.setFailed(), {
           kind: 'error',
         });
@@ -436,11 +394,7 @@ function TrayIconConfigContent() {
       setPendingMode(mode);
       try {
         const success = await task();
-        if (success == null) {
-          return;
-        }
-
-        message(success, { kind: 'info' });
+        if (success) message(success, { kind: 'info' });
       } catch (error) {
         console.error(error);
         message(failure, { kind: 'error' });
@@ -482,36 +436,40 @@ function TrayIconConfigContent() {
       store.messages.setFailed(),
     );
 
-  const presetLabels = {
-    chimera: m.settings_label_chimera(),
-  };
+  const resetIcon = (mode: TrayIconStateMode) =>
+    updateStateIcon(
+      mode,
+      async () => {
+        await invokeMutation(store.setIcon, { mode, path: null });
+        return m.settings_chimera_tray_icon_reset_success();
+      },
+      m.settings_chimera_tray_icon_reset_failed(),
+    );
 
   const modeLabels = stateLabels();
-  const library: TrayIconLibraryItem[] = (
-    Object.keys(TRAY_PRESETS) as TrayPreset[]
-  ).flatMap((preset) =>
-    store.modes.map((mode) => ({
-      id: `${preset}-${mode}`,
-      src: TRAY_PRESETS[preset][mode],
-      label: `${presetLabels[preset]} · ${modeLabels[mode]}`,
-    })),
+
+  const library: TrayIconLibraryItem[] = iconLibrary(store.modes).map(
+    ({ id, src, bar, group, family, mode }) => ({
+      id,
+      src,
+      bar,
+      group,
+      label: `${family()} · ${modeLabels[mode]}`,
+    }),
   );
 
-  if (!store.presets) {
-    return store.modes.map((mode) => (
-      <TrayIconItem
-        key={mode}
-        mode={mode}
-        disabled={busy}
-        onBusyChange={setIsEditing}
-        version={revisions[mode]}
-        onRefresh={refreshIcons}
-      />
-    ));
-  }
-
   return (
-    <>
+    <IconSetSelectionProvider
+      value={{
+        activeMode,
+        normalPreset,
+        selectedState,
+        selectState: setSelectedState,
+        revisions,
+      }}
+    >
+      {preview}
+
       <div
         data-slot="tray-icon-config"
         aria-busy={busy}
@@ -519,50 +477,55 @@ function TrayIconConfigContent() {
       >
         <SettingsLabel>{store.messages.presetTitle()}</SettingsLabel>
 
-        <div
-          role="radiogroup"
+        <RadioGroup
+          value={activeMode ?? null}
+          onValueChange={(value: ActivePreset) => {
+            if (value === 'custom') {
+              setChosenMode(value);
+              return;
+            }
+
+            const preset = store.presets.find((item) => item.id === value);
+            if (preset) {
+              applyPreset(preset);
+            }
+          }}
           aria-label={store.messages.label()}
-          className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+          orientation="horizontal"
+          className="grid grid-cols-1 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10.5rem,1fr))] sm:gap-4"
         >
-          {(Object.keys(TRAY_PRESETS) as TrayPreset[]).map((preset) => (
+          {store.presets.map((preset) => (
             <ModeCard
-              key={preset}
-              title={presetLabels[preset]}
-              selected={activeMode === preset}
-              loading={applyingPreset === preset}
-              disabled={busy}
-              onSelect={() => applyPreset(preset)}
-            >
-              <span className="flex w-full justify-around gap-2">
-                {store.modes.map((mode) => (
-                  <MaterialShape key={mode} className="bg-surface size-12">
-                    <img
-                      src={TRAY_PRESETS[preset][mode]}
-                      alt=""
-                      className="size-7"
-                    />
-                  </MaterialShape>
-                ))}
-              </span>
-            </ModeCard>
+              key={preset.id}
+              value={preset.id}
+              title={preset.label()}
+              description={preset.hint?.()}
+              selected={activeMode === preset.id}
+              loading={applyingPreset === preset.id}
+              disabled={busy || (preset.kind === 'tone' && currentTone == null)}
+              icon={<PresetPlates previews={preset.previews} />}
+            />
           ))}
 
           <ModeCard
+            value="custom"
             title={m.settings_chimera_tray_icon_custom()}
+            description={m.settings_chimera_tray_icon_custom_description()}
             selected={isCustom}
             disabled={busy}
-            onSelect={() => setChosenMode('custom')}
-          >
-            <span className="text-xs">
-              {m.settings_chimera_tray_icon_custom_description()}
-            </span>
-          </ModeCard>
-        </div>
+            icon={
+              <span className="bg-secondary-container text-on-secondary-container flex size-12 items-center justify-center rounded-full">
+                <TuneRounded className="size-5" />
+              </span>
+            }
+          />
+        </RadioGroup>
       </div>
 
       {activeMode && (
         <TrayIconEditor
           editable={isCustom}
+          activePreset={store.presets.find(({ id }) => id === activeMode)}
           library={library}
           modeLabels={modeLabels}
           pendingMode={pendingMode}
@@ -570,33 +533,37 @@ function TrayIconConfigContent() {
           revisions={revisions}
           onAssign={assignIcon}
           onUpload={uploadIcon}
+          onReset={resetIcon}
         />
       )}
-    </>
+    </IconSetSelectionProvider>
   );
 }
 
-export default function TrayIconConfig() {
+/**
+ * The icon set editor. `preview` renders above it and can read the editor's
+ * selection with `useIconSetSelection`.
+ */
+export default function TrayIconConfig({ preview }: { preview?: ReactNode }) {
   const inheritedStore = useIconSetStore();
+
   const linux = OS === 'linux';
-  const windows = OS === 'windows';
+
   // Only a Linux tray shows the transparent proxy state.
   const store = useMemo<IconSetStore>(
     () =>
-      inheritedStore === TRAY_ICON_STORE
+      inheritedStore === TRAY_ICON_STORE && linux
         ? {
             ...TRAY_ICON_STORE,
-            presets: windows,
-            modes: linux
-              ? [...ICON_SET_MODES, 'transparent_proxy']
-              : ICON_SET_MODES,
+            modes: [...ICON_SET_MODES, 'transparent_proxy'],
           }
         : inheritedStore,
-    [inheritedStore, linux, windows],
+    [inheritedStore, linux],
   );
+
   return (
     <IconSetStoreProvider value={store}>
-      <TrayIconConfigContent />
+      <TrayIconConfigContent preview={preview} />
     </IconSetStoreProvider>
   );
 }

@@ -1,9 +1,9 @@
 import { useClashProxiesProvider } from '@chimera/interface';
 import { createFileRoute } from '@tanstack/react-router';
 import { RequireCapability } from '@/components/auth/capabilities';
+import { ProviderCapabilities } from '@/components/auth/provider-capabilities';
 import { RestrictedContent } from '@/components/auth/restricted-content';
 import { PageTitle } from '@/components/page-title';
-import { ProviderCapabilities } from '../_modules/provider-capabilities';
 import { InfoCard } from './_modules/info-card';
 import { ProviderNodes } from './_modules/provider-nodes';
 import { SubscriptionCard } from './_modules/subscription-card';
