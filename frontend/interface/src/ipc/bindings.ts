@@ -5556,7 +5556,7 @@ export type Proxy_Serialize = {
   provider: string | null;
 };
 
-/**  Public query parameters for [`NyanpasuClient::query_logs_summary`]. */
+/**  Public query parameters for [`ChimeraClient::query_logs_summary`]. */
 export type QueryLogSummary = {
   session: string;
   filter: LogFilterSummary;

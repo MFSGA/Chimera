@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use chimera_core::logs::UnavailableCoreLogStore;
 use chimera_core::traffic::{Profile, TrafficFileStorage, TrafficOwnerFactory};
 use chimera_os::system_dns::OsSystemDnsCache;
 use chimera_owner_support::shutdown::track_until_shutdown;
@@ -479,7 +480,26 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     };
     let ui_sink: Arc<dyn chimera_core::client::UiEventSink> =
         Arc::new(chimera_rpc::events::BusUiEventSink::new(rpc_events.clone()));
+    let service_ipc = chimera_ipc::client::Client::service_default().clone();
     let client = ChimeraClient::try_new_with_args(ClientSetupArgs {
+        logging: chimera_core::client::logs::LoggingSetup {
+            core: match chimera_core::logs::RedbCoreLogStore::open(
+                paths.app_logs_dir().join("core").into_std_path_buf(),
+            ) {
+                Ok(store) => Box::new(store),
+                Err(error) => {
+                    tracing::warn!(%error, "Core log storage unavailable");
+                    Box::new(UnavailableCoreLogStore(format!("{error:#}")))
+                }
+            },
+            files: Arc::new(chimera_logging::FsLogFiles::new(
+                paths.app_logs_dir().into_std_path_buf(),
+                "clash-chimera".into(),
+            )),
+            clock: Arc::new(chimera_logging::MonotonicClock::default()),
+            service: Arc::new(chimera_core::client::logs::IpcServiceLogs::new(service_ipc)),
+            frontend: Arc::new(chimera_core::client::frontend_events::TracingFrontendLogSink),
+        },
         storage,
         paths: paths.clone(),
         runtime_paths,

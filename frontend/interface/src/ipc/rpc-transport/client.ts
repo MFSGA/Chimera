@@ -33,6 +33,7 @@ import type {
   Dimension,
   DnsResponse,
   FolderId,
+  FrontendEventBatch,
   HttpServerStatus,
   LocalNetwork,
   LocalSocketStatus,
@@ -337,6 +338,8 @@ export function createRpcClient(transport: RpcTransport) {
     discardTrackedLogSessions: () => {
       logSessions.clear();
     },
+    reportFrontendEvents: (batch: FrontendEventBatch) =>
+      invoke<void>('report_frontend_events', { batch }),
     getCoreLogStatus: () => invoke<CoreLogStatus>('get_core_log_status'),
     queryCoreLogs: (query: CoreLogQuery) =>
       invoke<CoreLogPage>('query_core_logs', { query }),

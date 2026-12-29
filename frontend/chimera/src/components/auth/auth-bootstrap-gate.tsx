@@ -1,7 +1,12 @@
-import { RpcFailure } from '@chimera/interface';
+import { RpcFailure, type RpcClient } from '@chimera/interface';
 import type { QueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type ReactNode } from 'react';
-import { CapabilitiesProvider, type RpcDescribeSnapshot } from './capabilities';
+import { setFrontendEventReportingEnabled } from '@/services/error-reporting';
+import {
+  capabilitiesFor,
+  CapabilitiesProvider,
+  type RpcDescribeSnapshot,
+} from './capabilities';
 import {
   PRINCIPAL_MARKER_KEY,
   reconcilePrincipalMarker,
@@ -12,6 +17,7 @@ const LOGIN_PATH = '/login';
 export interface AuthBootstrapGateProps {
   /** Resolves this page runtime's `rpc_describe` snapshot. */
   describe: () => Promise<RpcDescribeSnapshot>;
+  reportFrontendEvents: RpcClient['reportFrontendEvents'];
   /** The page's query client, cleared when the principal changed. */
   queryClient: QueryClient;
   /** Leaves for the login page; defaults to a document navigation. */
@@ -42,6 +48,7 @@ function isUnauthorized(error: unknown) {
  */
 export function AuthBootstrapGate({
   describe,
+  reportFrontendEvents,
   queryClient,
   navigateToLogin = () => window.location.replace(LOGIN_PATH),
   reload = () => window.location.reload(),
@@ -61,6 +68,10 @@ export function AuthBootstrapGate({
         if (cancelled) return;
         // Clear before the state change that renders `children`.
         const marker = reconcilePrincipalMarker(snapshot, queryClient);
+        setFrontendEventReportingEnabled(
+          capabilitiesFor(snapshot).canCall('report_frontend_events'),
+          reportFrontendEvents,
+        );
         setState({ status: 'ready', snapshot, marker });
       },
       (error: unknown) => {
@@ -72,6 +83,7 @@ export function AuthBootstrapGate({
 
     return () => {
       cancelled = true;
+      setFrontendEventReportingEnabled(false);
     };
     // The callbacks are the caller's wiring, not reasons to describe again.
     // oxlint-disable-next-line react-hooks/exhaustive-deps

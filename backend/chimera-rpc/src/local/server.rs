@@ -763,14 +763,13 @@ impl Connection {
             return;
         }
         for log in self.logs.drain(..) {
-            let result = match self.rpc.dependencies.client.file_logs() {
-                Ok(logs) => {
-                    logs.close_log_session(log.source, self.owner.label().to_owned(), log.session)
-                        .await
-                }
-                Err(error) => Err(error),
-            };
-            if let Err(error) = result {
+            if let Err(error) = self
+                .rpc
+                .dependencies
+                .client
+                .close_log_session(log.source, self.owner.label().to_owned(), log.session)
+                .await
+            {
                 tracing::warn!(%error, "failed to close local connection log session");
             }
         }

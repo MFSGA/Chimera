@@ -5,7 +5,7 @@ import { isTauri } from '@interface/ipc/connection-details-channel';
 // Register the locale strategy before either application renders.
 import '@/utils/language';
 
-// Do not evaluate the native route graph or its error reporter in a browser.
+// Keep native routes in the desktop entry. Browser error reporting waits for RPC discovery.
 if (isTauri()) {
   void import('./desktop-entry').then(({ mountDesktop }) => mountDesktop());
 } else {
