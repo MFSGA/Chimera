@@ -33,11 +33,7 @@ const { ask, message } = vi.hoisted(() => ({
     async (_text: string, _options: { kind: string }) => undefined,
   ),
 }));
-vi.mock('@tauri-apps/plugin-dialog', async (original) => ({
-  ...(await original<typeof import('@tauri-apps/plugin-dialog')>()),
-  ask,
-}));
-vi.mock('@/utils/notification', () => ({ message }));
+vi.mock('@/utils/notification', () => ({ ask, message }));
 
 const uid = 'demo';
 const url = 'https://example.invalid/private';

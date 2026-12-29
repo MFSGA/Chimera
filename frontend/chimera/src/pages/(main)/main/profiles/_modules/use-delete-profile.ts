@@ -1,9 +1,9 @@
 import { useProfile, type ProfileQueryResultItem } from '@chimera/interface';
-import { ask } from '@tauri-apps/plugin-dialog';
 import { useBlockTask } from '@/components/providers/block-task-provider';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
+import { ask } from '@/utils/notification';
 import { profileMessage, reportProfileError } from '@/utils/profile-message';
 
 export const useDeleteProfile = (

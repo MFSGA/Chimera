@@ -1,13 +1,15 @@
-import { isPortable } from '@chimera/interface';
 import {
-  MessageDialogOptions,
-  message as tauriMessage,
-} from '@tauri-apps/plugin-dialog';
+  nativeCommands as commands,
+  createBrowserAdapter,
+  detectRuntime,
+  isPortable,
+  type NativeDialogButtons,
+  type NativeDialogKind,
+} from '@chimera/interface';
+import type { MessageDialogOptions } from '@tauri-apps/plugin-dialog';
 import {
   isPermissionGranted,
-  Options,
   requestPermission,
-  sendNotification,
 } from '@tauri-apps/plugin-notification';
 import { Notice } from '@/components/base';
 
@@ -46,6 +48,10 @@ export const notification = async ({
   if (!title) {
     throw new Error('missing message argument!');
   }
+  if (detectRuntime().platform.surface === 'browser') {
+    Notice[type](body ? title + ': ' + body : title);
+    return;
+  }
   if (portable === null) {
     portable = await isPortable();
   }
@@ -56,25 +62,92 @@ export const notification = async ({
     // throw new Error("notification permission not granted!");
     return;
   }
-  const options: Options = {
-    title,
-  };
-  if (body) options.body = body;
-  sendNotification(options);
+  await commands.showNativeNotification(title, body || null);
 };
+
+type MessageOptions = {
+  title?: string;
+  kind?: NativeDialogKind;
+};
+
+export const ask = async (
+  value: string,
+  options?: string | Pick<MessageOptions, 'title' | 'kind'>,
+) => {
+  const runtime = detectRuntime();
+  if (runtime.platform.surface === 'browser') {
+    return createBrowserAdapter()?.confirm(value) ?? false;
+  }
+  if (runtime.bridge !== 'tauri') {
+    throw new Error('Dialogs are unavailable in this runtime');
+  }
+
+  const title =
+    typeof options === 'string' ? options : (options?.title ?? null);
+  const kind = typeof options === 'string' ? 'info' : (options?.kind ?? 'info');
+  return await commands.askNativeDialog(value, title, kind);
+};
+
+// Legacy dialogs still support custom labels and wait for dismissal.
+function dialogButtons(options?: MessageDialogOptions): NativeDialogButtons {
+  const buttons = options?.buttons;
+  if (!buttons && options?.okLabel) {
+    return { type: 'ok_custom', ok: options.okLabel };
+  }
+  switch (buttons) {
+    case undefined:
+    case 'Ok':
+      return { type: 'ok' };
+    case 'OkCancel':
+      return { type: 'ok_cancel' };
+    case 'YesNo':
+      return { type: 'yes_no' };
+    case 'YesNoCancel':
+      return { type: 'yes_no_cancel' };
+    default:
+      if ('yes' in buttons && buttons.yes !== undefined) {
+        return {
+          type: 'yes_no_cancel_custom',
+          yes: buttons.yes,
+          no: buttons.no,
+          cancel: buttons.cancel,
+        };
+      }
+      if ('cancel' in buttons && buttons.cancel !== undefined) {
+        return {
+          type: 'ok_cancel_custom',
+          ok: buttons.ok,
+          cancel: buttons.cancel,
+        };
+      }
+      return { type: 'ok_custom', ok: buttons.ok };
+  }
+}
 
 export const message = async (
   value: string,
-  options?: string | MessageDialogOptions | undefined,
+  options?: string | MessageDialogOptions,
 ) => {
-  if (typeof options === 'object') {
-    await tauriMessage(value, {
-      ...options,
-      title: options.title
-        ? `Clash Chimera - ${options.title}`
-        : 'Clash Chimera',
-    });
-  } else {
-    await tauriMessage(value, options);
+  const runtime = detectRuntime();
+  if (runtime.platform.surface === 'browser') {
+    createBrowserAdapter()?.alert(value);
+    return;
   }
+  if (runtime.bridge !== 'tauri') {
+    throw new Error('Dialogs are unavailable in this runtime');
+  }
+  const dialog = typeof options === 'object' ? options : undefined;
+  const title = dialog
+    ? dialog.title
+      ? `Clash Chimera - ${dialog.title}`
+      : 'Clash Chimera'
+    : typeof options === 'string'
+      ? options
+      : null;
+  await commands.showNativeMessageDialog(
+    value,
+    title,
+    dialog?.kind ?? 'info',
+    dialogButtons(dialog),
+  );
 };

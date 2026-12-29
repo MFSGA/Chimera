@@ -14,7 +14,6 @@ use specta_typescript::Any;
 use chimera_ipc::api::status::CoreState;
 use sysproxy::Sysproxy;
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_dialog::DialogExt;
 
 use crate::{
     client::{ChimeraClient, MutationOutcome, RuntimeTransformDiagnostics},
@@ -80,6 +79,12 @@ pub enum IpcError {
         uid: chimera_config::profile::ProfileId,
         path: PathBuf,
     },
+}
+
+impl From<String> for IpcError {
+    fn from(error: String) -> Self {
+        Self::Custom(error)
+    }
 }
 
 impl From<chimera_core::client::ClashReadError> for IpcError {
@@ -486,27 +491,27 @@ pub enum RemoteAccessDegradationReason {
     LocalSocketUnavailable,
 }
 
-/// Shared command transport entrypoint; the window identity is resolved by Tauri, never by input.
+// Keep the existing typed command for older desktop views until all of
+// their generated mutations use the unified command transport.
 #[tauri::command]
 #[specta::specta]
-pub async fn call_rpc(
-    client: State<'_, ChimeraClient>,
+pub async fn open_native_file_dialog(
+    app_handle: AppHandle,
     window: tauri::Window,
-    method: String,
-    params: chimera_rpc_protocol::RpcValue,
-) -> StdResult<chimera_rpc_protocol::RpcValue, chimera_rpc_protocol::RpcError> {
-    use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
-    let rpc = client.rpc().map_err(|_| {
-        chimera_rpc_protocol::RpcError::new("unsupported", "RPC registry unavailable")
-    })?;
-    rpc.call(
-        RpcTransport::TauriIpc,
-        &method,
-        RpcCaller::desktop(window.label()),
-        params.0,
+    webview: tauri::Webview,
+    title: Option<String>,
+    filters: Vec<system::os::FileDialogFilter>,
+) -> Result<Option<String>> {
+    let answer = crate::unified_rpc::native::call_rpc(
+        app_handle,
+        window,
+        webview,
+        "open_native_file_dialog".into(),
+        chimera_rpc_protocol::RpcValue(serde_json::json!({ "title": title, "filters": filters })),
     )
     .await
-    .map(chimera_rpc_protocol::RpcValue)
+    .map_err(|error| IpcError::Custom(error.message))?;
+    Ok(serde_json::from_value(answer.0).context("invalid file dialog reply")?)
 }
 
 #[tauri::command]

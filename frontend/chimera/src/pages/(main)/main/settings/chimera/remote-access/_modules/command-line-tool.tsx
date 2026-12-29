@@ -1,12 +1,12 @@
 import { useInstallCli, useIsAppImage } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
-import { writeText as writeClipboardText } from '@tauri-apps/plugin-clipboard-manager';
-import { message } from '@tauri-apps/plugin-dialog';
 import ContentCopyRounded from '~icons/material-symbols/content-copy-rounded';
 import { isMacOS } from '@/consts';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
+import { writeClipboardText } from '@/utils/clipboard';
+import { message } from '@/utils/notification';
 import {
   ItemLabel,
   ItemLabelDescription,

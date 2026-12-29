@@ -5,7 +5,6 @@ import { CircularProgress } from '@chimera/ui/progress';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@chimera/ui/tooltip';
 import { cn } from '@chimera/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { open } from '@tauri-apps/plugin-dialog';
 import ArrowForwardIosRounded from '~icons/material-symbols/arrow-forward-ios-rounded';
 import CheckRounded from '~icons/material-symbols/check-rounded';
 import DeviceResetRounded from '~icons/material-symbols/device-reset-rounded';
@@ -15,6 +14,7 @@ import chimeraIcon from '@root/backend/tauri/icons/32x32.png';
 import { OS } from '@/consts';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import { m } from '@/paraglide/messages';
+import { pickFile, type SelectedFile } from '@/utils/file-picker';
 import { message } from '@/utils/notification';
 import {
   SettingsCard,
@@ -58,20 +58,25 @@ const imageBase64 = async (url: string) => {
   return bytesToBase64(new Uint8Array(await response.arrayBuffer()));
 };
 
-const IMAGE_FILTERS = [{ name: 'Images', extensions: ['png'] }];
-
-const pickIcon = async () => {
-  const path = await open({ multiple: false, filters: IMAGE_FILTERS });
-  return typeof path === 'string' ? path : null;
-};
-
 const setIconFromSelection = async (
   store: IconSetStore,
   mode: TrayIconStateMode,
-  path: string,
+  selected: SelectedFile,
 ) => {
-  await invokeMutation(store.setIcon, { mode, path });
+  if (selected.type === 'path') {
+    await invokeMutation(store.setIcon, { mode, path: selected.path });
+  } else {
+    const bytes = new Uint8Array(await selected.file.arrayBuffer());
+    await invokeMutation(store.setIconFromBytes, {
+      mode,
+      bytesBase64: bytesToBase64(bytes),
+    });
+  }
 };
+
+const IMAGE_FILTERS = [
+  { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'ico'] },
+];
 
 type TrayPreset = keyof typeof TRAY_PRESETS;
 type ActivePreset = TrayPreset | 'custom';
@@ -234,7 +239,7 @@ const TrayIconItem = ({
     onBusyChange(true);
     let attempted = false;
     try {
-      const selected = await pickIcon();
+      const selected = await pickFile(null, IMAGE_FILTERS);
 
       if (!selected) return null;
 
@@ -467,7 +472,7 @@ function TrayIconConfigContent() {
     updateStateIcon(
       mode,
       async () => {
-        const selected = await pickIcon();
+        const selected = await pickFile(null, IMAGE_FILTERS);
         if (!selected) return null;
 
         await setIconFromSelection(store, mode, selected);

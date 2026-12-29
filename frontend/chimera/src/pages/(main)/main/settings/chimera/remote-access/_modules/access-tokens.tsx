@@ -3,10 +3,10 @@ import {
   type AccessTokenSummary,
 } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
-import { ask, message } from '@tauri-apps/plugin-dialog';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
 import { formatDate } from '@/utils/date';
+import { ask, message } from '@/utils/notification';
 import {
   ItemContainer,
   ItemLabel,

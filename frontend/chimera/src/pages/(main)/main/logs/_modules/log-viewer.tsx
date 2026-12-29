@@ -2,8 +2,6 @@ import { Button, buttonVariants } from '@chimera/ui/button';
 import HighlightText from '@chimera/ui/highlight-text';
 import { SearchField } from '@chimera/ui/search-field';
 import { cn } from '@chimera/utils';
-import { isTauri } from '@interface/ipc/connection-details-channel';
-import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import ArrowDownwardRounded from '~icons/material-symbols/arrow-downward-rounded';
 import CheckRounded from '~icons/material-symbols/check-rounded';
 import ContentCopyRounded from '~icons/material-symbols/content-copy-rounded';
@@ -19,6 +17,7 @@ import {
   type ComponentProps,
 } from 'react';
 import * as m from '@/paraglide/messages';
+import { writeClipboardText } from '@/utils/clipboard';
 import { useDataPageBottomInset } from '../../_modules/data-page';
 import LogJson from './log-json';
 import LogLevelBadge from './log-level-badge';
@@ -308,8 +307,7 @@ export const LogRecord = memo(function LogRecord({
                     : typeof value === 'string'
                       ? value
                       : JSON.stringify(value, null, 2);
-                if (isTauri()) await writeText(text);
-                else await navigator.clipboard.writeText(text);
+                await writeClipboardText(text);
                 setCopied(true);
                 setCopyError(false);
               } catch {

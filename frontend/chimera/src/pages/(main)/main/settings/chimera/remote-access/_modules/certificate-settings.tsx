@@ -12,11 +12,11 @@ import {
   ModalTitle,
   ModalTrigger,
 } from '@chimera/ui/modal';
-import { ask } from '@tauri-apps/plugin-dialog';
 import { useState, type ReactNode } from 'react';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
 import { formatDate } from '@/utils/date';
+import { ask } from '@/utils/notification';
 import {
   ItemLabel,
   ItemLabelDescription,

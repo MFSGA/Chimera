@@ -316,7 +316,6 @@ export const commands = {
     typedError<RemoteAccessConfig, string>(
       __TAURI_INVOKE('get_remote_access_settings'),
     ),
-  /**  Shared command transport entrypoint; the window identity is resolved by Tauri, never by input. */
   callRpc: (method: string, params: RpcValue) =>
     typedError<RpcValue, RpcError>(
       __TAURI_INVOKE('call_rpc', { method, params }),
@@ -4551,6 +4550,17 @@ export type MutationOutcome<T> =
       notifications_pending: boolean;
       degradations: Degradation[];
     };
+
+export type NativeDialogButtons =
+  | { type: 'ok' }
+  | { type: 'ok_cancel' }
+  | { type: 'yes_no' }
+  | { type: 'yes_no_cancel' }
+  | { type: 'ok_custom'; ok: string }
+  | { type: 'ok_cancel_custom'; ok: string; cancel: string }
+  | { type: 'yes_no_cancel_custom'; yes: string; no: string; cancel: string };
+
+export type NativeDialogKind = 'info' | 'warning' | 'error';
 
 /**
  *  The persisted policy. Disabled and empty by default, so an installation

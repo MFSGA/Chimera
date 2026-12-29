@@ -5,7 +5,6 @@ import {
 } from '@chimera/interface';
 import { createFileRoute } from '@tanstack/react-router';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { ask } from '@tauri-apps/plugin-dialog';
 import type { editor } from 'monaco-editor';
 import { useCallback, useState } from 'react';
 import ProfileMonacoViewer from '@/components/profiles/profile-monaco-viewer';
@@ -14,7 +13,7 @@ import { isMacOS } from '@/consts';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
-import { message } from '@/utils/notification';
+import { ask, message } from '@/utils/notification';
 import ActionButton from '../_modules/action-button';
 import Chip from '../_modules/chip';
 import { EditorFooter } from '../_modules/footer';

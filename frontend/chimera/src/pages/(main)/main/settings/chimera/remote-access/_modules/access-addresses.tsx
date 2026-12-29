@@ -5,11 +5,11 @@ import {
   useRemoteAccess,
 } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
-import { writeText as writeClipboardText } from '@tauri-apps/plugin-clipboard-manager';
 import ContentCopyRounded from '~icons/material-symbols/content-copy-rounded';
 import { useState } from 'react';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
+import { writeClipboardText } from '@/utils/clipboard';
 import {
   ItemLabel,
   ItemLabelDescription,

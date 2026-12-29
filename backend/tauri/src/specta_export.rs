@@ -126,7 +126,7 @@ macro_rules! build_builder {
                 crate::ipc::get_verge_config,
                 crate::ipc::get_app_config,
                 crate::ipc::get_remote_access_settings,
-                crate::ipc::call_rpc,
+                crate::unified_rpc::native::call_rpc,
                 crate::ipc::get_http_server_status,
                 crate::ipc::get_local_socket_status,
                 crate::ipc::get_remote_access_certificate,
@@ -229,7 +229,7 @@ macro_rules! build_builder {
                 crate::ipc::set_widget_icon_from_bytes,
                 crate::ipc::set_tray_icon,
                 crate::ipc::set_widget_icon,
-                crate::ipc::system::os::open_native_file_dialog,
+                crate::ipc::open_native_file_dialog,
                 crate::ipc::system::os::open_that,
                 crate::ipc::cleanup_processes,
                 crate::ipc::get_server_port,
@@ -284,6 +284,8 @@ macro_rules! build_builder {
                 crate::core::clash::CoreLogsChangedEvent,
             ])
             // Export the actual shared RPC wire contracts, without adding native commands.
+            .typ::<crate::ipc::system::os::NativeDialogKind>()
+            .typ::<crate::ipc::system::os::NativeDialogButtons>()
             .typ::<chimera_rpc_protocol::RpcDescribeResponse>()
             .typ::<chimera_config::application::ApplicationSettings>()
             .typ::<chimera_config::profile::ProfilesListing>()

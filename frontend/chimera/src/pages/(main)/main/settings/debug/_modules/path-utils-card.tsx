@@ -1,14 +1,13 @@
 import {
   collectLogs,
+  migrateConfigDir,
   openAppConfigDir,
   openAppDataDir,
   openCoreDir,
   openLogsDir,
-  setCustomAppDir,
 } from '@chimera/interface';
 import { Button, type ButtonProps } from '@chimera/ui/button';
 import TextMarquee from '@chimera/ui/text-marquee';
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
@@ -54,15 +53,8 @@ const PathButton = ({
 };
 
 export default function PathUtilsCard() {
-  const handleMigrateConfigDir = async () => {
-    const selected = await openDialog({
-      directory: true,
-      multiple: false,
-      title: m.settings_migrate_config_dir(),
-    });
-    if (!selected || Array.isArray(selected)) return;
-    await runCommand(() => setCustomAppDir(selected));
-  };
+  const handleMigrateConfigDir = () =>
+    migrateConfigDir(m.settings_migrate_config_dir());
 
   const items = [
     {

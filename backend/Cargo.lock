@@ -1421,6 +1421,7 @@ dependencies = [
  "hex",
  "image",
  "indexmap 2.14.2",
+ "inventory",
  "itertools 0.15.0",
  "jiff 1.1.1",
  "log",

@@ -15,13 +15,13 @@ import {
   useModal,
 } from '@chimera/ui/modal';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@chimera/ui/tooltip';
-import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import ArrowForwardIosRounded from '~icons/material-symbols/arrow-forward-ios-rounded';
 import ContentCopyRounded from '~icons/material-symbols/content-copy-rounded';
 import { useState } from 'react';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
 import { formatError, sleep } from '@/utils';
+import { writeClipboardText } from '@/utils/clipboard';
 import { message } from '@/utils/notification';
 import {
   ItemContainer,
@@ -76,7 +76,7 @@ function CoreSecretConfigForm() {
     }
 
     try {
-      await writeText(data.secret);
+      await writeClipboardText(data.secret);
 
       message(m.settings_clash_settings_core_secret_copied(), {
         title: 'Success',

@@ -12,11 +12,11 @@ import {
   TextField,
   Tooltip,
 } from '@mui/material';
-import { readText } from '@tauri-apps/plugin-clipboard-manager';
 import { useState } from 'react';
 import { Notice } from '@/components/base';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
+import { readClipboardText } from '@/utils/clipboard';
 
 export type QuickImportProps = {
   value?: string;
@@ -51,7 +51,7 @@ export const QuickImport = ({
   };
 
   const onCopyLink = async () => {
-    const text = await readText().catch(() => '');
+    const text = await readClipboardText().catch(() => '');
 
     if (text) {
       updateUrl(text);

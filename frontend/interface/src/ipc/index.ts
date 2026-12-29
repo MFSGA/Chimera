@@ -1,4 +1,6 @@
+import { unwrapResult } from '../utils';
 import { commands } from './bindings';
+import { nativeCommands } from './rpc-transport/native';
 
 export { isTauri } from './connection-details-channel';
 export * from './system-dns';
@@ -79,6 +81,10 @@ export const openLogsDir = commands.openLogsDir;
 export const collectLogs = commands.collectLogs;
 export const getCustomAppDir = commands.getCustomAppDir;
 export const setCustomAppDir = commands.setCustomAppDir;
+export async function migrateConfigDir(title: string) {
+  const selected = await nativeCommands.openNativeFolderDialog(title);
+  if (selected) unwrapResult(await setCustomAppDir(selected));
+}
 
 export * from './use-file-logs';
 

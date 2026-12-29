@@ -322,7 +322,6 @@ async function open(
   mockIPC(
     (command, args) => {
       if (
-        command === 'plugin:clipboard-manager|write_text' ||
         command === 'update_proxy_provider' ||
         command === 'clash_api_update_providers_rules'
       ) {
@@ -339,10 +338,6 @@ async function open(
           valid: [],
         }));
       }
-      if (command === 'plugin:dialog|message') {
-        onRpcCall?.(command, args as Record<string, unknown>);
-        return null;
-      }
       if (command === 'clash_api_get_proxy_delay') {
         onRpcCall?.(command, args as Record<string, unknown>);
         return nodeApi.getDelay?.() ?? { delay: 42 };
@@ -357,6 +352,8 @@ async function open(
       };
       onRpcCall?.(method, params);
 
+      if (method === 'write_clipboard_text') return null;
+      if (method === 'show_native_message_dialog') return 'Ok';
       if (method === 'rpc_describe') return capabilities;
       if (method === 'clash_api_healthcheck_proxy_provider') {
         return nodeApi.healthcheck?.() ?? null;
@@ -593,7 +590,7 @@ test('a classical rule provider lists payloads, rule types, modifiers, copies ru
     </div>,
     (method, params) => {
       if (
-        method === 'plugin:clipboard-manager|write_text' &&
+        method === 'write_clipboard_text' &&
         typeof params.text === 'string'
       ) {
         copied.push(params.text);
@@ -1617,7 +1614,9 @@ test('an explicit provider health check reports rejection and refreshes nodes an
   const { screen, cleanup } = await open(
     null,
     (method, params) => {
-      if (method === 'plugin:dialog|message') messages.push(params.message);
+      if (method === 'show_native_message_dialog') {
+        messages.push(params.message);
+      }
       if (method !== 'clash_api_healthcheck_proxy_provider') return;
       checks.push(params.name);
       if (checks.length === 1) throw new Error('simulated provider failure');
@@ -1680,7 +1679,9 @@ for (const phase of ['failed', 'pending'] as const) {
           </ProviderActivity>
         </MutationProvider>,
         (method, params) => {
-          if (method === 'plugin:dialog|message') messages.push(params.message);
+          if (method === 'show_native_message_dialog') {
+            messages.push(params.message);
+          }
         },
         ownerSnapshot,
         undefined,

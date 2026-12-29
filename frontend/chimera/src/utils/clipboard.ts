@@ -1,5 +1,4 @@
-import { isTauri } from '@interface/ipc/connection-details-channel';
-import { writeText } from '@tauri-apps/plugin-clipboard-manager';
+import { nativeCommands as commands, detectRuntime } from '@chimera/interface';
 
 /**
  * Copies through a hidden `<textarea>` where `navigator.clipboard` is missing:
@@ -22,8 +21,28 @@ function copyWithSelection(text: string) {
   }
 }
 
+export const readClipboardText = async () => {
+  const runtime = detectRuntime();
+  if (runtime.platform.surface === 'browser') {
+    if (!navigator.clipboard) {
+      throw new Error('Reading the clipboard needs a secure context');
+    }
+    return navigator.clipboard.readText();
+  }
+  if (runtime.bridge !== 'tauri') {
+    throw new Error('Clipboard is unavailable in this runtime');
+  }
+  return await commands.readClipboardText();
+};
+
 export const writeClipboardText = async (text: string) => {
-  if (isTauri()) return await writeText(text);
-  if (navigator.clipboard) return navigator.clipboard.writeText(text);
-  return copyWithSelection(text);
+  const runtime = detectRuntime();
+  if (runtime.platform.surface === 'browser') {
+    if (navigator.clipboard) return navigator.clipboard.writeText(text);
+    return copyWithSelection(text);
+  }
+  if (runtime.bridge !== 'tauri') {
+    throw new Error('Clipboard is unavailable in this runtime');
+  }
+  return await commands.writeClipboardText(text);
 };
