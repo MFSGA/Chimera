@@ -1619,13 +1619,27 @@ async fn spawn_prepared_client_with_profiles(
     service: Arc<dyn ServiceLifecyclePort>,
     profiles: chimera_core::state::StateSnapshot<chimera_config::profile::Profiles>,
 ) -> RuntimeReconcilerClient {
+    spawn_prepared_client_with_application(
+        core,
+        service,
+        profiles,
+        ApplicationClient::legacy().unwrap(),
+    )
+    .await
+}
+
+async fn spawn_prepared_client_with_application(
+    core: Arc<dyn CoreLifecyclePort>,
+    service: Arc<dyn ServiceLifecyclePort>,
+    profiles: chimera_core::state::StateSnapshot<chimera_config::profile::Profiles>,
+    application: ApplicationClient,
+) -> RuntimeReconcilerClient {
     use crate::client::{
         ports::{RuntimePreparationSession, SessionPortResolver},
         reconciler::check::{Args, CandidateCheck},
     };
     let dir = tempfile::tempdir().unwrap();
     let path = |name: &str| Utf8PathBuf::from_path_buf(dir.path().join(name)).unwrap();
-    let application = ApplicationClient::legacy().unwrap();
     let clash = ClashConfigClient::legacy().unwrap();
     let app_manager = chimera_state_engine::PersistentStateManagerSetup::<
         chimera_config::application::ChimeraAppConfig,
@@ -8530,6 +8544,30 @@ async fn explicit_retry_republishes_confirmed_product_without_another_core_apply
     client.shutdown().await.unwrap();
 }
 
+// Seed a committed Service preference, then supply the Local source before
+// the first round. This fixture exercises reconciliation, not patch validation.
+async fn leaving_service_mode(
+    core: Arc<dyn CoreLifecyclePort>,
+    service: Arc<dyn ServiceLifecyclePort>,
+    profiles: chimera_core::state::StateSnapshot<chimera_config::profile::Profiles>,
+) -> RuntimeReconcilerClient {
+    let application =
+        ApplicationClient::static_state(chimera_config::application::ChimeraAppConfig {
+            enable_service_mode: true,
+            ..Default::default()
+        });
+    let client =
+        spawn_prepared_client_with_application(core, service, profiles, application.clone()).await;
+    application
+        .patch_typed(ChimeraAppConfigPatch {
+            enable_service_mode: Some(false),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    client
+}
+
 #[tokio::test]
 async fn local_convergence_never_stops_a_foreign_or_unowned_service() {
     let dir = tempfile::tempdir().unwrap();
@@ -8555,7 +8593,7 @@ async fn local_convergence_never_stops_a_foreign_or_unowned_service() {
         attempts: attempts.clone(),
         fail_next: Arc::new(AtomicBool::new(false)),
     });
-    let client = spawn_startup_client_with_profiles(
+    let client = leaving_service_mode(
         Arc::new(ReceiptProofCore {
             active: Mutex::new(None),
             publish_wrong_target: false,
@@ -8572,7 +8610,7 @@ async fn local_convergence_never_stops_a_foreign_or_unowned_service() {
     .await;
     client.start_core().await.unwrap();
     signal_service_readiness_change(&client);
-    tokio::time::sleep(Duration::from_millis(90)).await;
+    client.reconcile().await.unwrap();
     assert_eq!(attempts.load(AtomicOrdering::Acquire), 0);
     assert!(ready.load(AtomicOrdering::Acquire));
     assert!(client.reconciler_status().maintenance.is_none());
@@ -8618,8 +8656,7 @@ async fn release_owed_is_independent_and_only_retry_replays_a_failed_daemon_stop
             service_to_retire: None,
             retire_calls: AtomicUsize::new(0),
         });
-        let client =
-            spawn_prepared_client_with_profiles(core, service, manager.snapshot_handle()).await;
+        let client = leaving_service_mode(core, service, manager.snapshot_handle()).await;
         client.start_core().await.unwrap();
 
         tokio::time::timeout(Duration::from_secs(3), async {
@@ -8679,6 +8716,12 @@ async fn release_owed_is_independent_and_only_retry_replays_a_failed_daemon_stop
             assert!(!ready.load(AtomicOrdering::Acquire));
             assert!(client.reconciler_status().maintenance.is_none());
         }
+        // A subsequent manual start while Local is still selected must survive
+        // both a readiness notification and an explicit reconciliation.
+        ready.store(true, AtomicOrdering::Release);
+        signal_service_readiness_change(&client);
+        client.reconcile().await.unwrap();
+        assert!(ready.load(AtomicOrdering::Acquire));
         let events = events.lock().unwrap().clone();
         assert!(events.contains(&"service-stop"));
         assert!(events.contains(&"service-confirm"));

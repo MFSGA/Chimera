@@ -62,20 +62,27 @@ pub fn same_release_owner(
 
 #[derive(Debug, Default)]
 pub struct ServiceReleaseDebt {
+    service_preferred: bool,
     owed: bool,
     pending_failure: Option<String>,
     in_flight: bool,
 }
 
 impl ServiceReleaseDebt {
+    /// Only leaving Service Mode requests a release. A ready, idle daemon
+    /// may have been started manually in Settings while Local is running.
+    pub fn observe_preference(&mut self, preferred: bool) {
+        self.owed |= self.service_preferred && !preferred;
+        self.service_preferred = preferred;
+        if preferred {
+            self.observe(ReleaseObservation::Cleared);
+        }
+    }
+
     pub fn observe(&mut self, evidence: ReleaseObservation) {
-        match evidence {
-            ReleaseObservation::Owed => self.owed = true,
-            ReleaseObservation::Cleared => {
-                self.owed = false;
-                self.pending_failure = None;
-            }
-            ReleaseObservation::Unproven => {}
+        if evidence == ReleaseObservation::Cleared {
+            self.owed = false;
+            self.pending_failure = None;
         }
     }
 
@@ -90,6 +97,10 @@ impl ServiceReleaseDebt {
 
     pub fn finish(&mut self, outcome: Result<(), String>) {
         self.in_flight = false;
+        // A later preference change may have cancelled a queued release.
+        if !self.owed {
+            return;
+        }
         match outcome {
             Ok(()) => {
                 self.owed = false;
@@ -119,7 +130,6 @@ impl ServiceReleaseDebt {
         }
     }
 
-    #[cfg(test)]
     pub fn owed(&self) -> bool {
         self.owed
     }
@@ -210,6 +220,8 @@ mod tests {
     #[test]
     fn failed_release_remains_owed_without_unbounded_automatic_retries() {
         let mut debt = ServiceReleaseDebt::default();
+        debt.observe_preference(true);
+        debt.observe_preference(false);
         debt.observe(ReleaseObservation::Owed);
         assert!(debt.begin(false));
         assert!(!debt.begin(false));
@@ -227,11 +239,19 @@ mod tests {
     #[test]
     fn changed_service_preference_cancels_debt_and_foreign_never_stopped() {
         let mut debt = ServiceReleaseDebt::default();
+        debt.observe_preference(true);
+        debt.observe_preference(false);
         debt.observe(ReleaseObservation::Owed);
         assert!(debt.begin(false));
         debt.deferred("service host changed".into());
-        debt.observe(ReleaseObservation::Cleared);
+        debt.observe_preference(true);
         assert!(!debt.begin(true));
+        assert!(debt.maintenance().is_none());
+        debt.observe_preference(false);
+        assert!(debt.begin(false));
+        debt.observe_preference(true);
+        debt.finish(Err("cancelled release".into()));
+        assert!(!debt.owed());
         assert!(debt.maintenance().is_none());
     }
 }

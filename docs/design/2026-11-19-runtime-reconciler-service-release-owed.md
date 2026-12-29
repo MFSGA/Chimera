@@ -9,6 +9,20 @@
 
 ## Ownership and safety boundaries
 
+### 2026-12-29 correction for manual service startup
+
+On Chimera `4907f21e`, starting the daemon from Settings while Local was active led to a stop request about five seconds later. The same cleanup ran at startup with an already running daemon. A ready daemon and a stopped service core establish eligibility only. The user requests automatic cleanup by changing Service Mode from enabled to disabled. Starting the application, refreshing status or starting the daemon while Local is selected must leave it running.
+
+The pinned desktop ref `beddab478`, local checkout `34ca07bce` and fetched `origin/main` at `067498761` track this edge in `nyanpasu-core/src/client/reconciler/{mod,startup}.rs`. Chimera seeds the preference in `actor.rs::pre_start`, observes committed changes at matched completions and gates the existing lease in `actor_state.rs::schedule_service_release`. A cancelled attempt cannot recreate a failed release. Unlike upstream's user-stopped case, Chimera still requires a verified running Local core. Keep this restriction until the stopped state has an equivalent owner proof.
+
+The shared Settings hook follows the upstream `ServiceOperationProvider` in `settings/system/service/_modules/service-operation-context.tsx` at `067498761`. Each action sends one service mutation. The backend owns any required handoff. Both windows retain their existing controls and error prompts. The runtime reference was fetched at `975947a`. The installed service and local protocol stay on the compatible 1.13.0 line.
+
+At the same desktop revision, `nyanpasu-rpc/src/forward.rs::service_status` publishes a summary alongside the full service status. Chimera's existing `setup/local_rpc.rs::observe_service` retains the full RPC event and broadcasts only the summary through the new typed Tauri `ServiceStatusSummaryChangedEvent`. The shared `MutationProvider` follows `frontend/query/src/provider/mutation-provider.tsx`. Both Chimera windows derive the summary and ownership checks from one query, so the listener cancels stale reads and refreshes that query on subscription and on change. The 15-second poll still covers missed events.
+
+This L2 fix adds one desktop event. No command, configuration format, service protocol, agent API or submodule pin changes. The maintainer authorized Windows service operations on the development host and handled elevation. Installation, uninstallation, service upgrades and TUN were out of scope. Revert the reconciler and Settings commits together to roll back.
+
+### Release prerequisites
+
 A Service daemon is eligible for independent release only after the current **Local** Core has been verified against its exact accepted runtime receipt, target and selected instance, Service Mode is not preferred, and fresh Service evidence shows a **running daemon with a stopped Core owned by this installation**.
 
 The maintenance workflow acquires the existing nonblocking Service transition lease, checks ownership evidence again while holding it, stops the daemon, confirms that it stopped, and re-probes to require an `Absent` daemon status. It also checks that the Local Core instance, run type and state-change timestamp did not change across the stop. The local runtime is not stopped, restarted or given a new Core config as part of cleanup.
@@ -28,12 +42,17 @@ The `ServiceRelease` round's outcome updates maintenance but does not change an 
 ## Tests and acceptance
 
 - Pure policy tests prove owned/stopped eligibility, foreign/running/unreadable exclusion, no duplicate in-flight attempt, failure latch, explicit retry and cancellation of stale debt.
-- Actor integration tests verify initial automatic daemon release after Local convergence; injected stop failure leaves the daemon running and records maintenance; ordinary Service observation does not replay the failure; explicit Retry successfully stops the daemon and clears maintenance; the Local Core remains converged.
+- Actor tests verify release after switching back to Local. A failed stop leaves the daemon running with a recorded error until explicit Retry succeeds. After release, a manual start survives new readiness notifications and reconciliation.
 - A separate Actor test verifies an unowned Service daemon remains running and receives zero stop attempts.
-- Full `chimera-core` and Tauri library regression suites, rustfmt, Clippy and `git diff --check` remain required before delivery.
+- Run `cargo test --locked -p chimera -p chimera-core --features chimera/verge-dev,chimera/deadlock-detection --lib` in `backend/`. The Windows run passed 1,937 tests with five ignored. Binding generation and freshness were checked separately.
+- Run `pnpm test:frontend frontend/chimera/tests/system-service.browser.test.tsx frontend/chimera/tests/core-service-status.test.ts frontend/interface/tests/service-view.test.ts frontend/interface/tests/service-status.test.ts frontend/interface/tests/core-mutation.test.ts frontend/interface/tests/native-proxy-view.test.ts frontend/chimera/tests/providers-detail.browser.test.tsx`. All 180 tests passed. Chromium fixtures verify both windows issue one command per action, respond to a status event and retain the manual installation prompt on denial.
+
+### Windows desktop evidence
+
+On the authorized physical host, visible Settings controls in the development app exercised manual start and stop, refresh, details and the transition from Local to Service and back. Windows service state and the parent process of the listening core confirmed the handoff. A fresh Local launch preserved the running daemon. These were native UI clicks, separate from the mocked browser tests. The main window was exercised before the final event wiring. On the final build, Legacy showed the stopped state without a manual refresh within 5.5 seconds of the first Windows stopped observation. This is an upper bound between samples. A subsequent manual start stayed running.
+
+The first launcher resolved to the installed client and changed the system proxy for about 75 seconds. The original settings were restored before exercising the development build. The independent proxy process stayed running. After testing, the Windows service was running with its core stopped, Service Mode was off, the four proxy settings matched the baseline and both development configuration files matched their original hashes. The test processes were terminated explicitly. Graceful tray exit and real elevation denial were not tested.
 
 ## Known remaining work
 
-This implements only the **release-owed daemon cleanup** case after Local convergence. It does not migrate the upstream independent RuntimeReconciler actor, its complete `plan(Facts)` round loop, intermediate Core ownership transitions, a persistent Service release queue, or filesystem promotion recovery before an accepted RuntimeProduct exists. Explicit Retry is the deliberate retry trigger after a failed release, not a new periodic poller. Real macOS/Windows/Linux Service and Core integration E2E remains unverified.
-
-No persistence schema, public IPC, UI, submodule gitlink or new worktree is changed. A normal revert of the scoped code and design commits is sufficient for rollback.
+The upstream independent RuntimeReconciler actor, its complete `plan(Facts)` round loop, intermediate Core ownership transitions, a persistent Service release queue and filesystem promotion recovery before an accepted RuntimeProduct exists are outside this change. A failed release still requires explicit Retry. Real macOS and Linux service integration and the full desktop WebDriver suite remain unverified.

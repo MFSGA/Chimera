@@ -287,11 +287,13 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
     /// observation. This never starts a second Core controller: the actual
     /// daemon stop is admitted as its own serialized lifecycle command.
     pub async fn schedule_service_release(&mut self, explicit_retry: bool) {
-        if !self.mailbox.release_allowed(
-            &self.runtime,
-            &self.startup_recovery_pending,
-            &self.reconciler.borrow().conclusion,
-        ) {
+        if !self.runtime.service_release_debt.owed()
+            || !self.mailbox.release_allowed(
+                &self.runtime,
+                &self.startup_recovery_pending,
+                &self.reconciler.borrow().conclusion,
+            )
+        {
             return;
         }
         let Some(workflow) = self.workflow.as_ref() else {
