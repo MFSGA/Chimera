@@ -52,6 +52,8 @@ jobs:
     runs-on: macos-latest
     permissions:
       contents: read
+    env:
+      ARCHIVE_UPLOAD_ENABLED: 'false'
 
     steps:
       - name: Checkout repository
@@ -164,6 +166,10 @@ jobs:
         env:
           TARGET_ARCH: ${{ inputs.aarch64 == true && 'aarch64' || 'x86_64' }}
 
+      - name: Check nightly updater signature version
+        if: ${{ inputs.nightly }}
+        run: pnpm run check:nightly-updater:macos
+
       - name: Upload to Github Artifact
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -173,15 +179,22 @@ jobs:
             ./backend/target/**/*.tar.gz
             ./backend/target/**/*.tar.gz.sig
 
-      - name: Set file server folder path
-        if: ${{ inputs.nightly == true }}
+      - name: Configure nightly file server
+        if: ${{ inputs.nightly }}
         shell: bash
+        env:
+          FILE_SERVER_TOKEN: ${{ secrets.FILE_SERVER_TOKEN }}
         run: |
-          GIT_HASH=$(git rev-parse --short HEAD)
-          echo "FOLDER_PATH=nightly/${GIT_HASH}" >> "$GITHUB_ENV"
+          if [[ "$FILE_SERVER_TOKEN" =~ [^[:space:]] ]]; then
+            echo 'ARCHIVE_UPLOAD_ENABLED=true' >> "$GITHUB_ENV"
+            echo "FOLDER_PATH=nightly/${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+          else
+            echo '::notice::Skipping optional nightly mirror upload (FILE_SERVER_TOKEN is not configured).'
+          fi
 
       - name: Upload to file server
-        if: ${{ inputs.nightly == true }}
+        id: archive_upload
+        if: ${{ env.ARCHIVE_UPLOAD_ENABLED == 'true' }}
         shell: bash
         continue-on-error: true
         run: |
@@ -191,12 +204,17 @@ jobs:
             "backend/target/**/*.tar.gz.sig"
         env:
           FILE_SERVER_TOKEN: ${{ secrets.FILE_SERVER_TOKEN }}
-          FOLDER_PATH: ${{ env.FOLDER_PATH }}
 
       - name: Upload file server results
-        if: ${{ inputs.nightly == true }}
+        id: archive_results
+        continue-on-error: true
+        if: ${{ env.ARCHIVE_UPLOAD_ENABLED == 'true' && steps.archive_upload.outcome == 'success' }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: upload-results-macos-${{ inputs.aarch64 == true && 'aarch64' || 'amd64' }}
           path: ./upload-results.json
-          if-no-files-found: ignore
+          if-no-files-found: error
+
+      - name: Report optional mirror failure
+        if: ${{ steps.archive_upload.outcome == 'failure' || steps.archive_results.outcome == 'failure' }}
+        run: echo '::warning::Nightly mirror upload or reporting failed. GitHub build artifacts are unaffected.'

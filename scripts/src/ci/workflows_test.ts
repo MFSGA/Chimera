@@ -275,6 +275,8 @@ test('closure shares only its own PR group, never a push, merge queue, or later 
 });
 
 interface Step {
+  id?: string;
+  'continue-on-error'?: boolean;
   name?: string;
   uses?: string;
   run?: string;
@@ -375,4 +377,191 @@ test('CI schedules lint, Tauri builds and unit tests on Ubuntu and Windows only'
     );
   }
   assert.equal(workflow('e2e').jobs.desktop['runs-on'], 'windows-latest');
+});
+
+// Exercise the checked-in conditions, including the two ARM64 paths. Upload
+// must depend on successful signing, while stable and cross builds stay intact.
+test('nightly NSIS and x64 AppImage are re-signed between packaging and upload', () => {
+  for (const [platform, buildName, uploadName] of [
+    ['windows-nsis', 'Tauri build', 'Upload NSIS Installer'],
+    ['linux', 'Tauri build (x86_64)', 'Upload AppImage to Github Artifact'],
+  ]) {
+    const steps: Step[] = workflow('deps-build-' + platform).jobs.build.steps;
+    const sign = steps.filter(
+      (step) => step.run === 'pnpm run sign:nightly-updater',
+    );
+    assert.equal(sign.length, 1, platform);
+    const [signer] = sign;
+    const buildIndex = steps.findIndex((step) => step.name === buildName);
+    const uploadIndex = steps.findIndex((step) => step.name === uploadName);
+    assert.ok(
+      buildIndex >= 0 &&
+        buildIndex < steps.indexOf(signer) &&
+        steps.indexOf(signer) < uploadIndex,
+    );
+    assert.equal('continue-on-error' in signer, false);
+    assert.deepEqual(signer.env, {
+      TAURI_SIGNING_PRIVATE_KEY: '${{ secrets.TAURI_PRIVATE_KEY }}',
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '${{ secrets.TAURI_KEY_PASSWORD }}',
+    });
+    assert.ok(signer.if);
+    for (const nightly of [true, false]) {
+      for (const arch of ['x86_64', 'aarch64']) {
+        for (const fixed of [true, false]) {
+          const inputs = { nightly, arch, 'fixed-webview': fixed };
+          assert.equal(
+            render(signer.if, { inputs }),
+            String(
+              nightly && (platform === 'windows-nsis' || arch === 'x86_64'),
+            ),
+          );
+        }
+      }
+    }
+  }
+  const mac: Step[] = workflow('deps-build-macos').jobs.build.steps;
+  const check = mac.find(
+    (step) => step.run === 'pnpm run check:nightly-updater:macos',
+  );
+  assert.ok(check?.if);
+  assert.equal(check.env, undefined);
+  assert.equal(check['continue-on-error'], undefined);
+  assert.equal(render(check.if, { inputs: { nightly: true } }), 'true');
+  assert.equal(render(check.if, { inputs: { nightly: false } }), 'false');
+  const rename = mac.findIndex((step) => step.name === 'Rename updater files');
+  const upload = mac.findIndex(
+    (step) => step.name === 'Upload to Github Artifact',
+  );
+  assert.ok(
+    rename >= 0 && rename < mac.indexOf(check) && mac.indexOf(check) < upload,
+  );
+  assert.ok(!mac.some((step) => step.run?.includes('sign:nightly-updater')));
+});
+
+// Exercise the real credential guard without invoking Deno or an upload.
+test('only configured nightlies enable mirror uploads and only successful uploads send results', async (t) => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'chimera-mirror-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const bash =
+    process.platform === 'win32'
+      ? path.resolve(
+          execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(),
+          '../../../bin/bash.exe',
+        )
+      : 'bash';
+  for (const platform of ['linux', 'macos']) {
+    const job = workflow('deps-build-' + platform).jobs.build;
+    const steps: Step[] = job.steps;
+    const configure = steps.find(
+      (step) => step.name === 'Configure nightly file server',
+    );
+    const upload = steps.find((step) => step.name === 'Upload to file server');
+    const results = steps.find(
+      (step) => step.name === 'Upload file server results',
+    );
+    const warning = steps.find(
+      (step) => step.name === 'Report optional mirror failure',
+    );
+    assert.ok(
+      configure?.if &&
+        configure.run &&
+        upload?.if &&
+        results?.if &&
+        warning?.if,
+    );
+    const setup = steps.find((step) => step.id === 'archive_setup');
+    assert.equal(Boolean(setup), platform === 'linux');
+    assert.equal(upload.id, 'archive_upload');
+    assert.equal(results.id, 'archive_results');
+    for (const step of steps.filter(
+      (step) =>
+        step.uses?.startsWith('actions/upload-artifact@') ||
+        step.uses?.startsWith('denoland/setup-deno@') ||
+        step === upload,
+    )) {
+      if (step === setup || step === upload || step === results)
+        assert.equal(step['continue-on-error'], true);
+      else assert.equal(step['continue-on-error'], undefined);
+    }
+    assert.equal(job.env.ARCHIVE_UPLOAD_ENABLED, 'false');
+    assert.equal(job.env.FILE_SERVER_TOKEN, undefined);
+    assert.equal(
+      configure.env?.FILE_SERVER_TOKEN,
+      '${{ secrets.FILE_SERVER_TOKEN }}',
+    );
+    assert.equal(
+      upload.env?.FILE_SERVER_TOKEN,
+      '${{ secrets.FILE_SERVER_TOKEN }}',
+    );
+    assert.equal(render(configure.if, { inputs: { nightly: false } }), 'false');
+    const inputs = { nightly: true };
+    assert.equal(render(configure.if, { inputs }), 'true');
+    for (const [token, enabled] of [
+      ['', false],
+      [' \t', false],
+      ['fixture-only', true],
+    ] as const) {
+      const file = 'github-env';
+      await writeFile(path.join(cwd, file), '');
+      const stdout = execFileSync(
+        bash,
+        ['--noprofile', '--norc', '-eo', 'pipefail', '-c', configure.run],
+        {
+          cwd,
+          timeout: 10_000,
+          encoding: 'utf8',
+          env: {
+            FILE_SERVER_TOKEN: token,
+            GITHUB_ENV: file,
+            GITHUB_SHA: '0e1f88a7826a26f2b91db948fecff35fd6e5d21b',
+          },
+        },
+      );
+      const output = await readFile(path.join(cwd, file), 'utf8');
+      assert.doesNotMatch(stdout + output, /fixture-only/);
+      assert.equal(
+        output.trim(),
+        enabled
+          ? 'ARCHIVE_UPLOAD_ENABLED=true\nFOLDER_PATH=nightly/0e1f88a'
+          : '',
+      );
+      if (!enabled) assert.match(stdout, /::notice::Skipping/);
+      const env = { ...job.env, ARCHIVE_UPLOAD_ENABLED: String(enabled) };
+      if (setup) {
+        assert.ok(setup.if);
+        assert.equal(render(setup.if, { inputs, env }), String(enabled));
+      }
+      for (const [setupOutcome, uploadOutcome, resultOutcome] of [
+        ['success', 'success', 'success'],
+        ['success', 'failure', 'skipped'],
+        ['success', 'success', 'failure'],
+        ['skipped', 'skipped', 'skipped'],
+        ...(setup ? [['failure', 'skipped', 'skipped']] : []),
+      ]) {
+        const ctx = {
+          inputs,
+          env,
+          steps: {
+            archive_setup: { outcome: setupOutcome },
+            archive_upload: { outcome: uploadOutcome },
+            archive_results: { outcome: resultOutcome },
+          },
+        };
+        assert.equal(
+          render(upload.if, ctx),
+          String(enabled && (!setup || setupOutcome === 'success')),
+        );
+        assert.equal(
+          render(results.if, ctx),
+          String(enabled && uploadOutcome === 'success'),
+        );
+        assert.equal(
+          render(warning.if, ctx),
+          String(
+            [setupOutcome, uploadOutcome, resultOutcome].includes('failure'),
+          ),
+        );
+      }
+    }
+  }
 });

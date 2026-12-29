@@ -213,6 +213,13 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Sign nightly updater
+        if: ${{ inputs.nightly }}
+        run: pnpm run sign:nightly-updater
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+
       - name: Upload NSIS Installer
         uses: actions/upload-artifact@v7.0.2
         with:
