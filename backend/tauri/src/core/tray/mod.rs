@@ -1,7 +1,7 @@
 mod display;
 mod executor;
 pub(crate) mod icon;
-mod proxies;
+pub mod proxies;
 
 pub use self::executor::TrayWork;
 use self::{

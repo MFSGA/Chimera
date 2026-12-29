@@ -392,7 +392,6 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     ));
     let service_recovery_facade =
         chimera_core::actor_v2::facade::CoreFacade::new(core_v2.clone(), service.clone());
-    let core_facade_monitor = core_facade.clone();
     let core_bridge: Arc<dyn crate::client::core_lifecycle::CoreLifecyclePort> = Arc::new(
         crate::client::core_lifecycle::LegacyCoreBridge::with_service_recovery(
             core_facade.clone(),
@@ -556,10 +555,15 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         .context(StartRpcSnafu)?;
         app.manage(socket);
     }
+    if let Err(error) = client.start_traffic(client.streams().subscribe_connection_frames()) {
+        tracing::error!(%error, "failed to start optional traffic recording");
+    }
+    crate::core::clash::register_legacy_connections(app_handle.clone(), &client);
+    // Upstream consumers use the same Arc as the desktop compatibility adapter.
+    app.manage(chimera_core::client::ChimeraClient::clone(&client));
     app.manage(client);
     owners.core = None;
     owners.core_executor = None;
-    core_facade_monitor.start_service_api_monitor(shutdown.child_token(), &tasks);
     Ok(())
 }
 

@@ -8,13 +8,15 @@ use std::{
 };
 
 use anyhow::Result;
-use tauri::{App, AppHandle, Emitter, Listener, Manager};
-use tracing::debug;
+use chimera_core::client::reconciler::startup::StartupOutcome;
+use tauri::{App, AppHandle, Listener, Manager};
 
 use crate::{
-    client::application_workflow::startup::StartupOutcome,
     config::chimera::ClashCore,
-    core::{handle, tray},
+    core::{
+        handle,
+        tray::{self, proxies},
+    },
     desktop::first_run::{self, EntryTrigger},
     log_err,
     utils::init,
@@ -93,14 +95,9 @@ pub fn wait_for_frontend_ready(label: &str, timeout: Duration) -> bool {
     true
 }
 
-/// handle something when start app
-#[tracing_attributes::instrument(skip_all)]
-pub fn resolve_setup(app: &mut App) {
-    #[cfg(target_os = "macos")]
-    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-
+/// Keep old window listeners and Service preparation at the desktop boundary.
+fn prepare_desktop(app: &mut App) {
     handle::Handle::global().init(app.app_handle().clone());
-    debug!("todo init handle for widget not tray");
     crate::consts::setup_app_handle(app.app_handle().clone());
 
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -124,61 +121,81 @@ pub fn resolve_setup(app: &mut App) {
         app_shutdown.tasks.clone(),
     );
 
-    // Match ref/backend/tauri/src/utils/resolve.rs: finish the initial
-    // service/runtime reconciliation before opening the first window. The
-    // Service compatibility check is Chimera-specific, but it precedes the
-    // same one-shot startup reconciliation boundary.
-    let client = (*app.state::<crate::client::ChimeraClient>()).clone();
-    let report = tracing::info_span!("startup_reconcile").in_scope(|| {
-        tauri::async_runtime::block_on(async {
-            if let Err(error) = init::init_service(client.clone()).await {
-                tracing::warn!(%error, "Service startup preparation failed");
-            }
-            log_err!(crate::client::ports::resolve_random_mixed_port(&client).await);
-            client.startup_reconcile().await
-        })
+    let client = app.state::<crate::client::ChimeraClient>();
+    tauri::async_runtime::block_on(async {
+        if let Err(error) = init::init_service(client.inner().clone()).await {
+            tracing::warn!(%error, "Service startup preparation failed");
+        }
+        log_err!(crate::client::ports::resolve_random_mixed_port(&client).await);
     });
-    if let Some(observation) = &report.observation {
-        tracing::info!(
-            operation_id = %report.operation_id,
-            desired = ?observation.desired,
-            service = ?observation.service,
-            runtime = ?observation.runtime,
-            "startup reconciliation observation"
-        );
-    }
-    match &report.outcome {
-        StartupOutcome::Ready => {
-            app.state::<AppStartupStatus>().finish(true);
-            tracing::info!(
-                operation_id = %report.operation_id,
-                "startup reconciliation ready"
-            );
-        }
-        outcome => {
-            app.state::<AppStartupStatus>().finish(false);
-            tracing::warn!(
-                operation_id = %report.operation_id,
-                ?outcome,
-                "startup reconciliation did not reach ready"
-            );
-        }
-    }
-    // As in ref, a non-ready startup does not block background producers:
-    // any changes are serialized by the application workflow actor.
-    log_err!(tauri::async_runtime::block_on(
-        client.start_background_sources()
-    ));
+}
 
-    // As in ref's setup_proxies, refresh the proxy view after the startup
-    // conclusion. The proxy owner retries if the core API is unavailable.
-    client.request_proxy_refresh();
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    log_err!(app.emit("update_systray", ()));
+/// handle something when start app
+#[tracing_attributes::instrument(skip_all)]
+pub fn resolve_setup(app: &mut App) {
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    log::trace!("init system tray");
+    crate::core::tray::icon::resize_images(
+        &app.state::<chimera_paths::PathResolver>(),
+        tray::Tray::max_scale_factor(app.app_handle()),
+    ); // generate latest cache icon by current scale factor
+
+    prepare_desktop(app);
+    {
+        let client = app.state::<chimera_core::client::ChimeraClient>();
+        // TODO(startup): resolve_setup needs restructuring; startup_reconcile
+        // should not block setup. See
+        // docs/plan/2026-09-28-workflow-lifecycle-simplification.md §9.
+        let report = tracing::info_span!("startup_reconcile")
+            .in_scope(|| tauri::async_runtime::block_on(client.startup_reconcile()));
+        tauri::async_runtime::block_on(
+            app.state::<crate::client::ChimeraClient>()
+                .publish_startup_effects(),
+        );
+        if let Some(observation) = &report.observation {
+            log::info!(
+                target: "app",
+                "startup reconcile {} observed: desired {:?}, service {:?}, runtime {:?}",
+                report.operation_id,
+                observation.desired,
+                observation.service,
+                observation.runtime
+            );
+        }
+        app.state::<AppStartupStatus>()
+            .finish(matches!(&report.outcome, StartupOutcome::Ready));
+        match &report.outcome {
+            StartupOutcome::Ready => {
+                log::info!(target: "app", "startup reconcile {}: ready", report.operation_id)
+            }
+            outcome => log::warn!(
+                target: "app",
+                "startup reconcile {}: {outcome:?}",
+                report.operation_id
+            ),
+        }
+        // Background sources may commit after any startup conclusion.
+        log_err!(tauri::async_runtime::block_on(
+            client.start_background_sources()
+        ));
+    }
+
+    log_err!(tauri::async_runtime::block_on(
+        app.state::<chimera_core::client::ChimeraClient>()
+            .start_clash_streams()
+    ));
 
     log_err!(first_run::open_app_entry(
         app.handle(),
         EntryTrigger::Startup
+    ));
+
+    proxies::setup_proxies(app.app_handle());
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    log_err!(tray::Tray::request(
+        app.app_handle(),
+        tray::TrayWork::REBUILD
     ));
 }
 

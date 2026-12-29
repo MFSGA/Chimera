@@ -1539,8 +1539,7 @@ pub async fn select_proxy(
     name: String,
     client: State<'_, ChimeraClient>,
 ) -> Result<()> {
-    let break_when = client.get_clash_config()?.break_connection.on_proxy_change;
-    let outcome = client.select_proxy(group, name, break_when).await?;
+    let outcome = client.select_proxy(group, name).await?;
     for degradation in outcome.degradations() {
         tracing::warn!(
             code = %degradation.code,
@@ -1557,8 +1556,7 @@ pub async fn select_proxy(
 #[tauri::command]
 #[specta::specta]
 pub async fn clear_proxy_fixed(group: String, client: State<'_, ChimeraClient>) -> Result<()> {
-    let break_when = client.get_clash_config()?.break_connection.on_proxy_change;
-    let outcome = client.clear_proxy_fixed(group, break_when).await?;
+    let outcome = client.clear_proxy_fixed(group).await?;
     for degradation in outcome.degradations() {
         tracing::warn!(
             code = %degradation.code,

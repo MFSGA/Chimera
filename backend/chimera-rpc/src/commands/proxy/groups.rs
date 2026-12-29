@@ -23,8 +23,7 @@ pub async fn select_proxy(
     group: String,
     name: String,
 ) -> Result<chimera_rpc_protocol::types::RpcUnitMutationOutcome> {
-    let strategy = client.get_clash_config()?.break_connection.on_proxy_change;
-    Ok(client.select_proxy(group, name, strategy).await?.into())
+    Ok(client.select_proxy(group, name).await?.into())
 }
 
 #[chimera_rpc::rpc(optional_capabilities(presentation), privacy, expose = [http])]
@@ -32,8 +31,7 @@ pub async fn clear_proxy_fixed(
     client: RpcState<'_, ChimeraClient>,
     group: String,
 ) -> Result<chimera_rpc_protocol::types::RpcUnitMutationOutcome> {
-    let strategy = client.get_clash_config()?.break_connection.on_proxy_change;
-    Ok(client.clear_proxy_fixed(group, strategy).await?.into())
+    Ok(client.clear_proxy_fixed(group).await?.into())
 }
 
 #[chimera_rpc::rpc(optional_capabilities(presentation), query, expose = [http], sensitive)]

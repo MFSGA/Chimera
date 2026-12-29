@@ -351,7 +351,6 @@ pub fn run() -> std::process::ExitCode {
     let exit_boundary = utils::exit::ExitBoundary::with_primary(launches.primary());
     #[cfg(any(not(desktop), feature = "e2e"))]
     let exit_boundary = utils::exit::ExitBoundary::default();
-    let setup_paths = startup_paths.clone();
     let setup_backup = backup.clone();
     let invoke_handler = transport_builder.invoke_handler();
     #[cfg(feature = "e2e")]
@@ -401,14 +400,6 @@ pub fn run() -> std::process::ExitCode {
                     )?;
                     app.manage(owners.clone());
                     core::updater::recover_interrupted_update();
-                    let setup_failure = |error: anyhow::Error| {
-                        startup_failure::StartupFailure::from_error(
-                            error.as_ref(),
-                            startup_failure::StartupStage::Setup,
-                            &setup_paths,
-                        )
-                    };
-                    core::clash::setup(app).map_err(setup_failure)?;
 
                     #[cfg(feature = "agent")]
                     features::agent::setup(app);
