@@ -17,7 +17,6 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
-    cli_install::{self, AgentSkillInstallation, CliIntegration, SkillAgent},
     client::{ChimeraClient, MutationOutcome, RuntimeTransformDiagnostics},
     config::{
         chimera::{self, IVerge},
@@ -1060,108 +1059,6 @@ pub async fn discard_app_update_package(
     Ok(client.discard_app_update_package().await?)
 }
 
-/// Run native CLI operations under the same desktop-only capability and audit
-/// checks as the shell's other filesystem operations. The shell resolves all paths.
-async fn call_native_cli<T, F>(
-    client: &ChimeraClient,
-    window: &str,
-    method: &'static str,
-    run: impl FnOnce(chimera_paths::PathResolver) -> F + Send + 'static,
-) -> Result<T>
-where
-    T: serde::Serialize + serde::de::DeserializeOwned + Send + 'static,
-    F: Future<Output = StdResult<T, cli_install::InstallCliError>> + Send + 'static,
-{
-    use chimera_rpc::{
-        error::application_error_for,
-        registry::{RpcCaller, RpcCompletion},
-    };
-    let rpc = client.rpc()?;
-    let dependencies = rpc.dependencies();
-    let result = rpc
-        .call_native(method, RpcCaller::desktop(window), move |visibility| {
-            Ok(Box::pin(async move {
-                let result = run(dependencies.paths.clone())
-                    .await
-                    .map_err(anyhow::Error::from)
-                    .and_then(|value| Ok(serde_json::to_value(value)?));
-                RpcCompletion::unreported(
-                    result.map_err(|error| application_error_for(visibility, error)),
-                )
-            }))
-        })
-        .await
-        .map_err(|error| anyhow!(error.message))?;
-    Ok(serde_json::from_value(result).map_err(anyhow::Error::from)?)
-}
-
-/// Links the bundled command-line tool onto the current user’s PATH.
-#[tauri::command]
-#[specta::specta]
-pub async fn install_cli(
-    client: State<'_, ChimeraClient>,
-    window: tauri::Window,
-) -> Result<crate::cli_install::CliInstallation> {
-    call_native_cli(
-        &client,
-        window.label(),
-        "install_cli",
-        move |paths| async move { cli_install::install_cli(&paths).await },
-    )
-    .await
-}
-
-/// Adds or removes only the bundled CLI's directory in the current Windows user's PATH.
-#[tauri::command]
-#[specta::specta]
-pub async fn set_cli_user_path(
-    client: State<'_, ChimeraClient>,
-    window: tauri::Window,
-    enabled: bool,
-) -> Result<()> {
-    call_native_cli(
-        &client,
-        window.label(),
-        "set_cli_user_path",
-        move |paths| async move { cli_install::set_cli_user_path(&paths, enabled).await },
-    )
-    .await
-}
-
-/// Reports the bundled command-line tool and the agent skill on this computer.
-#[tauri::command]
-#[specta::specta]
-pub async fn get_cli_integration(
-    client: State<'_, ChimeraClient>,
-    window: tauri::Window,
-) -> Result<CliIntegration> {
-    call_native_cli(
-        &client,
-        window.label(),
-        "get_cli_integration",
-        move |paths| async move { cli_install::cli_integration(&paths).await },
-    )
-    .await
-}
-
-/// Links or copies the bundled agent skill into one agent's folder.
-#[tauri::command]
-#[specta::specta]
-pub async fn install_agent_skill(
-    client: State<'_, ChimeraClient>,
-    window: tauri::Window,
-    agent: SkillAgent,
-    force: bool,
-) -> Result<AgentSkillInstallation> {
-    call_native_cli(
-        &client,
-        window.label(),
-        "install_agent_skill",
-        move |paths| async move { cli_install::install_agent_skill(&paths, agent, force).await },
-    )
-    .await
-}
-
 #[tauri::command]
 #[specta::specta]
 pub async fn is_appimage(client: State<'_, ChimeraClient>, window: tauri::Window) -> Result<bool> {
@@ -1663,15 +1560,6 @@ pub async fn get_core_version(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn collect_logs(client: State<'_, ChimeraClient>) -> Result<String> {
-    let (_, archive) =
-        crate::utils::collect::collect(client.inner().clone(), Default::default(), true).await?;
-    let archive = archive.ok_or_else(|| anyhow::anyhow!("diagnostic archive unavailable"))?;
-    Ok(archive.to_string_lossy().into_owned())
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn collect_envs(client: State<'_, ChimeraClient>) -> Result<String> {
     Ok(
         crate::utils::collect::collect(client.inner().clone(), Default::default(), false)
@@ -2028,25 +1916,6 @@ async fn native_shell_action(
         .await
         .map_err(|error| anyhow::anyhow!(error.message))?;
     Ok(())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn copy_clash_env(
-    app_handle: AppHandle,
-    client: State<'_, ChimeraClient>,
-    window: tauri::Window,
-    env_type: crate::utils::proxy_env::CopyEnvOption,
-) -> Result {
-    let port = client.clash_info().port;
-    native_shell_action(&client, window.label(), "copy_clash_env", move || {
-        use tauri_plugin_clipboard_manager::ClipboardExt;
-        app_handle
-            .clipboard()
-            .write_text(crate::utils::proxy_env::proxy_env_text(port, &env_type))?;
-        Ok(())
-    })
-    .await
 }
 
 /// Status of this process's initial GUI startup task, independent of the
