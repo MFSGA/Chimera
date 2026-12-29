@@ -1208,6 +1208,107 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn log_archive_requires_sensitive_access_and_streams_redacted_app_and_core_logs() {
+        use std::{io::Read, time::Duration};
+
+        use axum::{
+            Extension,
+            body::{Body, to_bytes},
+            http::{Request, StatusCode},
+        };
+        use chimera_contracts::auth::{Grant, Principal, Role};
+        use chimera_rpc_protocol::AuthContext;
+        use tower::ServiceExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let store =
+            chimera_core::logs::RedbCoreLogStore::open(directory.path().join("core-logs").into())
+                .unwrap();
+        let (client, _) = recording_client_with_logs(false, Some(Box::new(store))).await;
+        let rpc = client.rpc().unwrap();
+        let logs_dir = rpc.dependencies().paths.app_logs_dir();
+        assert!(
+            logs_dir
+                .as_std_path()
+                .starts_with(client.inner._test_profile_dir.as_ref().unwrap().path())
+        );
+        std::fs::create_dir_all(&logs_dir).unwrap();
+        std::fs::write(
+            logs_dir.join("clash-chimera_http.log"),
+            "password=never-export\n",
+        )
+        .unwrap();
+        let logs = client.streams().core_logs();
+        logs.set_instance(Some("isolated".into())).await.unwrap();
+        logs.append(chimera_core::logs::query::CoreLogRecord {
+            source: serde_json::from_value(serde_json::json!({
+                "capture": "test",
+                "instance_id": "isolated",
+                "core_kind": "Mihomo",
+            }))
+            .unwrap(),
+            received_at: chrono::Utc::now().timestamp_millis(),
+            time: None,
+            log_type: "info".into(),
+            payload: "isolated record password=core-sentinel".into(),
+        })
+        .await
+        .unwrap();
+        logs.flush().await.unwrap();
+
+        let fetch = |role| {
+            let auth = AuthContext::new(
+                Principal::Token {
+                    id: "fixture".into(),
+                    name: "fixture".into(),
+                },
+                Grant::Role(role),
+            );
+            rpc.clone().router().layer(Extension(auth)).oneshot(
+                Request::get("/bridge/logs/archive")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+        };
+        let response = fetch(Role::Viewer).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(std::fs::read_dir(&logs_dir).unwrap().count(), 1);
+
+        let response = tokio::time::timeout(Duration::from_secs(10), fetch(Role::Admin))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["content-type"], "application/zip");
+        assert!(
+            response.headers()["content-disposition"]
+                .to_str()
+                .unwrap()
+                .ends_with("-log.zip\"")
+        );
+        let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024)
+            .await
+            .unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut log = String::new();
+        zip.by_name("logs/app/clash-chimera_http.log")
+            .unwrap()
+            .read_to_string(&mut log)
+            .unwrap();
+        assert_eq!(log, "password=<redacted>\n");
+        assert!(zip.by_name("report.txt").is_ok());
+        log.clear();
+        zip.by_name("logs/core/core.log")
+            .unwrap()
+            .read_to_string(&mut log)
+            .unwrap();
+        assert!(log.contains("isolated record"));
+        assert!(!log.contains("core-sentinel"));
+        client.request_shutdown();
+        client.tasks().wait().await;
+    }
+
+    #[tokio::test]
     async fn log_clear_updates_the_persistent_store_and_emits_one_history_event() {
         use chimera_core::clash::ws::{ClashWsKind, ClashWsUpdate};
         use std::time::Duration;

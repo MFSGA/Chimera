@@ -3,7 +3,7 @@ use crate::client::ChimeraClient;
 use chimera_contracts::core_version::CoreVersionReader;
 use chimera_diagnose::{
     Action, Event, Step,
-    archive::{Archive, LOG_CAP},
+    archive::Archive,
     report::{CoreInfo, PageCapabilities, Report},
 };
 use std::{
@@ -87,15 +87,15 @@ fn diagnose(
                     .app_logs(logs, report, fraction)
             }),
         ));
-        steps.push((Step::CoreLogs, Box::new(|archive, report, fraction| {
-            let export = runtime.block_on(client.streams().core_logs().export(home())).map_err(|e| e.to_string())?;
-            archive.as_mut().ok_or("Archive unavailable")?.core_logs(&export.lines, fraction)?;
-            fraction(1.);
-            if export.truncated {
-                report.notes.push(format!("Core logs truncated to the newest content within {LOG_CAP} uncompressed bytes."));
-            }
-            Ok(())
-        })));
+        steps.push((
+            Step::CoreLogs,
+            Box::new(|archive, report, fraction| {
+                let export = runtime
+                    .block_on(client.export_core_logs(home()))
+                    .map_err(|e| e.to_string())?;
+                chimera_rpc::commands::archive::write_core(archive, report, export, fraction)
+            }),
+        ));
     }
     let archive = with_archive.then(|| Archive::new(logs, home()));
     chimera_diagnose::run(steps, initial_report(page), archive, |event| {

@@ -9,10 +9,11 @@ use chimera_config::{
     profile::ProfileId,
 };
 use chimera_paths::PathResolver;
+use log::debug;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, Webview};
 use tauri_plugin_clipboard_manager::ClipboardExt;
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 
 use crate::{
     adapters::cli_install::{
@@ -98,11 +99,33 @@ pub struct FileDialogFilter {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn collect_logs(client: State<'_, ChimeraClient>) -> Result<String> {
-    let (_, archive) =
-        crate::utils::collect::collect(client.inner().clone(), Default::default(), true).await?;
-    let archive = archive.ok_or_else(|| anyhow::anyhow!("diagnostic archive unavailable"))?;
-    Ok(archive.to_string_lossy().into_owned())
+pub async fn collect_logs(
+    app_handle: AppHandle,
+    paths: State<'_, PathResolver>,
+    client: State<'_, ChimeraClient>,
+) -> Result {
+    let archive =
+        chimera_rpc::commands::archive::logs_archive((*paths).clone(), (**client).clone()).await?;
+    let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d");
+    let fname = format!("{now}-log");
+    let builder = FileDialogBuilder::new(app_handle.dialog().clone());
+    builder
+        .add_filter("archive files", &["zip"])
+        .set_file_name(&fname)
+        .set_title("Save log archive")
+        .save_file(move |file_path| match file_path {
+            Some(path) if path.as_path().is_some() => {
+                debug!("{path:#?}");
+                match std::fs::copy(&archive, path.as_path().unwrap()) {
+                    Ok(_) => (),
+                    Err(err) => {
+                        log::error!(target: "app", "{err:?}");
+                    }
+                }
+            }
+            _ => (),
+        });
+    Ok(())
 }
 
 #[tauri::command]

@@ -27,6 +27,7 @@ toml = "1"
 chimera-owner-support = { path = "../chimera-owner-support" }
 chimera-logging = { path = "../chimera-runtime/crates/chimera-logging", features = ["specta"] }
 chimera-diagnose = { path = "../chimera-diagnose" }
+jiff = "1"
 dirs = "6"
 chimera-scripts = { path = "../chimera-scripts" }
 chimera-profile-transform = { path = "../chimera-profile-transform" }
@@ -286,6 +287,7 @@ chimera-core = { path = "../chimera-core", features = ["test-support"] }
 tauri = { version = "2.11.2", features = ["test"] }
 mockall = "0.15"
 pretty_assertions = "1.4.0"
+tower = { version = "0.5", features = ["util"] }
 tokio = { workspace = true, features = ["test-util"] }
 
 [features]

@@ -2,9 +2,12 @@ use async_trait::async_trait;
 use chimera_contracts::logs::LogSource;
 use chimera_ipc::{api::log::OwnedLogRequest, client::shortcuts::Client as IpcClient};
 use chimera_logging::*;
+use chimera_observers::logs::{CoreLogExport, CoreLogResult};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::{sync::Arc, time::Duration};
+
+use super::ChimeraClient;
 
 /// Public filter for app/service log summaries without text or target substring search.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -215,6 +218,12 @@ impl ServiceLogsPort for IpcServiceLogs {
         .await?
     }
 }
+impl ChimeraClient {
+    pub async fn export_core_logs(&self, home: Option<String>) -> CoreLogResult<CoreLogExport> {
+        self.inner.core_logs.export(home).await
+    }
+}
+
 #[derive(Clone)]
 pub struct FileLogsClient {
     app_logs: LogsClient,

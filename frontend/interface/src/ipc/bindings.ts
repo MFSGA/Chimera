@@ -480,7 +480,7 @@ export const commands = {
     typedError<IpsbResponse, string>(__TAURI_INVOKE('get_ipsb_asn')),
   invokeUwpTool: () =>
     typedError<null, string>(__TAURI_INVOKE('invoke_uwp_tool')),
-  collectLogs: () => typedError<string, string>(__TAURI_INVOKE('collect_logs')),
+  collectLogs: () => typedError<null, string>(__TAURI_INVOKE('collect_logs')),
   collectEnvs: () => typedError<string, string>(__TAURI_INVOKE('collect_envs')),
   getCustomAppDir: () =>
     typedError<string | null, string>(__TAURI_INVOKE('get_custom_app_dir')),

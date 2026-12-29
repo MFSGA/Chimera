@@ -1,10 +1,10 @@
 //! Ref log read surface over the one persistent observer.
 use chimera_contracts::logs::{CoreLogCursor, CoreLogStatus, CoreLogStatusSummary};
-use chimera_observers::logs::CoreLogsClient;
 pub use chimera_observers::logs::{
     CoreLogDirection, CoreLogError, CoreLogPage, CoreLogPageSummary, CoreLogQuery, CoreLogRecord,
     CoreLogResult, CoreLogSummaryQuery,
 };
+use chimera_observers::logs::{CoreLogExport, CoreLogsClient};
 
 pub fn read_error(error: CoreLogError) -> CoreLogError {
     match error {
@@ -28,6 +28,10 @@ pub struct CoreLogReader(CoreLogsClient);
 impl CoreLogReader {
     pub fn new(client: &CoreLogsClient) -> Self {
         Self(client.clone())
+    }
+
+    pub async fn export(&self, home: Option<String>) -> CoreLogResult<CoreLogExport> {
+        self.0.export(home).await.map_err(read_error)
     }
 
     pub async fn query(&self, query: CoreLogQuery) -> CoreLogResult<CoreLogPage> {

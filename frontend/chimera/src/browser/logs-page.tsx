@@ -1,4 +1,5 @@
 import {
+  createBrowserAdapter,
   useCoreLogs,
   useQueryApi,
   useRpc,
@@ -281,7 +282,7 @@ function SummaryLogs() {
   );
 }
 export function LogsPage() {
-  const { canCall } = useCapabilities();
+  const { canCall, hasPermissions } = useCapabilities();
   const coreAllowed = [
     'get_core_log_status_summary',
     'query_core_logs_summary',
@@ -317,6 +318,17 @@ export function LogsPage() {
               {source === 'app' ? m.logs_source_app() : m.logs_source_service()}
             </Button>
           ))}
+        {hasPermissions(['logs:read', 'logs:write']) && (
+          <Button
+            className="ml-auto"
+            variant="basic"
+            onClick={() =>
+              createBrowserAdapter()?.download('/bridge/logs/archive')
+            }
+          >
+            {m.header_help_action_collect_logs()}
+          </Button>
+        )}
       </nav>
       {selected === 'core' && coreAllowed ? (
         canReadLogBodies(canCall) ? (

@@ -9,6 +9,7 @@ import { Link } from '@tanstack/react-router';
 import { useUiSwitch } from '@/features/ui-switch/use-ui-switch';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
+import { message } from '@/utils/notification';
 
 const CHIMERA_REPOSITORY_URL = 'https://github.com/MFSGA/Chimera';
 
@@ -61,9 +62,11 @@ const IssuesItem = () => {
 const CollectLogItem = () => {
   const handleClick = useLockFn(async () => {
     const result = await commands.collectLogs();
-    if (result.status === 'ok') {
-      // Open the locally generated archive only after the user's explicit action.
-      await commands.openThat(result.data);
+    if (result.status === 'error') {
+      await message(result.error, {
+        title: m.header_help_action_collect_logs(),
+        kind: 'error',
+      });
     }
   });
 
