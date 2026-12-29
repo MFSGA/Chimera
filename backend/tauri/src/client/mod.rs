@@ -33,7 +33,6 @@ pub(crate) mod traffic;
 
 use std::sync::Arc;
 
-use anyhow::{Context as _, anyhow};
 use chimera_config::profile::{
     FolderId, NewProfileRequest, ProfileDefinition, ProfileId, ProfileLayout, ProfileMetadataPatch,
     RemoteProfileOptionsPatch, TransformKind,
@@ -69,6 +68,7 @@ pub(crate) use self::{
 use crate::service::profile_file::ProfileFileService;
 #[cfg(test)]
 use crate::state::profiles::ProfilesError;
+#[cfg(test)]
 use crate::utils::path::PathResolver;
 
 pub use runtime::RuntimePaths;
@@ -77,13 +77,12 @@ pub(crate) use chimera_core::client::composition::LegacyBridgeSet;
 
 pub(crate) struct ClientSetupArgs {
     pub(crate) storage: chimera_core::storage::Storage,
-    pub(crate) paths: PathResolver,
+    pub(crate) paths: chimera_paths::PathResolver,
     pub runtime_paths: RuntimePaths,
     pub(crate) bundle_metadata: BundleMetadata,
     pub(crate) app_update_backend: Arc<dyn app_update::AppUpdateBackend>,
     pub(crate) app_update_events: Arc<dyn app_update::AppUpdateEventSink>,
     pub(crate) host_adapters: chimera_core::client::host_adapters::ClientHostAdapters,
-    pub(crate) resolved_paths: chimera_paths::PathResolver,
     pub(crate) self_proxy_port: Arc<dyn chimera_contracts::net::SelfProxyPortSource>,
     pub(crate) bridges: LegacyBridgeSet,
     /// The ref Core/Service Actor handles from the composition root.
@@ -94,7 +93,7 @@ pub(crate) struct ClientSetupArgs {
     pub(crate) service: Arc<dyn core_lifecycle::ServiceLifecyclePort>,
 
     pub(crate) system_dns: Arc<dyn SystemDnsCache>,
-    pub(crate) traffic_store: Option<Arc<chimera_core::traffic::TrafficFileStorage>>,
+    pub(crate) traffic_store: Option<Arc<dyn chimera_core::traffic::TrafficOwnerFactory>>,
     pub(crate) jobs: chimera_jobs::JobsClient,
     pub(crate) shutdown: tokio_util::sync::CancellationToken,
     pub(crate) tasks: tokio_util::task::TaskTracker,
@@ -120,6 +119,7 @@ struct TypedConfigClients {
     clash_config: ClashConfigClient,
 }
 
+#[cfg(test)]
 fn utf8_path(path: std::path::PathBuf) -> anyhow::Result<camino::Utf8PathBuf> {
     camino::Utf8PathBuf::from_path_buf(path)
         .map_err(|path| anyhow::anyhow!("config path is not UTF-8: {}", path.display()))
@@ -351,7 +351,6 @@ impl ChimeraClient {
             app_update_backend,
             app_update_events,
             host_adapters,
-            resolved_paths,
             self_proxy_port,
             bridges,
             core_v2,
@@ -376,7 +375,7 @@ impl ChimeraClient {
         let mutations = chimera_core::state::mutation::MutationCoordinator::pending();
         let typed = tauri::async_runtime::block_on(
             chimera_core::client::composition::new_typed_config_clients(
-                &resolved_paths,
+                &paths,
                 &bridges,
                 bundle_metadata.release_channel,
                 mutations.clone(),
@@ -394,7 +393,7 @@ impl ChimeraClient {
         )?;
         let observers = tauri::async_runtime::block_on(
             chimera_core::client::composition::spawn_runtime_observers(
-                paths.app_logs_dir().join("core"),
+                paths.app_logs_dir().join("core").into_std_path_buf(),
                 &typed.application.get_typed(),
                 &typed.clash_config.get()?,
                 core_v2.clone(),
@@ -419,7 +418,7 @@ impl ChimeraClient {
         let typed_profiles =
             tauri::async_runtime::block_on(profiles::ProfilesClient::new_with_jobs(
                 Arc::new(mutations.clone()),
-                utf8_path(paths.profiles_path())?,
+                paths.profiles_path(),
                 jobs,
                 file_ports.fs.clone(),
                 file_ports.fetcher,
@@ -428,7 +427,7 @@ impl ChimeraClient {
                 &tasks,
             ))?;
         let profile_content_source = Arc::new(crate::enhance::FsProfileContentSource::new(
-            paths.app_profiles_dir(),
+            paths.app_profiles_dir().into_std_path_buf(),
         ));
         let core_lifecycle =
             tauri::async_runtime::block_on(reconciler::spawn_with_profiles_and_content(
@@ -471,7 +470,7 @@ impl ChimeraClient {
                 bundle_metadata.clone(),
                 app_update_backend,
                 app_update_events,
-                paths.app_logs_dir(),
+                paths.app_logs_dir().into_std_path_buf(),
                 shutdown.clone(),
                 &tasks,
             ),
@@ -481,13 +480,13 @@ impl ChimeraClient {
         let file_logs = owners.file_logs;
         let changelog_http = (host_adapters.changelog_http)(self_proxy_port);
         let icons = chimera_core::service::icon::IconService::new(
-            resolved_paths.clone(),
+            paths.clone(),
             host_adapters.icon_fetcher,
         );
         let client = Self::with_parts_and_typed_config(
             activity,
             storage,
-            resolved_paths,
+            paths.clone(),
             typed,
             core_lifecycle,
             core,
@@ -499,7 +498,7 @@ impl ChimeraClient {
             proxies,
             file_ports.fs,
             chimera_profile_io::fs_service::ProfileFileService::from_profiles_dir(
-                paths.app_profiles_dir(),
+                paths.app_profiles_dir().into_std_path_buf(),
             ),
             Some(typed_profiles),
             Some(profile_gate),
@@ -524,8 +523,8 @@ impl ChimeraClient {
         );
         tauri::async_runtime::block_on(client.inner.shared.initialize_traffic(
             traffic_store,
-            paths.app_data_dir().to_path_buf(),
-            paths.cache_dir(),
+            paths.app_data_dir().as_std_path().to_path_buf(),
+            paths.cache_dir().into_std_path_buf(),
         ))?;
         // ref's CoreActor publishes host/instance changes independently of
         // application configuration commits. Subscribe once from the Tauri

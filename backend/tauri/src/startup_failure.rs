@@ -76,6 +76,62 @@ pub(crate) struct Report {
 }
 
 impl StartupFailure {
+    pub(crate) fn from_setup(
+        error: &crate::setup::Error,
+        paths: &chimera_paths::PathResolver,
+    ) -> Self {
+        use crate::setup::Error;
+        let stage = match error {
+            Error::BuildCoreHost { .. }
+            | Error::LocateShutdownHelper { .. }
+            | Error::SpawnCoreActor { .. }
+            | Error::SpawnServiceActor { .. } => StartupStage::CoreHost,
+            Error::StartJobs { .. } => StartupStage::Jobs,
+            Error::OpenStorage { .. } => StartupStage::Storage,
+            Error::BuildClient { .. } => StartupStage::TypedClient,
+            _ => StartupStage::Setup,
+        };
+        // Preserve revision conflicts, permission and lock errors as well as
+        // the exact config file that failed while selecting a Chimera core.
+        let mut failure = Self::from_error(error, stage, &PathResolver::from(paths));
+        match error {
+            Error::LocateInstallDirectory { source } => {
+                if failure.kind == FailureKind::Internal {
+                    failure.kind = FailureKind::Directories;
+                }
+                if let chimera_paths::InstallDirError::NotUtf8 { path } = source {
+                    failure.path = Some(path.clone());
+                }
+            }
+            Error::BuildCoreHost {
+                source: chimera_core::actor_v2::local_host::Error::BuildManager { source },
+            } => {
+                use chimera_core_manager::Error as ManagerError;
+                let (kind, path) = match source {
+                    ManagerError::RuntimeDirectoryOwned(path) => (FailureKind::Busy, path.clone()),
+                    ManagerError::UnsafeRuntimeArtifact(path) => {
+                        (FailureKind::CoreRuntimeDirectory, path.clone())
+                    }
+                    ManagerError::LogSinkIo { path, .. } => (FailureKind::Logging, path.clone()),
+                    _ => (
+                        FailureKind::CoreRuntimeDirectory,
+                        paths.runtime_dir().join("control"),
+                    ),
+                };
+                if failure.kind == FailureKind::Internal {
+                    failure.kind = kind;
+                }
+                failure.path = Some(path.into_std_path_buf());
+            }
+            Error::StartJobs { .. } => failure.path = Some(paths.jobs_path().into_std_path_buf()),
+            Error::OpenStorage { .. } => {
+                failure.path = Some(paths.storage_path().into_std_path_buf())
+            }
+            _ => {}
+        }
+        failure
+    }
+
     pub(crate) fn from_error(
         error: &(dyn StdError + 'static),
         stage: StartupStage,
@@ -167,25 +223,23 @@ impl StartupFailure {
                 path = Some(actual.clone());
             }
             if let Some(host_error) =
-                error.downcast_ref::<crate::core::actor_v2::local_host::Error>()
+                error.downcast_ref::<chimera_core::actor_v2::local_host::Error>()
             {
                 match host_error {
-                    crate::core::actor_v2::local_host::Error::InspectConfig {
+                    chimera_core::actor_v2::local_host::Error::InspectConfig {
                         path: actual,
                         ..
                     } => {
                         path = Some(actual.clone());
                     }
-                    crate::core::actor_v2::local_host::Error::ReadCoreKind {
-                        path: actual, ..
+                    chimera_core::actor_v2::local_host::Error::ReadCoreKind {
+                        path: actual,
+                        ..
                     } => {
                         path = Some(actual.clone());
                         host_user_config = true;
                     }
-                    crate::core::actor_v2::local_host::Error::BuildManager { .. } => {}
-                    crate::core::actor_v2::local_host::Error::InvalidPath { path: actual } => {
-                        path = Some(actual.clone());
-                    }
+                    chimera_core::actor_v2::local_host::Error::BuildManager { .. } => {}
                 }
             }
             current = error.source();
@@ -252,6 +306,17 @@ pub(crate) fn migration_io_failure(error: &(dyn StdError + 'static)) -> Option<I
 }
 
 impl Report {
+    pub(crate) fn for_setup(
+        failure: StartupFailure,
+        paths: &chimera_paths::PathResolver,
+        backup: Option<&BackupInfo>,
+    ) -> Self {
+        let mut report =
+            Self::new(failure, &PathResolver::from(paths)).with_verified_backup(backup);
+        report.logs_dir = paths.app_logs_dir().into_std_path_buf();
+        report
+    }
+
     pub(crate) fn new(failure: StartupFailure, paths: &PathResolver) -> Self {
         Self {
             failure,
@@ -1097,8 +1162,12 @@ mod tests {
         let typed_config = paths.application_config_path();
         std::fs::write(&typed_config, "invalid: [\n").unwrap();
         std::fs::write(paths.chimera_config_path(), "core: mihomo\n").unwrap();
-        let result = crate::core::actor_v2::local_host::build(
-            &paths,
+        let resolved = chimera_paths::PathResolver::with_base_dirs(
+            paths.app_config_dir().to_owned().try_into().unwrap(),
+            paths.app_data_dir().to_owned().try_into().unwrap(),
+        );
+        let result = chimera_core::actor_v2::local_host::build(
+            &resolved,
             &temp.path().join("helper.exe"),
             std::sync::Arc::new(chimera_utils::process::AtomicStopStrategy::new(
                 chimera_utils::process::StopStrategy::default(),
@@ -1109,7 +1178,12 @@ mod tests {
             panic!("the malformed typed config must be rejected");
         };
 
-        let report = Report::from_error(&error, StartupStage::CoreHost, &paths);
+        let failure = StartupFailure::from_setup(
+            &crate::setup::Error::BuildCoreHost { source: error },
+            &resolved,
+        );
+        let report = Report::for_setup(failure, &resolved, None);
+        assert_eq!(report.failure.stage, StartupStage::CoreHost);
         assert_eq!(report.failure.kind, FailureKind::UserConfig);
         assert_eq!(report.failure.path, Some(typed_config));
         assert!(report.failure.detail.contains("failed to read core kind"));
@@ -1125,8 +1199,9 @@ mod tests {
     fn invalid_host_path_reports_the_exact_path() {
         let (_temp, paths) = fixture();
         let actual = paths.app_data_dir().join("unrepresentable-native-path");
-        let error = crate::core::actor_v2::local_host::Error::InvalidPath {
+        let error = chimera_core::actor_v2::local_host::Error::InspectConfig {
             path: actual.clone(),
+            source: std::io::Error::from(std::io::ErrorKind::InvalidInput),
         };
 
         let report = Report::from_error(&error, StartupStage::CoreHost, &paths);
@@ -1273,6 +1348,17 @@ mod tests {
         assert_eq!(report.failure.path, Some(paths.storage_path()));
         assert_eq!(report.backups_dir, Some(paths.backups_dir()));
 
+        let resolved = chimera_paths::PathResolver::with_base_dirs(
+            paths.app_config_dir().to_owned().try_into().unwrap(),
+            paths.app_data_dir().to_owned().try_into().unwrap(),
+        )
+        .with_overrides(chimera_paths::PathOverrides {
+            logs_dir: Some(paths.app_data_dir().join("diagnostics").try_into().unwrap()),
+            ..Default::default()
+        });
+        let report = Report::for_setup(report.failure, &resolved, Some(&backup));
+        assert_eq!(report.logs_dir, resolved.app_logs_dir().into_std_path_buf());
+        assert_eq!(report.backups_dir, Some(paths.backups_dir()));
         let message = report_message(&report);
         assert!(message.contains("during Storage (Internal)"));
         assert!(message.contains(&format!("Path: {}", paths.storage_path().display())));

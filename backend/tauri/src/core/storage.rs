@@ -1,7 +1,5 @@
 //! Tauri storage wiring and legacy window-event compatibility.
 
-use crate::utils::path::PathResolver;
-use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{Emitter, Manager};
@@ -75,28 +73,10 @@ pub fn register_web_storage_listener(
     );
 }
 
-fn open_storage(paths: &PathResolver) -> anyhow::Result<Storage> {
-    let storage_path = paths.storage_path();
-    Storage::try_new(&storage_path).with_context(|| {
-        format!(
-            "failed to open application storage at {}",
-            storage_path.display()
-        )
-    })
-}
-
-pub fn setup<R: tauri::Runtime, M: tauri::Manager<R>>(
-    app: &M,
-    paths: &PathResolver,
-) -> anyhow::Result<()> {
-    let storage = open_storage(paths)?;
-    app.manage(storage);
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chimera_paths::PathResolver;
 
     #[test]
     fn startup_storage_uses_the_injected_data_root() {
@@ -104,9 +84,13 @@ mod tests {
         let config_dir = temp.path().join("isolated-config");
         let data_dir = temp.path().join("isolated-data");
         std::fs::create_dir_all(&data_dir).unwrap();
-        let paths = PathResolver::with_base_dirs(config_dir.clone(), data_dir.clone());
+        let paths = PathResolver::with_base_dirs(
+            config_dir.clone().try_into().unwrap(),
+            data_dir.clone().try_into().unwrap(),
+        );
 
-        let _storage = open_storage(&paths).expect("startup storage should use injected paths");
+        let _storage = Storage::try_new(paths.storage_path().as_std_path())
+            .expect("startup storage should use injected paths");
 
         assert!(paths.storage_path().is_file());
         assert!(!config_dir.exists());
@@ -118,13 +102,16 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let data_dir = temp.path().join("isolated-data");
         std::fs::create_dir_all(&data_dir).unwrap();
-        let paths =
-            PathResolver::with_base_dirs(temp.path().join("isolated-config"), data_dir.clone());
+        let paths = PathResolver::with_base_dirs(
+            temp.path().join("isolated-config").try_into().unwrap(),
+            data_dir.clone().try_into().unwrap(),
+        );
         let storage_path = paths.storage_path();
         let original = b"preserve this file";
         std::fs::write(&storage_path, original).unwrap();
 
-        let storage = open_storage(&paths).expect("confirmed corrupt storage can be rebuilt");
+        let storage = Storage::try_new(paths.storage_path().as_std_path())
+            .expect("confirmed corrupt storage can be rebuilt");
         assert_eq!(storage.get_item::<u64>("unknown").unwrap().value, None);
         let evidence: Vec<_> = std::fs::read_dir(&data_dir)
             .unwrap()

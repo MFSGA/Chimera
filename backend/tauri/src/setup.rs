@@ -2,17 +2,21 @@
 
 use std::sync::Arc;
 
-use anyhow::Context as _;
-use chimera_core::traffic::{Profile as TrafficProfile, TrafficFileStorage};
+use chimera_core::traffic::{Profile, TrafficFileStorage, TrafficOwnerFactory};
 use chimera_os::system_dns::OsSystemDnsCache;
+use chimera_owner_support::shutdown::track_until_shutdown;
+use chimera_paths::PathResolver;
 use chimera_utils::process::{AtomicStopStrategy, StopStrategy};
-use tauri::Manager;
+use snafu::ResultExt as _;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
     bridge::{clash::LegacyClashBridge, verge::LegacyVergeBridge, window::LegacyWindowBridge},
     client::{ChimeraClient, ClientSetupArgs, LegacyBridgeSet, RuntimePaths, TauriUiEventSink},
-    utils::{init, path::PathResolver, task::spawn_tracked_on_tauri_runtime},
+    utils::{init, path::PathResolver as LegacyPathResolver, task::spawn_tracked_on_tauri_runtime},
 };
+
+const RESTART_BUDGET: u8 = 3;
 
 #[cfg(test)]
 #[path = "setup_tests.rs"]
@@ -38,7 +42,7 @@ use crate::client::hotkey::{
 
 #[cfg(test)]
 fn migrate_before_legacy_defaults(
-    paths: &PathResolver,
+    paths: &LegacyPathResolver,
     capture: &parking_lot::Mutex<Option<crate::startup_failure::Report>>,
 ) -> anyhow::Result<Option<crate::core::backup::BackupInfo>> {
     let backup = init::migrate_in_process(paths, capture)?;
@@ -62,44 +66,218 @@ impl chimera_contracts::net::SelfProxyPortSource for LegacySelfProxyPort {
     }
 }
 
+/// The composition root retains these owners even when construction stops early.
+#[derive(Clone, Default)]
+pub(crate) struct StartupOwners {
+    pub(crate) shutdown: CancellationToken,
+    pub(crate) tasks: TaskTracker,
+    core: Option<chimera_core::actor_v2::CoreClient>,
+    // The routed actor proves the core stopped; the separate CoreControl
+    // executor still needs to be drained after the actor terminates.
+    core_executor: Option<chimera_core_manager::CoreControl>,
+}
+
+impl StartupOwners {
+    /// Transfer the same cancellation authority to the composed client.
+    fn client_shutdown_token(&self) -> CancellationToken {
+        self.shutdown.clone()
+    }
+
+    pub(crate) fn request_shutdown(&self) {
+        self.shutdown.cancel();
+        self.tasks.close();
+    }
+
+    pub(crate) async fn wait_shutdown(&self) {
+        self.tasks.wait().await;
+        if let Some(core) = &self.core {
+            core.finish_shutdown().await;
+        }
+        if let Some(executor) = &self.core_executor {
+            if let Err(error) = executor.shutdown().await {
+                tracing::error!(%error, "failed to stop the CoreControl executor");
+            }
+            if executor.until_closed().await == chimera_core_manager::ExecutorExit::Died {
+                tracing::error!("CoreControl executor exited unexpectedly");
+            }
+        }
+    }
+
+    fn ensure_available(&self) -> Result<(), Error> {
+        snafu::ensure!(
+            self.core.is_none() && self.core_executor.is_none(),
+            RuntimeAlreadyStartedSnafu
+        );
+        Ok(())
+    }
+}
+
+/// Keeps the error out of Tauri's panic-producing setup boundary. The failure
+/// handler shows the dialog and hands ownership to the event-loop exit path.
+pub(crate) fn run_setup(
+    mut owners: StartupOwners,
+    setup: impl FnOnce(&mut StartupOwners) -> Result<(), crate::startup_failure::StartupFailure>,
+    host: &impl StartupFailureHost,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if let Err(failure) = setup(&mut owners) {
+        tracing::error!(error = %failure.detail, path = ?failure.path, kind = ?failure.kind, "application startup failed");
+        host.show(failure);
+        host.retain(owners);
+        host.exit(1);
+    }
+    Ok(())
+}
+
+/// Presentation and event-loop ownership transfer at the setup boundary.
+pub(crate) trait StartupFailureHost {
+    fn show(&self, failure: crate::startup_failure::StartupFailure);
+    fn retain(&self, owners: StartupOwners);
+    fn exit(&self, code: i32);
+}
+
+pub(crate) struct TauriStartupFailureHost {
+    pub handle: tauri::AppHandle,
+    pub paths: PathResolver,
+    pub backup: Option<crate::core::backup::BackupInfo>,
+}
+
+impl StartupFailureHost for TauriStartupFailureHost {
+    fn show(&self, failure: crate::startup_failure::StartupFailure) {
+        use tauri::Manager as _;
+        if let Some(logging) = self
+            .handle
+            .try_state::<crate::utils::init::logging::LoggingShutdown>()
+        {
+            logging.record_startup_failure(failure.detail.clone());
+        }
+        let report =
+            crate::startup_failure::Report::for_setup(failure, &self.paths, self.backup.as_ref());
+        crate::startup_failure::show_report(&report);
+    }
+
+    fn retain(&self, owners: StartupOwners) {
+        use tauri::Manager as _;
+        if self.handle.try_state::<StartupOwners>().is_none() {
+            self.handle.manage(owners);
+        }
+    }
+
+    fn exit(&self, code: i32) {
+        // Partially initialized owners still need the endpoint until exit.
+        use tauri::Manager as _;
+        self.handle
+            .state::<crate::utils::exit::ExitBoundary>()
+            .notify_shutdown();
+        self.handle.exit(code);
+    }
+}
+
+#[derive(Debug, snafu::Snafu)]
+pub(crate) enum Error {
+    #[snafu(display("failed to locate install directory"))]
+    LocateInstallDirectory {
+        source: chimera_paths::InstallDirError,
+    },
+    #[snafu(display("failed to build core host"))]
+    BuildCoreHost {
+        source: chimera_core::actor_v2::local_host::Error,
+    },
+    #[snafu(display("failed to spawn core actor"))]
+    SpawnCoreActor { source: ractor::SpawnErr },
+    #[snafu(display("failed to spawn service actor"))]
+    SpawnServiceActor { source: ractor::SpawnErr },
+    #[snafu(display("failed to start jobs"))]
+    StartJobs {
+        source: chimera_core::client::jobs::Error,
+    },
+    #[snafu(display("failed to build auto launch"))]
+    BuildAutoLaunch {
+        source: chimera_contracts::system_proxy::AutoLaunchError,
+    },
+    #[snafu(display("failed to build pac"))]
+    BuildPac {
+        source: chimera_contracts::system_proxy::PacError,
+    },
+    #[snafu(display("failed to spawn system proxy"))]
+    SpawnSystemProxy {
+        source: chimera_core::client::system_proxy::Error,
+    },
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[snafu(display("failed to spawn hotkeys"))]
+    SpawnHotkeys {
+        #[snafu(source(from(
+            anyhow::Error,
+            anyhow::Error::reallocate_into_boxed_dyn_error_without_backtrace
+        )))]
+        source: chimera_contracts::BoxedCause,
+    },
+    #[snafu(display("failed to open storage"))]
+    OpenStorage {
+        source: chimera_core::storage::StorageOperationError,
+    },
+    #[snafu(display("failed to build client"))]
+    BuildClient {
+        #[snafu(source(from(
+            anyhow::Error,
+            anyhow::Error::reallocate_into_boxed_dyn_error_without_backtrace
+        )))]
+        source: chimera_contracts::BoxedCause,
+    },
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[snafu(display("failed to install widget"))]
+    InstallWidget {
+        source: crate::client::effects::widget::InstallError,
+    },
+    #[snafu(display("failed to resolve the desktop shutdown helper"))]
+    LocateShutdownHelper { source: std::io::Error },
+    #[snafu(display("runtime owners cannot be spawned while another Core owner is active"))]
+    RuntimeAlreadyStarted,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[snafu(display("failed to start local RPC"))]
+    StartRpc {
+        #[snafu(source(from(
+            anyhow::Error,
+            anyhow::Error::reallocate_into_boxed_dyn_error_without_backtrace
+        )))]
+        source: chimera_contracts::BoxedCause,
+    },
+}
+
 #[tracing::instrument(skip_all)]
-pub fn setup(
-    app: &mut tauri::App,
-    resolved_paths: chimera_paths::PathResolver,
-    jobs_capture: chimera_jobs::LogCapture,
-    migrations: Option<&crate::core::backup::BackupInfo>,
+pub fn setup<M: tauri::Manager<tauri::Wry>>(
+    app: &M,
     bundle_metadata: chimera_contracts::bundle_metadata::BundleMetadata,
-    startup_owners: &mut StartupOwners,
-    startup_failure_capture: &parking_lot::Mutex<Option<crate::startup_failure::Report>>,
-) -> anyhow::Result<()> {
+    jobs_capture: chimera_jobs::LogCapture,
+    paths: PathResolver,
+    owners: &mut StartupOwners,
+) -> Result<(), Error> {
+    let app_handle = app.app_handle().clone();
+    let rpc_events = chimera_rpc::events::EventBus::new();
+    app.manage(rpc_events.clone());
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let main_thread_handoff = Arc::new(MainThreadHandoff::default());
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     app.manage(Arc::clone(&main_thread_handoff));
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let main_thread: Arc<dyn MainThreadExecutor> = Arc::new(TauriMainThread::new(
-        app.handle().clone(),
+        app_handle.clone(),
         main_thread_handoff,
     ));
-    let shutdown = startup_owners.shutdown.clone();
-    let tasks = startup_owners.tasks.clone();
+    let shutdown = owners.shutdown.clone();
+    let tasks = owners.tasks.clone();
     let system_proxy_source: Arc<dyn chimera_contracts::net::SystemProxySource> =
         Arc::new(chimera_os::system_proxy_source::OsSystemProxySource);
-    // The migration child already committed the store and pruned backups.
-    // Only project its verified result here. Running the Chimera runner again
-    // would rewrite migration state and prune a second time before client setup.
-    let paths = PathResolver::from(&resolved_paths);
-    let runtime_paths = RuntimePaths::from_config_dir(paths.app_config_dir())?;
-    // ref initializes bundled resources before constructing runtime owners.
+    // Migrations and backup verification already ran before the Tauri builder.
     let resources_dir = init::bundled_resources_dir(app)
         .inspect_err(|error| tracing::error!(%error, "failed to locate the bundled resources"))
         .ok();
-    crate::log_err!(init::init_resources(
-        paths.app_data_dir(),
+    crate::log_err!(crate::utils::init::init_resources(
+        paths.app_data_dir().as_std_path(),
         resources_dir.as_deref()
     ));
-
-    let traffic_store = open_traffic_store(&paths);
+    // For the desktop commands that need a path.
+    app.manage(paths.clone());
+    let runtime_paths = RuntimePaths::from_resolver(&paths);
     let legacy_lock = Arc::new(parking_lot::Mutex::new(()));
     let bridges = LegacyBridgeSet {
         verge: Arc::new(LegacyVergeBridge::new(legacy_lock.clone())),
@@ -111,95 +289,63 @@ pub fn setup(
     ));
     let stop_strategy = Arc::new(AtomicStopStrategy::new(StopStrategy::default()));
     app.manage(Arc::clone(&stop_strategy));
-    // The desktop executable handles windows_shutdown_helper_entry in cmds::run_if_asked.
-    let local_control = crate::startup_failure::report_boundary_with_backup_and_capture(
-        (|| {
-            let shutdown_helper =
-                std::env::current_exe().context("failed to resolve the desktop shutdown helper")?;
-            tauri::async_runtime::block_on(crate::core::actor_v2::local_host::build(
-                &paths,
-                &shutdown_helper,
-                stop_strategy,
-            ))
-            .context("failed to initialize the local core control plane")
-        })(),
-        crate::startup_failure::StartupStage::CoreHost,
-        &paths,
-        migrations,
-        Some(startup_failure_capture),
-    )?;
-    startup_owners.legacy_core = Some(local_control.clone());
-    // Match ref: the Core router is spawned over the local endpoint before
-    // the Service actor. A failure while spawning retains the legacy executor
-    // for the partial-startup cleanup path.
-    let core_router = crate::startup_failure::report_boundary_with_backup_and_capture(
-        tauri::async_runtime::block_on(chimera_core::actor_v2::CoreClient::spawn(Arc::new(
-            chimera_core::actor_v2::endpoint::LocalEndpoint::new(local_control.clone()),
-        )))
-        .context("failed to spawn ref Core Actor"),
-        crate::startup_failure::StartupStage::CoreHost,
-        &paths,
-        migrations,
-        Some(startup_failure_capture),
-    )?;
-    startup_owners.legacy_core = None;
-    startup_owners.core = Some(core_router.clone());
-    startup_owners.core_executor = Some(local_control.clone());
-    // Match ref/backend/tauri/src/setup.rs: inject the original resolver from
-    // the process entry point. Never re-discover paths through Tauri globals.
-    let service_binary =
-        chimera_os::service::service_binary(resolved_paths.app_install_dir()?.as_std_path());
-    let os_service_process = Arc::new(chimera_os::service::OsServiceProcessControl::new(
-        service_binary,
-        resolved_paths.clone(),
-        Arc::new(crate::adapters::elevation::InteractiveElevationConsent),
-    ));
-    // Only the legacy IPC health-check notification remains a Tauri adapter.
-    let service_process: Arc<dyn chimera_contracts::service::ServiceProcessControl> =
-        Arc::new(crate::core::service::control::HealthMonitorStopAdapter::new(os_service_process));
-
-    // Ref-first production Service ownership: the ref ServiceActor is the
-    // only process-control executor. The legacy facade now delegates its
-    // transition API to this typed mailbox, not a second command actor.
-    let service_actor = crate::startup_failure::report_boundary_with_backup_and_capture(
-        tauri::async_runtime::block_on(
-            chimera_core::actor_v2::service_actor::ServiceClient::spawn(
-                service_process,
-                Arc::new(
-                    crate::core::actor_v2::service_endpoint_factory::default_service_endpoint_factory(),
-                ),
-                3,
+    let service_binary = chimera_os::service::service_binary(
+        paths
+            .app_install_dir()
+            .context(LocateInstallDirectorySnafu)?
+            .as_std_path(),
+    );
+    let span = tracing::info_span!("spawn_core_actors").entered();
+    let (control, core_v2, service, jobs) = tauri::async_runtime::block_on(async {
+        owners.ensure_available()?;
+        // This desktop executable implements windows_shutdown_helper_entry.
+        let shutdown_helper = std::env::current_exe().context(LocateShutdownHelperSnafu)?;
+        let control =
+            chimera_core::actor_v2::local_host::build(&paths, &shutdown_helper, stop_strategy)
+                .await
+                .context(BuildCoreHostSnafu)?;
+        let local: chimera_core::actor_v2::endpoint::EndpointHandle = Arc::new(
+            chimera_core::actor_v2::endpoint::LocalEndpoint::new(control.clone()),
+        );
+        let adapter = Arc::new(chimera_os::service::OsServiceProcessControl::new(
+            service_binary,
+            paths.clone(),
+            Arc::new(crate::adapters::elevation::InteractiveElevationConsent),
+        ));
+        let started = start_runtime_owners(
+            owners,
+            local,
+            Arc::new(crate::core::service::control::HealthMonitorStopAdapter::new(adapter)),
+            Arc::new(
+                crate::core::actor_v2::service_endpoint_factory::default_service_endpoint_factory(),
             ),
+            &paths,
+            jobs_capture,
         )
-        .context("failed to start ref Service Actor"),
-        crate::startup_failure::StartupStage::CoreHost,
-        &paths,
-        migrations,
-        Some(startup_failure_capture),
-    )?;
-    // Tauri calls setup on its synchronous main thread. The ref
-    // ServiceClient::drain_on_shutdown uses TaskTracker::spawn and therefore
-    // requires an entered Tokio runtime, just like ServiceClient::spawn.
-    // Register it inside Tauri's runtime instead of panicking during GUI
-    // startup ("there is no reactor running").
-    register_service_drain_on_tauri_runtime(&service_actor, &tasks, shutdown.child_token());
+        .await;
+        // Chimera's executor also needs draining if any of the spawns failed.
+        owners.core_executor = Some(control.clone());
+        let (core_v2, service, jobs) = started?;
+        Ok::<_, Error>((control, core_v2, service, jobs))
+    })?;
+    drop(span);
     let service_commands: Arc<
         dyn chimera_core::actor_v2::service_command_port::ServiceCommandPort,
     > = Arc::new(
         chimera_core::actor_v2::service_command_port::ServiceClientCommandPort::new(
-            service_actor.clone(),
+            service.clone(),
         ),
     );
     let core_facade = Arc::new(crate::core::actor_v2::CoreFacade::new_local_with_control(
-        local_control,
+        control,
         runtime_paths.clone(),
-        core_router.clone(),
+        core_v2.clone(),
         service_commands,
         shutdown.child_token(),
         &tasks,
     ));
     let service_recovery_facade =
-        chimera_core::actor_v2::facade::CoreFacade::new(core_router.clone(), service_actor.clone());
+        chimera_core::actor_v2::facade::CoreFacade::new(core_v2.clone(), service.clone());
     let core_facade_monitor = core_facade.clone();
     let core_bridge: Arc<dyn crate::client::core_lifecycle::CoreLifecyclePort> = Arc::new(
         crate::client::core_lifecycle::LegacyCoreBridge::with_service_recovery(
@@ -207,41 +353,24 @@ pub fn setup(
             service_recovery_facade,
         ),
     );
-    // Mirror ref's runtime-owner order: construct the local Core and Service
-    // control plane before starting the Jobs owner. A failure below leaves
-    // the partial Core in StartupOwners for the exit boundary to drain.
-    let jobs = crate::startup_failure::report_boundary_with_backup_and_capture(
-        tauri::async_runtime::block_on(crate::client::jobs::start(
-            paths.jobs_path(),
-            jobs_capture,
-            shutdown.child_token(),
-            &tasks,
-        ))
-        .context("failed to start the jobs owner"),
-        crate::startup_failure::StartupStage::Jobs,
-        &paths,
-        migrations,
-        Some(startup_failure_capture),
-    )?;
 
+    let traffic_store = open_traffic_store(&paths);
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let (hotkey_tx, hotkey_rx) = tokio::sync::mpsc::unbounded_channel();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let hotkeys = tauri::async_runtime::block_on(HotkeyClient::spawn(HotkeyArgs {
-        registrar: Arc::new(TauriShortcutRegistrar::new(
-            app.handle().clone(),
-            main_thread,
-        )),
+        registrar: Arc::new(TauriShortcutRegistrar::new(app_handle.clone(), main_thread)),
         sink: Arc::new(ChannelActionSink::new(hotkey_tx)),
     }))
-    .context("failed to start the global shortcut owner")?;
+    .context(SpawnHotkeysSnafu)?;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let accelerators = Arc::new(PlatformAcceleratorValidator);
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let appimage = {
         #[cfg(target_os = "linux")]
         {
-            app.handle()
+            use tauri::Manager as _;
+            app_handle
                 .env()
                 .appimage
                 .and_then(|path| path.into_string().ok())
@@ -258,13 +387,11 @@ pub fn setup(
         )
         .and_then(|exe| chimera_os::autostart::AutoLaunchConfig::resolve(&exe, appimage))
         .and_then(chimera_os::autostart::AutoLaunchBackend::new)
-        .context("failed to resolve the auto-launch registration")?;
+        .context(BuildAutoLaunchSnafu)?;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let pac = {
-        let cache_path = camino::Utf8PathBuf::from_path_buf(paths.cache_dir().join("pac.js"))
-            .map_err(|path| anyhow::anyhow!("PAC cache path is not UTF-8: {}", path.display()))?;
-        chimera_os::pac::HttpPacBackend::new(cache_path)
-            .context("failed to build the PAC backend")?
+        chimera_os::pac::HttpPacBackend::new(paths.cache_dir().join("pac.js"))
+            .context(BuildPacSnafu)?
     };
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let system_proxy =
@@ -278,15 +405,15 @@ pub fn setup(
             },
             &tasks,
         ))
-        .context("failed to start the system proxy owner")?;
+        .context(SpawnSystemProxySnafu)?;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let widget_controller = Arc::new(crate::client::effects::widget::TauriWidgetController::new(
-        resolved_paths.clone(),
+        paths.clone(),
     ));
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let effect_adapters = Arc::new(
         crate::client::effects::adapters::TauriApplicationEffectAdapters::new(
-            app.handle().clone(),
+            app_handle.clone(),
             widget_controller.clone(),
         ),
     );
@@ -302,32 +429,26 @@ pub fn setup(
         ),
     );
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let window: Arc<dyn WindowControl> = Arc::new(TauriWindowControl::new(app.handle().clone()));
+    let window: Arc<dyn WindowControl> = Arc::new(TauriWindowControl::new(app_handle.clone()));
 
-    let rpc_events = chimera_rpc::events::EventBus::new();
-    app.manage(rpc_events.clone());
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let service_updates = service_actor.subscribe();
+    let service_updates = service.subscribe();
     let update_proxy_port = Arc::new(LegacySelfProxyPort);
     let app_update_backend: Arc<dyn chimera_core::client::app_update::AppUpdateBackend> =
         Arc::new(crate::adapters::app_update::TauriAppUpdateBackend::new(
-            app.handle().clone(),
+            app_handle.clone(),
             update_proxy_port.clone(),
             bundle_metadata,
             system_proxy_source.clone(),
         ));
     let app_update_events: Arc<dyn chimera_core::client::app_update::AppUpdateEventSink> =
         Arc::new(crate::adapters::app_update::TauriAppUpdateEventSink::new(
-            app.handle().clone(),
+            app_handle.clone(),
             rpc_events.clone(),
         ));
-    crate::startup_failure::report_boundary_with_backup_and_capture(
-        crate::core::storage::setup(app, &paths),
-        crate::startup_failure::StartupStage::Storage,
-        &paths,
-        migrations,
-        Some(startup_failure_capture),
-    )?;
+    let storage = chimera_core::storage::Storage::try_new(paths.storage_path().as_std_path())
+        .context(OpenStorageSnafu)?;
+    app.manage(storage.clone());
 
     let network = Arc::new(chimera_net::net_adapters::ReqwestNetworkAdapter::new(
         bundle_metadata,
@@ -335,16 +456,14 @@ pub fn setup(
     ));
     let host_adapters = chimera_core::client::host_adapters::ClientHostAdapters {
         rule_provider_files: Arc::new(
-            chimera_profile_io::rule_provider_fs::FsRuleProviderFileReader::new(
-                resolved_paths.clone(),
-            ),
+            chimera_profile_io::rule_provider_fs::FsRuleProviderFileReader::new(paths.clone()),
         ),
         icon_fetcher: network.clone(),
         network_diagnostics: network,
         core_specs: crate::client::reconciler::composition::host_core_spec_resolver(),
         scripts: crate::client::reconciler::composition::host_script_runner_factory(),
         profile_files: {
-            let paths = paths.clone();
+            let paths = LegacyPathResolver::from(&paths);
             let system_proxy_source = system_proxy_source.clone();
             Arc::new(move |proxy_port| {
                 let service = Arc::new(
@@ -371,65 +490,54 @@ pub fn setup(
             ))
         }),
     };
-    let client = crate::startup_failure::report_boundary_with_backup_and_capture(
-        ChimeraClient::try_new_with_args(ClientSetupArgs {
-            storage: app
-                .state::<chimera_core::storage::Storage>()
-                .inner()
-                .clone(),
-            paths: paths.clone(),
-            runtime_paths: runtime_paths.clone(),
-            bundle_metadata,
-            app_update_backend,
-            app_update_events,
-            host_adapters,
-            resolved_paths: resolved_paths.clone(),
-            self_proxy_port: update_proxy_port,
-            bridges,
-            core_v2: core_router,
-            service_v2: service_actor.clone(),
-            core: core_bridge,
-            service: Arc::new(
-                crate::client::core_lifecycle::LegacyServiceBridge::with_actor(
-                    core_facade,
-                    service_actor,
-                ),
-            ),
-            system_dns: Arc::new(OsSystemDnsCache::new(Arc::new(
-                crate::adapters::elevation::InteractiveElevationConsent,
-            ))),
-            traffic_store,
-            jobs,
-            // The composed client inherits the root shutdown authority, as in
-            // ref. A child would leave setup-owned sibling tasks alive while
-            // the client waits on their shared TaskTracker.
-            shutdown: startup_owners.client_shutdown_token(),
-            tasks: tasks.clone(),
-            ui_sink: Arc::new(TauriUiEventSink::new(
-                app.handle().clone(),
-                rpc_events.clone(),
-            )),
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            effects,
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            system_proxy,
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            accelerators,
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            window,
-        }),
-        crate::startup_failure::StartupStage::TypedClient,
-        &paths,
-        migrations,
-        Some(startup_failure_capture),
-    )?;
-    rust_i18n::set_locale(client.get_app_config()?.language.as_str());
+    let client = ChimeraClient::try_new_with_args(ClientSetupArgs {
+        storage,
+        paths: paths.clone(),
+        runtime_paths,
+        bundle_metadata,
+        app_update_backend,
+        app_update_events,
+        host_adapters,
+        self_proxy_port: update_proxy_port,
+        bridges,
+        core_v2,
+        service_v2: service.clone(),
+        core: core_bridge,
+        service: Arc::new(
+            crate::client::core_lifecycle::LegacyServiceBridge::with_actor(core_facade, service),
+        ),
+        system_dns: Arc::new(OsSystemDnsCache::new(Arc::new(
+            crate::adapters::elevation::InteractiveElevationConsent,
+        ))),
+        traffic_store,
+        jobs,
+        // The composed client inherits the root shutdown authority, as in
+        // ref. A child would leave setup-owned sibling tasks alive while
+        // the client waits on their shared TaskTracker.
+        shutdown: owners.client_shutdown_token(),
+        tasks: tasks.clone(),
+        ui_sink: Arc::new(TauriUiEventSink::new(
+            app_handle.clone(),
+            rpc_events.clone(),
+        )),
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        effects,
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        system_proxy,
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        accelerators,
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        window,
+    })
+    .context(BuildClientSnafu)?;
+    rust_i18n::set_locale(client.app_config_snapshot().language.as_str());
     app.manage(crate::adapters::connection_details::ConnectionDetailSubscriptions::new());
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    spawn_tracked_on_tauri_runtime(
+    tauri::async_runtime::spawn(track_until_shutdown(
         &tasks,
-        hotkey_action_pump(hotkey_rx, client.clone(), shutdown.child_token()),
-    );
+        &shutdown,
+        hotkey_action_pump(hotkey_rx, client.clone()),
+    ));
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         // Install the runtime before the startup reconcile publishes desired effects.
@@ -440,225 +548,137 @@ pub fn setup(
         ));
         widget_controller
             .install(Arc::new(widget_manager))
-            .context("failed to install widget runtime")?;
+            .context(InstallWidgetSnafu)?;
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let socket = tauri::async_runtime::block_on(local_rpc::start(
             &client,
-            &resolved_paths,
+            &paths,
             rpc_events.clone(),
-            Some(local_rpc::http_server_frontend(app.handle())),
-        ))?;
+            Some(local_rpc::http_server_frontend(&app_handle)),
+        ))
+        .context(StartRpcSnafu)?;
         app.manage(socket);
         spawn_tracked_on_tauri_runtime(
             &tasks,
             local_rpc::observe_service(
                 service_updates,
                 rpc_events,
-                app.handle().clone(),
+                app_handle.clone(),
                 shutdown.child_token(),
             ),
         );
     }
-    app.manage(resolved_paths);
     app.manage(client);
-    startup_owners.core = None;
-    startup_owners.core_executor = None;
+    owners.core = None;
+    owners.core_executor = None;
     core_facade_monitor.start_service_api_monitor(shutdown.child_token(), &tasks);
     Ok(())
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct StartupOwners {
-    pub(crate) shutdown: tokio_util::sync::CancellationToken,
-    pub(crate) tasks: tokio_util::task::TaskTracker,
-    // Same partial-construction ownership as ref: the new Core Actor is
-    // retained here until the composed Client has accepted it.
-    core: Option<chimera_core::actor_v2::CoreClient>,
-    // The routed actor proves the core stopped; the separate CoreControl
-    // executor still needs to be drained after the actor terminates.
-    core_executor: Option<chimera_core_manager::CoreControl>,
-    // Temporary compatibility owner for the current LegacyCoreBridge path.
-    // A composition must choose exactly one core owner, never both.
-    legacy_core: Option<chimera_core_manager::CoreControl>,
-}
-
-/// Register the ref ServiceActor's shutdown watcher from Tauri's synchronous
-/// setup callback. Keep the actor's upstream TaskTracker semantics intact
-/// while entering the application's async runtime for the spawn.
-fn register_service_drain_on_tauri_runtime(
-    service: &chimera_core::actor_v2::service_actor::ServiceClient,
-    tasks: &tokio_util::task::TaskTracker,
-    shutdown: tokio_util::sync::CancellationToken,
-) {
-    tauri::async_runtime::block_on(async {
-        service.drain_on_shutdown(tasks, shutdown);
-    });
-}
-
-/// The ref composition path: Core Actor is born first, then the Service
-/// Actor, each retaining a shutdown owner before the next fallible operation.
-/// This helper is ready for the Client/Runtime cutover; it must not be invoked
-/// alongside the legacy CoreFacade, which still submits directly to CoreControl.
-///
-/// No daemon process operations are performed by this helper itself; the
-/// ServiceActor's `pre_start` probes compatibility as in ref (and may update
-/// an incompatible daemon), so production must use this only after retiring
-/// the legacy service command owner.
-#[allow(dead_code)]
-pub(crate) async fn start_runtime_owners(
+async fn start_runtime_owners(
     owners: &mut StartupOwners,
     local: chimera_core::actor_v2::endpoint::EndpointHandle,
     process_control: Arc<dyn chimera_contracts::service::ServiceProcessControl>,
-    endpoint_factory: Arc<dyn chimera_core::actor_v2::service_router::ServiceEndpointFactory>,
-) -> anyhow::Result<(
-    chimera_core::actor_v2::CoreClient,
-    chimera_core::actor_v2::service_actor::ServiceClient,
-)> {
-    anyhow::ensure!(
-        owners.core.is_none() && owners.legacy_core.is_none() && owners.core_executor.is_none(),
-        "runtime owners cannot be spawned while another Core owner is active"
-    );
+    endpoint_factory: Arc<dyn chimera_core::actor_v2::service_actor::ServiceEndpointFactory>,
+    paths: &PathResolver,
+    jobs_capture: chimera_jobs::LogCapture,
+) -> Result<
+    (
+        chimera_core::actor_v2::CoreClient,
+        chimera_core::actor_v2::service_actor::ServiceClient,
+        chimera_jobs::JobsClient,
+    ),
+    Error,
+> {
+    owners.ensure_available()?;
     let core = chimera_core::actor_v2::CoreClient::spawn(local)
         .await
-        .context("failed to spawn ref Core Actor")?;
+        .context(SpawnCoreActorSnafu)?;
     owners.core = Some(core.clone());
-
     let service = chimera_core::actor_v2::service_actor::ServiceClient::spawn(
         process_control,
         endpoint_factory,
-        3,
+        RESTART_BUDGET,
     )
     .await
-    .context("failed to spawn ref Service Actor")?;
+    .context(SpawnServiceActorSnafu)?;
     service.drain_on_shutdown(&owners.tasks, owners.shutdown.child_token());
-    Ok((core, service))
+    let jobs = chimera_core::client::jobs::start(
+        paths.jobs_path().into_std_path_buf(),
+        jobs_capture,
+        owners.shutdown.child_token(),
+        &owners.tasks,
+    )
+    .await
+    .context(StartJobsSnafu)?;
+    Ok((core, service, jobs))
 }
 
-/// Keeps startup failures out of Tauri's setup error wrapper, then transfers
-/// partial owners to the normal event-loop shutdown path.
-pub(crate) fn run_setup(
-    mut owners: StartupOwners,
-    setup: impl FnOnce(&mut StartupOwners) -> anyhow::Result<()>,
-    report_failure: impl FnOnce(&anyhow::Error) -> crate::startup_failure::Report,
-    host: &impl StartupFailureHost,
-) -> Result<(), Box<dyn std::error::Error>> {
-    if let Err(error) = setup(&mut owners) {
-        let report = report_failure(&error);
-        tracing::error!(
-            stage = ?report.failure.stage,
-            kind = ?report.failure.kind,
-            path = ?report.failure.path,
-            detail = %report.failure.detail,
-            "application startup failed"
+#[derive(Debug, snafu::Snafu)]
+enum TrafficStoreError {
+    #[snafu(display("failed to create traffic directory {}", path.display()))]
+    CreateTrafficDirectory {
+        path: std::path::PathBuf,
+        source: std::io::Error,
+    },
+    #[snafu(display("failed to inspect traffic directory {}", path.display()))]
+    InspectTrafficDirectory {
+        path: std::path::PathBuf,
+        source: std::io::Error,
+    },
+    #[snafu(display("traffic path is not a private directory: {}", path.display()))]
+    InvalidTrafficDirectory { path: std::path::PathBuf },
+    #[cfg(unix)]
+    #[snafu(display("failed to secure traffic directory {}", path.display()))]
+    SecureTrafficDirectory {
+        path: std::path::PathBuf,
+        source: std::io::Error,
+    },
+    #[cfg(windows)]
+    #[snafu(display("failed to harden traffic directory {}", path.display()))]
+    HardenTrafficDirectory {
+        path: std::path::PathBuf,
+        source: chimera_utils::io::atomic_fs::AtomicFsError,
+    },
+}
+
+/// Recording is optional. Never change permissions through a directory link.
+fn open_traffic_store(paths: &PathResolver) -> Option<Arc<dyn TrafficOwnerFactory>> {
+    let dir = paths.traffic_dir().into_std_path_buf();
+    let open = || -> Result<TrafficFileStorage, TrafficStoreError> {
+        std::fs::create_dir_all(&dir).context(CreateTrafficDirectorySnafu { path: &dir })?;
+        let metadata =
+            std::fs::symlink_metadata(&dir).context(InspectTrafficDirectorySnafu { path: &dir })?;
+        snafu::ensure!(
+            metadata.is_dir() && !chimera_persistence::is_link(&metadata),
+            InvalidTrafficDirectorySnafu { path: &dir }
         );
-        // Match ref: retain the partially composed owners first. The exit
-        // boundary selects and cancels them while the event loop can still
-        // service their cleanup work.
-        host.show(report);
-        host.retain(owners);
-        host.exit(1);
-    }
-    Ok(())
-}
-
-pub(crate) trait StartupFailureHost {
-    fn show(&self, report: crate::startup_failure::Report);
-    fn retain(&self, owners: StartupOwners);
-    fn exit(&self, code: i32);
-}
-
-pub(crate) struct TauriStartupFailureHost {
-    pub handle: tauri::AppHandle,
-}
-
-impl StartupFailureHost for TauriStartupFailureHost {
-    fn show(&self, report: crate::startup_failure::Report) {
-        use tauri::Manager as _;
-        if let Some(logging) = self
-            .handle
-            .try_state::<crate::utils::init::logging::LoggingShutdown>()
-        {
-            logging.record_startup_failure(report.failure.detail.clone());
-        }
-        crate::startup_failure::show_report(&report);
-    }
-
-    fn retain(&self, owners: StartupOwners) {
-        use tauri::Manager as _;
-        if self.handle.try_state::<StartupOwners>().is_none() {
-            self.handle.manage(owners);
-        }
-    }
-
-    fn exit(&self, code: i32) {
-        // Partially initialized owners still need the endpoint until exit.
-        use tauri::Manager as _;
-        self.handle
-            .state::<crate::utils::exit::ExitBoundary>()
-            .notify_shutdown();
-        self.handle.exit(code);
-    }
-}
-
-impl StartupOwners {
-    /// Transfer the same cancellation authority to the composed client.
-    fn client_shutdown_token(&self) -> tokio_util::sync::CancellationToken {
-        self.shutdown.clone()
-    }
-
-    pub(crate) fn request_shutdown(&self) {
-        self.shutdown.cancel();
-        self.tasks.close();
-    }
-
-    pub(crate) async fn wait_shutdown(&self) {
-        self.tasks.wait().await;
-        // The construction guard refuses two owners; still fail closed on
-        // shutdown if a future caller violates that invariant. Never panic in
-        // the exit path or send two independent stop requests to one runtime.
-        if self.core.is_some() && self.legacy_core.is_some() {
-            tracing::error!(
-                "both core owners were retained after startup; draining only the routed Core Actor"
-            );
-        }
-        if let Some(core) = &self.core {
-            core.finish_shutdown().await;
-        }
-        if let Some(executor) = &self.core_executor {
-            if let Err(error) = executor.shutdown().await {
-                tracing::error!(%error, "failed to stop the routed CoreControl executor");
-            }
-            if executor.until_closed().await == chimera_core_manager::ExecutorExit::Died {
-                tracing::error!("routed CoreControl executor exited unexpectedly");
-            }
-        } else if self.core.is_none()
-            && let Some(core) = &self.legacy_core
-        {
-            if let Err(error) = core.shutdown().await {
-                tracing::error!(%error, "failed to shut down the partially initialized core host");
-            }
-            if core.until_closed().await == chimera_core_manager::ExecutorExit::Died {
-                tracing::error!("partially initialized core host executor exited unexpectedly");
-            }
-        }
-    }
-}
-
-/// Traffic recording is optional; an unavailable store disables history without blocking launch.
-fn open_traffic_store(paths: &PathResolver) -> Option<Arc<TrafficFileStorage>> {
-    let dir = paths.app_data_dir().join("traffic");
-    let open = || -> anyhow::Result<TrafficFileStorage> {
-        std::fs::create_dir_all(&dir)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.custom_flags(nix::libc::O_DIRECTORY | nix::libc::O_NOFOLLOW);
+            }
+            options
+                .open(&dir)
+                .and_then(|directory| {
+                    directory.set_permissions(std::fs::Permissions::from_mode(0o700))
+                })
+                .context(SecureTrafficDirectorySnafu { path: &dir })?;
         }
+        #[cfg(windows)]
+        chimera_utils::io::atomic_fs::harden_windows_directory_acl(&dir)
+            .context(HardenTrafficDirectorySnafu { path: &dir })?;
+        let profile = Profile::desktop();
         Ok(TrafficFileStorage::new(
             dir.join("traffic.tsdb"),
-            TrafficProfile::desktop().backend_cache,
+            profile.backend_cache,
         ))
     };
     match open() {
@@ -674,16 +694,8 @@ fn open_traffic_store(paths: &PathResolver) -> Option<Arc<TrafficFileStorage>> {
 async fn hotkey_action_pump(
     mut actions: tokio::sync::mpsc::UnboundedReceiver<HotkeyAction>,
     client: ChimeraClient,
-    shutdown: tokio_util::sync::CancellationToken,
 ) {
-    loop {
-        let action = tokio::select! {
-            _ = shutdown.cancelled() => break,
-            action = actions.recv() => match action {
-                Some(action) => action,
-                None => break,
-            },
-        };
+    while let Some(action) = actions.recv().await {
         if let Err(error) = client.dispatch_hotkey_action(action).await {
             tracing::warn!(%error, %action, "hotkey action failed");
         }

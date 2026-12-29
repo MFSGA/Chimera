@@ -1757,12 +1757,7 @@ mod tests {
         paths: &chimera_paths::PathResolver,
     ) -> chimera_core_manager::CoreControl {
         super::super::local_host::build(
-            &super::super::local_host::LocalHostPaths {
-                config_dir: paths.app_config_dir().as_std_path().to_owned(),
-                data_dir: paths.app_data_dir().as_std_path().to_owned(),
-                application_config: paths.application_config_path().into_std_path_buf(),
-                legacy_config: paths.chimera_config_path().into_std_path_buf(),
-            },
+            paths,
             paths.app_config_dir().join("helper.exe").as_std_path(),
             Arc::new(chimera_utils::process::AtomicStopStrategy::new(
                 chimera_utils::process::StopStrategy::default(),

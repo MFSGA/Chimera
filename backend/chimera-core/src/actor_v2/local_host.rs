@@ -5,21 +5,13 @@
 
 use std::sync::Arc;
 
-use camino::Utf8PathBuf;
 use chimera_core_manager::{
     ControlOptions, CoreControl, CoreKind, CoreManager, LocalIpcPolicy, ManagerOptions,
     native_store::{FsNativeStore, StoreOwner, legacy_kind},
 };
+use chimera_paths::PathResolver;
 use chimera_utils::process::AtomicStopStrategy;
 use snafu::{ResultExt, Snafu};
-
-/// Explicit host paths; do not discover global application directories here.
-pub struct LocalHostPaths {
-    pub config_dir: std::path::PathBuf,
-    pub data_dir: std::path::PathBuf,
-    pub application_config: std::path::PathBuf,
-    pub legacy_config: std::path::PathBuf,
-}
 
 #[derive(Debug, Snafu)]
 pub enum Error {
@@ -35,8 +27,6 @@ pub enum Error {
     },
     #[snafu(display("failed to build core manager"))]
     BuildManager { source: chimera_core_manager::Error },
-    #[snafu(display("path is not valid UTF-8: {}", path.display()))]
-    InvalidPath { path: std::path::PathBuf },
 }
 
 /// Builds the local core host with the stop strategy shared by its process supervisors.
@@ -44,15 +34,13 @@ pub enum Error {
 /// # Errors
 /// Returns an error if configuration inspection or core manager construction fails.
 pub async fn build(
-    paths: &LocalHostPaths,
+    paths: &PathResolver,
     shutdown_helper: &std::path::Path,
     stop_strategy: Arc<AtomicStopStrategy>,
 ) -> Result<CoreControl, Error> {
-    let runtime_root = paths.config_dir.join("runtime");
+    let runtime_root = paths.runtime_dir();
     let options = ManagerOptions {
-        runtime_dir: Some(
-            to_utf8(runtime_root.join("control")).map_err(|path| Error::InvalidPath { path })?,
-        ),
+        runtime_dir: Some(runtime_root.join("control")),
         local_ipc_policy: LocalIpcPolicy::Disable,
         windows_shutdown_helper: Some(shutdown_helper.to_owned()),
         // Local macOS mode may require the user to authorize DNS changes.
@@ -60,8 +48,8 @@ pub async fn build(
         dns_timeout: std::time::Duration::from_secs(60),
         ..ManagerOptions::default()
     };
-    let working_dir =
-        to_utf8(paths.data_dir.clone()).map_err(|path| Error::InvalidPath { path })?;
+    let working_dir = paths.core_working_dir();
+    let _ = chimera_paths::create_dir_all(&working_dir);
     let native_store = Arc::new(FsNativeStore::new(
         working_dir.clone(),
         StoreOwner::current(),
@@ -79,8 +67,7 @@ pub async fn build(
     ));
 
     let manager = manager.build().await.context(BuildManagerSnafu)?;
-    let source_dir =
-        to_utf8(runtime_root.join("staging")).map_err(|path| Error::InvalidPath { path })?;
+    let source_dir = runtime_root.join("staging");
 
     Ok(CoreControl::spawn(
         manager,
@@ -88,20 +75,16 @@ pub async fn build(
     ))
 }
 
-pub fn configured_core_kind(paths: &LocalHostPaths) -> Result<Option<CoreKind>, Error> {
-    let typed_config = paths.application_config.clone();
+pub fn configured_core_kind(paths: &PathResolver) -> Result<Option<CoreKind>, Error> {
+    let typed_config = paths.application_config_path().into_std_path_buf();
     let config_path = if typed_config.try_exists().context(InspectConfigSnafu {
         path: typed_config.as_path(),
     })? {
         typed_config
     } else {
-        paths.legacy_config.clone()
+        paths.chimera_config_path().into_std_path_buf()
     };
     legacy_kind(config_path.as_path()).context(ReadCoreKindSnafu {
         path: config_path.as_path(),
     })
-}
-
-fn to_utf8(path: std::path::PathBuf) -> Result<Utf8PathBuf, std::path::PathBuf> {
-    Utf8PathBuf::from_path_buf(path)
 }

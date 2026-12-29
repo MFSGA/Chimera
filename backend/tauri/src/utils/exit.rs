@@ -278,7 +278,7 @@ fn prepare_shutdown(
 
 /// Cancel the selected owner synchronously; the event loop stays available
 /// while the returned future drains its work and confirms core shutdown.
-fn drain_shutdown_owners(
+pub(crate) fn drain_shutdown_owners(
     client: Option<ChimeraClient>,
     partial: Option<crate::setup::StartupOwners>,
 ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {

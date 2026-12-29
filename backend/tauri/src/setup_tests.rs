@@ -1,36 +1,145 @@
+//! Exercises partial composition through the production setup failure boundary.
 use std::{
     cell::RefCell,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
 };
 
-use crate::startup_failure::{FailureKind, Report, StartupFailure, StartupStage};
+use crate::startup_failure::StartupStage;
 use chimera_core_manager::{
-    ControlOptions, CoreControl, CoreManager, ExecutorExit, ManagerOptions,
+    ControlOptions, CoreControl, CoreError, CoreManager, ExecutorExit, ManagerOptions, OperationId,
 };
+use chimera_ipc::{
+    api::core::v2::{OperationInfo, OperationOutputInfo, OperationPhase},
+    types::{ServiceStatus, StatusInfo},
+};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{StartupFailureHost, StartupOwners};
+use crate::startup_failure::{FailureKind, StartupFailure};
+use chimera_contracts::service::{ServiceCommandError, ServiceProcessControl};
+use chimera_core::actor_v2::endpoint::ExecutionHost;
+use chimera_core::actor_v2::endpoint::{
+    ControlEndpoint, CoreStatusSnapshot, CoreSubmission, EndpointHandle,
+};
+
+pub(super) struct Endpoint(pub(super) Arc<Mutex<Vec<&'static str>>>);
+
+#[async_trait::async_trait]
+impl ControlEndpoint for Endpoint {
+    fn host(&self) -> ExecutionHost {
+        ExecutionHost::Local
+    }
+    async fn submit(&self, submission: CoreSubmission) -> Result<OperationInfo, CoreError> {
+        // A panic in an actor task can close its mailbox and still let the
+        // test pass. Record each command and assert it on the test thread.
+        self.0
+            .lock()
+            .unwrap()
+            .push(match submission.envelope.command {
+                chimera_core_manager::CoreCommand::Stop => "core stop",
+                _ => "unexpected core command",
+            });
+        Ok(OperationInfo {
+            id: submission.envelope.operation_id.to_string(),
+            phase: OperationPhase::Succeeded,
+            output: Some(OperationOutputInfo::Stopped),
+            error: None,
+        })
+    }
+    async fn wait_operation(
+        &self,
+        id: OperationId,
+        _: std::time::Duration,
+    ) -> Option<OperationInfo> {
+        Some(OperationInfo {
+            id: id.to_string(),
+            phase: OperationPhase::Succeeded,
+            output: Some(OperationOutputInfo::Stopped),
+            error: None,
+        })
+    }
+    async fn status(&self) -> Result<CoreStatusSnapshot, CoreError> {
+        Ok(CoreStatusSnapshot {
+            instance_id: None,
+            controller: None,
+            state: Some(chimera_ipc::api::status::CoreStateDetail::Stopped { reason: None }),
+            state_changed_at: 0,
+            revision: None,
+            source_hash: None,
+            healthy: None,
+            applied_kind: None,
+        })
+    }
+}
+
+struct Service {
+    endpoint: EndpointHandle,
+    cleanup: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        self.cleanup.lock().unwrap().push("service released");
+    }
+}
+
+#[async_trait::async_trait]
+impl ServiceProcessControl for Service {
+    async fn probe(&self) -> Result<String, ServiceCommandError> {
+        Ok(serde_json::to_string(&StatusInfo {
+            name: "test".into(),
+            version: "test".into(),
+            status: ServiceStatus::NotInstalled,
+            server: None,
+        })
+        .expect("test service status serializes"))
+    }
+    async fn install(&self) -> Result<(), ServiceCommandError> {
+        unreachable!()
+    }
+    async fn uninstall(&self) -> Result<(), ServiceCommandError> {
+        unreachable!()
+    }
+    async fn start_daemon(&self) -> Result<(), ServiceCommandError> {
+        unreachable!()
+    }
+    async fn stop_daemon(&self) -> Result<(), ServiceCommandError> {
+        unreachable!()
+    }
+    async fn restart_daemon(&self) -> Result<(), ServiceCommandError> {
+        unreachable!()
+    }
+    async fn update(&self) -> Result<(), ServiceCommandError> {
+        unreachable!()
+    }
+}
+
+impl chimera_core::actor_v2::service_actor::ServiceEndpointFactory for Service {
+    fn endpoint(&self) -> EndpointHandle {
+        self.endpoint.clone()
+    }
+}
 
 #[derive(Default)]
 struct Host {
     events: RefCell<Vec<&'static str>>,
-    report: RefCell<Option<Report>>,
+    failure: RefCell<Option<StartupFailure>>,
     owners: RefCell<Option<StartupOwners>>,
 }
 
 impl StartupFailureHost for Host {
-    fn show(&self, report: Report) {
+    fn show(&self, failure: StartupFailure) {
         self.events.borrow_mut().push("dialog");
-        self.report.replace(Some(report));
+        self.failure.replace(Some(failure));
     }
-
     fn retain(&self, owners: StartupOwners) {
+        assert!(
+            !owners.shutdown.is_cancelled(),
+            "setup must not drain on the main thread"
+        );
         self.events.borrow_mut().push("retain");
         self.owners.replace(Some(owners));
     }
-
     fn exit(&self, code: i32) {
         assert_eq!(code, 1);
         assert!(
@@ -43,19 +152,274 @@ impl StartupFailureHost for Host {
     }
 }
 
-fn failure_report() -> Report {
-    Report {
-        failure: StartupFailure {
-            stage: StartupStage::Setup,
-            kind: FailureKind::Internal,
-            path: None,
-            detail: "injected setup failure".to_owned(),
-            revision: None,
+#[test]
+fn jobs_failure_after_core_and_service_start_returns_ok_then_drains_owners() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    let dir = tempfile::tempdir().unwrap();
+    let paths = test_paths(&dir);
+    // A real redb open failure: another handle holds the jobs database.
+    let held = redb::Database::create(paths.jobs_path()).unwrap();
+    let cleanup = Arc::new(Mutex::new(Vec::new()));
+    let endpoint: EndpointHandle = Arc::new(Endpoint(cleanup.clone()));
+    let host = Host::default();
+    let mut core_watch = None;
+    let (main_thread_request, request_received) = tokio::sync::oneshot::channel();
+    let (main_thread_reply, reply_received) = tokio::sync::oneshot::channel();
+    let result = super::run_setup(
+        StartupOwners::default(),
+        |owners| {
+            runtime.block_on(async {
+                // Models cleanup that requires the event loop to service a main-thread request.
+                owners.tasks.spawn({
+                    let token = owners.shutdown.clone();
+                    let cleanup = cleanup.clone();
+                    async move {
+                        token.cancelled().await;
+                        main_thread_request.send(()).unwrap();
+                        reply_received.await.unwrap();
+                        cleanup.lock().unwrap().push("owner acknowledged");
+                    }
+                });
+                let service = Arc::new(Service {
+                    endpoint: endpoint.clone(),
+                    cleanup: cleanup.clone(),
+                });
+                let error = super::start_runtime_owners(
+                    owners,
+                    endpoint,
+                    service.clone(),
+                    service,
+                    &paths,
+                    chimera_core::client::jobs::capture(),
+                )
+                .await
+                .err()
+                .expect("a held jobs database cannot be opened");
+                assert!(matches!(error, super::Error::StartJobs { .. }));
+                core_watch = Some(owners.core.as_ref().unwrap().subscribe());
+                Err(StartupFailure::from_setup(&error, &paths))
+            })
         },
-        version: "test".to_owned(),
-        logs_dir: std::path::PathBuf::from("/test/logs"),
-        backups_dir: None,
+        &host,
+    );
+    assert!(result.is_ok());
+    assert_eq!(*host.events.borrow(), ["dialog", "retain", "exit"]);
+    assert_eq!(
+        host.failure.borrow().as_ref().unwrap().kind,
+        FailureKind::Busy
+    );
+    let failure = host.failure.take().unwrap();
+    assert_eq!(failure.stage, StartupStage::Jobs);
+    assert_eq!(failure.path, Some(paths.jobs_path().into_std_path_buf()));
+    assert!(failure.detail.contains("failed to start jobs"));
+    assert!(!paths.app_data_dir().join("jobs.redb").exists());
+    let owners = host.owners.take().unwrap();
+    runtime.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let drain = crate::utils::exit::drain_shutdown_owners(None, Some(owners.clone()));
+            assert!(
+                owners.shutdown.is_cancelled(),
+                "the exit boundary selects partial startup owners"
+            );
+            let drain = tokio::spawn(drain);
+            request_received.await.unwrap();
+            assert!(!drain.is_finished());
+            main_thread_reply.send(()).unwrap();
+            drain.await.unwrap().unwrap();
+        })
+        .await
+        .expect("partial startup must drain when the event loop answers");
+    });
+    let cleanup = cleanup.lock().unwrap();
+    assert_eq!(cleanup.len(), 3);
+    assert!(cleanup[..2].contains(&"owner acknowledged"));
+    assert!(cleanup[..2].contains(&"service released"));
+    assert_eq!(cleanup[2], "core stop");
+    assert!(
+        core_watch.unwrap().has_changed().is_err(),
+        "core actor and pump must release their senders"
+    );
+    drop(held);
+    let _reopened = redb::Database::open(paths.jobs_path()).unwrap();
+}
+
+fn failure() -> StartupFailure {
+    StartupFailure {
+        stage: StartupStage::Setup,
+        kind: FailureKind::Internal,
+        path: None,
+        detail: "injected setup failure".to_owned(),
+        revision: None,
     }
+}
+
+pub(super) fn test_paths(dir: &tempfile::TempDir) -> chimera_paths::PathResolver {
+    let root = camino::Utf8Path::from_path(dir.path()).unwrap();
+    let paths = chimera_paths::PathResolver::with_base_dirs(root.join("config"), root.join("data"))
+        .with_overrides(chimera_paths::PathOverrides {
+            runtime_dir: Some(root.join("volatile")),
+            core_working_dir: Some(root.join("working")),
+            jobs_path: Some(root.join("state.redb")),
+            traffic_dir: Some(root.join("statistics")),
+            cache_dir: Some(root.join("temporary")),
+            logs_dir: Some(root.join("diagnostics")),
+            ..Default::default()
+        });
+    paths.create_base_dirs().unwrap();
+    paths
+}
+
+#[tokio::test]
+async fn startup_preserves_runtime_and_storage_path_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = test_paths(&dir);
+    let root = camino::Utf8Path::from_path(dir.path()).unwrap();
+    let runtime = super::RuntimePaths::from_resolver(&paths);
+    let traffic = super::open_traffic_store(&paths).unwrap();
+    let candidate = runtime.create_candidate(b"proxies: []\n").await.unwrap();
+    let observed = [
+        runtime.product().as_std_path().to_owned(),
+        candidate.path().parent().unwrap().to_owned(),
+        paths.jobs_path().into_std_path_buf(),
+        paths.cache_dir().join("pac.js").into_std_path_buf(),
+    ];
+    let expected = [
+        root.join("volatile/clash-config.yaml").into_std_path_buf(),
+        root.join("volatile/.candidates").into_std_path_buf(),
+        root.join("state.redb").into_std_path_buf(),
+        root.join("temporary/pac.js").into_std_path_buf(),
+    ];
+    assert_eq!(observed, expected);
+    assert!(root.join("statistics").is_dir());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(paths.traffic_dir())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+    }
+    assert!(!paths.app_config_dir().join("runtime").exists());
+    assert!(!paths.app_data_dir().join("traffic").exists());
+    candidate.cleanup().await.unwrap();
+    drop(traffic);
+}
+
+#[test]
+fn traffic_directory_blocker_keeps_its_bytes_and_only_disables_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = test_paths(&dir);
+    std::fs::write(paths.traffic_dir(), b"existing file").unwrap();
+    assert!(super::open_traffic_store(&paths).is_none());
+    assert_eq!(
+        std::fs::read(paths.traffic_dir()).unwrap(),
+        b"existing file"
+    );
+    assert!(!paths.app_data_dir().join("traffic").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn traffic_directory_link_cannot_change_another_directory_or_its_permissions() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let root = camino::Utf8Path::from_path(dir.path()).unwrap();
+    let resolved =
+        chimera_paths::PathResolver::with_base_dirs(root.join("config"), root.join("data"));
+    resolved.create_base_dirs().unwrap();
+    let other = root.join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o750)).unwrap();
+    symlink(&other, resolved.traffic_dir()).unwrap();
+    let store = super::open_traffic_store(&resolved);
+    assert_eq!(
+        std::fs::metadata(&other).unwrap().permissions().mode() & 0o777,
+        0o750
+    );
+    assert!(store.is_none());
+    assert!(resolved.traffic_dir().is_symlink());
+    assert_eq!(std::fs::read_dir(&other).unwrap().count(), 0);
+}
+
+#[test]
+fn occupied_application_storage_reports_the_exact_file_and_preserves_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = test_paths(&dir);
+    let file = paths.storage_path();
+    let held = redb::Database::create(&file).unwrap();
+    let source = chimera_core::storage::Storage::try_new(file.as_std_path())
+        .err()
+        .expect("database is held");
+    let failure = StartupFailure::from_setup(&super::Error::OpenStorage { source }, &paths);
+    let report = crate::startup_failure::Report::for_setup(failure, &paths, None);
+    assert_eq!(report.failure.stage, StartupStage::Storage);
+    assert_eq!(report.failure.kind, FailureKind::Busy);
+    assert_eq!(report.failure.path, Some(file.clone().into_std_path_buf()));
+    assert_eq!(report.logs_dir, paths.app_logs_dir().into_std_path_buf());
+    assert!(report.backups_dir.is_none());
+    assert!(
+        !std::fs::read_dir(paths.app_data_dir())
+            .unwrap()
+            .any(|entry| entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".corrupt-"))
+    );
+    drop(held);
+    let _reopened = chimera_core::storage::Storage::try_new(file.as_std_path()).unwrap();
+}
+
+#[test]
+fn setup_errors_preserve_the_typed_install_runtime_and_permission_sources() {
+    use chimera_core::actor_v2::local_host::Error as HostError;
+    let dir = tempfile::tempdir().unwrap();
+    let paths = test_paths(&dir);
+    let install = dir.path().join("bad-install-path");
+    let error = super::Error::LocateInstallDirectory {
+        source: chimera_paths::InstallDirError::NotUtf8 {
+            path: install.clone(),
+        },
+    };
+    let failure = StartupFailure::from_setup(&error, &paths);
+    assert_eq!(failure.kind, FailureKind::Directories);
+    assert_eq!(failure.path, Some(install));
+
+    let lock = paths.runtime_dir().join("control/owner.lock");
+    let error = super::Error::BuildCoreHost {
+        source: HostError::BuildManager {
+            source: chimera_core_manager::Error::RuntimeDirectoryOwned(lock.clone()),
+        },
+    };
+    let failure = StartupFailure::from_setup(&error, &paths);
+    assert_eq!(failure.kind, FailureKind::Busy);
+    assert_eq!(failure.path, Some(lock.into_std_path_buf()));
+
+    let error = super::Error::BuildCoreHost {
+        source: HostError::BuildManager {
+            source: chimera_core_manager::Error::Io(std::io::ErrorKind::PermissionDenied.into()),
+        },
+    };
+    let failure = StartupFailure::from_setup(&error, &paths);
+    assert_eq!(failure.kind, FailureKind::Permission);
+    assert_eq!(
+        failure.path,
+        Some(paths.runtime_dir().join("control").into_std_path_buf())
+    );
+    use snafu::ResultExt as _;
+    let error = Err::<(), _>(anyhow::Error::from(std::io::Error::from(
+        std::io::ErrorKind::PermissionDenied,
+    )))
+    .context(super::BuildClientSnafu)
+    .unwrap_err();
+    let failure = StartupFailure::from_setup(&error, &paths);
+    assert_eq!(failure.stage, StartupStage::TypedClient);
+    assert_eq!(failure.kind, FailureKind::Permission);
 }
 
 #[test]
@@ -78,16 +442,15 @@ fn setup_failure_retains_partial_owners_for_the_exit_boundary() {
                 shutdown.cancelled().await;
                 task_finished_in_owner.store(true, Ordering::SeqCst);
             });
-            Err(anyhow::anyhow!("injected setup failure"))
+            Err(failure())
         },
-        |_| failure_report(),
         &host,
     );
 
     assert!(result.is_ok());
     assert_eq!(*host.events.borrow(), ["dialog", "retain", "exit"]);
     assert_eq!(
-        host.report.borrow().as_ref().unwrap().failure.stage,
+        host.failure.borrow().as_ref().unwrap().stage,
         StartupStage::Setup
     );
 
@@ -101,16 +464,11 @@ fn setup_failure_retains_partial_owners_for_the_exit_boundary() {
 #[test]
 fn successful_setup_does_not_show_failure_or_request_exit() {
     let host = Host::default();
-    let result = super::run_setup(
-        StartupOwners::default(),
-        |_| Ok(()),
-        |_| failure_report(),
-        &host,
-    );
+    let result = super::run_setup(StartupOwners::default(), |_| Ok(()), &host);
 
     assert!(result.is_ok());
     assert!(host.events.borrow().is_empty());
-    assert!(host.report.borrow().is_none());
+    assert!(host.failure.borrow().is_none());
     assert!(host.owners.borrow().is_none());
 }
 
@@ -140,7 +498,7 @@ fn partial_core_owner_shuts_down_after_tracked_tasks_drain() {
     // completion signal reports a clean exit; skipping core shutdown leaves it
     // pending and fails the test.
     let owners = StartupOwners {
-        legacy_core: Some(control.clone()),
+        core_executor: Some(control.clone()),
         ..StartupOwners::default()
     };
 

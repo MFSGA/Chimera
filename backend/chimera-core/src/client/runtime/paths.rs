@@ -3,6 +3,7 @@ use super::{RuntimeLifecycle, RuntimeTransactionSnapshot};
 use anyhow::{Result, bail};
 use atomicwrites::{AtomicFile, OverwriteBehavior};
 use camino::{Utf8Path, Utf8PathBuf};
+use chimera_paths::PathResolver;
 use sha2::{Digest, Sha256};
 use snafu::{ResultExt, Snafu};
 use std::{
@@ -16,7 +17,6 @@ use std::{
 pub const RUNTIME_CONFIG_DIR: &str = "runtime";
 pub const RUNTIME_CONFIG: &str = "clash-config.yaml";
 pub const RUNTIME_CONFIG_FILE: &str = RUNTIME_CONFIG;
-const CANDIDATE_DIR: &str = ".candidates";
 
 #[derive(Debug, Clone)]
 pub struct RuntimePaths {
@@ -25,13 +25,21 @@ pub struct RuntimePaths {
 }
 
 impl RuntimePaths {
-    pub fn from_config_dir(config_dir: &Path) -> anyhow::Result<Self> {
-        let runtime_dir = Utf8PathBuf::from_path_buf(config_dir.join(RUNTIME_CONFIG_DIR))
-            .map_err(|path| anyhow::anyhow!("runtime path is not UTF-8: {}", path.display()))?;
-        Ok(Self {
+    pub fn from_resolver(paths: &PathResolver) -> Self {
+        let runtime_dir = paths.runtime_dir();
+        Self {
             product: runtime_dir.join(RUNTIME_CONFIG),
-            candidate_dir: runtime_dir.join(CANDIDATE_DIR),
-        })
+            candidate_dir: runtime_dir.join(".candidates"),
+        }
+    }
+
+    pub fn from_config_dir(config_dir: &Path) -> anyhow::Result<Self> {
+        let config = Utf8PathBuf::from_path_buf(config_dir.to_owned())
+            .map_err(|path| anyhow::anyhow!("runtime path is not UTF-8: {}", path.display()))?;
+        Ok(Self::from_resolver(&PathResolver::with_base_dirs(
+            config.clone(),
+            config,
+        )))
     }
 
     #[allow(dead_code)]
