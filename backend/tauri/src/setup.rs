@@ -496,7 +496,12 @@ pub fn setup(
         app.manage(socket);
         spawn_tracked_on_tauri_runtime(
             &tasks,
-            local_rpc::observe_service(service_updates, rpc_events, shutdown.child_token()),
+            local_rpc::observe_service(
+                service_updates,
+                rpc_events,
+                app.handle().clone(),
+                shutdown.child_token(),
+            ),
         );
     }
     app.manage(resolved_paths);

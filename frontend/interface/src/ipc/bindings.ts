@@ -920,6 +920,9 @@ export const events = {
   coreStatusChangedEvent: makeEvent<CoreStatusChangedEvent>(
     'core-status-changed-event',
   ),
+  serviceStatusSummaryChangedEvent: makeEvent<ServiceStatusSummaryChangedEvent>(
+    'service-status-summary-changed-event',
+  ),
   stateChangedEvent: makeEvent<StateChangedEvent>('state-changed-event'),
   storageResyncEvent: makeEvent<StorageResyncEvent>('storage-resync-event'),
   storageValueChangedEvent: makeEvent<StorageValueChangedEvent>(
@@ -6091,6 +6094,8 @@ export type ServiceStatusSummary = {
   compat: ServiceCompatSummary;
   restart_attempts: number;
 };
+
+export type ServiceStatusSummaryChangedEvent = ServiceStatusSummary;
 
 /**  An agent with a known skill folder; the CLI's `--agent` values. */
 export type SkillAgent =

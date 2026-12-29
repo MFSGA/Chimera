@@ -5,6 +5,7 @@ import {
 } from '@tanstack/react-query';
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useMemo, type PropsWithChildren } from 'react';
+import { events } from '../ipc/bindings';
 import {
   CHIMERA_BACKEND_EVENT_NAME,
   CHIMERA_SETTING_QUERY_KEY,
@@ -23,6 +24,7 @@ import {
   RUNTIME_TRANSFORM_DIAGNOSTICS_QUERY_KEY,
 } from '../ipc/consts';
 import { queries } from '../ipc/query-bindings';
+import { systemServiceQueryOptions } from '../ipc/use-system-service';
 
 // Same internally tagged wire representation as ref's StateChangedEvent.
 // Kept outside generated Specta output until its generator runs.
@@ -152,9 +154,19 @@ export const MutationProvider = ({ children }: PropsWithChildren) => {
       })
       .catch(console.error);
 
+    // Desktop derives the summary and the ownership checks from one query.
+    const refreshService = () => {
+      if (!disposed) refetchQueries([systemServiceQueryOptions.queryKey]);
+    };
+    const serviceChanges =
+      events.serviceStatusSummaryChangedEvent.listen(refreshService);
+    serviceChanges.then(refreshService).catch(console.error);
+
     return () => {
       disposed = true;
-      void stateChanges.then((stop) => stop()).catch(console.error);
+      for (const unlisten of [stateChanges, serviceChanges]) {
+        void unlisten.then((stop) => stop()).catch(console.error);
+      }
     };
   }, [keptKeys, refetch, refetchQueries]);
 
