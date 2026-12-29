@@ -123,6 +123,20 @@ pub enum WindowType {
     Legacy,
 }
 
+/// The desktop application's choice of program for opening a profile file.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Default, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ProfileFileOpener {
+    #[default]
+    SystemDefault,
+    VsCode,
+    Zed,
+    NotepadPlusPlus,
+    Custom {
+        path: std::path::PathBuf,
+    },
+}
+
 /// Typed application-owned subset of the legacy `verge.yaml` schema.
 ///
 /// Clash-owned fields live in `clash::config::ClashConfig`; window geometry
@@ -165,6 +179,12 @@ pub struct ChimeraAppConfig {
     pub lighten_animation_effects: bool,
     #[patch(attribute(specta(optional)))]
     pub enable_service_mode: bool,
+
+    /// Device-local program selection; RPC writes require the desktop-only command.
+    #[serde(default)]
+    #[patch(attribute(specta(optional)))]
+    pub profile_file_opener: ProfileFileOpener,
+
     #[patch(attribute(specta(optional)))]
     pub enable_auto_launch: bool,
     #[patch(attribute(specta(optional)))]
@@ -309,6 +329,7 @@ impl Default for ChimeraAppConfig {
             enable_memory_usage: true,
             lighten_animation_effects: false,
             enable_service_mode: false,
+            profile_file_opener: ProfileFileOpener::default(),
             enable_auto_launch: false,
             enable_silent_start: false,
             enable_system_proxy: false,
@@ -352,6 +373,14 @@ impl Default for ChimeraAppConfig {
 mod tests {
     use super::*;
     use struct_patch::Status;
+
+    #[test]
+    fn profile_file_opener_defaults_for_older_configs() {
+        let mut value = serde_json::to_value(ChimeraAppConfig::default()).unwrap();
+        value.as_object_mut().unwrap().remove("profile_file_opener");
+        let config: ChimeraAppConfig = serde_json::from_value(value).unwrap();
+        assert_eq!(config.profile_file_opener, ProfileFileOpener::SystemDefault);
+    }
 
     #[test]
     fn max_log_file_size_defaults_for_existing_configurations() {

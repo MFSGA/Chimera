@@ -1,3 +1,10 @@
+import { isTauri } from '@chimera/interface';
+import {
+  ItemGroup,
+  ItemSection,
+  ItemSectionHeader,
+  ItemSectionTitle,
+} from '@chimera/ui/item-group';
 import { createFileRoute } from '@tanstack/react-router';
 import { CUSTOM_CSS_PRESETS } from '@/assets/custom-css-presets';
 import { PageTitle } from '@/components/page-title';
@@ -10,6 +17,7 @@ import { SettingsLinkRow } from '../../_modules/settings-link-row';
 import LanguageSelector from '../../user-interface/_modules/language-selector';
 import ThemeColorConfig from '../../user-interface/_modules/theme-color-config';
 import ThemeModeSelector from '../../user-interface/_modules/theme-mode-selector';
+import ProfileFileOpenerSelector from './_modules/profile-file-opener-selector';
 
 export const Route = createFileRoute(
   '/(main)/main/settings/chimera/interface/',
@@ -47,6 +55,23 @@ const ThemeModeSettings = () => (
     </SettingsGroup>
   </div>
 );
+
+const FileHandlingSettings = () => {
+  if (!isTauri()) return null;
+  return (
+    <ItemSection data-slot="file-handling-settings-container">
+      <ItemSectionHeader>
+        <ItemSectionTitle>
+          {m.settings_user_interface_file_handling_group()}
+        </ItemSectionTitle>
+      </ItemSectionHeader>
+
+      <ItemGroup>
+        <ProfileFileOpenerSelector />
+      </ItemGroup>
+    </ItemSection>
+  );
+};
 
 const CustomCssPresetsEntry = () => {
   const { state } = useCustomCss();
@@ -101,6 +126,7 @@ function RouteComponent() {
       <div className="space-y-4 px-4 pb-4">
         <LanguageSettings />
         <ThemeModeSettings />
+        <FileHandlingSettings />
         <CustomCssPresetsEntry />
         <CustomCssItemsEntry />
       </div>

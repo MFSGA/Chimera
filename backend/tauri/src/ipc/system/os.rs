@@ -1,12 +1,21 @@
 //! The desktop-only `system.os` commands. The shared ones are in
 //! `chimera_rpc::commands::system::os`.
 
-use chimera_config::application::WindowType;
+use chimera_config::{
+    application::{ChimeraAppConfigPatch, ProfileFileOpener, WindowType},
+    profile::ProfileId,
+};
 use chimera_paths::PathResolver;
 use serde::{Deserialize, Serialize};
-use tauri::{State, Webview};
+use tauri::{AppHandle, State, Webview};
+use tauri_plugin_dialog::DialogExt;
 
-use crate::{client::ChimeraClient, desktop::first_run::window_label, ipc::Result};
+use crate::{
+    client::{ChimeraClient, MutationOutcome},
+    desktop::first_run::window_label,
+    ipc::{IpcError, Result, ensure_viewable_profile_file},
+    utils::help,
+};
 
 /// Emitted to the frontend after a `chimera` custom-scheme deep
 /// link joins [`PendingDeepLinks`]. It carries no URL: it only asks a listening
@@ -73,6 +82,13 @@ impl PendingDeepLinks {
     }
 }
 
+#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDialogFilter {
+    pub name: String,
+    pub extensions: Vec<String>,
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn flush_system_dns_cache(client: State<'_, ChimeraClient>) -> Result {
@@ -103,9 +119,75 @@ pub fn open_logs_dir(paths: State<'_, PathResolver>) -> Result<()> {
 
 #[tauri::command]
 #[specta::specta]
+pub async fn open_native_file_dialog(
+    app_handle: AppHandle,
+    title: Option<String>,
+    filters: Vec<FileDialogFilter>,
+) -> Result<Option<String>> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let mut dialog = app_handle.dialog().file();
+    if let Some(title) = title {
+        dialog = dialog.set_title(title);
+    }
+    for filter in filters {
+        let extensions = filter
+            .extensions
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        dialog = dialog.add_filter(filter.name, &extensions);
+    }
+    dialog.pick_file(move |selected| {
+        let path = selected
+            .and_then(|selected| selected.into_path().ok())
+            .map(|path| path.to_string_lossy().into_owned());
+        let _ = sender.send(path);
+    });
+    receiver
+        .await
+        .map_err(|error| error.to_string())
+        .map_err(IpcError::Custom)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn open_that(path: String) -> Result {
     (crate::utils::open::that(path))?;
     Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn view_profile(client: State<'_, ChimeraClient>, uid: ProfileId) -> Result {
+    let path = client.get_profile_materialized_path(uid.clone()).await?;
+    ensure_viewable_profile_file(uid, &path)?;
+    help::reveal_in_file_manager(&path)?;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn open_profile(client: State<'_, ChimeraClient>, uid: ProfileId) -> Result {
+    let path = client.get_profile_materialized_path(uid.clone()).await?;
+    ensure_viewable_profile_file(uid, &path)?;
+    help::open_profile_file(&path, &client.get_app_config()?.profile_file_opener)?;
+    Ok(())
+}
+
+/// The selected program is a desktop-only, device-local preference.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_profile_file_opener(
+    client: State<'_, ChimeraClient>,
+    opener: ProfileFileOpener,
+) -> Result<MutationOutcome<()>> {
+    help::validate_profile_file_opener(&opener)?;
+    Ok(client
+        .patch_app_config(ChimeraAppConfigPatch {
+            profile_file_opener: Some(opener),
+            ..Default::default()
+        })
+        .await?)
 }
 
 #[tauri::command]
@@ -138,6 +220,29 @@ pub async fn claim_pending_deep_link(
 mod tests {
     use super::{PendingDeepLinks, SchemeRequestReceivedEvent};
     use std::sync::{Arc, Barrier};
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn profile_editor_command_is_unavailable_over_http_and_local() {
+        use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
+        use serde_json::json;
+
+        let (client, _) = crate::client::tests::recording_client(false).await;
+        let rpc = client.rpc().unwrap();
+        for transport in [RpcTransport::Http, RpcTransport::Local] {
+            let error = rpc
+                .call(
+                    transport,
+                    "set_profile_file_opener",
+                    RpcCaller::desktop("settings"),
+                    json!({"opener": {"type": "custom", "path": "editor"}}),
+                )
+                .await
+                .unwrap_err();
+            // Dedicated desktop IPC commands are absent from the shared registry.
+            assert_eq!(error.kind, "unknown_method");
+        }
+    }
 
     #[test]
     fn a_hidden_ui_cannot_read_or_claim_when_the_selection_changes() {
