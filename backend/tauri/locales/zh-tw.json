@@ -42,5 +42,16 @@
       "disabled": "已停用"
     },
     "transparent_proxy": "透明代理"
+  },
+  "dialog": {
+    "storage_location": {
+      "config_dir": "設定目錄",
+      "data_dir": "資料目錄",
+      "unavailable": "%{dir} %{path} 無法使用。它由 %{file} 指定。\n\n如果它在可移除式磁碟上，請連接磁碟後選擇「重試」。Clash Chimera 不會以空目錄代替它啟動。",
+      "retry": "重試"
+    },
+    "startup_failure": {
+      "exit": "結束"
+    }
   }
 }

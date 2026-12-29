@@ -90,9 +90,27 @@ pub fn has_nothing_to_protect(ctx: &Ctx) -> anyhow::Result<bool> {
             path: config.to_path_buf(),
             source,
         })?;
-        if entry.file_name() != STORE_FILE_NAME {
-            return Ok(false);
+        if entry.file_name() == STORE_FILE_NAME {
+            continue;
         }
+        // create_base_dirs prepares profiles/ before the migration child.
+        // Only its empty, ordinary directory is a fresh-install artifact.
+        if entry.file_name() == "profiles" {
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path)
+                .with_context(|| format!("failed to inspect {}", path.display()))?;
+            if meta.is_dir()
+                && !chimera_persistence::is_link(&meta)
+                && fs::read_dir(&path)
+                    .map_err(|source| ExecutionError::ReadConfigDirectory { path, source })?
+                    .next()
+                    .transpose()?
+                    .is_none()
+            {
+                continue;
+            }
+        }
+        return Ok(false);
     }
     Ok(true)
 }
@@ -1027,6 +1045,37 @@ mod tests {
         assert!(ensure_backup(&ctx, &mut snapshot, &mut port).unwrap());
         assert_eq!(snapshot, Some(2));
         assert_eq!(port.calls, 2);
+    }
+
+    #[test]
+    fn only_an_empty_profiles_directory_is_a_first_run_artifact() {
+        let root = tempfile::tempdir().unwrap();
+        let ctx = context(root.path());
+        let profiles = ctx.paths().app_config_dir().join("profiles");
+        fs::create_dir_all(&profiles).unwrap();
+        assert!(has_nothing_to_protect(&ctx).unwrap());
+        fs::write(profiles.join("keep.yaml"), b"payload").unwrap();
+        assert!(!has_nothing_to_protect(&ctx).unwrap());
+
+        let other = tempfile::tempdir().unwrap();
+        let ctx = context(other.path());
+        fs::create_dir_all(ctx.paths().app_config_dir()).unwrap();
+        fs::write(ctx.paths().app_config_dir().join("profiles"), b"keep").unwrap();
+        assert!(!has_nothing_to_protect(&ctx).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_profiles_always_require_backup_even_if_the_target_is_empty_or_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let ctx = context(root.path());
+        let config = ctx.paths().app_config_dir();
+        let target = root.path().join("detached");
+        fs::create_dir_all(config).unwrap();
+        std::os::unix::fs::symlink(&target, config.join("profiles")).unwrap();
+        assert!(!has_nothing_to_protect(&ctx).unwrap());
+        fs::create_dir(&target).unwrap();
+        assert!(!has_nothing_to_protect(&ctx).unwrap());
     }
 
     #[cfg(unix)]

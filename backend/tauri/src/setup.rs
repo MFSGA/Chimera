@@ -36,57 +36,18 @@ use crate::client::hotkey::{
     ports::{HotkeyAction, WindowControl},
 };
 
-/// The main process waits for the migration-only child before constructing
-/// Core/Service/Jobs owners or creating compatibility defaults. The child is
-/// launched only after the desktop instance claim.
-fn finish_migration_startup(
-    paths: &PathResolver,
-    capture: &parking_lot::Mutex<Option<crate::startup_failure::Report>>,
-    migrated: anyhow::Result<Option<crate::core::backup::BackupInfo>>,
-) -> anyhow::Result<Option<crate::core::backup::BackupInfo>> {
-    let backup = migrated?;
-    crate::startup_failure::report_boundary_with_backup_and_capture(
-        init::initialize_post_migration_defaults(paths)
-            .context("failed to initialize post-migration compatibility defaults"),
-        crate::startup_failure::StartupStage::Setup,
-        paths,
-        backup.as_ref(),
-        Some(capture),
-    )?;
-    Ok(backup)
-}
-
-#[cfg(any(test, target_os = "android", target_os = "ios"))]
-fn migrate_in_process(
-    paths: &PathResolver,
-    capture: &parking_lot::Mutex<Option<crate::startup_failure::Report>>,
-) -> anyhow::Result<Option<crate::core::backup::BackupInfo>> {
-    let mut migrations = crate::startup_failure::report_boundary_with_backup_and_capture(
-        crate::core::migration::Runner::with_paths(paths.clone(), false)
-            .context("failed to setup config migrations"),
-        crate::startup_failure::StartupStage::MigrationPrepare,
-        paths,
-        None,
-        Some(capture),
-    )?;
-    crate::startup_failure::report_boundary_with_backup_and_capture(
-        migrations
-            .run_pending()
-            .context("failed to run config migrations before client setup"),
-        crate::startup_failure::StartupStage::MigrationRun,
-        paths,
-        migrations.backup_info(),
-        Some(capture),
-    )?;
-    Ok(migrations.backup_info().cloned())
-}
-
 #[cfg(test)]
 fn migrate_before_legacy_defaults(
     paths: &PathResolver,
     capture: &parking_lot::Mutex<Option<crate::startup_failure::Report>>,
 ) -> anyhow::Result<Option<crate::core::backup::BackupInfo>> {
-    finish_migration_startup(paths, capture, migrate_in_process(paths, capture))
+    let backup = init::migrate_in_process(paths, capture)?;
+    let resolved = chimera_paths::PathResolver::with_base_dirs(
+        camino::Utf8PathBuf::from_path_buf(paths.app_config_dir().into()).unwrap(),
+        camino::Utf8PathBuf::from_path_buf(paths.app_data_dir().into()).unwrap(),
+    );
+    init::init_config(&resolved)?;
+    Ok(backup)
 }
 
 struct LegacySelfProxyPort;
@@ -104,8 +65,9 @@ impl chimera_contracts::net::SelfProxyPortSource for LegacySelfProxyPort {
 #[tracing::instrument(skip_all)]
 pub fn setup(
     app: &mut tauri::App,
-    paths: PathResolver,
     resolved_paths: chimera_paths::PathResolver,
+    jobs_capture: chimera_jobs::LogCapture,
+    migrations: Option<&crate::core::backup::BackupInfo>,
     bundle_metadata: chimera_contracts::bundle_metadata::BundleMetadata,
     startup_owners: &mut StartupOwners,
     startup_failure_capture: &parking_lot::Mutex<Option<crate::startup_failure::Report>>,
@@ -123,17 +85,11 @@ pub fn setup(
     let tasks = startup_owners.tasks.clone();
     let system_proxy_source: Arc<dyn chimera_contracts::net::SystemProxySource> =
         Arc::new(chimera_os::system_proxy_source::OsSystemProxySource);
+    // The migration child already committed the store and pruned backups.
+    // Only project its verified result here. Running the Chimera runner again
+    // would rewrite migration state and prune a second time before client setup.
+    let paths = PathResolver::from(&resolved_paths);
     let runtime_paths = RuntimePaths::from_config_dir(paths.app_config_dir())?;
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let migrated = crate::migration_child::run_subprocess(&paths, startup_failure_capture);
-    // Mobile targets have no standalone desktop executable to spawn. Retain
-    // the original in-process migration owner there instead of launching an
-    // unsupported child and losing typed config initialization.
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    let migrated = migrate_in_process(&paths, startup_failure_capture);
-    let migrations = finish_migration_startup(&paths, startup_failure_capture, migrated)?;
-    init::refresh_migrated_logging();
-
     // ref initializes bundled resources before constructing runtime owners.
     let resources_dir = init::bundled_resources_dir(app)
         .inspect_err(|error| tracing::error!(%error, "failed to locate the bundled resources"))
@@ -169,7 +125,7 @@ pub fn setup(
         })(),
         crate::startup_failure::StartupStage::CoreHost,
         &paths,
-        migrations.as_ref(),
+        migrations,
         Some(startup_failure_capture),
     )?;
     startup_owners.legacy_core = Some(local_control.clone());
@@ -183,7 +139,7 @@ pub fn setup(
         .context("failed to spawn ref Core Actor"),
         crate::startup_failure::StartupStage::CoreHost,
         &paths,
-        migrations.as_ref(),
+        migrations,
         Some(startup_failure_capture),
     )?;
     startup_owners.legacy_core = None;
@@ -218,7 +174,7 @@ pub fn setup(
         .context("failed to start ref Service Actor"),
         crate::startup_failure::StartupStage::CoreHost,
         &paths,
-        migrations.as_ref(),
+        migrations,
         Some(startup_failure_capture),
     )?;
     // Tauri calls setup on its synchronous main thread. The ref
@@ -257,14 +213,14 @@ pub fn setup(
     let jobs = crate::startup_failure::report_boundary_with_backup_and_capture(
         tauri::async_runtime::block_on(crate::client::jobs::start(
             paths.jobs_path(),
-            init::jobs_capture(),
+            jobs_capture,
             shutdown.child_token(),
             &tasks,
         ))
         .context("failed to start the jobs owner"),
         crate::startup_failure::StartupStage::Jobs,
         &paths,
-        migrations.as_ref(),
+        migrations,
         Some(startup_failure_capture),
     )?;
 
@@ -369,7 +325,7 @@ pub fn setup(
         crate::core::storage::setup(app, &paths),
         crate::startup_failure::StartupStage::Storage,
         &paths,
-        migrations.as_ref(),
+        migrations,
         Some(startup_failure_capture),
     )?;
 
@@ -464,7 +420,7 @@ pub fn setup(
         }),
         crate::startup_failure::StartupStage::TypedClient,
         &paths,
-        migrations.as_ref(),
+        migrations,
         Some(startup_failure_capture),
     )?;
     rust_i18n::set_locale(client.get_app_config()?.language.as_str());

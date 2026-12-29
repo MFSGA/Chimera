@@ -6,10 +6,13 @@ fn default_config_initialization_uses_only_injected_config_root() {
     let temp = tempfile::tempdir().unwrap();
     let config_dir = temp.path().join("isolated-config");
     let data_dir = temp.path().join("untouched-data");
-    let paths = PathResolver::with_base_dirs(config_dir.clone(), data_dir.clone());
+    let paths = chimera_paths::PathResolver::with_base_dirs(
+        config_dir.clone().try_into().unwrap(),
+        data_dir.clone().try_into().unwrap(),
+    );
     fs::create_dir_all(&config_dir).unwrap();
 
-    initialize_default_configs(&paths).unwrap();
+    init_config(&paths).unwrap();
 
     assert!(paths.app_profiles_dir().is_dir());
     for path in [
@@ -17,11 +20,7 @@ fn default_config_initialization_uses_only_injected_config_root() {
         paths.chimera_config_path(),
         paths.profiles_path(),
     ] {
-        assert!(
-            path.is_file(),
-            "startup did not initialize {}",
-            path.display()
-        );
+        assert!(path.is_file(), "startup did not initialize {}", path);
     }
     assert!(
         !data_dir.exists(),
@@ -118,4 +117,80 @@ fn resource_initialization_without_a_bundle_source_does_not_create_data_root() {
 
     assert!(init_resources(&data_dir, None).is_err());
     assert!(!data_dir.exists());
+}
+
+#[cfg(desktop)]
+#[test]
+fn blocked_migration_log_stops_before_the_child_or_defaults() {
+    use crate::startup_failure::{FailureKind, StartupStage};
+    let temp = tempfile::tempdir().unwrap();
+    let root = camino::Utf8Path::from_path(temp.path()).unwrap();
+    let paths = chimera_paths::PathResolver::with_base_dirs(root.join("config"), root.join("data"));
+    paths.create_base_dirs().unwrap();
+    let log = paths.migration_log_path();
+    fs::create_dir(&log).unwrap();
+    let capture = parking_lot::Mutex::new(None);
+    run_pending_migrations(&paths, &capture).unwrap_err();
+    let report = capture.into_inner().unwrap();
+    assert_eq!(report.failure.kind, FailureKind::Logging);
+    assert_eq!(report.failure.stage, StartupStage::MigrationPrepare);
+    assert_eq!(report.failure.path.as_deref(), Some(log.as_std_path()));
+    assert!(report.backups_dir.is_none());
+    assert!(log.is_dir());
+    assert!(!paths.app_config_dir().join("migration-state.yaml").exists());
+    assert!(!paths.profiles_path().exists());
+    assert!(!paths.chimera_config_path().exists());
+}
+
+#[cfg(all(desktop, unix))]
+#[test]
+fn opening_a_migration_log_never_truncates_another_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let original = temp.path().join("original.yaml");
+    let log = temp.path().join("migration.log");
+    fs::write(&original, b"keep me").unwrap();
+    fs::hard_link(&original, &log).unwrap();
+    drop(open_migration_log(&log).unwrap());
+    assert!(fs::read(&log).unwrap().is_empty());
+    assert_eq!(fs::read(&original).unwrap(), b"keep me");
+    let link = temp.path().join("linked.log");
+    std::os::unix::fs::symlink(&original, &link).unwrap();
+    assert!(open_migration_log(&link).is_err());
+    assert_eq!(fs::read_link(&link).unwrap(), original);
+    assert_eq!(fs::read(&original).unwrap(), b"keep me");
+}
+
+#[test]
+fn defaults_preserve_existing_nodes_including_a_late_writer() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = camino::Utf8Path::from_path(temp.path()).unwrap();
+    let paths = chimera_paths::PathResolver::with_base_dirs(root.join("config"), root.join("data"));
+    paths.create_base_dirs().unwrap();
+    let profiles = paths.profiles_path();
+    fs::write(&profiles, b"user data").unwrap();
+    assert!(save_default(profiles.as_std_path(), b"replacement").is_err());
+    init_config(&paths).unwrap();
+    assert_eq!(fs::read(&profiles).unwrap(), b"user data");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_profiles_link_blocks_default_creation() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = camino::Utf8Path::from_path(temp.path()).unwrap();
+    let paths = chimera_paths::PathResolver::with_base_dirs(root.join("config"), root.join("data"));
+    paths.create_base_dirs().unwrap();
+    let target = root.join("detached/profiles.yaml");
+    std::os::unix::fs::symlink(&target, paths.profiles_path()).unwrap();
+    assert!(init_config(&paths).is_err());
+    assert_eq!(fs::read_link(paths.profiles_path()).unwrap(), target);
+    assert!(!target.exists());
+    assert!(!paths.chimera_config_path().exists());
+    assert!(!paths.clash_guard_overrides_path().exists());
+
+    fs::create_dir(target.parent().unwrap()).unwrap();
+    fs::write(&target, b"existing document").unwrap();
+    init_config(&paths).unwrap();
+    assert_eq!(fs::read_link(paths.profiles_path()).unwrap(), target);
+    assert_eq!(fs::read(target).unwrap(), b"existing document");
 }

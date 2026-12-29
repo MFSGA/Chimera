@@ -1,21 +1,15 @@
 use anyhow::Result;
-use chimera_utils::dirs::{suggest_config_dir, suggest_data_dir};
 use fs_err as fs;
 use once_cell::sync::Lazy;
 use tauri::{Env, utils::platform::resource_dir};
 
 use std::{borrow::Cow, path::PathBuf};
 
-use crate::{core::handle, log_err};
+use crate::{core::handle, host_paths::APP_NAME, log_err};
 
 pub static APP_VERSION: &str = env!("CHIMERA_VERSION");
 
-#[cfg(not(feature = "verge-dev"))]
-pub const APP_NAME: &str = "clash-chimera";
-#[cfg(feature = "verge-dev")]
-pub const APP_NAME: &str = "clash-chimera-dev";
-
-pub const PROFILE_YAML: &str = "profiles.yaml";
+pub use chimera_paths::{CHIMERA_CONFIG, CLASH_CFG_GUARD_OVERRIDES, PROFILE_YAML, STORAGE_DB};
 
 /// App Dir placeholder
 /// It is used to create the config and data dir in the filesystem
@@ -31,16 +25,6 @@ pub static APP_DIR_PLACEHOLDER: Lazy<Cow<'static, str>> = Lazy::new(|| {
     }
 });
 
-pub const CHIMERA_CONFIG: &str = "chimera-config.yaml";
-pub const CLASH_CFG_GUARD_OVERRIDES: &str = "clash-guard-overrides.yaml";
-
-pub const STORAGE_DB: &str = "storage.db";
-
-#[cfg(feature = "e2e")]
-fn e2e_dir(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name).map(PathBuf::from)
-}
-
 #[cfg(target_os = "windows")]
 pub fn get_portable_flag() -> bool {
     *crate::consts::IS_PORTABLE
@@ -49,34 +33,10 @@ pub fn get_portable_flag() -> bool {
 /// Discover the config root without creating directories. The startup owner
 /// explicitly creates base directories after resolving both roots.
 pub fn discover_config_dir() -> Result<PathBuf> {
-    #[cfg(feature = "e2e")]
-    if let Some(path) = e2e_dir("CHIMERA_E2E_CONFIG_DIR") {
-        return Ok(path);
-    }
-
-    let path: Option<PathBuf> = {
-        #[cfg(target_os = "windows")]
-        {
-            if get_portable_flag() {
-                let app_dir = app_install_dir()?;
-                Some(app_dir.join(".config").join(APP_NAME))
-            } else if let Ok(Some(path)) = super::winreg::get_app_dir() {
-                Some(path)
-            } else {
-                None
-            }
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            None
-        }
-    };
-
-    match path {
-        Some(path) => Ok(path),
-        None => suggest_config_dir(&APP_DIR_PLACEHOLDER)
-            .ok_or(anyhow::anyhow!("failed to get the app config dir")),
-    }
+    Ok(crate::host_paths::current()?
+        .app_config_dir()
+        .as_std_path()
+        .to_path_buf())
 }
 
 /// Existing file/path consumers retain their original create-on-access behavior.
@@ -110,49 +70,17 @@ pub fn profiles_path() -> Result<PathBuf> {
     Ok(app_config_dir()?.join(PROFILE_YAML))
 }
 
-pub(crate) fn create_dir_all(dir: &PathBuf) -> Result<(), std::io::Error> {
-    let meta = fs::metadata(dir);
-    if let Ok(meta) = meta {
-        if !meta.is_dir() {
-            fs_err::remove_file(dir)?;
-        } else {
-            return Ok(());
-        }
-    }
-    fs_extra::dir::create_all(dir, false).map_err(|e| {
-        std::io::Error::other(format!("failed to create dir: {:?}, kind: {:?}", e, e.kind))
-    })?;
-    Ok(())
+pub(crate) fn create_dir_all(dir: &std::path::Path) -> Result<(), std::io::Error> {
+    // A blocking file or link is user data, even at an expected directory.
+    fs::create_dir_all(dir)
 }
 
 /// Discover the data root without creating directories.
 pub fn discover_data_dir() -> Result<PathBuf> {
-    #[cfg(feature = "e2e")]
-    if let Some(path) = e2e_dir("CHIMERA_E2E_DATA_DIR") {
-        return Ok(path);
-    }
-
-    let path: Option<PathBuf> = {
-        #[cfg(target_os = "windows")]
-        {
-            if get_portable_flag() {
-                let app_dir = app_install_dir()?;
-                Some(app_dir.join(".data").join(APP_NAME))
-            } else {
-                None
-            }
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            None
-        }
-    };
-
-    match path {
-        Some(path) => Ok(path),
-        None => suggest_data_dir(&APP_DIR_PLACEHOLDER)
-            .ok_or(anyhow::anyhow!("failed to get the app data dir")),
-    }
+    Ok(crate::host_paths::current()?
+        .app_data_dir()
+        .as_std_path()
+        .to_path_buf())
 }
 
 /// Existing file/path consumers retain their original create-on-access behavior.

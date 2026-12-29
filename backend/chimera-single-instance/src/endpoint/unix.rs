@@ -300,6 +300,9 @@ impl Drop for Claim {
             // are trusted between this check and unlink.
             let _ = fs::remove_file(&self.path);
         }
+        // A concurrent spawn can hold a duplicate until exec. Release the
+        // advisory lock after socket cleanup, without waiting for that close.
+        let _ = self.lock.unlock();
     }
 }
 

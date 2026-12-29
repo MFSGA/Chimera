@@ -79,6 +79,9 @@ impl CoreLifecycleWorkflow {
         _runtime_paths: RuntimePaths,
         service: Arc<dyn ServiceLifecyclePort>,
     ) -> Self {
+        // Keep this reader's directory alive for every workflow clone.
+        // A library fixture has no desktop bootstrap or E2E host roots.
+        let profiles_dir = tempfile::tempdir().expect("isolated lifecycle profiles");
         Self {
             shared: chimera_core::client::core_lifecycle::state::CoreLifecycleState::new(
                 application,
@@ -88,9 +91,10 @@ impl CoreLifecycleWorkflow {
                 installer,
                 service,
             )
-            .with_host_inputs(crate::utils::dirs::app_profiles_dir, || {
-                crate::core::service::ipc::get_ipc_state().is_connected()
-            })
+            .with_host_inputs(
+                move || Ok(profiles_dir.path().to_owned()),
+                || crate::core::service::ipc::get_ipc_state().is_connected(),
+            )
             .with_legacy_fixture(),
             #[cfg(test)]
             startup_report: Arc::new(parking_lot::Mutex::new(None)),

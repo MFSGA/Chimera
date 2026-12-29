@@ -11,7 +11,7 @@ use std::{
     sync::Arc,
 };
 
-use chimera_paths::{HostInputs, InstallDirError, PathResolver};
+use chimera_paths::{HostInputs, InstallDirError, PathResolver, StorageEnvironment};
 use chimera_single_instance::endpoint::{Endpoint, Namespace};
 
 use crate::error::CliError;
@@ -47,10 +47,14 @@ fn default_data_directory() -> Result<PathBuf, CliError> {
         install_dir,
         portable,
         development_binaries: BTreeMap::new(),
+        environment: StorageEnvironment::from_process(APP_NAME),
     })
     .map_err(|error| CliError::Unreachable {
         target: "the local socket".to_owned(),
-        detail: format!("cannot resolve the app data directory: {error}"),
+        detail: format!(
+            "cannot resolve the app data directory: {}",
+            crate::transport::error_chain(&error)
+        ),
     })?;
     Ok(resolver.app_data_dir().as_std_path().to_owned())
 }

@@ -1,80 +1,123 @@
 use std::{fs, path::Path, path::PathBuf};
 
 use anyhow::{Context as _, Result};
+use chimera_migration::modules::profiles::ProfilesFormat;
+use chimera_persistence::format::Format;
 use serde::Serialize;
 
 use crate::{
     config::{chimera::IVerge, clash::IClashTemp},
-    utils::{help, path::PathResolver},
+    utils::path::PathResolver,
 };
 
-mod logging;
-pub use logging::jobs_capture;
+pub(crate) mod logging;
 pub use logging::refresh_logger;
 
-/// Initialize logging after the primary instance is claimed but before
-/// migrations. This must not read or synthesize legacy config documents.
-pub fn init_logging(paths: &PathResolver) -> Result<()> {
-    logging::init(paths)
-}
-
-/// Only called after the migration Runner has committed successfully.
-/// Initializing legacy defaults before migration changes baseline detection
-/// and the pre-migration backup's set of original files.
-pub fn initialize_post_migration_defaults(paths: &PathResolver) -> Result<()> {
-    tracing::info!("initializing compatibility defaults after migration");
-    initialize_default_configs(paths)
-}
-
-/// Read the migrated app's log preferences only after migration. Delaying
-/// `Config::verge()` also prevents its global legacy cache from being seeded
-/// before the typed documents have been upgraded.
-pub fn refresh_migrated_logging() {
-    logging::refresh_from_config();
-}
-
-fn initialize_default_configs(paths: &PathResolver) -> Result<()> {
-    if let Err(error) = fs::create_dir_all(paths.app_profiles_dir()) {
-        tracing::error!(%error, "failed to create profiles directory");
-    }
-
-    crate::log_err!(initialize_default_yaml(
-        &paths.clash_guard_overrides_path(),
-        &IClashTemp::template().0,
-    ));
-    crate::log_err!(initialize_default_yaml(
-        &paths.chimera_config_path(),
-        &IVerge::template(),
-    ));
-    // A stamped Profiles document is required. Do not silently boot with
-    // migration state ahead of a missing or unwritable document.
-    initialize_stamped_profiles_default(&paths.profiles_path())?;
-
-    Ok(())
-}
-
-/// Default Profiles are a typed document, not a legacy unstamped YAML.
-/// The migration state has already advanced to revision 4, so writing the
-/// pre-migration `current: []`/`chain: []` shape here would make the next
-/// startup reject it as a document behind that state.
-fn initialize_stamped_profiles_default(path: &Path) -> Result<()> {
-    use chimera_persistence::format::StampedDocument as _;
-    if crate::core::corrupt::config_node_exists(path)
-        .with_context(|| format!("failed to inspect startup config {}", path.display()))?
+/// The migration-only child must finish before logging reads preferences,
+/// defaults change the baseline, or any runtime owner opens the databases.
+pub(crate) fn run_pending_migrations(
+    paths: &chimera_paths::PathResolver,
+    capture: &parking_lot::Mutex<Option<crate::startup_failure::Report>>,
+) -> Result<Option<crate::core::backup::BackupInfo>> {
+    let legacy = PathResolver::from(paths);
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    return migrate_in_process(&legacy, capture);
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        return Ok(());
+        let path = paths.migration_log_path().into_std_path_buf();
+        let file = open_migration_log(&path).inspect_err(|error| {
+            let mut report = crate::startup_failure::Report::from_error(
+                error.as_ref(),
+                crate::startup_failure::StartupStage::MigrationPrepare,
+                &legacy,
+            );
+            report.failure.kind = crate::startup_failure::FailureKind::Logging;
+            report.failure.path = Some(path.clone());
+            *capture.lock() = Some(report);
+        })?;
+        crate::migration_child::run_subprocess(&legacy, file, capture)
     }
-    let payload = serde_yaml_ng::to_value(chimera_config::profile::Profiles::default())?;
-    let serde_yaml_ng::Value::Mapping(payload) = payload else {
-        anyhow::bail!("default typed profiles must serialize as a YAML mapping");
-    };
-    chimera_migration::document::write_document(
-        path,
-        chimera_migration::modules::profiles::ProfilesDocument::DOCUMENT,
-        chimera_migration::modules::profiles::ProfilesDocument::SCHEMA_REVISION,
-        payload,
-        Some("# Clash Chimera"),
+}
+
+/// Persist a private, empty log before spawning. Truncating the previous
+/// inode in place could also truncate a linked user file.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) fn open_migration_log(path: &Path) -> Result<fs::File> {
+    chimera_migration::fs::validate_destination(path)?;
+    let dir = path.parent().context("missing migration log directory")?;
+    tempfile::NamedTempFile::new_in(dir)?
+        .persist(path)
+        .map_err(|err| err.error)
+        .with_context(|| format!("failed to open migration log {}", path.display()))
+}
+
+#[cfg(any(test, target_os = "android", target_os = "ios"))]
+pub(crate) fn migrate_in_process(
+    paths: &PathResolver,
+    capture: &parking_lot::Mutex<Option<crate::startup_failure::Report>>,
+) -> anyhow::Result<Option<crate::core::backup::BackupInfo>> {
+    let mut migrations = crate::startup_failure::report_boundary_with_backup_and_capture(
+        crate::core::migration::Runner::with_paths(paths.clone(), false)
+            .context("failed to setup config migrations"),
+        crate::startup_failure::StartupStage::MigrationPrepare,
+        paths,
+        None,
+        Some(capture),
+    )?;
+    crate::startup_failure::report_boundary_with_backup_and_capture(
+        migrations
+            .run_pending()
+            .context("failed to run config migrations before client setup"),
+        crate::startup_failure::StartupStage::MigrationRun,
+        paths,
+        migrations.backup_info(),
+        Some(capture),
+    )?;
+    Ok(migrations.backup_info().cloned())
+}
+
+/// Initialize missing documents only after the migration has committed.
+pub(crate) fn init_config(paths: &chimera_paths::PathResolver) -> Result<()> {
+    fs::create_dir_all(paths.app_profiles_dir()).context("failed to create profiles directory")?;
+    let path = paths.profiles_path();
+    if !crate::core::corrupt::config_node_exists(path.as_std_path())
+        .with_context(|| format!("failed to inspect startup config {path}"))?
+    {
+        let mut content = Vec::new();
+        ProfilesFormat::default()
+            .serialize(
+                &mut content,
+                &chimera_config::profile::Profiles::default(),
+                Some("# Clash Chimera"),
+            )
+            .context("failed to serialize default profiles")?;
+        save_default(path.as_std_path(), &content)?;
+    } else {
+        // An existing, readable link is a supported input. A missing target
+        // or directory must never be mistaken for an initialized document.
+        let meta = fs::metadata(&path)
+            .with_context(|| format!("failed to inspect startup config {path}"))?;
+        anyhow::ensure!(meta.is_file(), "expected a profiles file at {path}");
+    }
+
+    // The legacy projection still reads these two files. Keep its templates
+    // out of the typed migration baseline and the original backup.
+    initialize_default_yaml(
+        paths.clash_guard_overrides_path().as_std_path(),
+        &IClashTemp::template().0,
+    )?;
+    initialize_default_yaml(
+        paths.chimera_config_path().as_std_path(),
+        &IVerge::template(),
     )
+}
+
+fn save_default(path: &Path, bytes: &[u8]) -> Result<()> {
+    use atomicwrites::{AtomicFile, OverwriteBehavior};
+    use std::io::Write as _;
+    AtomicFile::new(path, OverwriteBehavior::DisallowOverwrite)
+        .write(|file| file.write_all(bytes))
+        .with_context(|| format!("failed to create startup config {}", path.display()))
 }
 
 /// A dangling symlink is an existing config node, not an empty installation.
@@ -83,7 +126,8 @@ fn initialize_default_yaml<T: Serialize>(path: &Path, template: &T) -> Result<()
     if !crate::core::corrupt::config_node_exists(path)
         .with_context(|| format!("failed to inspect startup config {}", path.display()))?
     {
-        help::save_yaml(path, template, Some("# Clash Chimera"))?;
+        let yaml = serde_yaml::to_string(template)?;
+        save_default(path, format!("# Clash Chimera\n\n{yaml}").as_bytes())?;
     }
     Ok(())
 }
