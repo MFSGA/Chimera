@@ -41,6 +41,7 @@ pub mod panic_reporter;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod startup_reporter;
 mod state;
+mod unified_rpc;
 mod utils;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod widget;

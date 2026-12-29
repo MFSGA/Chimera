@@ -10,10 +10,6 @@ import {
   LauncherMenuGroup,
   launcherMenuRowClassName,
 } from '@chimera/ui/launcher-menu';
-import {
-  readText as readClipboardText,
-  writeText as writeClipboardText,
-} from '@tauri-apps/plugin-clipboard-manager';
 import ContentCopy from '~icons/material-symbols/content-copy-rounded';
 import ContentCut from '~icons/material-symbols/content-cut-rounded';
 import ContentPaste from '~icons/material-symbols/content-paste-rounded';
@@ -37,6 +33,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import * as m from '@/paraglide/messages';
+import { readClipboardText, writeClipboardText } from '@/utils/clipboard';
 
 type ContextMenuVariant = ComponentProps<typeof ContextMenuContent>['variant'];
 

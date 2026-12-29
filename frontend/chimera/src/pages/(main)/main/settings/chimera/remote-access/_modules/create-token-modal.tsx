@@ -25,10 +25,10 @@ import {
   SegmentedButton,
   SegmentedButtonItem,
 } from '@chimera/ui/segmented-button';
-import { writeText as writeClipboardText } from '@tauri-apps/plugin-clipboard-manager';
 import { useState } from 'react';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
+import { writeClipboardText } from '@/utils/clipboard';
 import PermissionGrid from './permission-grid';
 import { ROLE_LABELS } from './permission-labels';
 import {

@@ -13,7 +13,11 @@ use log::debug;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, Webview};
 use tauri_plugin_clipboard_manager::ClipboardExt;
-use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
+use tauri_plugin_dialog::{
+    DialogExt, FileDialogBuilder, MessageDialogButtons as TauriDialogButtons,
+    MessageDialogKind as TauriDialogKind, MessageDialogResult as TauriDialogResult,
+};
+use tauri_plugin_notification::NotificationExt;
 
 use crate::{
     adapters::cli_install::{
@@ -21,7 +25,7 @@ use crate::{
     },
     client::{ChimeraClient, MutationOutcome},
     desktop::first_run::window_label,
-    ipc::{IpcError, Result, ensure_viewable_profile_file, native_shell_action},
+    ipc::{Result, ensure_viewable_profile_file, native_shell_action},
     utils::{help, proxy_env, proxy_env::CopyEnvOption},
 };
 
@@ -91,10 +95,71 @@ impl PendingDeepLinks {
 }
 
 #[derive(Debug, Clone, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum NativeDialogKind {
+    Info,
+    Warning,
+    Error,
+}
+
+#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum NativeDialogButtons {
+    Ok,
+    OkCancel,
+    YesNo,
+    YesNoCancel,
+    OkCustom {
+        ok: String,
+    },
+    OkCancelCustom {
+        ok: String,
+        cancel: String,
+    },
+    YesNoCancelCustom {
+        yes: String,
+        no: String,
+        cancel: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDialogFilter {
     pub name: String,
     pub extensions: Vec<String>,
+}
+
+#[chimera_rpc::rpc(capabilities(dialog), expose = [])]
+#[tauri::command]
+#[specta::specta]
+pub async fn ask_native_dialog(
+    app_handle: AppHandle,
+    message: String,
+    title: Option<String>,
+    kind: NativeDialogKind,
+) -> Result<bool> {
+    let kind = match kind {
+        NativeDialogKind::Info => TauriDialogKind::Info,
+        NativeDialogKind::Warning => TauriDialogKind::Warning,
+        NativeDialogKind::Error => TauriDialogKind::Error,
+    };
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let mut dialog = app_handle
+        .dialog()
+        .message(message)
+        .kind(kind)
+        .buttons(TauriDialogButtons::YesNo);
+    if let Some(title) = title {
+        dialog = dialog.title(title);
+    }
+    dialog.show(move |confirmed| {
+        let _ = sender.send(confirmed);
+    });
+    receiver
+        .await
+        .map_err(|error| error.to_string())
+        .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -276,9 +341,10 @@ pub fn open_logs_dir(paths: State<'_, PathResolver>) -> Result<()> {
     Ok(())
 }
 
+#[chimera_rpc::rpc(capabilities(dialog), expose = [])]
 #[tauri::command]
 #[specta::specta]
-pub async fn open_native_file_dialog(
+async fn open_native_file_dialog(
     app_handle: AppHandle,
     title: Option<String>,
     filters: Vec<FileDialogFilter>,
@@ -305,13 +371,127 @@ pub async fn open_native_file_dialog(
     receiver
         .await
         .map_err(|error| error.to_string())
-        .map_err(IpcError::Custom)
+        .map_err(Into::into)
+}
+
+/// Asks the user to pick a folder; `None` when the dialog was dismissed.
+#[chimera_rpc::rpc(capabilities(dialog), expose = [])]
+#[tauri::command]
+#[specta::specta]
+pub async fn open_native_folder_dialog(
+    app_handle: AppHandle,
+    title: Option<String>,
+) -> Result<Option<String>> {
+    #[cfg(mobile)]
+    {
+        let _ = (app_handle, title);
+        Err("Folder selection is unavailable on mobile"
+            .to_owned()
+            .into())
+    }
+    #[cfg(desktop)]
+    {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let mut dialog = app_handle.dialog().file();
+        if let Some(title) = title {
+            dialog = dialog.set_title(title);
+        }
+        dialog.pick_folder(move |selected| {
+            let path = selected
+                .and_then(|selected| selected.into_path().ok())
+                .map(|path| path.to_string_lossy().into_owned());
+            let _ = sender.send(path);
+        });
+        receiver
+            .await
+            .map_err(|error| error.to_string())
+            .map_err(Into::into)
+    }
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn open_that(path: String) -> Result {
     (crate::utils::open::that(path))?;
+    Ok(())
+}
+
+#[chimera_rpc::rpc(capabilities(clipboard), query, expose = [], sensitive)]
+#[tauri::command]
+#[specta::specta]
+pub async fn read_clipboard_text(app_handle: AppHandle) -> Result<String> {
+    Ok(app_handle
+        .clipboard()
+        .read_text()
+        .map_err(|error| error.to_string())?)
+}
+
+#[chimera_rpc::rpc(capabilities(dialog), expose = [])]
+#[tauri::command]
+#[specta::specta]
+pub async fn show_native_message_dialog(
+    app_handle: AppHandle,
+    message: String,
+    title: Option<String>,
+    kind: NativeDialogKind,
+    buttons: NativeDialogButtons,
+) -> Result<String> {
+    let kind = match kind {
+        NativeDialogKind::Info => TauriDialogKind::Info,
+        NativeDialogKind::Warning => TauriDialogKind::Warning,
+        NativeDialogKind::Error => TauriDialogKind::Error,
+    };
+    let buttons = match buttons {
+        NativeDialogButtons::Ok => TauriDialogButtons::Ok,
+        NativeDialogButtons::OkCancel => TauriDialogButtons::OkCancel,
+        NativeDialogButtons::YesNo => TauriDialogButtons::YesNo,
+        NativeDialogButtons::YesNoCancel => TauriDialogButtons::YesNoCancel,
+        NativeDialogButtons::OkCustom { ok } => TauriDialogButtons::OkCustom(ok),
+        NativeDialogButtons::OkCancelCustom { ok, cancel } => {
+            TauriDialogButtons::OkCancelCustom(ok, cancel)
+        }
+        NativeDialogButtons::YesNoCancelCustom { yes, no, cancel } => {
+            TauriDialogButtons::YesNoCancelCustom(yes, no, cancel)
+        }
+    };
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let mut dialog = app_handle
+        .dialog()
+        .message(message)
+        .kind(kind)
+        .buttons(buttons);
+    if let Some(title) = title {
+        dialog = dialog.title(title);
+    }
+    dialog.show_with_result(move |result| {
+        let result = match result {
+            TauriDialogResult::Yes => "Yes".to_owned(),
+            TauriDialogResult::No => "No".to_owned(),
+            TauriDialogResult::Ok => "Ok".to_owned(),
+            TauriDialogResult::Cancel => "Cancel".to_owned(),
+            TauriDialogResult::Custom(label) => label,
+        };
+        let _ = sender.send(result);
+    });
+    receiver
+        .await
+        .map_err(|error| error.to_string())
+        .map_err(Into::into)
+}
+
+#[chimera_rpc::rpc(capabilities(notification), expose = [])]
+#[tauri::command]
+#[specta::specta]
+pub async fn show_native_notification(
+    app_handle: AppHandle,
+    title: String,
+    body: Option<String>,
+) -> Result {
+    let mut notification = app_handle.notification().builder().title(title);
+    if let Some(body) = body {
+        notification = notification.body(body);
+    }
+    notification.show().map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -373,6 +553,17 @@ pub async fn claim_pending_deep_link(
     Ok(pending
         .for_window(webview.label(), client.app_config_snapshot().window_type)
         .is_some_and(|pending| pending.claim(id)))
+}
+
+#[chimera_rpc::rpc(capabilities(clipboard), expose = [])]
+#[tauri::command]
+#[specta::specta]
+pub async fn write_clipboard_text(app_handle: AppHandle, text: String) -> Result {
+    app_handle
+        .clipboard()
+        .write_text(text)
+        .map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 #[cfg(test)]

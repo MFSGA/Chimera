@@ -1,14 +1,13 @@
 import {
   collectLogs,
+  migrateConfigDir,
   openAppConfigDir,
   openAppDataDir,
   openCoreDir,
   openLogsDir,
-  setCustomAppDir,
 } from '@chimera/interface';
 import { BaseCard } from '@chimera/ui';
 import Grid from '@mui/material/Grid';
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { useLockFn } from 'ahooks';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
@@ -55,19 +54,8 @@ const runCommand = async (
 };
 
 export const SettingChimeraPath = () => {
-  const handleMigrateConfigDir = async () => {
-    const selected = await openDialog({
-      directory: true,
-      multiple: false,
-      title: m.settings_migrate_config_dir(),
-    });
-
-    if (!selected || Array.isArray(selected)) {
-      return;
-    }
-
-    await runCommand(() => setCustomAppDir(selected));
-  };
+  const handleMigrateConfigDir = () =>
+    migrateConfigDir(m.settings_migrate_config_dir());
 
   const buttonItems = [
     { label: m.settings_migrate_config_dir(), onClick: handleMigrateConfigDir },

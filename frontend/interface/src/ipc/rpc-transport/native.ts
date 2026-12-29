@@ -1,0 +1,50 @@
+import type {
+  FileDialogFilter,
+  NativeDialogButtons,
+  NativeDialogKind,
+} from '../bindings';
+import { createCommandTransport } from './command-transport';
+import { detectRuntime } from './runtime';
+
+// Native commands must never send clipboard data, paths or dialog text to
+// the browser HTTP transport, even if called outside the UI adapters.
+async function invoke<T>(method: string, params?: Record<string, unknown>) {
+  const runtime = detectRuntime();
+  if (runtime.bridge !== 'tauri') {
+    throw new Error('Native commands require the desktop bridge');
+  }
+  return createCommandTransport(
+    runtime.bridge,
+    runtime.platform.surface,
+  ).invoke<T>(method, params);
+}
+
+export const nativeCommands = {
+  readClipboardText: () => invoke<string>('read_clipboard_text'),
+  writeClipboardText: (text: string) =>
+    invoke<null>('write_clipboard_text', { text }),
+  showNativeNotification: (title: string, body: string | null) =>
+    invoke<null>('show_native_notification', { title, body }),
+  showNativeMessageDialog: (
+    message: string,
+    title: string | null,
+    kind: NativeDialogKind,
+    buttons: NativeDialogButtons,
+  ) =>
+    invoke<string>('show_native_message_dialog', {
+      message,
+      title,
+      kind,
+      buttons,
+    }),
+  askNativeDialog: (
+    message: string,
+    title: string | null,
+    kind: NativeDialogKind,
+  ) => invoke<boolean>('ask_native_dialog', { message, title, kind }),
+  openNativeFileDialog: (title: string | null, filters: FileDialogFilter[]) =>
+    invoke<string | null>('open_native_file_dialog', { title, filters }),
+  /**  Asks the user to pick a folder; `None` when the dialog was dismissed. */
+  openNativeFolderDialog: (title: string | null) =>
+    invoke<string | null>('open_native_folder_dialog', { title }),
+};

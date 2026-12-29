@@ -6,7 +6,6 @@ import {
   type ProfileLayout,
 } from '@chimera/interface';
 import { Modal, useModal } from '@chimera/ui/modal';
-import { ask } from '@tauri-apps/plugin-dialog';
 import {
   PropsWithChildren,
   useCallback,
@@ -17,7 +16,7 @@ import {
 } from 'react';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
-import { message } from '@/utils/notification';
+import { ask, message } from '@/utils/notification';
 import FolderNameDialog from '../../_modules/folder-name-dialog';
 import {
   isSameLayout,

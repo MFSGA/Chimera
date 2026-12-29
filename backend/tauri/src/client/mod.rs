@@ -234,11 +234,17 @@ impl ChimeraClient {
                     &[
                         chimera_rpc_protocol::ShellCapability::Presentation,
                         chimera_rpc_protocol::ShellCapability::Clipboard,
+                        chimera_rpc_protocol::ShellCapability::Dialog,
+                        chimera_rpc_protocol::ShellCapability::Notification,
                         chimera_rpc_protocol::ShellCapability::OsIntegration,
                         chimera_rpc_protocol::ShellCapability::Lifecycle,
                     ]
                 } else {
-                    &[]
+                    &[
+                        chimera_rpc_protocol::ShellCapability::Clipboard,
+                        chimera_rpc_protocol::ShellCapability::Dialog,
+                        chimera_rpc_protocol::ShellCapability::Notification,
+                    ]
                 },
             )
         });
@@ -2761,6 +2767,49 @@ pub(crate) mod tests {
             .kind,
             "unsupported"
         );
+    }
+
+    // Exercise the actual native inventory and shared admission without
+    // asking the OS to open a dialog or touching the host clipboard.
+    #[tokio::test]
+    async fn native_dialogs_and_clipboard_are_desktop_only() {
+        use crate::unified_rpc::native::{DesktopRpc, linked_command_names};
+        use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
+        use chimera_rpc_protocol::RpcTarget;
+
+        let (client, _) = recording_client(false).await;
+        let desktop = DesktopRpc::new(client.rpc().unwrap().clone()).unwrap();
+        let rpc = desktop.rpc();
+        let owner = RpcCaller::desktop("main");
+        let description = rpc.describe(RpcTarget::Desktop, owner.auth());
+        for method in [
+            "ask_native_dialog",
+            "open_native_file_dialog",
+            "open_native_folder_dialog",
+            "read_clipboard_text",
+            "show_native_message_dialog",
+            "show_native_notification",
+            "write_clipboard_text",
+        ] {
+            assert!(
+                linked_command_names().any(|name| name == method),
+                "{method}"
+            );
+            assert!(
+                description
+                    .commands
+                    .iter()
+                    .any(|command| command.name == method && command.allowed),
+                "{method}"
+            );
+            for transport in [RpcTransport::Http, RpcTransport::Local] {
+                let error = rpc
+                    .call(transport, method, owner.clone(), serde_json::json!({}))
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.kind, "unsupported", "{method}");
+            }
+        }
     }
 
     #[tokio::test]

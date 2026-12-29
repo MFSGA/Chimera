@@ -29,12 +29,12 @@ const dialogs = vi.hoisted(() => ({
 
 // Navigation chrome requires the entire app router. Keep the actual page gate.
 vi.mock('@/components/page-title', () => ({ PageTitle: () => null }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({
+vi.mock('@/utils/notification', () => ({
   ask: dialogs.ask,
   message: dialogs.message,
 }));
-vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({
-  writeText: dialogs.copy,
+vi.mock('@/utils/clipboard', () => ({
+  writeClipboardText: dialogs.copy,
 }));
 
 const off = { enabled: false, url: null, port: null, fault: null };

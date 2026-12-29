@@ -1,4 +1,3 @@
-import { isTauri } from '@chimera/interface';
 import { CopyButton } from '@chimera/ui/copy-button';
 import {
   Item,
@@ -9,6 +8,7 @@ import {
 import { useState, type ReactNode } from 'react';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
+import { writeClipboardText } from '@/utils/clipboard';
 
 /** Copies a command and confirms it with `copiedMessage`, or reports why it could not. */
 export function CommandCopyButton({
@@ -32,13 +32,7 @@ export function CommandCopyButton({
         copiedLabel={copiedMessage}
         onCopy={async () => {
           setFailure(null);
-          if (isTauri()) {
-            const { writeText } =
-              await import('@tauri-apps/plugin-clipboard-manager');
-            await writeText(command);
-          } else {
-            await navigator.clipboard.writeText(command);
-          }
+          await writeClipboardText(command);
         }}
         onCopyError={(error) => {
           setFailure(formatError(error));

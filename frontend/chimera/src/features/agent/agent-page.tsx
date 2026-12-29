@@ -15,10 +15,10 @@ import {
   RefreshRounded,
   SmartToyRounded,
 } from '@mui/icons-material';
-import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { useState } from 'react';
 import { Notice } from '@/components/base';
 import * as m from '@/paraglide/messages';
+import { writeClipboardText } from '@/utils/clipboard';
 import { AuditHistoryCard } from './components/audit-history-card';
 import { DiagnosisOverview } from './components/diagnosis-overview';
 import { DiagnosticHistoryCard } from './components/diagnostic-history-card';
@@ -174,7 +174,7 @@ export function AgentPage() {
       return;
     }
     try {
-      await writeText(context);
+      await writeClipboardText(context);
       Notice.success(m.agent_context_copied());
     } catch {
       Notice.error(m.agent_error_title());

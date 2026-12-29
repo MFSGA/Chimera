@@ -679,6 +679,8 @@ pub(crate) fn setup_unified_rpc<R: tauri::Runtime, M: tauri::Manager<R>>(
             (*app.state::<chimera_rpc::events::EventBus>()).clone(),
         )
         .context(BuildRpcSnafu)?;
+    let desktop = crate::unified_rpc::native::DesktopRpc::new(rpc).context(BuildRpcSnafu)?;
+    let rpc = desktop.rpc().clone();
     app.state::<Arc<chimera_rpc::http::auth::RpcHttpAuthenticator>>()
         .install(Arc::new(
             chimera_rpc::http::auth::ChimeraClientHttpAuthenticator::new(
@@ -699,6 +701,7 @@ pub(crate) fn setup_unified_rpc<R: tauri::Runtime, M: tauri::Manager<R>>(
         .context(InstallLocalRoutesSnafu)?;
     // Chimera's typed IPC and icon adapters still receive the managed client.
     // Give them the same registry before any listener starts.
+    snafu::ensure!(app.manage(desktop), RegisterStateSnafu);
     snafu::ensure!(client.install_rpc(rpc), RegisterStateSnafu);
     // The routes exist now, so both listeners can follow the persisted remote-access settings.
     // A listener that cannot start degrades the feature, never the application's startup.
@@ -717,6 +720,8 @@ pub(crate) fn setup_unified_rpc<R: tauri::Runtime, M: tauri::Manager<R>>(
 /// Facilities supplied by the desktop composition, not per-call authorization.
 pub(crate) const DESKTOP_RPC_CAPABILITIES: &[ShellCapability] = &[
     ShellCapability::Clipboard,
+    ShellCapability::Dialog,
+    ShellCapability::Notification,
     ShellCapability::Lifecycle,
     ShellCapability::Presentation,
     ShellCapability::OsIntegration,

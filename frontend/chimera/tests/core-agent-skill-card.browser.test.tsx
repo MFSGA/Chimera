@@ -1,5 +1,5 @@
 /**
- * Inject synthetic skill metadata and a native clipboard fixture. A real click
+ * Inject synthetic skill metadata and a clipboard adapter fixture. A real click
  * must copy the full prompt with its folder, or show the clipboard failure.
  * These fixtures exercise the card only and make no claim about bundled skills.
  */
@@ -22,7 +22,7 @@ const skill = {
 
 const writeText = vi.hoisted(() => vi.fn(async (_value: string) => undefined));
 vi.mock('@chimera/interface', () => ({ isTauri: () => true }));
-vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ writeText }));
+vi.mock('@/utils/clipboard', () => ({ writeClipboardText: writeText }));
 
 // The card links to Core Manager, which needs a router.
 const renderCard = async (
