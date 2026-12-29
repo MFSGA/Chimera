@@ -41,7 +41,7 @@ pub(super) async fn test_client_new(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::profiles::RefreshOrigin;
+    use crate::state::profiles::{RefreshAttemptToken, RefreshOrigin, RefreshOutcome};
     use crate::{
         service::profile_file::{ProfileFileService, SelfProxyPortSource},
         state::profiles::ports::{
@@ -1326,7 +1326,6 @@ mod tests {
                 uid: ProfileId("r1".into()),
                 patch: None,
                 origin: RefreshOrigin::Scheduled,
-                context: None,
                 reply: None,
             })
             .unwrap();
@@ -1363,7 +1362,6 @@ mod tests {
                     uid: ProfileId("ghost".into()),
                     patch: None,
                     origin: RefreshOrigin::Manual,
-                    context: None,
                     reply: Some(reply),
                 },
                 Some(Duration::from_secs(5)),
@@ -1388,6 +1386,317 @@ mod tests {
 
     fn yaml(profiles: &Profiles) -> String {
         serde_yaml::to_string(profiles).unwrap()
+    }
+
+    /// Fails a test whose call parks instead of answering.
+    async fn bounded<T>(call: impl std::future::Future<Output = T>) -> T {
+        tokio::time::timeout(std::time::Duration::from_secs(10), call)
+            .await
+            .expect("call parked instead of answering")
+    }
+
+    /// A remote profile refreshed just now, so starting the producers does
+    /// not catch it up.
+    fn fresh_remote_item(uid: &str) -> chimera_config::profile::ProfileItem {
+        let mut item = remote_config_item(uid);
+        if let Some(source) = item.definition.source_mut() {
+            source.materialized_mut().updated_at = Some(time::OffsetDateTime::now_utc());
+        }
+        item
+    }
+
+    async fn client_with(
+        dir: &TempDir,
+        fetcher: Arc<dyn SubscriptionFetcher>,
+        materialization: Arc<dyn ProfileMaterializationPort>,
+        items: Vec<chimera_config::profile::ProfileItem>,
+    ) -> ProfilesClient {
+        client_with_shutdown(
+            dir,
+            fetcher,
+            materialization,
+            items,
+            &CancellationToken::new(),
+            &TaskTracker::new(),
+        )
+        .await
+    }
+
+    /// The same client, drained once `shutdown` is cancelled.
+    async fn client_with_shutdown(
+        dir: &TempDir,
+        fetcher: Arc<dyn SubscriptionFetcher>,
+        materialization: Arc<dyn ProfileMaterializationPort>,
+        items: Vec<chimera_config::profile::ProfileItem>,
+        shutdown: &CancellationToken,
+        tasks: &TaskTracker,
+    ) -> ProfilesClient {
+        let jobs = crate::client::jobs::test_client_with_owner(shutdown.clone(), tasks).await;
+        let mut client = ProfilesClient::new_with_jobs(
+            Arc::new(crate::state::mutation::MutationCoordinator::isolated()),
+            temp_profiles_path(dir),
+            jobs,
+            Arc::new(MockProfileFsPort::new()),
+            fetcher,
+            materialization,
+            shutdown.clone(),
+            tasks,
+        )
+        .await
+        .unwrap();
+        client.attach_test_owner(shutdown.clone(), tasks.clone());
+        let mut profiles = Profiles::default();
+        for item in items {
+            profiles.append_item(item);
+        }
+        client.replace(profiles).await.unwrap();
+        client
+    }
+
+    /// Parks every fetch until released. Reports each start, and counts the
+    /// parked fetches that were dropped instead of finishing.
+    struct ParkedFetcher {
+        started: tokio::sync::mpsc::UnboundedSender<()>,
+        release: Arc<tokio::sync::Notify>,
+        dropped: Arc<AtomicUsize>,
+    }
+
+    struct Parked(Option<Arc<AtomicUsize>>);
+
+    impl Drop for Parked {
+        fn drop(&mut self) {
+            if let Some(dropped) = self.0.take() {
+                dropped.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    impl ParkedFetcher {
+        fn new() -> (
+            Arc<Self>,
+            tokio::sync::mpsc::UnboundedReceiver<()>,
+            Arc<tokio::sync::Notify>,
+            Arc<AtomicUsize>,
+        ) {
+            let (started, started_rx) = tokio::sync::mpsc::unbounded_channel();
+            let release = Arc::new(tokio::sync::Notify::new());
+            let dropped = Arc::new(AtomicUsize::new(0));
+            (
+                Arc::new(Self {
+                    started,
+                    release: Arc::clone(&release),
+                    dropped: Arc::clone(&dropped),
+                }),
+                started_rx,
+                release,
+                dropped,
+            )
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl SubscriptionFetcher for ParkedFetcher {
+        async fn fetch(
+            &self,
+            _url: &url::Url,
+            _options: &RemoteProfileOptions,
+        ) -> anyhow::Result<FetchedSubscription> {
+            let mut parked = Parked(Some(Arc::clone(&self.dropped)));
+            let _ = self.started.send(());
+            self.release.notified().await;
+            parked.0 = None;
+            Ok(FetchedSubscription {
+                content: "proxies: []\n".into(),
+                filename: None,
+                subscription: SubscriptionInfo::default(),
+                suggested_update_interval_minutes: None,
+                content_type: None,
+                file_name: None,
+            })
+        }
+    }
+
+    /// P2: held producers still admit a manual refresh and an import.
+    #[tokio::test]
+    async fn held_producers_admit_manual_refresh_and_import() {
+        let dir = tempdir().unwrap();
+        let client = client_with(
+            &dir,
+            Arc::new(ok_fetch("proxies: []\n")),
+            test_materialization_port(),
+            vec![remote_config_item("r1")],
+        )
+        .await;
+
+        bounded(client.refresh(ProfileId("r1".into()), None))
+            .await
+            .expect("manual refresh while held");
+        let report = bounded(client.import(
+            url::Url::parse("https://example.com/subs/held.yaml").unwrap(),
+            import_metadata("held", true),
+            RemoteProfileOptions::default(),
+            false,
+        ))
+        .await
+        .expect("import while held");
+        assert_eq!(report.snapshot.items.len(), 2);
+    }
+
+    /// P3: the shutdown aborts every pending download and waits for it, tells
+    /// its caller the application is shutting down, and a completion that
+    /// reaches the actor after the cancel commits nothing even though the
+    /// definition is unchanged.
+    #[tokio::test]
+    async fn the_shutdown_aborts_pending_downloads_and_refuses_their_late_completions() {
+        let (fetcher, mut started, _release, dropped) = ParkedFetcher::new();
+        let dir = tempdir().unwrap();
+        let (shutdown, tasks) = (CancellationToken::new(), TaskTracker::new());
+        let client = client_with_shutdown(
+            &dir,
+            fetcher,
+            test_materialization_port(),
+            vec![fresh_remote_item("r1")],
+            &shutdown,
+            &tasks,
+        )
+        .await;
+        client.start_producers().await.unwrap();
+
+        let refresh_client = client.clone();
+        let manual =
+            tokio::spawn(async move { refresh_client.refresh(ProfileId("r1".into()), None).await });
+        let import_client = client.clone();
+        let import = tokio::spawn(async move {
+            import_client
+                .import(
+                    url::Url::parse("https://example.com/subs/stopped.yaml").unwrap(),
+                    import_metadata("stopped", true),
+                    RemoteProfileOptions::default(),
+                    false,
+                )
+                .await
+        });
+        bounded(started.recv()).await.unwrap();
+        bounded(started.recv()).await.unwrap();
+        let before = yaml(&client.snapshot());
+        let definition = client.snapshot().items[&ProfileId("r1".into())]
+            .definition
+            .clone();
+
+        shutdown.cancel();
+        // Queued before this test yields, so ahead of the drain: only the
+        // entry check keeps it from committing.
+        cast(
+            &client,
+            ProfilesActorMessage::CommitRefreshed {
+                uid: ProfileId("r1".into()),
+                token: RefreshAttemptToken::nth(1),
+                url: url::Url::parse("https://example.com/sub").unwrap(),
+                definition_fingerprint: serde_yaml::to_string(&definition).unwrap(),
+                outcome: RefreshOutcome::Succeeded {
+                    subscription: SubscriptionInfo::default(),
+                    suggested_update_interval_minutes: None,
+                    content: "proxies: []\n".into(),
+                    filename: None,
+                },
+            },
+        );
+        tasks.close();
+        bounded(tasks.wait()).await;
+
+        assert_eq!(dropped.load(Ordering::SeqCst), 2, "both downloads aborted");
+        assert!(matches!(
+            bounded(manual).await.unwrap(),
+            Err(ProfilesError::ShuttingDown)
+        ));
+        assert!(matches!(
+            bounded(import).await.unwrap(),
+            Err(ProfilesError::ShuttingDown)
+        ));
+        assert_eq!(yaml(&client.snapshot()), before);
+        assert!(client.sources().entries.is_empty());
+    }
+
+    /// P5: a completion carrying another attempt's token commits nothing and
+    /// leaves the pending attempt in place; the attempt's own completion
+    /// still settles it.
+    #[tokio::test]
+    async fn refresh_completion_must_carry_the_pending_attempt_token() {
+        let (fetcher, mut started, release, _dropped) = ParkedFetcher::new();
+        let dir = tempdir().unwrap();
+        let client = client_with(
+            &dir,
+            fetcher,
+            test_materialization_port(),
+            vec![fresh_remote_item("r1")],
+        )
+        .await;
+        let refresh_client = client.clone();
+        let pending =
+            tokio::spawn(async move { refresh_client.refresh(ProfileId("r1".into()), None).await });
+        bounded(started.recv()).await.unwrap();
+        let before = yaml(&client.snapshot());
+
+        let definition = client.snapshot().items[&ProfileId("r1".into())]
+            .definition
+            .clone();
+        cast(
+            &client,
+            ProfilesActorMessage::CommitRefreshed {
+                uid: ProfileId("r1".into()),
+                token: RefreshAttemptToken::nth(2),
+                url: url::Url::parse("https://example.com/sub").unwrap(),
+                definition_fingerprint: serde_yaml::to_string(&definition).unwrap(),
+                outcome: RefreshOutcome::Succeeded {
+                    subscription: SubscriptionInfo {
+                        upload: Some(42),
+                        ..Default::default()
+                    },
+                    suggested_update_interval_minutes: None,
+                    content: "proxies: []\n".into(),
+                    filename: None,
+                },
+            },
+        );
+        // Ref's test-only refresh calls the actor directly. Check that fence
+        // as well as the Jobs admission guard on the application path.
+        let uid = ProfileId("r1".into());
+        let result = bounded(client.test_actor_ref().call(
+            |reply| ProfilesActorMessage::RefreshRemote {
+                uid: uid.clone(),
+                patch: None,
+                origin: RefreshOrigin::Manual,
+                reply: Some(reply),
+            },
+            None,
+        ))
+        .await
+        .unwrap();
+        assert!(matches!(
+            result,
+            ractor::rpc::CallResult::Success(Err(ProfilesError::RefreshInProgress { uid: active })) if active == uid
+        ));
+        assert!(matches!(
+            bounded(client.refresh(uid, None)).await,
+            Err(ProfilesError::ProfileSyncJobs(chimera_jobs::Error::Busy))
+        ));
+        assert_eq!(yaml(&client.snapshot()), before);
+        assert!(client.sources().entries.is_empty());
+
+        release.notify_waiters();
+        let report = bounded(pending)
+            .await
+            .unwrap()
+            .expect("its own completion commits");
+        let ProfileSource::Remote { subscription, .. } = report.snapshot.items
+            [&ProfileId("r1".into())]
+            .definition
+            .source()
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(subscription.upload, None, "the foreign payload was dropped");
     }
 
     async fn wait_for_source(
@@ -5263,79 +5572,169 @@ mod tests {
         assert!(client.snapshot().items.is_empty());
     }
 
+    struct PanicOnceThenSucceedFetcher {
+        calls: Arc<AtomicUsize>,
+    }
+    #[async_trait::async_trait]
+    impl SubscriptionFetcher for PanicOnceThenSucceedFetcher {
+        async fn fetch(
+            &self,
+            _url: &url::Url,
+            _options: &RemoteProfileOptions,
+        ) -> anyhow::Result<FetchedSubscription> {
+            let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+            if call == 1 {
+                tokio::task::yield_now().await;
+                panic!("boom in subscription fetch");
+            }
+            Ok(FetchedSubscription {
+                content: "proxies: []\n".into(),
+                filename: None,
+                subscription: SubscriptionInfo::default(),
+                suggested_update_interval_minutes: None,
+
+                content_type: None,
+                file_name: None,
+            })
+        }
+    }
+
+    // A hook belongs to a process. Run each operation in a fresh test binary
+    // so the recording callback cannot change panic handling for other tests.
+    async fn check_download_recovery(test: &str, probe: impl std::future::Future<Output = ()>) {
+        const CHILD: &str = "CHIMERA_TEST_DOWNLOAD_PANIC";
+        const VERIFIED: &str = "download recovered without invoking fatal cleanup";
+        if std::env::var(CHILD).as_deref() != Ok(test) {
+            let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+            let child = command
+                .args(["--exact", test, "--nocapture"])
+                .env(CHILD, test)
+                .kill_on_drop(true)
+                .output();
+            let output = tokio::time::timeout(Duration::from_secs(20), child)
+                .await
+                .expect("download subprocess did not finish")
+                .unwrap();
+            assert!(
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains(VERIFIED),
+                "{output:?}"
+            );
+            return;
+        }
+        let fatal = Arc::new(AtomicUsize::new(0));
+        chimera_panics::setup_panic_hook({
+            let fatal = Arc::clone(&fatal);
+            move |report| {
+                fatal.fetch_add(1, Ordering::SeqCst);
+                eprintln!("unexpected fatal callback: {:?}", report.payload);
+            }
+        });
+        probe.await;
+        assert_eq!(
+            fatal.load(Ordering::SeqCst),
+            0,
+            "download reached fatal cleanup"
+        );
+        println!("{VERIFIED}");
+    }
+
     #[tokio::test]
     async fn import_fetch_panic_returns_import_failed_and_clears_pending() {
-        let dir = tempdir().unwrap();
-        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        check_download_recovery(
+            "client::profiles::tests::import_fetch_panic_returns_import_failed_and_clears_pending",
+            async {
+                let dir = tempdir().unwrap();
+                let calls = Arc::new(AtomicUsize::new(0));
 
-        struct PanicOnceThenSucceedFetcher {
-            calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-        }
-        #[async_trait::async_trait]
-        impl SubscriptionFetcher for PanicOnceThenSucceedFetcher {
-            async fn fetch(
-                &self,
-                _url: &url::Url,
-                _options: &RemoteProfileOptions,
-            ) -> anyhow::Result<FetchedSubscription> {
-                let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-                if call == 1 {
-                    panic!("boom in subscription fetch");
-                }
-                Ok(FetchedSubscription {
-                    content: "proxies: []\n".into(),
-                    filename: None,
-                    subscription: SubscriptionInfo::default(),
-                    suggested_update_interval_minutes: None,
+                let client = test_client_new(
+                    crate::state::mutation::MutationCoordinator::isolated(),
+                    temp_profiles_path(&dir),
+                    Arc::new(MockProfileFsPort::new()),
+                    Arc::new(PanicOnceThenSucceedFetcher {
+                        calls: Arc::clone(&calls),
+                    }),
+                    test_materialization_port(),
+                )
+                .await
+                .unwrap();
 
-                    content_type: None,
-                    file_name: None,
-                })
-            }
-        }
+                let err = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    client.import(
+                        url::Url::parse("https://example.com/subs/x.yaml").unwrap(),
+                        import_metadata("x", true),
+                        RemoteProfileOptions::default(),
+                        false,
+                    ),
+                )
+                .await
+                .expect("import must complete after fetch panic")
+                .expect_err("panic must surface as ImportFailed");
+                assert!(matches!(
+                    err,
+                    ProfilesError::ImportFailed { message } if message == "subscription fetch task panicked"
+                ));
+                assert!(client.snapshot().items.is_empty());
 
-        let client = test_client_new(
-            crate::state::mutation::MutationCoordinator::isolated(),
-            temp_profiles_path(&dir),
-            Arc::new(MockProfileFsPort::new()),
-            Arc::new(PanicOnceThenSucceedFetcher {
-                calls: std::sync::Arc::clone(&calls),
-            }),
-            test_materialization_port(),
-        )
-        .await
-        .unwrap();
+                // Pending import must be cleared: a subsequent valid import proceeds.
+                client
+                    .import(
+                        url::Url::parse("https://example.com/subs/y.yaml").unwrap(),
+                        import_metadata("y", true),
+                        RemoteProfileOptions::default(),
+                        false,
+                    )
+                    .await
+                    .expect("second import after fetch panic");
+                assert_eq!(client.snapshot().items.len(), 1);
+                assert_eq!(calls.load(Ordering::SeqCst), 2);
+            },
+        ).await;
+    }
 
-        let err = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            client.import(
-                url::Url::parse("https://example.com/subs/x.yaml").unwrap(),
-                import_metadata("x", true),
-                RemoteProfileOptions::default(),
-                false,
-            ),
-        )
-        .await
-        .expect("import must complete after fetch panic")
-        .expect_err("panic must surface as ImportFailed");
-        assert!(matches!(
-            err,
-            ProfilesError::ImportFailed { message } if message == "subscription fetch task panicked"
-        ));
-        assert!(client.snapshot().items.is_empty());
+    #[tokio::test]
+    async fn refresh_fetch_panic_settles_the_job_and_allows_retry() {
+        check_download_recovery(
+            "client::profiles::tests::refresh_fetch_panic_settles_the_job_and_allows_retry",
+            async {
+                let directory = tempdir().unwrap();
+                let shutdown = CancellationToken::new();
+                let tasks = TaskTracker::new();
+                let calls = Arc::new(AtomicUsize::new(0));
+                let client = sync_fixture(
+                    &directory,
+                    Arc::new(PanicOnceThenSucceedFetcher { calls: calls.clone() }),
+                    crate::client::jobs::capture(),
+                    &shutdown,
+                    &tasks,
+                ).await;
+                let mut profiles = Profiles::default();
+                profiles.append_item(remote_config_item("r1"));
+                client.replace(profiles).await.unwrap();
+                let uid = ProfileId("r1".into());
+                let before = client.snapshot().revision();
+                let error = tokio::time::timeout(Duration::from_secs(5), client.refresh(uid.clone(), None))
+                    .await.expect("refresh must settle after fetch panic")
+                    .expect_err("fetch panic must fail the refresh");
+                assert!(matches!(
+                    error, ProfilesError::RefreshFailed { message } if message == "subscription fetch task panicked"
+                ));
+                assert_eq!(client.snapshot().revision(), before);
+                assert!(client.snapshot().items[&uid].definition.source().unwrap().materialized().updated_at.is_none());
 
-        // Pending import must be cleared: a subsequent valid import proceeds.
-        client
-            .import(
-                url::Url::parse("https://example.com/subs/y.yaml").unwrap(),
-                import_metadata("y", true),
-                RemoteProfileOptions::default(),
-                false,
-            )
-            .await
-            .expect("second import after fetch panic");
-        assert_eq!(client.snapshot().items.len(), 1);
-        assert!(calls.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+                let report = tokio::time::timeout(Duration::from_secs(5), client.refresh(uid.clone(), None))
+                    .await.expect("retry must settle")
+                    .expect("retry after fetch panic");
+                assert!(report.snapshot.items[&uid].definition.source().unwrap().materialized().updated_at.is_some());
+                assert_eq!(calls.load(Ordering::SeqCst), 2);
+                drop(client);
+                shutdown.cancel();
+                tasks.close();
+                tokio::time::timeout(Duration::from_secs(5), tasks.wait())
+                    .await.expect("Jobs and Profiles shutdown");
+            },
+        ).await;
     }
 
     #[tokio::test]

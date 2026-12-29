@@ -333,10 +333,23 @@ enum ProducerGate {
     Running,
 }
 
+/// Names one refresh download, so a completion can only settle the attempt
+/// that started it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RefreshAttemptToken(u64);
+
+#[cfg(any(test, feature = "test-support"))]
+impl RefreshAttemptToken {
+    /// The token of the `n`th refresh an actor starts, counting from 1.
+    pub fn nth(n: u64) -> Self {
+        Self(n)
+    }
+}
+
 struct PendingRefresh {
+    context: Option<chimera_jobs::JobContext>,
+    token: RefreshAttemptToken,
     origin: RefreshOrigin,
-    context: Option<ProfileSyncContext>,
-    token: u64,
     reply: Option<RpcReplyPort<Result<CommitReport, ProfilesError>>>,
     task: JoinHandle<()>,
 }
@@ -346,17 +359,17 @@ struct PendingRefresh {
 pub struct ImportOperationToken(u64);
 
 struct PendingImport {
-    task: JoinHandle<()>,
-    transform: Option<TransformKind>,
     reply: RpcReplyPort<Result<CommitReport, ProfilesError>>,
     metadata: ProfileMetadata,
     url: url::Url,
+    transform: Option<TransformKind>,
     option: RemoteProfileOptions,
     update_interval_explicit: bool,
     folder: Option<FolderId>,
+    task: JoinHandle<()>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshOrigin {
     Manual,
     Scheduled,
@@ -540,12 +553,11 @@ pub enum ProfilesActorMessage {
         uid: ProfileId,
         patch: Option<RemoteProfileOptionsPatch>,
         origin: RefreshOrigin,
-        context: Option<ProfileSyncContext>,
         reply: Option<RpcReplyPort<Result<CommitReport, ProfilesError>>>,
     },
     CommitRefreshed {
         uid: ProfileId,
-        token: u64,
+        token: RefreshAttemptToken,
         /// The URL and serialized definition fingerprint the download started
         /// for. Commit is discarded if either stale fence changed in flight.
         url: url::Url,
@@ -1875,46 +1887,64 @@ impl ProfilesActor {
         }
     }
 
-    /// Ref's common download/validate/settle path. Import and refresh use
-    /// the same typed outcome; only the caller owns task supervision and commit.
-    async fn download(
-        fetcher: &dyn SubscriptionFetcher,
-        url: &url::Url,
-        option: &RemoteProfileOptions,
-        definition: &ProfileDefinition,
-    ) -> RefreshOutcome {
-        let fetch = async {
-            tracing::info!(target: "chimera::profile_sync", stage = "download", "Downloading profile");
-            let fetched = fetcher.fetch(url, option).await.map_err(|error| {
-                let message = format!("download failed: {error}");
-                let source = error
-                    .downcast::<SubscriptionFetchError>()
-                    .ok()
-                    .map(|source| RefreshFailureSource::Subscription {
-                        url: url.clone(),
-                        source,
-                    });
-                (message, source)
-            })?;
-            Self::validate_fetched_content_typed(definition, &fetched.content).map_err(
-                |source| {
-                    (
-                        Self::content_error_message(&source),
-                        Some(RefreshFailureSource::Content(source)),
-                    )
+    /// Downloads and validates on a task the pending entry owns; the file is
+    /// written by the commit handler, after its stale-download fence. An
+    /// abort settles nothing: whoever aborts has already removed the entry.
+    fn spawn_download(
+        fetcher: Arc<dyn SubscriptionFetcher>,
+        url: url::Url,
+        option: RemoteProfileOptions,
+        definition: ProfileDefinition,
+        context: Option<chimera_jobs::JobContext>,
+        settle: impl FnOnce(RefreshOutcome) + Send + 'static,
+    ) -> JoinHandle<()> {
+        let download = async move {
+            let fetch = async {
+                tracing::info!(target: "chimera::profile_sync", stage = "download", "Downloading profile");
+                let fetched = fetcher.fetch(&url, &option).await.map_err(|error| {
+                    let message = format!("download failed: {error}");
+                    let source = error
+                        .downcast::<SubscriptionFetchError>()
+                        .ok()
+                        .map(|source| RefreshFailureSource::Subscription {
+                            url: url.clone(),
+                            source,
+                        });
+                    (message, source)
+                })?;
+                Self::validate_fetched_content_typed(&definition, &fetched.content).map_err(
+                    |source| {
+                        (
+                            Self::content_error_message(&source),
+                            Some(RefreshFailureSource::Content(source)),
+                        )
+                    },
+                )?;
+                tracing::info!(target: "chimera::profile_sync", stage = "validated", "Profile content validated");
+                Ok::<_, (String, Option<RefreshFailureSource>)>(fetched)
+            };
+            // Catch only the download polls. The job and the importing caller
+            // still need their completion even when a fetcher panics.
+            let outcome = match chimera_panics::catch_recoverable_future(fetch).await {
+                Ok(Ok(fetched)) => RefreshOutcome::Succeeded {
+                    subscription: fetched.subscription,
+                    suggested_update_interval_minutes: fetched.suggested_update_interval_minutes,
+                    content: fetched.content,
+                    filename: fetched.filename,
                 },
-            )?;
-            tracing::info!(target: "chimera::profile_sync", stage = "validated", "Profile content validated");
-            Ok::<_, (String, Option<RefreshFailureSource>)>(fetched)
+                Ok(Err((message, source))) => RefreshOutcome::Failed { message, source },
+                Err(_) => RefreshOutcome::Failed {
+                    message: "subscription fetch task panicked".into(),
+                    source: None,
+                },
+            };
+            settle(outcome);
         };
-        match fetch.await {
-            Ok(fetched) => RefreshOutcome::Succeeded {
-                subscription: fetched.subscription,
-                suggested_update_interval_minutes: fetched.suggested_update_interval_minutes,
-                content: fetched.content,
-                filename: fetched.filename,
-            },
-            Err((message, source)) => RefreshOutcome::Failed { message, source },
+        match context {
+            Some(context) => context
+                .spawn(download)
+                .expect("the running sync owns an open child scope"),
+            None => tokio::spawn(download),
         }
     }
 
@@ -2094,7 +2124,7 @@ impl Actor for ProfilesActor {
             message.refuse();
             return Ok(());
         }
-        let message = match message {
+        let (message, job_context) = match message {
             ProfilesActorMessage::SyncRemote {
                 uid,
                 patch,
@@ -2106,15 +2136,17 @@ impl Actor for ProfilesActor {
                 } else {
                     RefreshOrigin::Scheduled
                 };
-                ProfilesActorMessage::RefreshRemote {
-                    uid,
-                    patch,
-                    origin,
-                    context: Some(context),
-                    reply: Some(reply),
-                }
+                (
+                    ProfilesActorMessage::RefreshRemote {
+                        uid,
+                        patch,
+                        origin,
+                        reply: Some(reply),
+                    },
+                    Some(context.0),
+                )
             }
-            message => message,
+            message => (message, None),
         };
         match message {
             ProfilesActorMessage::SyncRemote { .. } => unreachable!(),
@@ -2492,7 +2524,6 @@ impl Actor for ProfilesActor {
                 uid,
                 patch,
                 origin,
-                context,
                 reply,
             } => {
                 if matches!(
@@ -2571,36 +2602,33 @@ impl Actor for ProfilesActor {
                 };
                 let url = url.clone();
                 let option = option.clone();
-                let token = state.next_refresh_token;
-                state.next_refresh_token = state.next_refresh_token.wrapping_add(1).max(1);
-                let fetcher = Arc::clone(&state.fetcher);
+                let token = RefreshAttemptToken(state.next_refresh_token);
+                state.next_refresh_token += 1;
                 let actor = myself.clone();
-                let task_context = context.clone();
-                let commit_uid = uid.clone();
-                let task = tokio::spawn(async move {
-                    // Download and validate only: the file write happens in the
-                    // CommitRefreshed handler, after the stale-download fence,
-                    // so an in-flight refresh can never clobber the file of a
-                    // definition that was replaced meanwhile.
-                    let download = Self::download(fetcher.as_ref(), &url, &option, &definition);
-                    let outcome = match task_context {
-                        Some(context) => context.0.instrument(download).await,
-                        None => download.await,
-                    };
-                    let _ = actor.cast(ProfilesActorMessage::CommitRefreshed {
-                        uid: commit_uid,
-                        token,
-                        url,
-                        definition_fingerprint,
-                        outcome,
-                    });
-                });
+                let settle_uid = uid.clone();
+                let settle_url = url.clone();
+                let task = Self::spawn_download(
+                    Arc::clone(&state.fetcher),
+                    url,
+                    option,
+                    definition,
+                    job_context.clone(),
+                    move |outcome| {
+                        let _ = actor.cast(ProfilesActorMessage::CommitRefreshed {
+                            uid: settle_uid,
+                            token,
+                            url: settle_url,
+                            definition_fingerprint,
+                            outcome,
+                        });
+                    },
+                );
                 state.pending_refresh.insert(
                     uid,
                     PendingRefresh {
-                        origin,
-                        context,
+                        context: job_context,
                         token,
+                        origin,
                         reply,
                         task,
                     },
@@ -2613,6 +2641,9 @@ impl Actor for ProfilesActor {
                 definition_fingerprint,
                 outcome,
             } => {
+                // Only the attempt that started this download may settle it. A
+                // completion whose entry was aborted, or replaced by a newer
+                // attempt, commits nothing and leaves that entry alone.
                 if state
                     .pending_refresh
                     .get(&uid)
@@ -2623,10 +2654,7 @@ impl Actor for ProfilesActor {
                 let Some(pending) = state.pending_refresh.remove(&uid) else {
                     return Ok(());
                 };
-                let context = pending.context;
-                let reply = pending.reply;
-                let origin = pending.origin.source();
-                let commit = Self::conclude_refresh(
+                let conclude = Self::conclude_refresh(
                     &myself,
                     state,
                     &uid,
@@ -2634,13 +2662,13 @@ impl Actor for ProfilesActor {
                     definition_fingerprint,
                     outcome,
                 );
-                let conclusion = match context {
-                    Some(context) => context.0.instrument(commit).await,
-                    None => commit.await,
+                let conclusion = match &pending.context {
+                    Some(context) => context.instrument(conclude).await,
+                    None => conclude.await,
                 };
                 let (outcome, result) = conclusion.settle();
-                Self::record_source(state, &uid, origin, outcome);
-                if let Some(reply) = reply {
+                Self::record_source(state, &uid, pending.origin.source(), outcome);
+                if let Some(reply) = pending.reply {
                     let _ = reply.send(result);
                 }
             }
@@ -2668,9 +2696,7 @@ impl Actor for ProfilesActor {
 
                 let token = ImportOperationToken(state.next_import_token);
                 state.next_import_token = state.next_import_token.wrapping_add(1).max(1);
-                let fetcher = Arc::clone(&state.fetcher);
                 let actor = myself.clone();
-                // Validate the exact caller-selected Config or Transform kind.
                 let definition_for_validation = remote_import_definition(
                     url.clone(),
                     transform,
@@ -2679,38 +2705,27 @@ impl Actor for ProfilesActor {
                     SubscriptionInfo::default(),
                     None,
                 );
-                // Catch fetch panics inside the tracked task, so shutdown
-                // cancels the actual download, not just its join waiter.
-                use futures_util::FutureExt as _;
-                let download_url = url.clone();
-                let download_option = option.clone();
-                let task = tokio::spawn(async move {
-                    let fetch = Self::download(
-                        fetcher.as_ref(),
-                        &download_url,
-                        &download_option,
-                        &definition_for_validation,
-                    );
-                    let outcome = match std::panic::AssertUnwindSafe(fetch).catch_unwind().await {
-                        Ok(outcome) => outcome,
-                        Err(_) => RefreshOutcome::Failed {
-                            message: "subscription fetch task panicked".into(),
-                            source: None,
-                        },
-                    };
-                    let _ = actor.cast(ProfilesActorMessage::CommitImported { token, outcome });
-                });
+                let task = Self::spawn_download(
+                    Arc::clone(&state.fetcher),
+                    url.clone(),
+                    option.clone(),
+                    definition_for_validation,
+                    None,
+                    move |outcome| {
+                        let _ = actor.cast(ProfilesActorMessage::CommitImported { token, outcome });
+                    },
+                );
                 state.pending_imports.insert(
                     token,
                     PendingImport {
-                        task,
-                        transform,
                         reply,
                         metadata,
-                        url: url.clone(),
-                        option: option.clone(),
+                        url,
+                        transform,
+                        option,
                         update_interval_explicit,
                         folder,
+                        task,
                     },
                 );
             }
@@ -2983,16 +2998,22 @@ impl Actor for ProfilesActor {
         _myself: ActorRef<Self::Msg>,
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
-        if let Some(handle) = state.reconcile_task.take() {
-            handle.abort();
+        if let Some(timer) = state.reconcile_task.take() {
+            timer.abort();
         }
         state.external_watchers.shutdown();
-        let mut pending = Vec::new();
-        for (_, refresh) in state.pending_refresh.drain() {
-            refresh.task.abort();
-            pending.push((refresh.task, refresh.reply));
+        // The downloads are cut short and awaited, so none outlives the actor;
+        // their callers learn that the application is shutting down.
+        let mut downloads = Vec::new();
+        for (_, pending) in state.pending_refresh.drain() {
+            pending.task.abort();
+            downloads.push((pending.task, pending.reply));
         }
-        for (task, reply) in pending {
+        for (_, pending) in state.pending_imports.drain() {
+            pending.task.abort();
+            downloads.push((pending.task, Some(pending.reply)));
+        }
+        for (task, reply) in downloads {
             if let Err(error) = task.await
                 && let Ok(panic) = error.try_into_panic()
             {
@@ -3001,22 +3022,6 @@ impl Actor for ProfilesActor {
             if let Some(reply) = reply {
                 let _ = reply.send(Err(ProfilesError::ShuttingDown));
             }
-        }
-        let imports = state
-            .pending_imports
-            .drain()
-            .map(|(_, pending)| pending)
-            .collect::<Vec<_>>();
-        for pending in &imports {
-            pending.task.abort();
-        }
-        for pending in imports {
-            if let Err(error) = pending.task.await
-                && let Ok(panic) = error.try_into_panic()
-            {
-                std::panic::resume_unwind(panic);
-            }
-            let _ = pending.reply.send(Err(ProfilesError::ShuttingDown));
         }
         Ok(())
     }
