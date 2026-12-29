@@ -409,7 +409,7 @@ async fn summarize_telemetry(
             recent_error_count: 0,
         };
     };
-    let Ok(snapshot) = client.streams().snapshot().await else {
+    let Ok(snapshot) = client.clash_ws_snapshot().await else {
         failures.push(AgentProbeFailure {
             code: AgentProbeCode::TelemetryUnavailable,
         });
@@ -436,9 +436,7 @@ async fn summarize_telemetry(
         upload_total: latest.map(|sample| sample.upload_total.to_string()),
         download_total: latest.map(|sample| sample.download_total.to_string()),
         recent_error_count: client
-            .streams()
-            .core_logs()
-            .query(chimera_core::logs::query::CoreLogQuery {
+            .query_core_logs(chimera_core::logs::query::CoreLogQuery {
                 direction: chimera_core::logs::query::CoreLogDirection::Latest,
                 cursor: None,
                 level: Some("error".into()),

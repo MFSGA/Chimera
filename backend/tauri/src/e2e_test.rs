@@ -3,6 +3,29 @@ use std::sync::OnceLock;
 use parking_lot::Mutex;
 use serde::Serialize;
 
+/// The E2E binary adds only its private harness commands to the normal transport.
+pub(crate) fn invoke_handler(
+    invoke_handler: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
+) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    let e2e_invoke_handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        crate::e2e_test::e2e_arm_widget_storage_failure,
+        crate::e2e_test::e2e_widget_storage_failure_status,
+        crate::e2e_test::e2e_clear_widget_storage_failure
+    ];
+    move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+        if matches!(
+            invoke.message.command(),
+            "e2e_arm_widget_storage_failure"
+                | "e2e_widget_storage_failure_status"
+                | "e2e_clear_widget_storage_failure"
+        ) {
+            return e2e_invoke_handler(invoke);
+        }
+
+        invoke_handler(invoke)
+    }
+}
+
 const WIDGET_CONFIG_KEY: &str = "dashboard-widget-configs";
 
 #[derive(Default)]

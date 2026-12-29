@@ -133,15 +133,14 @@ impl SubscriptionSource for ChimeraClient {
                     .map_err(|error| error::application_error_for(visibility, error))?,
             ),
             EventName::CoreLogsChanged => serde_json::to_value(CoreLogsChanged {
-                status: chimera_core::logs::query::CoreLogReader::new(self.streams().core_logs())
-                    .status()
+                status: self
+                    .get_core_log_status()
                     .await
                     .map_err(|error| error::application_error_for(visibility, error))?,
             }),
             EventName::ClashWs => {
                 let snapshot = self
-                    .streams()
-                    .snapshot()
+                    .clash_ws_snapshot()
                     .await
                     .map_err(|error| error::application_error_for(visibility, error))?;
                 serde_json::to_value(ClashWsPacket {
@@ -163,8 +162,7 @@ impl SubscriptionSource for ChimeraClient {
         &self,
         visibility: chimera_rpc_protocol::ResponseVisibility,
     ) -> Result<Details, RpcError> {
-        self.streams()
-            .subscribe_connection_details()
+        self.subscribe_clash_connection_details()
             .await
             .map_err(|error| error::application_error_for(visibility, error))
     }

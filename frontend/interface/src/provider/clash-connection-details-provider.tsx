@@ -9,7 +9,7 @@ import {
 } from 'react';
 import {
   commands,
-  type ClashConnectionDetails,
+  type ClashConnectionDetails_Serialize,
   type ClashConnectionsConnectorState,
 } from '../ipc/bindings';
 import {
@@ -19,77 +19,120 @@ import {
 import { unwrapResult } from '../utils';
 import { useRpc } from './rpc-provider';
 
+// Registers one consumer and returns its unregister; only the 0→1 and 1→0
+// transitions of the resulting count (not every register/unregister) drive
+// the subscribe/unsubscribe IPC calls, so N consumers share one subscription.
 type Registrar = () => () => void;
-const RegistrarContext = createContext<Registrar | null>(null);
 
+const RegistrarContext = createContext<Registrar | null>(null);
 type ConnectionDetailsState = {
-  frame: ClashConnectionDetails | null;
+  frame: ClashConnectionDetails_Serialize | null;
   status: 'idle' | 'connecting' | 'connected' | 'error';
   connectorState: ClashConnectionsConnectorState;
   error: unknown;
   retry: () => void;
 };
+
+// `frame: null` means no frame yet, never "no provider": that is
+// `RegistrarContext`'s job, checked once in `useClashConnectionDetails`.
 const FrameContext = createContext<ConnectionDetailsState | null>(null);
 
-/** Latest detail frame shared by every Main/Legacy Connections consumer. */
+const useFrameValue = () => {
+  const value = useContext(FrameContext);
+  if (!value) throw new Error('Connection details must be within its provider');
+  return value;
+};
+
+/** Latest detail frame plus the state of the shared detail subscription. */
 export const useClashConnectionDetails = () => {
-  const register = useContext(RegistrarContext);
-  const details = useContext(FrameContext);
-  if (!register || !details) {
-    throw new Error('useClashConnectionDetails requires its shared provider');
+  const registrar = useContext(RegistrarContext);
+  const { frame, status, connectorState, error, retry } = useFrameValue();
+
+  useEffect(() => (registrar ? registrar() : undefined), [registrar]);
+
+  if (!registrar) {
+    throw new Error(
+      'useClashConnectionDetails must be used within a ClashConnectionDetailsProvider',
+    );
   }
-  useEffect(() => register(), [register]);
+
   return {
-    data: details.frame,
-    isLoading: details.frame === null,
-    status: details.status,
-    connectorState: details.connectorState,
-    error: details.error,
-    retry: details.retry,
+    data: frame,
+    isLoading: frame === null,
+    status,
+    connectorState,
+    error,
+    retry,
   };
 };
 
-/** Keeps an exiting/animated page from following new high-frequency frames. */
-export function ClashConnectionDetailsFreezeBoundary({
+// Mirrors `ClashWSFreezeBoundary` (see clash-ws-provider.tsx): while frozen,
+// re-provides the frame captured when freezing started, so an exiting page
+// stops re-rendering on every detail frame.
+export const ClashConnectionDetailsFreezeBoundary = ({
   frozen,
   children,
-}: PropsWithChildren<{ frozen: boolean }>) {
-  const live = useContext(FrameContext);
-  const [captured, setCaptured] = useState<ConnectionDetailsState | null>(null);
+}: PropsWithChildren<{ frozen: boolean }>) => {
+  const live = useFrameValue();
+  // Wrapped so a legitimately `null` (loading) frame can still be told apart
+  // from "not currently capturing" (`captured === null`).
+  const [captured, setCaptured] = useState<{
+    value: ConnectionDetailsState;
+  } | null>(null);
+
   if (frozen && captured === null) {
-    setCaptured(live);
+    setCaptured({ value: live });
   } else if (!frozen && captured !== null) {
     setCaptured(null);
   }
+
   return (
-    <FrameContext.Provider value={frozen ? (captured ?? live) : live}>
+    // The render that starts freezing still sees `captured === null` (the
+    // state update above only applies on the re-render), so it provides
+    // `live`, which is the value being captured.
+    <FrameContext.Provider value={frozen && captured ? captured.value : live}>
       {children}
     </FrameContext.Provider>
   );
-}
+};
 
-export function ClashConnectionDetailsProvider({
+export const ClashConnectionDetailsProvider = ({
   connectorState,
   enabled = true,
   children,
 }: PropsWithChildren<{
+  /**
+   * The underlying `ClashWSProvider`'s connector state (`useClashWSStatus()`
+   * there). Taken as a prop rather than read directly, so this provider
+   * neither depends on nor needs `ClashWSProvider` mounted to be tested.
+   */
   connectorState: ClashConnectionsConnectorState;
+  /** The browser can lose read access while the connector remains live. */
   enabled?: boolean;
-}>) {
+}>) => {
   const rpc = useRpc();
-  const [subscribers, setSubscribers] = useState(0);
-  const [frame, setFrame] = useState<ClashConnectionDetails | null>(null);
+  const runtime = useMemo(detectRuntime, []);
+  const [subscriberCount, setSubscriberCount] = useState(0);
+  const [frame, setFrame] = useState<ClashConnectionDetails_Serialize | null>(
+    null,
+  );
   const [status, setStatus] =
     useState<ConnectionDetailsState['status']>('idle');
   const [error, setError] = useState<unknown>(null);
-  const [retries, setRetries] = useState(0);
+  const [retrySequence, setRetrySequence] = useState(0);
 
   const register = useCallback<Registrar>(() => {
-    setSubscribers((value) => value + 1);
-    return () => setSubscribers((value) => value - 1);
+    setSubscriberCount((count) => count + 1);
+    return () => setSubscriberCount((count) => count - 1);
   }, []);
-  const retry = useCallback(() => setRetries((value) => value + 1), []);
 
+  const retry = useCallback(() => {
+    setRetrySequence((sequence) => sequence + 1);
+  }, []);
+
+  // The Rust side clears its own watch to `None` on disconnect, but the
+  // forwarder only ever forwards `Some` frames, so a webview learns of a
+  // disconnect only by watching the connector state itself, not the channel.
   useEffect(() => {
     if (!enabled || connectorState !== 'connected') {
       setFrame(null);
@@ -98,55 +141,70 @@ export function ClashConnectionDetailsProvider({
     }
   }, [connectorState, enabled]);
 
-  const hasSubscribers = subscribers > 0;
+  const hasSubscribers = subscriberCount > 0;
+
   useEffect(() => {
     if (!enabled || !hasSubscribers || connectorState !== 'connected') {
+      if (!hasSubscribers) {
+        setStatus('idle');
+        setError(null);
+      }
       return;
     }
 
-    setFrame(null);
     setStatus('connecting');
     setError(null);
-    const runtime = detectRuntime();
-    const transport = createConnectionDetailsTransport<ClashConnectionDetails>(
-      runtime,
-      {
-        subscribe: async (channel) =>
-          unwrapResult(await commands.subscribeClashConnectionDetails(channel)),
-        unsubscribe: async (id) => {
-          if (typeof id !== 'number') {
-            throw new Error('Invalid native subscription ID');
-          }
-          return unwrapResult(
-            await commands.unsubscribeClashConnectionDetails(id),
-          );
+    setFrame(null);
+
+    const transport =
+      createConnectionDetailsTransport<ClashConnectionDetails_Serialize>(
+        runtime,
+        {
+          // Native command arguments still use the generated desktop bindings.
+          subscribe: async (channel) =>
+            unwrapResult(
+              await commands.subscribeClashConnectionDetails(
+                channel as unknown as Parameters<
+                  typeof commands.subscribeClashConnectionDetails
+                >[0],
+              ),
+            ),
+          unsubscribe: async (id) => {
+            if (typeof id !== 'number') {
+              throw new Error('Invalid native subscription ID');
+            }
+            return unwrapResult(
+              await commands.unsubscribeClashConnectionDetails(id),
+            );
+          },
         },
-      },
-      { probeAuth: rpc.rpcDescribe },
-    );
-    const release = transport.listen({
+        {
+          probeAuth: () => rpc.rpcDescribe(),
+        },
+      );
+    const stop = transport.listen({
       onOpen: () => {
         setStatus('connecting');
         setError(null);
       },
-      onMessage: (value) => {
-        setFrame(value);
+      onMessage: (data) => {
+        setFrame(data);
         setStatus('connected');
         setError(null);
       },
-      onError: (reason) => {
+      onError: (error) => {
         setFrame(null);
-        setError(reason);
+        setError(error);
         setStatus('error');
       },
     });
     return () => {
-      release();
+      stop();
       setFrame(null);
       setStatus('idle');
       setError(null);
     };
-  }, [connectorState, hasSubscribers, retries, rpc, enabled]);
+  }, [connectorState, enabled, hasSubscribers, retrySequence, rpc, runtime]);
 
   const value = useMemo(
     () => ({
@@ -156,7 +214,7 @@ export function ClashConnectionDetailsProvider({
       error: enabled ? error : null,
       retry,
     }),
-    [frame, status, connectorState, error, retry, enabled],
+    [connectorState, enabled, error, frame, retry, status],
   );
 
   return (
@@ -164,4 +222,4 @@ export function ClashConnectionDetailsProvider({
       <FrameContext.Provider value={value}>{children}</FrameContext.Provider>
     </RegistrarContext.Provider>
   );
-}
+};

@@ -396,8 +396,7 @@ async fn http_connection_details(
             let receiver = rpc
                 .dependencies
                 .client
-                .streams()
-                .subscribe_connection_details()
+                .subscribe_clash_connection_details()
                 .await
                 .map_err(|error| application_error_for(visibility, error))?;
             let stream = until_cancelled(Box::pin(connection_detail_events(receiver)), revocation);

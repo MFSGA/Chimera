@@ -424,6 +424,7 @@ pub fn setup(
         Some(startup_failure_capture),
     )?;
     rust_i18n::set_locale(client.get_app_config()?.language.as_str());
+    app.manage(crate::adapters::connection_details::ConnectionDetailSubscriptions::new());
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     spawn_tracked_on_tauri_runtime(
         &tasks,
@@ -433,7 +434,7 @@ pub fn setup(
     {
         // Install the runtime before the startup reconcile publishes desired effects.
         let widget_manager = tauri::async_runtime::block_on(crate::widget::setup(
-            client.streams().subscribe(),
+            client.subscribe_clash_connections(),
             shutdown.child_token(),
             &tasks,
         ));
@@ -574,6 +575,13 @@ pub(crate) struct TauriStartupFailureHost {
 
 impl StartupFailureHost for TauriStartupFailureHost {
     fn show(&self, report: crate::startup_failure::Report) {
+        use tauri::Manager as _;
+        if let Some(logging) = self
+            .handle
+            .try_state::<crate::utils::init::logging::LoggingShutdown>()
+        {
+            logging.record_startup_failure(report.failure.detail.clone());
+        }
         crate::startup_failure::show_report(&report);
     }
 

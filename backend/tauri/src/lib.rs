@@ -241,6 +241,21 @@ pub fn run() -> std::process::ExitCode {
     }
     init::logging::refresh_from_config();
 
+    let transport_builder = specta_export::build_transport_builder();
+    #[cfg(all(debug_assertions, not(feature = "e2e")))]
+    if let Err(error) = specta_export::export_typescript_bindings(
+        &transport_builder,
+        std::path::Path::new(specta_export::SPECTA_BINDINGS_PATH),
+    ) {
+        startup_failure::show_internal(
+            error.as_ref(),
+            &startup_paths,
+            backup.as_ref(),
+            &startup_logging,
+        );
+        return std::process::ExitCode::FAILURE;
+    }
+
     let mut context = tauri::generate_context!();
     let executable_dir = match paths.app_install_dir() {
         Ok(directory) => directory.as_std_path(),
@@ -301,57 +316,29 @@ pub fn run() -> std::process::ExitCode {
         }
     };
 
-    let specta_builder = specta_export::build_specta_builder();
-
     #[cfg(all(desktop, not(feature = "e2e")))]
     let exit_boundary = utils::exit::ExitBoundary::with_primary(launches.primary());
     #[cfg(any(not(desktop), feature = "e2e"))]
     let exit_boundary = utils::exit::ExitBoundary::default();
     let setup_paths = startup_paths.clone();
     let setup_backup = backup.clone();
-    let setup_logging = init::logging::LoggingShutdown(logger_reload);
-    let mut builder = tauri::Builder::default()
+    let invoke_handler = transport_builder.invoke_handler();
+    #[cfg(feature = "e2e")]
+    let invoke_handler = e2e_test::invoke_handler(invoke_handler);
+
+    let builder = tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("chimera-icons", adapters::icons::handle)
         .manage(exit_boundary)
+        .manage(init::logging::LoggingShutdown(logger_reload.clone()))
         // Deep links wait here until a frontend takes them; macOS can deliver
         // one before setup runs.
-        .manage(crate::ipc::PendingDeepLink::default());
-
+        .manage(crate::ipc::PendingDeepLink::default())
+        .invoke_handler(invoke_handler);
     #[cfg(feature = "e2e")]
-    {
-        builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
-    }
-
+    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
     #[cfg(desktop)]
-    {
-        // Keep the existing package registration. Delivery happens through
-        // from_args, instance::serve and the macOS Opened event only.
-        builder = builder.plugin(tauri_plugin_deep_link::init());
-    }
-
-    let specta_invoke_handler = specta_builder.invoke_handler();
-    #[cfg(feature = "e2e")]
-    let e2e_invoke_handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
-        crate::e2e_test::e2e_arm_widget_storage_failure,
-        crate::e2e_test::e2e_widget_storage_failure_status,
-        crate::e2e_test::e2e_clear_widget_storage_failure
-    ];
-    let invoke_handler = move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
-        #[cfg(feature = "e2e")]
-        if matches!(
-            invoke.message.command(),
-            "e2e_arm_widget_storage_failure"
-                | "e2e_widget_storage_failure_status"
-                | "e2e_clear_widget_storage_failure"
-        ) {
-            return e2e_invoke_handler(invoke);
-        }
-
-        specta_invoke_handler(invoke)
-    };
-
-    builder = builder
-        .register_asynchronous_uri_scheme_protocol("chimera-icons", adapters::icons::handle)
-        .invoke_handler(invoke_handler)
+    let builder = builder.plugin(tauri_plugin_deep_link::init());
+    let builder = builder
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_process::init())
@@ -366,11 +353,7 @@ pub fn run() -> std::process::ExitCode {
             // A reloaded page keeps the same webview, so `Channel::send`
             // cannot tell its old connection-detail subscriptions are gone.
             if payload.event() == tauri::webview::PageLoadEvent::Started {
-                if let Some(registry) = webview.app_handle().try_state::<
-                    crate::core::clash::connection_details::ConnectionDetailSubscriptions,
-                >() {
-                    registry.cancel_for_webview(webview.label());
-                }
+                adapters::connection_details::cancel_for_webview(webview, webview.label());
             }
         })
         .setup(move |app| {
@@ -381,39 +364,7 @@ pub fn run() -> std::process::ExitCode {
             let result = setup::run_setup(
                 setup::StartupOwners::default(),
                 |owners| {
-                    #[cfg(all(debug_assertions, not(feature = "e2e")))]
-                    {
-                        const SPECTA_BINDINGS_PATH: &str = "../../frontend/interface/src/ipc/bindings.ts";
-                        let bindings_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                            .join(SPECTA_BINDINGS_PATH);
-                        specta_builder.export(
-                            specta_typescript::Typescript::default()
-                                .header("/* oxlint-disable */\n// @ts-nocheck"),
-                            &bindings_path,
-                        )?;
-                        let prettier_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                            .join("../../node_modules/.bin")
-                            .join(if cfg!(target_os = "windows") {
-                                "prettier.cmd"
-                            } else {
-                                "prettier"
-                            });
-                        let mut prettier = if cfg!(target_os = "windows") {
-                            let mut command = std::process::Command::new("cmd");
-                            command.arg("/C").arg(prettier_path);
-                            command
-                        } else {
-                            std::process::Command::new(prettier_path)
-                        };
-                        let _ = prettier.args(["--write"]).arg(&bindings_path).output();
-                        specta_export::normalize_typescript_bindings(&bindings_path)?;
-                        log::debug!(
-                            "Exported TypeScript bindings, path: {}",
-                            bindings_path.display()
-                        );
-                    }
-
-                    specta_builder.mount_events(app);
+                    transport_builder.mount_events(app);
                     setup::setup(
                         app,
                         paths,
@@ -490,16 +441,14 @@ pub fn run() -> std::process::ExitCode {
                     Ok(())
                 },
                 |error| {
-                    let report = setup_failure_capture.lock().take().unwrap_or_else(|| {
+                    setup_failure_capture.lock().take().unwrap_or_else(|| {
                         startup_failure::Report::from_error_with_backup(
                             error.as_ref(),
                             startup_failure::StartupStage::Setup,
                             &setup_paths,
                             setup_backup.as_ref(),
                         )
-                    });
-                    setup_logging.record_startup_failure(report.failure.detail.clone());
-                    report
+                    })
                 },
                 &failure_host,
             );
@@ -508,7 +457,6 @@ pub fn run() -> std::process::ExitCode {
             result
         });
 
-    drop(prepare_span);
     let app = match builder.build(context) {
         Ok(app) => app,
         Err(error) => {
@@ -522,6 +470,7 @@ pub fn run() -> std::process::ExitCode {
         }
     };
 
+    drop(prepare_span);
     app.run(move |app_handle, e| match e {
         tauri::RunEvent::ExitRequested { api, code, .. } => {
             if code.is_some() {
@@ -565,11 +514,7 @@ pub fn run() -> std::process::ExitCode {
             // Every webview's connection-detail subscriptions must end on
             // destroy, not just "main"'s: `Channel::send` cannot detect it.
             if matches!(event, tauri::WindowEvent::Destroyed) {
-                if let Some(registry) = app_handle.try_state::<
-                    crate::core::clash::connection_details::ConnectionDetailSubscriptions,
-                >() {
-                    registry.cancel_for_webview(&label);
-                }
+                adapters::connection_details::cancel_for_webview(app_handle, &label);
                 resolve::mark_frontend_unmounted(&label);
             }
         }

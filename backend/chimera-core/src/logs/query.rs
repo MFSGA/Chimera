@@ -50,6 +50,12 @@ impl CoreLogReader {
         self.0.status().await.map(safe_status).map_err(read_error)
     }
 
+    /// Internal observer state may contain storage diagnostics. Project it
+    /// through `safe_status` before publishing it to any transport.
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<CoreLogStatus> {
+        self.0.subscribe()
+    }
+
     pub async fn status_summary(&self) -> CoreLogResult<CoreLogStatusSummary> {
         self.status().await.map(CoreLogStatusSummary::from)
     }

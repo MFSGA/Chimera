@@ -2,6 +2,10 @@ pub mod activity;
 pub mod agent_skills;
 pub mod clash_api;
 pub mod clash_info;
+mod clash_streams;
+mod error;
+use anyhow::Result;
+pub use error::{ClashReadError, CoreLogReadError};
 pub mod convergence;
 pub mod rule_provider_content;
 

@@ -3,6 +3,22 @@ use crate::registry::RpcState;
 use anyhow::Result;
 use chimera_core::client::ChimeraClient;
 
+#[chimera_rpc::rpc(expose = [http])]
+pub async fn clear_clash_ws_history(
+    client: RpcState<'_, ChimeraClient>,
+    kind: chimera_core::clash::ws::ClashWsKind,
+) -> Result<()> {
+    client.clear_clash_ws_history(kind).await?;
+    Ok(())
+}
+
+#[chimera_rpc::rpc(query, expose = [http])]
+pub async fn get_clash_ws_snapshot(
+    client: RpcState<'_, ChimeraClient>,
+) -> Result<chimera_core::clash::ws::ClashWsSnapshot> {
+    Ok(client.clash_ws_snapshot().await?)
+}
+
 #[chimera_rpc::rpc(expose = [http, local], query)]
 pub async fn query_traffic_active_connection_ids(
     client: RpcState<'_, ChimeraClient>,
@@ -24,27 +40,11 @@ pub async fn query_traffic_closed_connections(
         .await?)
 }
 
-use chimera_core::clash::ws::{ClashWsKind, ClashWsRecording, ClashWsSnapshot};
-
-#[chimera_rpc::rpc(expose = [http])]
-pub async fn clear_clash_ws_history(
-    client: RpcState<'_, ChimeraClient>,
-    kind: ClashWsKind,
-) -> Result<()> {
-    client.streams().clear_history(kind).await?;
-    Ok(())
-}
-
-#[chimera_rpc::rpc(query, expose = [http])]
-pub async fn get_clash_ws_snapshot(client: RpcState<'_, ChimeraClient>) -> Result<ClashWsSnapshot> {
-    Ok(client.streams().snapshot().await?)
-}
-
 #[chimera_rpc::rpc(expose = [http])]
 pub async fn set_clash_ws_recording(
     client: RpcState<'_, ChimeraClient>,
-    kind: ClashWsKind,
+    kind: chimera_core::clash::ws::ClashWsKind,
     enabled: bool,
-) -> Result<ClashWsRecording> {
-    Ok(client.streams().set_recording(kind, enabled).await?)
+) -> Result<chimera_core::clash::ws::ClashWsRecording> {
+    Ok(client.set_clash_ws_recording(kind, enabled).await?)
 }
