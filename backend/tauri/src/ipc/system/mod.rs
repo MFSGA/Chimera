@@ -2,5 +2,7 @@
 //! `chimera_rpc::commands::system`.
 
 pub mod core;
+#[cfg(desktop)]
+pub mod icons;
 pub mod os;
 pub mod window;

@@ -9,7 +9,6 @@ pub(crate) mod event_delivery;
 pub(crate) mod events;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) mod hotkey;
-pub(crate) mod icons;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) mod main_thread;
 pub(crate) mod rpc_host;

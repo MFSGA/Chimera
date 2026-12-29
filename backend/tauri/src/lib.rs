@@ -358,7 +358,7 @@ pub fn run() -> std::process::ExitCode {
     let invoke_handler = e2e_test::invoke_handler(invoke_handler);
 
     let builder = tauri::Builder::default()
-        .register_asynchronous_uri_scheme_protocol("chimera-icons", adapters::icons::handle)
+        .register_asynchronous_uri_scheme_protocol("chimera-icons", unified_rpc::icons::handle)
         .manage(exit_boundary)
         .manage(init::logging::LoggingShutdown(logger_reload.clone()))
         // Deep links wait here until a frontend takes them; macOS can deliver

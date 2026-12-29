@@ -70,6 +70,7 @@ export {
 export * from './use-core-agent-skills';
 export * from './use-server-port';
 export * from './icon-transport';
+export * from './use-icon';
 export * from './use-core-dir';
 export * from './use-service-prompt';
 

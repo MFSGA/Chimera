@@ -5,6 +5,7 @@ use std::{collections::HashMap, sync::Arc};
 use chimera_rpc_protocol::{ResponseVisibility, RpcError, RpcValue};
 use serde_json::Value;
 use tauri::Manager as _;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use chimera_rpc::{
     audit::RpcTransport,
@@ -31,6 +32,8 @@ inventory::collect!(TauriCommandEntry);
 pub struct DesktopRpc {
     rpc: UnifiedRpc,
     handlers: Arc<HashMap<&'static str, TauriRpcHandler>>,
+    pub(super) tasks: TaskTracker,
+    pub(super) shutdown: CancellationToken,
 }
 
 pub(super) fn register_native_commands(
@@ -54,10 +57,23 @@ pub(crate) fn linked_command_names() -> impl Iterator<Item = &'static str> {
 }
 
 impl DesktopRpc {
-    pub fn new(mut rpc: UnifiedRpc) -> Result<Self, SetupError> {
+    pub fn new(
+        mut rpc: UnifiedRpc,
+        tasks: TaskTracker,
+        shutdown: CancellationToken,
+    ) -> Result<Self, SetupError> {
         let handlers = register_native_commands(inventory::iter::<TauriCommandEntry>)?;
         rpc.mark_native_linked(handlers.keys().copied());
-        Ok(Self { rpc, handlers })
+        Ok(Self {
+            rpc,
+            tasks,
+            shutdown,
+            handlers,
+        })
+    }
+
+    pub(super) fn icon_dependencies(&self) -> Arc<chimera_rpc::registry::RpcDependencies> {
+        self.rpc.dependencies()
     }
 
     pub(crate) fn rpc(&self) -> &UnifiedRpc {
@@ -106,7 +122,9 @@ impl DesktopRpc {
 fn is_application_command(method: &str) -> bool {
     matches!(
         method,
-        "install_cli"
+        "set_tray_icon"
+            | "set_widget_icon"
+            | "install_cli"
             | "set_cli_user_path"
             | "get_cli_integration"
             | "install_agent_skill"
@@ -153,19 +171,30 @@ pub async fn call_rpc(
     method: String,
     params: RpcValue,
 ) -> Result<RpcValue, RpcError> {
-    // Mobile has no remote-access listeners. Bind its existing lazy shared
-    // registry once, without installing desktop listeners or creating a client.
     #[cfg(mobile)]
-    if app.try_state::<DesktopRpc>().is_none() {
-        let client = app.state::<crate::client::ChimeraClient>();
-        let rpc = client.rpc().map_err(|_| RpcError::unsupported(&method))?;
-        let desktop = DesktopRpc::new(rpc.clone()).map_err(|_| RpcError::unsupported(&method))?;
-        app.manage(desktop);
-    }
+    ensure_mobile_rpc(&app).map_err(|_| RpcError::unsupported(&method))?;
     let rpc = app
         .try_state::<DesktopRpc>()
         .ok_or_else(|| RpcError::new("unsupported", "RPC registry unavailable"))?;
     rpc.call(app.clone(), window, webview, &method, params.0)
         .await
         .map(RpcValue)
+}
+
+// Mobile has no remote listeners. The icon protocol can arrive before the
+// first typed command. Bind both entries to the same lazy client registry.
+#[cfg(mobile)]
+pub(super) fn ensure_mobile_rpc(app: &tauri::AppHandle) -> anyhow::Result<()> {
+    if app.try_state::<DesktopRpc>().is_none() {
+        let client = app
+            .try_state::<crate::client::ChimeraClient>()
+            .ok_or_else(|| anyhow::anyhow!("client not installed"))?;
+        let desktop = DesktopRpc::new(
+            client.rpc()?.clone(),
+            client.tasks().clone(),
+            client.shutdown().clone(),
+        )?;
+        app.manage(desktop);
+    }
+    Ok(())
 }

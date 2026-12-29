@@ -693,7 +693,12 @@ pub(crate) fn setup_unified_rpc<R: tauri::Runtime, M: tauri::Manager<R>>(
             (*app.state::<chimera_rpc::events::EventBus>()).clone(),
         )
         .context(BuildRpcSnafu)?;
-    let desktop = crate::unified_rpc::native::DesktopRpc::new(rpc).context(BuildRpcSnafu)?;
+    let desktop = crate::unified_rpc::native::DesktopRpc::new(
+        rpc,
+        client.tasks().clone(),
+        client.shutdown().clone(),
+    )
+    .context(BuildRpcSnafu)?;
     let rpc = desktop.rpc().clone();
     app.state::<Arc<chimera_rpc::http::auth::RpcHttpAuthenticator>>()
         .install(Arc::new(

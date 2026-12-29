@@ -38,7 +38,7 @@ vi.mock('@chimera/interface', () => ({
   },
 
   mutations: { setTrayIcon: 'path', setTrayIconFromBytes: 'bytes' },
-  trayIconUrl: () => chimeraIcon,
+  useTrayIcon: () => chimeraIcon,
   invokeMutation: (
     kind: 'path' | 'bytes',
     input: { mode: string; path?: string | null; bytesBase64?: string },
