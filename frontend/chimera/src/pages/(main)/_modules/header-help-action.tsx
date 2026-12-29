@@ -1,4 +1,4 @@
-import { commands } from '@chimera/interface';
+import { collectLogs, commands } from '@chimera/interface';
 import {
   MenubarContent,
   MenubarItem,
@@ -9,6 +9,7 @@ import { Link } from '@tanstack/react-router';
 import { useUiSwitch } from '@/features/ui-switch/use-ui-switch';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
+import { formatError } from '@/utils';
 import { message } from '@/utils/notification';
 
 const CHIMERA_REPOSITORY_URL = 'https://github.com/MFSGA/Chimera';
@@ -61,9 +62,10 @@ const IssuesItem = () => {
 
 const CollectLogItem = () => {
   const handleClick = useLockFn(async () => {
-    const result = await commands.collectLogs();
-    if (result.status === 'error') {
-      await message(result.error, {
+    try {
+      await collectLogs();
+    } catch (error) {
+      await message(formatError(error), {
         title: m.header_help_action_collect_logs(),
         kind: 'error',
       });

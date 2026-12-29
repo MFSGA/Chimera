@@ -1,10 +1,15 @@
 import type {
+  AgentSkillInstallation,
+  CliInstallation,
+  CliIntegration,
+  CopyEnvOption,
   EditorWindowType,
   FileDialogFilter,
   NativeDialogButtons,
   NativeDialogKind,
   ProfileFileOpener,
   ProfileId,
+  SkillAgent,
 } from '../bindings';
 import type { SharedUnitMutationOutcome } from './client';
 import { createCommandTransport } from './command-transport';
@@ -24,6 +29,15 @@ async function invoke<T>(method: string, params?: Record<string, unknown>) {
 }
 
 export const nativeCommands = {
+  getCliIntegration: () => invoke<CliIntegration>('get_cli_integration'),
+  installCli: () => invoke<CliInstallation>('install_cli'),
+  setCliUserPath: (enabled: boolean) =>
+    invoke<null>('set_cli_user_path', { enabled }),
+  installAgentSkill: (agent: SkillAgent, force: boolean) =>
+    invoke<AgentSkillInstallation>('install_agent_skill', { agent, force }),
+  collectLogs: () => invoke<null>('collect_logs'),
+  copyClashEnv: (envType: CopyEnvOption) =>
+    invoke<void>('copy_clash_env', { envType }),
   openAppConfigDir: () => invoke<null>('open_app_config_dir'),
   openAppDataDir: () => invoke<null>('open_app_data_dir'),
   openCoreDir: () => invoke<null>('open_core_dir'),

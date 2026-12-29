@@ -106,7 +106,11 @@ impl DesktopRpc {
 fn is_application_command(method: &str) -> bool {
     matches!(
         method,
-        "open_app_config_dir"
+        "install_cli"
+            | "set_cli_user_path"
+            | "get_cli_integration"
+            | "install_agent_skill"
+            | "open_app_config_dir"
             | "open_app_data_dir"
             | "open_core_dir"
             | "open_logs_dir"
@@ -130,8 +134,9 @@ fn plugin_command(method: &str) -> Option<(&'static str, &'static str)> {
     match method {
         "ask_native_dialog" | "show_native_message_dialog" => Some(("dialog", "message")),
         "open_native_file_dialog" | "open_native_folder_dialog" => Some(("dialog", "open")),
+        "collect_logs" => Some(("dialog", "save")),
         "read_clipboard_text" => Some(("clipboard-manager", "read_text")),
-        "write_clipboard_text" => Some(("clipboard-manager", "write_text")),
+        "copy_clash_env" | "write_clipboard_text" => Some(("clipboard-manager", "write_text")),
         "show_native_notification" => Some(("notification", "notify")),
         _ => None,
     }

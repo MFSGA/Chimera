@@ -2,6 +2,7 @@ import { unwrapResult } from '@interface/utils';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { commands } from './bindings';
 import { IS_APPIMAGE_QUERY_KEY } from './consts';
+import { nativeCommands } from './rpc-transport/native';
 import { useRefreshCliIntegration } from './use-cli-integration';
 
 export const useIsAppImage = () => {
@@ -16,7 +17,7 @@ export const useIsAppImage = () => {
 export const useInstallCli = () =>
   useMutation({
     mutationKey: ['install-cli'],
-    mutationFn: async () => unwrapResult(await commands.installCli()),
+    mutationFn: nativeCommands.installCli,
     retry: false,
     onSettled: useRefreshCliIntegration(),
   });

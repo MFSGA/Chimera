@@ -1,9 +1,7 @@
 import {
-  commands,
   ProxyMode as ProxyModeType,
   restartSidecar,
   nativeCommands as rpc,
-  unwrapResult,
   useProxyMode,
   type CopyEnvOption,
 } from '@chimera/interface';
@@ -159,7 +157,7 @@ const ProxiesButton = () => {
 
 const EnvCopyButton = () => {
   const handleClick = useTrayClickHandler(async (type: CopyEnvOption) => {
-    unwrapResult(await commands.copyClashEnv(type));
+    await rpc.copyClashEnv(type);
   });
 
   const messages = {

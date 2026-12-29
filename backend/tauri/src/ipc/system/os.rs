@@ -1,9 +1,6 @@
 //! The desktop-only `system.os` commands. The shared ones are in
 //! `chimera_rpc::commands::system::os`.
 
-use std::result::Result as StdResult;
-
-use anyhow::anyhow;
 use chimera_config::{
     application::{ChimeraAppConfigPatch, ProfileFileOpener, WindowType},
     profile::ProfileId,
@@ -27,7 +24,7 @@ use crate::{
     },
     client::ChimeraClient as DesktopClient,
     desktop::first_run::window_label,
-    ipc::{Result, ensure_viewable_profile_file, native_shell_action},
+    ipc::{IpcError, Result, ensure_viewable_profile_file},
     utils::{help, proxy_env, proxy_env::CopyEnvOption},
 };
 
@@ -164,15 +161,16 @@ pub async fn ask_native_dialog(
         .map_err(Into::into)
 }
 
+#[chimera_rpc::rpc(capabilities(dialog), expose = [])]
 #[tauri::command]
 #[specta::specta]
-pub async fn collect_logs(
+async fn collect_logs(
     app_handle: AppHandle,
     paths: State<'_, PathResolver>,
-    client: State<'_, DesktopClient>,
+    client: State<'_, ChimeraClient>,
 ) -> Result {
     let archive =
-        chimera_rpc::commands::archive::logs_archive((*paths).clone(), (**client).clone()).await?;
+        chimera_rpc::commands::archive::logs_archive((*paths).clone(), (*client).clone()).await?;
     let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d");
     let fname = format!("{now}-log");
     let builder = FileDialogBuilder::new(app_handle.dialog().clone());
@@ -195,21 +193,19 @@ pub async fn collect_logs(
     Ok(())
 }
 
+#[chimera_rpc::rpc(capabilities(clipboard), expose = [])]
 #[tauri::command]
 #[specta::specta]
-pub async fn copy_clash_env(
+async fn copy_clash_env(
     app_handle: AppHandle,
-    client: State<'_, DesktopClient>,
-    window: tauri::Window,
+    client: State<'_, ChimeraClient>,
     env_type: CopyEnvOption,
 ) -> Result {
-    let port = client.clash_info().port;
-    native_shell_action(&client, window.label(), "copy_clash_env", move || {
-        app_handle
-            .clipboard()
-            .write_text(proxy_env::proxy_env_text(port, &env_type))?;
-        Ok(())
-    })
+    // The tray WebView needs a failed write to reject the pending action.
+    write_clipboard_text(
+        app_handle,
+        proxy_env::proxy_env_text(client.clash_info().port, &env_type),
+    )
     .await
 }
 
@@ -220,106 +216,49 @@ pub async fn flush_system_dns_cache(client: State<'_, DesktopClient>) -> Result 
     Ok(())
 }
 
-/// Run native CLI operations under the same desktop-only capability and audit
-/// checks as the shell's other filesystem operations. The shell resolves all paths.
-async fn call_native_cli<T, F>(
-    client: &DesktopClient,
-    window: &str,
-    method: &'static str,
-    run: impl FnOnce(chimera_paths::PathResolver) -> F + Send + 'static,
-) -> Result<T>
-where
-    T: serde::Serialize + serde::de::DeserializeOwned + Send + 'static,
-    F: Future<Output = StdResult<T, cli_install::InstallCliError>> + Send + 'static,
-{
-    use chimera_rpc::{
-        error::application_error_for,
-        registry::{RpcCaller, RpcCompletion},
-    };
-    let rpc = client.rpc()?;
-    let dependencies = rpc.dependencies();
-    let result = rpc
-        .call_native(method, RpcCaller::desktop(window), move |visibility| {
-            Ok(Box::pin(async move {
-                let result = run(dependencies.paths.clone())
-                    .await
-                    .map_err(anyhow::Error::from)
-                    .and_then(|value| Ok(serde_json::to_value(value)?));
-                RpcCompletion::unreported(
-                    result.map_err(|error| application_error_for(visibility, error)),
-                )
-            }))
-        })
-        .await
-        .map_err(|error| anyhow!(error.message))?;
-    Ok(serde_json::from_value(result).map_err(anyhow::Error::from)?)
-}
-
-/// Links the bundled command-line tool onto the current user’s PATH.
+/// Links the bundled `chimera-cli` onto the user's `PATH`, for the macOS app and the AppImage.
+#[chimera_rpc::rpc(capabilities(os_integration), expose = [])]
 #[tauri::command]
 #[specta::specta]
-pub async fn install_cli(
-    client: State<'_, DesktopClient>,
-    window: tauri::Window,
-) -> Result<CliInstallation> {
-    call_native_cli(
-        &client,
-        window.label(),
-        "install_cli",
-        move |paths| async move { cli_install::install_cli(&paths).await },
-    )
-    .await
+async fn install_cli(paths: State<'_, PathResolver>) -> Result<CliInstallation> {
+    cli_install::install_cli(&paths)
+        .await
+        .map_err(IpcError::unknown)
 }
 
 /// Adds or removes only the bundled CLI's directory in the current Windows user's PATH.
+#[chimera_rpc::rpc(capabilities(os_integration), expose = [])]
 #[tauri::command]
 #[specta::specta]
-pub async fn set_cli_user_path(
-    client: State<'_, DesktopClient>,
-    window: tauri::Window,
-    enabled: bool,
-) -> Result<()> {
-    call_native_cli(
-        &client,
-        window.label(),
-        "set_cli_user_path",
-        move |paths| async move { cli_install::set_cli_user_path(&paths, enabled).await },
-    )
-    .await
+async fn set_cli_user_path(paths: State<'_, PathResolver>, enabled: bool) -> Result<()> {
+    cli_install::set_cli_user_path(&paths, enabled)
+        .await
+        .map_err(IpcError::unknown)
 }
 
-/// Reports the bundled command-line tool and the agent skill on this computer.
+/// What the bundled `chimera-cli` reports about itself and the agent skill. The paths are on
+/// this computer, so only the desktop asks.
+#[chimera_rpc::rpc(query, capabilities(os_integration), expose = [], sensitive)]
 #[tauri::command]
 #[specta::specta]
-pub async fn get_cli_integration(
-    client: State<'_, DesktopClient>,
-    window: tauri::Window,
-) -> Result<CliIntegration> {
-    call_native_cli(
-        &client,
-        window.label(),
-        "get_cli_integration",
-        move |paths| async move { cli_install::cli_integration(&paths).await },
-    )
-    .await
+async fn get_cli_integration(paths: State<'_, PathResolver>) -> Result<CliIntegration> {
+    cli_install::cli_integration(&paths)
+        .await
+        .map_err(IpcError::unknown)
 }
 
-/// Links or copies the bundled agent skill into one agent's folder.
+/// Links (or, where links are refused, copies) the agent skill into one agent's folder.
+#[chimera_rpc::rpc(capabilities(os_integration), expose = [])]
 #[tauri::command]
 #[specta::specta]
-pub async fn install_agent_skill(
-    client: State<'_, DesktopClient>,
-    window: tauri::Window,
+async fn install_agent_skill(
+    paths: State<'_, PathResolver>,
     agent: SkillAgent,
     force: bool,
 ) -> Result<AgentSkillInstallation> {
-    call_native_cli(
-        &client,
-        window.label(),
-        "install_agent_skill",
-        move |paths| async move { cli_install::install_agent_skill(&paths, agent, force).await },
-    )
-    .await
+    cli_install::install_agent_skill(&paths, agent, force)
+        .await
+        .map_err(IpcError::unknown)
 }
 
 #[chimera_rpc::rpc(capabilities(opener), expose = [])]
