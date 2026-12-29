@@ -1,7 +1,6 @@
 //! The exit boundary: every `ExitRequested` Tauri raises is decided here, on
-//! the main thread, without blocking it. Shutdown runs separately and asks
-//! Tauri to exit again after application-owned work has finished.
-
+//! the main thread, without blocking it. A shutdown runs on a task of its own
+//! and asks Tauri to exit again once every owner has finished.
 use std::future::Future;
 
 #[cfg(desktop)]
@@ -10,9 +9,11 @@ use tauri::{AppHandle, ExitRequestApi, Manager, RESTART_EXIT_CODE, process::curr
 
 use crate::client::ChimeraClient;
 
+/// What the app does once its owners have shut down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExitIntent {
     Exit(i32),
+    /// Starts the relauncher, then exits with 0.
     Restart,
 }
 
@@ -25,11 +26,18 @@ impl ExitIntent {
     }
 }
 
+/// What the boundary does with one `ExitRequested`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExitDecision {
+    /// The app keeps running: the tray holds it, or a shutdown is under way.
     Prevent,
+    /// The app keeps running and the shutdown starts; its end exits the app.
     Shutdown,
+    /// The exit goes through, after starting the relauncher if a restart was
+    /// asked for once the owners had already shut down.
     Allow { relaunch: bool },
+    /// A restart Tauri does not let the app hold: it goes through without the
+    /// shutdown.
     AllowUncleaned,
 }
 
@@ -37,14 +45,20 @@ pub enum ExitDecision {
 enum ExitPhase {
     Running,
     Stopping,
+    /// Every owner has shut down.
     Finished,
 }
 
+/// Where each exit request goes (plan §3.4). Pure: the boundary acts on the
+/// decisions.
 #[derive(Debug)]
 pub struct ExitGate {
     phase: ExitPhase,
+    /// The code the shutdown started with.
     code: i32,
+    /// A restart was asked for and no relauncher has been started for it.
     restart: bool,
+    session_ending: bool,
 }
 
 impl Default for ExitGate {
@@ -53,6 +67,7 @@ impl Default for ExitGate {
             phase: ExitPhase::Running,
             code: 0,
             restart: false,
+            session_ending: false,
         }
     }
 }
@@ -60,13 +75,13 @@ impl Default for ExitGate {
 impl ExitGate {
     pub fn on_exit_requested(&mut self, code: Option<i32>) -> ExitDecision {
         match (self.phase, code) {
+            (_, None) => ExitDecision::Prevent,
             (ExitPhase::Finished, Some(RESTART_EXIT_CODE)) => {
                 ExitDecision::Allow { relaunch: false }
             }
             (ExitPhase::Finished, Some(_)) => ExitDecision::Allow {
-                relaunch: std::mem::take(&mut self.restart),
+                relaunch: std::mem::take(&mut self.restart) && !self.session_ending,
             },
-            (_, None) => ExitDecision::Prevent,
             (_, Some(RESTART_EXIT_CODE)) => ExitDecision::AllowUncleaned,
             (ExitPhase::Stopping, Some(_)) => ExitDecision::Prevent,
             (ExitPhase::Running, Some(code)) => {
@@ -77,6 +92,7 @@ impl ExitGate {
         }
     }
 
+    /// Records that the app should relaunch once it has shut down.
     pub fn request_restart(&mut self) {
         self.restart = true;
     }
@@ -87,14 +103,24 @@ impl ExitGate {
         self.restart = false;
     }
 
+    /// Suppresses relaunching for the rest of this process's lifetime.
+    #[cfg(any(windows, test))]
+    pub fn mark_session_end(&mut self) {
+        self.session_ending = true;
+    }
+
+    /// The shutdown has ended and the app is about to exit: takes what it
+    /// ends with.
     pub fn finish(&mut self) -> ExitIntent {
         self.phase = ExitPhase::Finished;
-        match std::mem::take(&mut self.restart) {
+        match std::mem::take(&mut self.restart) && !self.session_ending {
             true => ExitIntent::Restart,
             false => ExitIntent::Exit(self.code),
         }
     }
 
+    /// The owners have shut down for a caller that ends the process itself;
+    /// the app keeps running until then.
     pub fn cleaned_up(&mut self) {
         self.phase = ExitPhase::Finished;
     }
@@ -159,6 +185,11 @@ impl ExitBoundary {
         self.shutdown.send_replace(true);
     }
 
+    #[cfg(any(windows, test))]
+    pub(crate) fn mark_session_end(&self) {
+        self.gate.lock().mark_session_end();
+    }
+
     /// A failed updater cleanup leaves the app running. Only a successful
     /// cleanup can unlock installation and permanently stop accepting launches.
     fn finish_external_cleanup(&self, cleanup: anyhow::Result<()>) -> anyhow::Result<()> {
@@ -169,15 +200,14 @@ impl ExitBoundary {
     }
 }
 
-/// Handles an exit request on Tauri's event thread and starts shutdown
-/// asynchronously so the event loop remains available while owners drain.
+/// Decides one `RunEvent::ExitRequested`. Runs on the main thread and never
+/// waits there.
 pub fn on_exit_requested(app_handle: &AppHandle, code: Option<i32>, api: &ExitRequestApi) {
     let decision = app_handle
         .state::<ExitBoundary>()
         .gate
         .lock()
         .on_exit_requested(code);
-    tracing::debug!(?code, ?decision, "application exit request");
     match decision {
         ExitDecision::Prevent => api.prevent_exit(),
         ExitDecision::Shutdown => {
@@ -190,11 +220,13 @@ pub fn on_exit_requested(app_handle: &AppHandle, code: Option<i32>, api: &ExitRe
             }
         }
         ExitDecision::AllowUncleaned => {
-            tracing::warn!("restarting before shutdown finishes: Tauri cannot hold a restart")
+            tracing::warn!("restarting before the shutdown finished: Tauri cannot hold a restart")
         }
     }
 }
 
+/// Starts the one wait that ends the app: once every owner has shut down it
+/// exits again, and that exit goes through.
 fn start_shutdown(app_handle: &AppHandle) {
     app_handle.state::<ExitBoundary>().notify_shutdown();
     let (client, partial) = prepare_shutdown(app_handle);
@@ -276,8 +308,8 @@ fn prepare_shutdown(
     (client, partial)
 }
 
-/// Cancel the selected owner synchronously; the event loop stays available
-/// while the returned future drains its work and confirms core shutdown.
+/// Selects the composed client or partial startup owners, cancels synchronously,
+/// and returns their drain so the event loop stays available during cleanup.
 pub(crate) fn drain_shutdown_owners(
     client: Option<ChimeraClient>,
     partial: Option<crate::setup::StartupOwners>,
@@ -292,20 +324,28 @@ pub(crate) fn drain_shutdown_owners(
         None => {}
     }
     async move {
-        match owner {
-            Some(ShutdownOwner::Client(client)) => client.wait_shutdown().await,
-            Some(ShutdownOwner::Partial(owners)) => {
-                owners.wait_shutdown().await;
-                Ok(())
-            }
-            None => Ok(()),
+        if let Some(owner) = owner {
+            owner.wait_shutdown().await?;
         }
+        Ok(())
     }
 }
 
 enum ShutdownOwner {
     Client(ChimeraClient),
     Partial(crate::setup::StartupOwners),
+}
+
+impl ShutdownOwner {
+    async fn wait_shutdown(&self) -> anyhow::Result<()> {
+        match self {
+            Self::Client(client) => client.wait_shutdown().await,
+            Self::Partial(owners) => {
+                owners.wait_shutdown().await;
+                Ok(())
+            }
+        }
+    }
 }
 
 pub(crate) fn relaunch_args(
@@ -355,7 +395,10 @@ mod tests {
 
         let drain = drain_shutdown_owners(None, Some(partial.clone()));
         assert!(partial.shutdown.is_cancelled());
-        drain.await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(2), drain)
+            .await
+            .expect("a partial owner must drain after shutdown")
+            .unwrap();
         assert!(finished.load(Ordering::SeqCst));
     }
 
@@ -462,6 +505,64 @@ mod tests {
             gate.on_exit_requested(Some(0)),
             ExitDecision::Allow { relaunch: false }
         );
+    }
+
+    #[test]
+    fn a_session_end_suppresses_restart_before_and_during_shutdown() {
+        for session_first in [false, true] {
+            let mut gate = ExitGate::default();
+            if session_first {
+                gate.mark_session_end();
+            }
+            gate.request_restart();
+            assert_eq!(gate.on_exit_requested(Some(0)), ExitDecision::Shutdown);
+            gate.mark_session_end();
+            assert_eq!(gate.finish(), ExitIntent::Exit(0));
+            gate.request_restart();
+            assert_eq!(
+                gate.on_exit_requested(Some(0)),
+                ExitDecision::Allow { relaunch: false }
+            );
+        }
+    }
+
+    #[test]
+    fn a_confirmed_session_end_suppresses_restart_through_the_real_boundary() {
+        use crate::shutdown_hook::ExitTrigger;
+        use chimera_utils::process::{AtomicStopStrategy, StopStrategy};
+        use std::sync::atomic::Ordering;
+
+        for finished in [false, true] {
+            let boundary = ExitBoundary::default();
+            let mut stopped = boundary.subscribe_shutdown();
+            let strategy = AtomicStopStrategy::new(StopStrategy::default());
+            if finished {
+                boundary.finish_external_cleanup(Ok(())).unwrap();
+            }
+            boundary.request_restart();
+            let action = std::cell::Cell::new(None);
+            ExitTrigger::SessionEnd.request_exit(
+                &strategy,
+                || boundary.mark_session_end(),
+                || {
+                    action.set(Some(boundary.gate.lock().on_exit_requested(Some(0))));
+                },
+            );
+            assert_eq!(strategy.load(Ordering::Acquire), StopStrategy::Kill);
+            if finished {
+                assert_eq!(action.get(), Some(ExitDecision::Allow { relaunch: false }));
+            } else {
+                assert_eq!(action.get(), Some(ExitDecision::Shutdown));
+                boundary.notify_shutdown();
+                assert_eq!(boundary.gate.lock().finish(), ExitIntent::Exit(0));
+            }
+            assert!(*stopped.borrow_and_update());
+            boundary.request_restart();
+            assert_eq!(
+                boundary.gate.lock().on_exit_requested(Some(0)),
+                ExitDecision::Allow { relaunch: false }
+            );
+        }
     }
 
     #[test]

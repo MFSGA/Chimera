@@ -6,7 +6,6 @@ use chimera_core::traffic::{Profile, TrafficFileStorage, TrafficOwnerFactory};
 use chimera_os::system_dns::OsSystemDnsCache;
 use chimera_owner_support::shutdown::track_until_shutdown;
 use chimera_paths::PathResolver;
-use chimera_utils::process::{AtomicStopStrategy, StopStrategy};
 use snafu::ResultExt as _;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -282,8 +281,34 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         app_handle.clone(),
         main_thread_handoff,
     ));
+    // The root of the shutdown. Created here rather than in the client: the
+    // system proxy, hotkey and widget owners are built outside it.
     let shutdown = owners.shutdown.clone();
     let tasks = owners.tasks.clone();
+    let stop_strategy = Arc::new(chimera_utils::process::AtomicStopStrategy::new(
+        chimera_utils::process::StopStrategy::default(),
+    ));
+    #[cfg(target_os = "windows")]
+    {
+        let shutdown_handle = app_handle.clone();
+        let stop_strategy = Arc::clone(&stop_strategy);
+        if let Err(error) = super::shutdown_hook::setup_shutdown_hook(move |trigger| {
+            use tauri::Manager as _;
+
+            trigger.request_exit(
+                &stop_strategy,
+                || {
+                    shutdown_handle
+                        .state::<crate::utils::exit::ExitBoundary>()
+                        .mark_session_end()
+                },
+                || shutdown_handle.exit(0),
+            );
+        }) {
+            tracing::warn!(error = %snafu::Report::from_error(&error), "shutdown hook unavailable; continuing without it");
+        }
+    }
+
     let system_proxy_source: Arc<dyn chimera_contracts::net::SystemProxySource> =
         Arc::new(chimera_os::system_proxy_source::OsSystemProxySource);
     // Migrations and backup verification already ran before the Tauri builder.
@@ -306,8 +331,6 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     app.manage(tokio::sync::RwLock::new(
         crate::core::updater::UpdaterManager::new(),
     ));
-    let stop_strategy = Arc::new(AtomicStopStrategy::new(StopStrategy::default()));
-    app.manage(Arc::clone(&stop_strategy));
     let service_binary = chimera_os::service::service_binary(
         paths
             .app_install_dir()
