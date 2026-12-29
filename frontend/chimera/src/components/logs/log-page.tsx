@@ -1,15 +1,19 @@
-import { type RefObject } from 'react';
 import ClearLogButton from './clear-log-button';
 import { LogList } from './log-list';
+import { useLogContext } from './log-provider';
 
 export const LogPage = ({
-  scrollRef,
+  viewportElement,
 }: {
-  scrollRef: RefObject<HTMLElement>;
+  viewportElement: HTMLElement | null;
 }) => {
+  const { logLevel, filterText } = useLogContext();
   return (
     <>
-      <LogList scrollRef={scrollRef} />
+      <LogList
+        key={`${logLevel}:${filterText}`}
+        viewportElement={viewportElement}
+      />
 
       <ClearLogButton />
     </>

@@ -1,10 +1,6 @@
 import { type ClashLog } from '@chimera/interface';
 import { cn } from '@chimera/ui';
-import { Box, useColorScheme, type SxProps, type Theme } from '@mui/material';
-import { useAsyncEffect } from 'ahooks';
-import { useState, type CSSProperties } from 'react';
-import { formatAnsi } from '@/utils/shiki';
-import styles from './log-item.module.scss';
+import { Box, type SxProps, type Theme } from '@mui/material';
 
 const colorMapping: Record<string, SxProps<Theme>> = {
   debug: (theme) => ({
@@ -37,13 +33,6 @@ export const LogItem = ({
   value: ClashLog;
   className?: string;
 }) => {
-  const [payload, setPayload] = useState(value.payload);
-  const { mode } = useColorScheme();
-
-  useAsyncEffect(async () => {
-    setPayload(await formatAnsi(value.payload));
-  }, [value.payload]);
-
   return (
     <div
       className={cn('w-full p-4 pt-2 pb-0 font-mono select-text', className)}
@@ -60,18 +49,8 @@ export const LogItem = ({
         </Box>
       </div>
 
-      <div className="pb-2 text-wrap">
-        <div
-          className={cn(styles.item, mode === 'dark' && styles.dark)}
-          style={
-            {
-              '--item-font': 'var(--font-mono)',
-            } as CSSProperties
-          }
-          dangerouslySetInnerHTML={{
-            __html: payload,
-          }}
-        />
+      <div className="pb-2 [overflow-wrap:anywhere] whitespace-pre-wrap">
+        {value.payload}
       </div>
     </div>
   );

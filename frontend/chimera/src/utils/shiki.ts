@@ -28,17 +28,6 @@ export async function highlightJson(code: string) {
   });
 }
 
-export async function formatAnsi(str: string) {
-  const instance = await getShikiSingleton();
-  return instance.codeToHtml(str, {
-    lang: 'ansi',
-    themes: {
-      dark: 'nord',
-      light: 'min-light',
-    },
-  });
-}
-
 const shellGrammar = () => import('shiki/langs/shell.mjs');
 const yamlGrammar = () => import('shiki/langs/yaml.mjs');
 
