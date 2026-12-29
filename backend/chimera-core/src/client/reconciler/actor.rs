@@ -101,6 +101,13 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
         myself: ActorRef<Self::Msg>,
         args: Self::Arguments,
     ) -> Result<Self::State, ActorProcessingErr> {
+        let mut runtime = RuntimeReconcilerState::default();
+        runtime.service_release_debt.observe_preference(
+            args.workflow
+                .lifecycle()
+                .startup_application_config()
+                .enable_service_mode,
+        );
         Ok(RuntimeReconcilerMailbox {
             mailbox: Mailbox::new(args.status, args.startup_owner_unproven_shared),
             timers: MailboxTimers::new(&myself, RECOVERY_INTERVAL, || Message::ServiceRecoveryTick),
@@ -112,7 +119,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
             startup_retry_lease_failure_observer: None,
             service_status: args.service_status,
             service: args.service,
-            runtime: RuntimeReconcilerState::default(),
+            runtime,
             source_authority: args.source_authority,
             service_recovery_inflight: false,
             startup_recovery_pending: args.startup_recovery_pending,
@@ -231,6 +238,9 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     .await
                     .expect("matched active lifecycle operation");
                     let verified_running = round.verified_running;
+                    state.runtime.service_release_debt.observe_preference(
+                        lifecycle.startup_application_config().enable_service_mode,
+                    );
                     state.runtime.observe_round_connection(&round);
                     // Legacy SetConfig UI messages describe the outcome of
                     // Core refresh, not source persistence. Checked Clash

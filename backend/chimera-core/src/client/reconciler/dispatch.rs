@@ -739,6 +739,14 @@ mod tests {
     fn release_debt_waits_for_explicit_retry_after_queue_capacity_failure() {
         let mut mailbox = mailbox();
         let mut runtime = RuntimeReconcilerState::default();
+        runtime.service_release_debt.observe_preference(false);
+        mailbox.observe_release(&mut runtime, ReleaseObservation::Owed, false);
+        assert!(
+            mailbox.pending.is_empty(),
+            "local startup must leave the daemon running"
+        );
+        runtime.service_release_debt.observe_preference(true);
+        runtime.service_release_debt.observe_preference(false);
         for _ in 0..MAX_PENDING {
             assert!(mailbox.push_background(Command::Reconcile));
         }
