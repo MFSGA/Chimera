@@ -4,10 +4,9 @@ use chimera_contracts::core_version::CoreVersionReader;
 use chimera_diagnose::{
     Action, Event, Step,
     archive::{Archive, LOG_CAP},
-    report::{CoreInfo, PageCapabilities, Report, WebviewInfo},
+    report::{CoreInfo, PageCapabilities, Report},
 };
 use std::{
-    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -31,30 +30,6 @@ fn initial_report(page: PageCapabilities) -> Report {
     report
 }
 
-fn collect_webview_info() -> WebviewInfo {
-    let engine = if cfg!(windows) {
-        "WebView2"
-    } else if cfg!(target_os = "macos") {
-        "WKWebView"
-    } else {
-        "WebKitGTK"
-    };
-    let (version, version_error) = match tauri::webview_version() {
-        Ok(version) => (Some(version), None),
-        Err(error) => (None, Some(error.to_string())),
-    };
-    WebviewInfo {
-        engine: engine.into(),
-        version,
-        version_error,
-        // Arbitrary environment values may contain private paths or credentials.
-        browser_args: None,
-        env: BTreeMap::new(),
-        tauri_version: tauri::VERSION.into(),
-        wry_version: option_env!("WRY_VERSION").unwrap_or("unknown").into(),
-    }
-}
-
 fn diagnose(
     logs: &Path,
     client: ChimeraClient,
@@ -76,7 +51,7 @@ fn diagnose(
         (
             Step::Webview,
             Box::new(|_, report, _| {
-                let webview = collect_webview_info();
+                let webview = crate::window::collect_webview_info();
                 let error = webview.version_error.clone();
                 report.webview(webview);
                 error.map_or(Ok(()), Err)

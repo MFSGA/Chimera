@@ -268,6 +268,39 @@ impl ChimeraClient {
             .context("runtime reconciler is not connected")
     }
 
+    /// Saves geometry for a window kind and waits for the commit.
+    pub async fn save_window_geometry(
+        &self,
+        label: &str,
+        geometry: chimera_config::state::window::WindowState,
+    ) -> Result<()> {
+        self.inner
+            .session_state
+            .save_window(label, geometry)
+            .await?;
+        Ok(())
+    }
+
+    /// Returns the last saved geometry for a window kind.
+    pub fn window_geometry(
+        &self,
+        label: &str,
+    ) -> Option<chimera_config::state::window::WindowState> {
+        self.inner.session_state.window_geometry(label)
+    }
+
+    /// Queues a geometry save for a window kind.
+    pub fn queue_window_geometry_save(
+        &self,
+        label: &str,
+        geometry: chimera_config::state::window::WindowState,
+    ) -> Result<()> {
+        self.inner
+            .session_state
+            .queue_window_save(label, geometry)?;
+        Ok(())
+    }
+
     pub async fn start_core(&self) -> Result<()> {
         self.runtime_reconciler()?.start_core().await
     }

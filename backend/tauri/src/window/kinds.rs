@@ -1,14 +1,13 @@
-//! The kinds of window Chimera opens. WindowManager owns their lifecycle,
-//! while these definitions keep the URL, appearance, and per-kind close policy.
-//! Based on ref/backend/tauri/src/window/kinds.rs at 59724e85c.
+//! The kinds of window this app opens: what each looks like, where it loads
+//! from, and how it reacts to its own events. [`WindowManager`] does the rest.
 
 use super::{
     AppWindow, WindowConfig, WindowManager, WindowParams, WindowParamsBuilder,
     build_url_with_params,
-    close::{WindowCloseOverride, WindowCloseSettings},
 };
-use crate::config::{Config, chimera::WindowState};
-use anyhow::{Result, anyhow};
+use anyhow::Result;
+use chimera_config::application::{WindowCloseOverride, WindowCloseSettings};
+use std::collections::HashMap;
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewWindow, WindowEvent};
 
 /// Decides when the webview tray menu is dismissed on focus loss, from the
@@ -74,27 +73,7 @@ impl TrayMenuWindowController {
     }
 }
 
-/// Both Chimera UIs share the same persisted main-window geometry. The typed
-/// SessionState snapshot is authoritative; use the legacy Verge state only
-/// before the client is registered in Tauri's state container.
-fn initial_main_window_state(app_handle: &AppHandle) -> Option<WindowState> {
-    match app_handle.try_state::<crate::client::ChimeraClient>() {
-        Some(client) => client.main_window_geometry().map(legacy_window_state),
-        None => Config::verge().latest().window_size_state.clone(),
-    }
-}
-
-fn legacy_window_state(state: chimera_config::state::window::WindowState) -> WindowState {
-    WindowState {
-        width: state.width,
-        height: state.height,
-        x: state.x,
-        y: state.y,
-        maximized: state.maximized,
-        fullscreen: state.fullscreen,
-    }
-}
-
+/// Main window implementation (new UI)
 #[derive(Clone)]
 pub struct MainWindow;
 
@@ -102,32 +81,44 @@ impl AppWindow for MainWindow {
     fn label(&self) -> &str {
         crate::consts::MAIN_WINDOW_LABEL
     }
+
     fn title(&self) -> &str {
         crate::consts::APP_NAME
     }
+
     fn url(&self) -> &str {
         "/main"
     }
+
     fn config(&self) -> WindowConfig {
         WindowConfig::new()
             .singleton(true)
-            .default_size(800.0, 636.0)
+            .default_size(1152.0, 700.0)
             .min_size(400.0, 600.0)
             .center(true)
     }
-    fn get_window_state(&self, app_handle: &AppHandle) -> Option<WindowState> {
-        initial_main_window_state(app_handle)
+
+    fn geometry_key(&self) -> Option<&str> {
+        Some(crate::consts::MAIN_WINDOW_LABEL)
     }
+
     fn close_override(&self, settings: &WindowCloseSettings) -> WindowCloseOverride {
         settings.main
     }
-    fn on_dismissed(&self, window: &tauri::WebviewWindow) {
-        crate::log_err!(crate::window::queue_window_state_save(window));
+
+    fn on_dismissed(&self, _window: &WebviewWindow) {
+        log::debug!(target: "app", "window dismissed");
+        #[cfg(target_os = "macos")]
+        if !_window
+            .state::<WindowManager>()
+            .is_wanted(crate::consts::LEGACY_WINDOW_LABEL)
+        {
+            crate::utils::dock::macos::hide_dock_icon();
+        }
     }
 }
 
-/// Chimera's retained original UI; it uses the same manager and application
-/// client as MainWindow, rather than owning an alternative business lifecycle.
+/// Chimera's Legacy interface shares the main window's geometry.
 #[derive(Clone)]
 pub struct LegacyWindow;
 
@@ -148,71 +139,107 @@ impl AppWindow for LegacyWindow {
             .min_size(400.0, 600.0)
             .center(true)
     }
-    fn get_window_state(&self, app_handle: &AppHandle) -> Option<WindowState> {
-        initial_main_window_state(app_handle)
+    fn geometry_key(&self) -> Option<&str> {
+        Some(crate::consts::MAIN_WINDOW_LABEL)
     }
+
     fn close_override(&self, settings: &WindowCloseSettings) -> WindowCloseOverride {
         settings.main
     }
-    fn on_dismissed(&self, window: &tauri::WebviewWindow) {
-        crate::log_err!(crate::window::queue_window_state_save(window));
+
+    fn on_dismissed(&self, _window: &WebviewWindow) {
+        #[cfg(target_os = "macos")]
+        if !_window
+            .state::<WindowManager>()
+            .is_wanted(crate::consts::MAIN_WINDOW_LABEL)
+        {
+            crate::utils::dock::macos::hide_dock_icon();
+        }
     }
 }
 
-/// Ref-compatible editor kind with Chimera's existing labels and routes.
-#[derive(Clone, Debug)]
-pub struct EditorWindow {
-    label: String,
-    title: &'static str,
-    url: &'static str,
-}
-
-#[derive(Clone, Copy, Debug, serde::Deserialize, specta::Type)]
+/// Type of content the editor window displays.
+/// Used to derive the window label (for singleton logic) and URL path params.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
 pub enum EditorWindowType {
     Profile,
     CssEditor,
 }
 
+impl EditorWindowType {
+    /// Stable string used to build the window label suffix.
+    fn label_suffix(&self) -> &str {
+        match self {
+            Self::Profile => "profile",
+            Self::CssEditor => "css",
+        }
+    }
+
+    fn type_str(&self) -> &str {
+        match self {
+            Self::Profile => "profile",
+            Self::CssEditor => "css",
+        }
+    }
+}
+
+/// Editor window
+#[derive(Clone)]
+pub struct EditorWindow {
+    label: String,
+    window_type: EditorWindowType,
+}
+
 impl EditorWindow {
+    /// The editor for `window_type`, with the URL parameters that open it.
     pub fn for_type(
         window_type: EditorWindowType,
         uid: Option<&str>,
     ) -> Result<(Self, Option<WindowParams>)> {
-        match window_type {
+        let window = match &window_type {
             EditorWindowType::Profile => {
-                let uid = uid.ok_or_else(|| anyhow!("uid required for profile editor"))?;
-                Ok((
-                    Self {
-                        label: format!("profile-editor-{uid}"),
-                        title: "Profile Editor",
-                        url: "/editor/profile",
-                    },
-                    WindowParamsBuilder::new().param("uid", uid).build(),
-                ))
+                let uid = uid.ok_or_else(|| anyhow::anyhow!("uid required for Profile editor"))?;
+                Self::profile(uid)
             }
             EditorWindowType::CssEditor => {
-                let label = match uid {
-                    Some(uid)
-                        if !uid.is_empty()
-                            && uid
-                                .bytes()
-                                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') =>
-                    {
-                        format!("editor-css-{uid}")
-                    }
-                    Some(_) => return Err(anyhow!("invalid CSS editor uid")),
-                    None => "editor-css".into(),
-                };
-                Ok((
-                    Self {
-                        label,
-                        title: "Clash Chimera - CSS Editor",
-                        url: "/editor/css",
-                    },
-                    uid.and_then(|uid| WindowParamsBuilder::new().param("uid", uid).build()),
-                ))
+                if let Some(uid) = uid
+                    && (uid.is_empty()
+                        || !uid
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_'))
+                {
+                    return Err(anyhow::anyhow!("invalid CSS editor uid"));
+                }
+                Self::css_editor(uid)
             }
+        };
+        let mut builder = WindowParamsBuilder::new().param("type", window_type.type_str());
+        if let Some(u) = uid {
+            builder = builder.param("uid", u);
+        }
+        Ok((window, builder.build()))
+    }
+
+    /// One editing session per profile uid.
+    fn profile(uid: &str) -> Self {
+        Self {
+            label: format!("profile-editor-{uid}"),
+            window_type: EditorWindowType::Profile,
+        }
+    }
+
+    /// CSS editor — singleton per custom CSS item uid.
+    fn css_editor(uid: Option<&str>) -> Self {
+        let base = format!(
+            "{}-{}",
+            crate::consts::EDITOR_WINDOW_LABEL,
+            EditorWindowType::CssEditor.label_suffix()
+        );
+        Self {
+            // Legacy can open the global CSS editor without an item id.
+            label: uid.map(|uid| format!("{base}-{uid}")).unwrap_or(base),
+            window_type: EditorWindowType::CssEditor,
         }
     }
 }
@@ -221,86 +248,54 @@ impl AppWindow for EditorWindow {
     fn label(&self) -> &str {
         &self.label
     }
+
     fn title(&self) -> &str {
-        self.title
-    }
-    fn url(&self) -> &str {
-        self.url
-    }
-    fn url_with_params(&self, params: Option<&WindowParams>) -> String {
-        build_url_with_params(self.url(), params)
-    }
-    fn config(&self) -> WindowConfig {
-        match self.url {
-            "/editor/profile" => WindowConfig::new()
-                .singleton(true)
-                .default_size(960.0, 680.0)
-                .min_size(600.0, 400.0)
-                .center(true),
-            _ => WindowConfig::new()
-                .singleton(true)
-                .default_size(800.0, 636.0)
-                .min_size(400.0, 500.0)
-                .center(true),
+        match self.window_type {
+            EditorWindowType::Profile => "Profile Editor",
+            EditorWindowType::CssEditor => "Clash Chimera - CSS Editor",
         }
     }
-    fn get_window_state(&self, _app_handle: &AppHandle) -> Option<WindowState> {
-        None
+
+    fn url(&self) -> &str {
+        "/editor"
     }
+
+    fn url_with_params(&self, params: Option<&HashMap<String, String>>) -> String {
+        let editor_type = params
+            .and_then(|params| params.get("type"))
+            .map(String::as_str)
+            .unwrap_or_else(|| self.window_type.type_str());
+
+        let query_params = params.map(|params| {
+            params
+                .iter()
+                .filter(|(key, _)| key.as_str() != "type")
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        });
+
+        build_url_with_params(
+            &format!("{}/{}", self.url(), editor_type),
+            query_params.as_ref(),
+        )
+    }
+
+    fn config(&self) -> WindowConfig {
+        // Another instance could overwrite an open draft or take the label
+        // of a different uid ending in "-1".
+        WindowConfig::new()
+            .singleton(true)
+            .default_size(800.0, 636.0)
+            .min_size(400.0, 500.0)
+            .center(true)
+    }
+
+    fn geometry_key(&self) -> Option<&str> {
+        Some(crate::consts::EDITOR_WINDOW_LABEL)
+    }
+
     fn close_override(&self, settings: &WindowCloseSettings) -> WindowCloseOverride {
         settings.editor
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn typed_main_geometry_maps_to_existing_window_state_shape() {
-        let typed = chimera_config::state::window::WindowState {
-            width: 1180,
-            height: 790,
-            x: -22,
-            y: 140,
-            maximized: true,
-            fullscreen: false,
-        };
-        let legacy = legacy_window_state(typed);
-        assert_eq!((legacy.width, legacy.height), (1180, 790));
-        assert_eq!((legacy.x, legacy.y), (-22, 140));
-        assert!(legacy.maximized);
-        assert!(!legacy.fullscreen);
-    }
-
-    #[test]
-    fn retained_editor_urls_and_labels_are_unchanged() {
-        let (profile, params) =
-            EditorWindow::for_type(EditorWindowType::Profile, Some("a/b")).unwrap();
-        assert_eq!(profile.label(), "profile-editor-a/b");
-        assert_eq!(
-            profile.url_with_params(params.as_ref()),
-            "/editor/profile?uid=a%2Fb"
-        );
-        let (css, params) = EditorWindow::for_type(EditorWindowType::CssEditor, None).unwrap();
-        assert_eq!(css.label(), "editor-css");
-        assert_eq!(css.url_with_params(params.as_ref()), "/editor/css");
-        let (item_css, params) =
-            EditorWindow::for_type(EditorWindowType::CssEditor, Some("item_123")).unwrap();
-        assert_eq!(item_css.label(), "editor-css-item_123");
-        assert_eq!(
-            item_css.url_with_params(params.as_ref()),
-            "/editor/css?uid=item_123"
-        );
-        assert!(EditorWindow::for_type(EditorWindowType::CssEditor, Some("invalid/item")).is_err());
-        assert!(EditorWindow::for_type(EditorWindowType::Profile, None).is_err());
-
-        let (profile_with_space, params) =
-            EditorWindow::for_type(EditorWindowType::Profile, Some("my profile&1")).unwrap();
-        assert_eq!(
-            profile_with_space.url_with_params(params.as_ref()),
-            "/editor/profile?uid=my%20profile%261"
-        );
     }
 }
 
@@ -348,10 +343,6 @@ impl AppWindow for TrayMenuWindow {
             // Its focus loss dismisses it, so only the focus it gets when it
             // is shown may count as its first.
             .focused_on_create(false)
-    }
-
-    fn get_window_state(&self, _app_handle: &AppHandle) -> Option<WindowState> {
-        None
     }
 
     fn close_override(&self, settings: &WindowCloseSettings) -> WindowCloseOverride {
@@ -529,6 +520,118 @@ fn place_tray_menu_window(win: &WebviewWindow, cursor: PhysicalPosition<f64>) {
         x: x as i32,
         y: y as i32,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_main_geometry_maps_to_existing_window_state_shape() {
+        let typed = chimera_config::state::window::WindowState {
+            width: 1180,
+            height: 790,
+            x: -22,
+            y: 140,
+            maximized: true,
+            fullscreen: false,
+        };
+        let mut state = chimera_config::state::PersistentState::default();
+        state.window_state.insert(
+            chimera_config::state::window::WindowLabel(crate::consts::MAIN_WINDOW_LABEL.into()),
+            typed,
+        );
+        let mut draft = crate::config::chimera::IVerge::default();
+        crate::bridge::window::apply_session_state_to_legacy_verge(&mut draft, &state).unwrap();
+        let legacy = draft.window_size_state.unwrap();
+        assert_eq!((legacy.width, legacy.height), (1180, 790));
+        assert_eq!((legacy.x, legacy.y), (-22, 140));
+        assert!(legacy.maximized);
+        assert!(!legacy.fullscreen);
+    }
+
+    #[test]
+    fn retained_editor_urls_and_labels_are_unchanged() {
+        let (profile, params) =
+            EditorWindow::for_type(EditorWindowType::Profile, Some("a/b")).unwrap();
+        assert_eq!(profile.label(), "profile-editor-a/b");
+        assert_eq!(
+            profile.url_with_params(params.as_ref()),
+            "/editor/profile?uid=a%2Fb"
+        );
+        let (css, params) = EditorWindow::for_type(EditorWindowType::CssEditor, None).unwrap();
+        assert_eq!(css.label(), "editor-css");
+        assert_eq!(css.url_with_params(params.as_ref()), "/editor/css");
+        let (item_css, params) =
+            EditorWindow::for_type(EditorWindowType::CssEditor, Some("item_123")).unwrap();
+        assert_eq!(item_css.label(), "editor-css-item_123");
+        assert_eq!(
+            item_css.url_with_params(params.as_ref()),
+            "/editor/css?uid=item_123"
+        );
+        assert!(EditorWindow::for_type(EditorWindowType::CssEditor, Some("invalid/item")).is_err());
+        assert!(EditorWindow::for_type(EditorWindowType::Profile, None).is_err());
+
+        let (profile_with_space, params) =
+            EditorWindow::for_type(EditorWindowType::Profile, Some("my profile&1")).unwrap();
+        assert_eq!(
+            profile_with_space.url_with_params(params.as_ref()),
+            "/editor/profile?uid=my%20profile%261"
+        );
+    }
+
+    #[test]
+    fn a_css_editor_is_opened_once_per_item() {
+        let (first, _) = EditorWindow::for_type(EditorWindowType::CssEditor, Some("a")).unwrap();
+        let (again, _) = EditorWindow::for_type(EditorWindowType::CssEditor, Some("a")).unwrap();
+        let (second, _) = EditorWindow::for_type(EditorWindowType::CssEditor, Some("b")).unwrap();
+
+        assert_eq!(first.label(), again.label());
+        assert_ne!(first.label(), second.label());
+        assert!(first.config().singleton);
+    }
+
+    #[test]
+    fn a_profile_editor_reopens_its_own_draft_without_taking_a_neighboring_uid() {
+        use crate::window::table::{Opened, WindowTable};
+
+        let mut windows = WindowTable::default();
+        for uid in ["a", "a-1"] {
+            let (editor, _) = EditorWindow::for_type(EditorWindowType::Profile, Some(uid)).unwrap();
+            assert_eq!(
+                windows.open(editor.label(), editor.config().singleton, ()),
+                Opened::Build(format!("profile-editor-{uid}")),
+            );
+            assert_eq!(windows.built(editor.label()), Some(true));
+        }
+        let (again, _) = EditorWindow::for_type(EditorWindowType::Profile, Some("a")).unwrap();
+        assert_eq!(
+            windows.open(again.label(), again.config().singleton, ()),
+            Opened::Existing("profile-editor-a".into())
+        );
+        assert_eq!(windows.instances("profile-editor-a"), ["profile-editor-a"]);
+        assert_eq!(
+            windows.instances("profile-editor-a-1"),
+            ["profile-editor-a-1"]
+        );
+    }
+
+    #[test]
+    fn window_kinds_choose_geometry_memory() {
+        let (profile, _) = EditorWindow::for_type(EditorWindowType::Profile, Some("a")).unwrap();
+        let (css, _) = EditorWindow::for_type(EditorWindowType::CssEditor, Some("b")).unwrap();
+        assert_eq!(
+            MainWindow.geometry_key(),
+            Some(crate::consts::MAIN_WINDOW_LABEL)
+        );
+        assert_eq!(
+            profile.geometry_key(),
+            Some(crate::consts::EDITOR_WINDOW_LABEL)
+        );
+        assert_eq!(css.geometry_key(), profile.geometry_key());
+        assert_eq!(TrayMenuWindow { cursor: None }.geometry_key(), None);
+        assert_eq!(LegacyWindow.geometry_key(), MainWindow.geometry_key());
+    }
 }
 
 #[cfg(test)]

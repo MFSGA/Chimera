@@ -45,7 +45,31 @@ fn build_tauri() {
     }
 }
 
+#[derive(Deserialize)]
+struct CargoLock {
+    package: Vec<LockedPackage>,
+}
+
+#[derive(Deserialize)]
+struct LockedPackage {
+    name: String,
+    version: String,
+}
+
 fn main() {
+    println!("cargo:rerun-if-changed=../Cargo.lock");
+    let wry_version = std::fs::read_to_string("../Cargo.lock")
+        .ok()
+        .and_then(|source| toml::from_str::<CargoLock>(&source).ok())
+        .and_then(|lock| {
+            lock.package
+                .into_iter()
+                .find(|package| package.name == "wry")
+        })
+        .map(|package| package.version)
+        .unwrap_or_else(|| "unknown".to_owned());
+    println!("cargo:rustc-env=WRY_VERSION={wry_version}");
+
     // The locked tauri-build version uses this variable to change native link
     // outputs but does not ask Cargo to rerun this script when it changes.
     println!("cargo:rerun-if-env-changed=STATIC_VCRUNTIME");

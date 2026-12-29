@@ -397,10 +397,8 @@ fn prepare_shutdown(
     let client = app_handle
         .try_state::<ChimeraClient>()
         .map(|state| state.inner().clone());
-    if client.is_some() {
-        if let Err(error) = crate::window::save_window_geometries(app_handle) {
-            tracing::warn!(%error, "failed to queue final window geometry before shutdown");
-        }
+    if let Some(windows) = app_handle.try_state::<crate::window::WindowManager>() {
+        windows.save_window_geometries();
     }
     let partial = app_handle
         .try_state::<crate::setup::StartupOwners>()

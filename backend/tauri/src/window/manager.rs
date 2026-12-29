@@ -1,23 +1,27 @@
-//! Owns the lifecycle of every window: creates hidden, shows after the
-//! frontend reports ready, and retires/destroys from the window state table.
-//! Follows ref/backend/tauri/src/window/manager.rs at 59724e85c.
+//! Owns the lifecycle of every window: builds it hidden, shows it once its
+//! frontend reports ready, and forgets it when it is destroyed. Tauri window
+//! operations are issued only from here.
 
 use super::{
-    AppWindow, WindowHooks, WindowParams,
-    close::WindowCloseBehavior,
-    engine,
-    table::{Opened, WindowTable},
+    AppWindow, WindowHooks, WindowParams, engine,
+    table::{Opened, WindowPresentation, WindowTable},
 };
+use crate::{log_err, trace_err};
 use anyhow::Result;
+use chimera_config::application::WindowCloseBehavior;
 use parking_lot::Mutex;
 use std::{sync::Arc, time::Duration};
 use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent};
 
+/// How long a window may stay hidden waiting for its frontend before it is
+/// shown anyway, so a crashed or hung webview cannot leave it invisible.
 const READY_FALLBACK: Duration = Duration::from_secs(10);
 
 type Table = WindowTable<Arc<dyn WindowHooks>>;
 
-/// This lock guards only lifecycle facts; never hold it while invoking Tauri.
+/// A GUI-crate adapter, managed as Tauri state by the composition root. The
+/// lock guards the table only: hold it just to read or write facts, never
+/// while calling Tauri or queueing an apply.
 pub struct WindowManager {
     app_handle: AppHandle,
     table: Mutex<Table>,
@@ -31,57 +35,182 @@ impl WindowManager {
         }
     }
 
+    /// Opens a window of this kind: builds it hidden, or asks the existing one
+    /// to be shown.
     pub fn open<K: AppWindow>(&self, kind: &K, params: Option<WindowParams>) -> Result<String> {
+        self.request_open(kind, params, false)
+            .map(|(label, _)| label)
+    }
+
+    /// Waits for a requested window's native presentation, including any in-flight build.
+    pub(crate) fn open_presented<K: AppWindow>(&self, kind: &K) -> Result<WindowPresentation> {
+        let (_, confirmation) = self.request_open(kind, None, true)?;
+        Ok(confirmation.expect("confirmation was requested"))
+    }
+
+    fn request_open<K: AppWindow>(
+        &self,
+        kind: &K,
+        params: Option<WindowParams>,
+        confirm: bool,
+    ) -> Result<(String, Option<WindowPresentation>)> {
         let hooks: Arc<dyn WindowHooks> = Arc::new(kind.clone());
-        let opened = self
-            .table
-            .lock()
-            .open(kind.label(), kind.config().singleton, hooks);
-        match opened {
+        let (opened, confirmation, joined) = {
+            let mut table = self.table.lock();
+            let opened = table.open(kind.label(), kind.config().singleton, hooks);
+            let (Opened::Existing(label) | Opened::Build(label)) = &opened;
+            let joined = confirm && table.presentation(label).is_some();
+            let confirmation = confirm.then(|| table.subscribe_presentation(label));
+            (opened, confirmation, joined)
+        };
+        let label = match opened {
             Opened::Existing(label) => {
-                tracing::debug!("{} window already opened; focus it if ready", label);
-                self.queue_apply(&label);
-                Ok(label)
+                tracing::debug!("{} window is already opened, try to focus it", label);
+                if !joined {
+                    self.queue_apply(&label);
+                }
+                label
             }
             Opened::Build(label) => {
-                self.create(kind, &label, params)?;
-                Ok(label)
+                let created = self.create(kind, &label, params);
+                // Creation publishes any failure to all presentation subscribers.
+                if !confirm {
+                    created?;
+                }
+                label
             }
-        }
+        };
+        Ok((label, confirmation))
     }
 
+    /// The frontend of `label` has rendered.
     pub fn report_ready(&self, label: &str) {
-        let first = self.table.lock().ready(label);
-        match first {
-            Some(true) => {
-                tracing::debug!("Window '{label}' is ready");
-                self.queue_apply(label);
-            }
-            Some(false) => {}
-            None => tracing::warn!("Window '{label}' reported ready but is not known"),
-        }
+        self.ready(label);
     }
 
+    /// Closes the window: it is no longer wanted. Applying that destroys or
+    /// hides it. The native close is never called from here: it would come
+    /// back as a close request that cannot be told from the user's, and
+    /// could undo a later open.
     pub fn close(&self, label: &str) {
-        if self.table.lock().unwant(label) {
+        let changed = self.table.lock().unwant(label);
+        if changed {
             self.queue_apply(label);
         }
     }
 
+    /// Whether the window is wanted: opened and not closed since.
     pub fn is_wanted(&self, label: &str) -> bool {
         self.table.lock().wanted(label)
     }
 
+    /// The labels of the windows opened under `base_label`.
     pub fn instances(&self, base_label: &str) -> Vec<String> {
         self.table.lock().instances(base_label)
     }
 
+    /// Saves a managed window's geometry before returning.
+    pub async fn save_window_geometry(&self, label: &str) -> Result<()> {
+        let hooks = self
+            .table
+            .lock()
+            .window_hooks()
+            .into_iter()
+            .find(|(entry_label, _)| entry_label == label)
+            .map(|(_, hooks)| hooks);
+        if let (Some(hooks), Some(window)) = (hooks, self.app_handle.get_webview_window(label)) {
+            if let Some((key, geometry)) = hooks.geometry(&window)? {
+                self.app_handle
+                    .state::<chimera_core::client::ChimeraClient>()
+                    .save_window_geometry(&key, geometry)
+                    .await?;
+                // Older Chimera releases read the main window from the legacy mirror.
+                if key == crate::consts::MAIN_WINDOW_LABEL {
+                    crate::config::core::Config::verge().data().save_file()?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Queues geometry for all currently managed windows before shutdown.
+    pub fn save_window_geometries(&self) {
+        let entries = self.table.lock().window_hooks();
+        let mut windows: Vec<_> = entries
+            .into_iter()
+            .filter_map(|(label, hooks)| {
+                let window = self.app_handle.get_webview_window(&label)?;
+                window
+                    .is_visible()
+                    .unwrap_or(false)
+                    .then_some((window, hooks))
+            })
+            .collect();
+        // Main and Legacy share one key. A maximized capture inherits
+        // the previous normal bounds, so queue just one of the two.
+        if let Some(client) = self
+            .app_handle
+            .try_state::<chimera_core::client::ChimeraClient>()
+        {
+            let preferred =
+                crate::desktop::first_run::window_label(client.app_config_snapshot().window_type);
+            if windows
+                .iter()
+                .any(|(window, _)| window.label() == preferred)
+            {
+                windows.retain(|(window, _)| {
+                    window.label() == preferred
+                        || !matches!(
+                            window.label(),
+                            crate::consts::MAIN_WINDOW_LABEL | crate::consts::LEGACY_WINDOW_LABEL
+                        )
+                });
+            }
+        }
+        // Windows of one kind share a key. Save the focused one last.
+        windows.sort_by_key(|(window, _)| window.is_focused().unwrap_or(false));
+        for (window, hooks) in windows {
+            log_err!(
+                hooks.queue_geometry_save(&window),
+                "failed to save window geometry"
+            );
+        }
+    }
+
+    fn ready(&self, label: &str) {
+        let first = self.table.lock().ready(label);
+        match first {
+            Some(true) => {
+                tracing::debug!("Window '{}' is ready", label);
+                self.queue_apply(label);
+            }
+            Some(false) => {}
+            None => tracing::warn!("Window '{}' reported ready but is not known", label),
+        }
+    }
+
+    /// Queues an apply of the window's facts. Always queued, never run inline:
+    /// the caller may be a window listener, which wry calls with the window's
+    /// listener list locked, or hold a lock of its own.
     fn queue_apply(&self, label: &str) {
         let handle = self.app_handle.clone();
-        let label = label.to_owned();
+        let label = label.to_string();
+        let attempt = self.table.lock().presentation(&label);
         tauri::async_runtime::spawn(async move {
             let on_main = handle.clone();
-            crate::log_err!(handle.run_on_main_thread(move || apply(&on_main, &label)));
+            let apply_label = label.clone();
+            if let Err(error) = handle.run_on_main_thread(move || apply(&on_main, &apply_label)) {
+                tracing::error!(%error, %label, "failed to apply window state");
+                if let Some(attempt) = attempt
+                    && let Some(windows) = handle.try_state::<WindowManager>()
+                {
+                    windows.table.lock().complete_presentation(
+                        &label,
+                        &attempt,
+                        Err(error.to_string()),
+                    );
+                }
+            }
         });
     }
 
@@ -93,127 +222,196 @@ impl WindowManager {
     ) -> Result<()> {
         let app_handle = &self.app_handle;
         let config = kind.config();
-        let window_state = kind.get_window_state(app_handle);
-        let mut builder = tauri::WebviewWindowBuilder::new(
-            app_handle,
-            label,
-            tauri::WebviewUrl::App(kind.url_with_params(params.as_ref()).into()),
-        )
-        .title(kind.title())
-        .fullscreen(false)
-        .always_on_top(super::resolve_always_on_top(&config))
-        .resizable(config.resizable)
-        .skip_taskbar(config.skip_taskbar)
-        .focused(config.focused_on_create)
-        .disable_drag_drop_handler()
-        // WindowManager reveals the window after its frontend reports ready.
-        .visible(false);
+        let base_label = kind.label();
 
-        if let Some((width, height)) = config.min_size {
-            builder = builder.min_inner_size(width, height);
+        let always_on_top = config.always_on_top.unwrap_or_else(|| {
+            app_handle
+                .try_state::<chimera_core::client::ChimeraClient>()
+                .is_some_and(|client| client.app_config_snapshot().always_on_top)
+        });
+
+        // Build URL with params
+        let url = kind.url_with_params(params.as_ref());
+
+        tracing::debug!("create {} window (label: {})...", base_label, label);
+
+        let mut builder =
+            tauri::WebviewWindowBuilder::new(app_handle, label, tauri::WebviewUrl::App(url.into()))
+                .title(kind.title())
+                .fullscreen(false)
+                .always_on_top(always_on_top)
+                .resizable(config.resizable)
+                .skip_taskbar(config.skip_taskbar)
+                .focused(config.focused_on_create)
+                .disable_drag_drop_handler()
+                // Shown by `reveal`, once the frontend has rendered.
+                .visible(false);
+
+        // Apply min/max size
+        if let Some((w, h)) = config.min_size {
+            builder = builder.min_inner_size(w, h);
         }
-        if let Some((width, height)) = config.max_size {
-            builder = builder.max_inner_size(width, height);
+        if let Some((w, h)) = config.max_size {
+            builder = builder.max_inner_size(w, h);
         }
 
-        if window_state.is_some() {
-            builder = builder
-                .inner_size(
-                    super::RESTORE_PLACEHOLDER_SIZE.0,
-                    super::RESTORE_PLACEHOLDER_SIZE.1,
-                )
-                .position(0.0, 0.0);
-        } else {
-            let (width, height) = super::default_inner_size(config.default_size);
-            builder = builder.inner_size(width, height);
-
-            if config.center {
-                builder = builder.center();
+        let win_state = &kind.get_window_state(app_handle);
+        match win_state {
+            Some(_) => {
+                builder = builder.inner_size(800., 800.).position(0., 0.);
             }
-        }
+            _ => {
+                let (default_width, default_height) = config.default_size;
+
+                #[cfg(target_os = "windows")]
+                {
+                    builder = builder.inner_size(default_width, default_height);
+                }
+
+                #[cfg(target_os = "macos")]
+                {
+                    // macOS has slightly different height due to title bar
+                    builder = builder.inner_size(default_width, default_height + 6.0);
+                }
+
+                #[cfg(not(any(target_os = "macos", windows)))]
+                {
+                    builder = builder.inner_size(default_width, default_height + 6.0);
+                }
+
+                if config.center {
+                    builder = builder.center();
+                }
+            }
+        };
 
         let builder = engine::configure_builder(builder);
 
         #[cfg(windows)]
-        let window = builder.decorations(false).transparent(true).build();
+        let win_res = builder.decorations(false).build();
 
         #[cfg(target_os = "macos")]
-        let window = {
+        let win_res = {
             let decorations = config.decorations.unwrap_or(true);
             if decorations {
+                // Tao keeps the buttons there across resizes, fullscreen and
+                // title changes.
                 builder
                     .decorations(true)
                     .hidden_title(true)
                     .title_bar_style(tauri::TitleBarStyle::Overlay)
+                    .traffic_light_position(tauri::LogicalPosition::new(18.0, 22.0))
                     .build()
             } else {
                 builder.decorations(false).build()
             }
         };
 
-        #[cfg(all(not(windows), not(target_os = "macos")))]
-        let window = builder
-            .decorations(config.decorations.unwrap_or(true))
-            .build();
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let win_res = {
+            let decorations = config.decorations.unwrap_or(false);
+            builder.decorations(decorations).build()
+        };
 
-        let window = match window {
-            Ok(window) => window,
+        let win = match win_res {
+            Ok(win) => win,
             Err(err) => {
                 log::error!(target: "app", "failed to create window, {err:?}");
-                self.table.lock().remove(label);
-                if let Some(stale) = app_handle.get_webview_window(label) {
-                    crate::log_err!(stale.destroy(), "cleanup window after build failure");
+                self.table.lock().remove_failed(label, err.to_string());
+                if let Some(win) = app_handle.get_webview_window(label) {
+                    // Cleanup window if failed to create, it's a workaround for tauri bug
+                    log_err!(
+                        win.destroy(),
+                        "occur error when close window while failed to create"
+                    );
                 }
                 return Err(err.into());
             }
         };
 
-        // Register listeners before geometry changes can re-enter the window.
-        self.watch(kind, label, &window);
+        // Before anything else is set up, so a window destroyed meanwhile is
+        // forgotten.
+        self.watch(kind, label, &win);
 
-        super::restore_window_state(&window, window_state.as_ref(), config.min_size);
+        use tauri::{PhysicalPosition, PhysicalSize};
 
-        #[cfg(windows)]
-        crate::trace_err!(window.set_shadow(true), "set win shadow");
-
-        if config.center
-            && super::should_center_window(&window, window_state.as_ref()).unwrap_or(true)
-        {
-            crate::trace_err!(window.center(), "set win center");
+        if win_state.is_some() {
+            let state = win_state.as_ref().unwrap();
+            let _ = win.set_position(PhysicalPosition {
+                x: state.x,
+                y: state.y,
+            });
+            // Clamp restored size to min_size to prevent 0x0 windows
+            let mut width = state.width;
+            let mut height = state.height;
+            if let Some((min_w, min_h)) = config.min_size {
+                let scale_factor = win.scale_factor().unwrap_or(1.0);
+                let min_w_physical = (min_w * scale_factor) as u32;
+                let min_h_physical = (min_h * scale_factor) as u32;
+                if width < min_w_physical {
+                    width = min_w_physical;
+                }
+                if height < min_h_physical {
+                    height = min_h_physical;
+                }
+            }
+            let _ = win.set_size(PhysicalSize { width, height });
         }
 
-        #[cfg(target_os = "macos")]
-        if config.decorations.unwrap_or(true) {
-            let traffic_lights_window = window.clone();
-            crate::log_err!(
-                window.run_on_main_thread(move || {
-                    let Some(mtm) = objc2_foundation::MainThreadMarker::new() else {
-                        log::error!(target: "app", "cannot set traffic light position off the main thread");
-                        return;
-                    };
-                    super::macos::setup_traffic_lights_pos(
-                        traffic_lights_window,
-                        (18.0, 22.0),
-                        mtm,
-                    );
-                }),
-                "schedule traffic light setup on the main thread"
-            );
+        if let Some(state) = win_state {
+            if state.maximized {
+                trace_err!(win.maximize(), "set win maximize");
+            }
+            if state.fullscreen {
+                trace_err!(win.set_fullscreen(true), "set win fullscreen");
+            }
+        }
+        #[cfg(windows)]
+        trace_err!(win.set_shadow(true), "set win shadow");
+        log::trace!("try to calculate the monitor size");
+        let center = (|| -> Result<bool> {
+            let center;
+            if let Some(state) = win_state {
+                let monitor = win.current_monitor()?.ok_or(anyhow::anyhow!(""))?;
+                let PhysicalPosition { x, y } = *monitor.position();
+                let PhysicalSize { width, height } = *monitor.size();
+                let left = x;
+                let right = x + width as i32;
+                let top = y;
+                let bottom = y + height as i32;
+
+                let x = state.x;
+                let y = state.y;
+                let width = state.width as i32;
+                let height = state.height as i32;
+                center = ![
+                    (x, y),
+                    (x + width, y),
+                    (x, y + height),
+                    (x + width, y + height),
+                ]
+                .into_iter()
+                .any(|(x, y)| x >= left && x < right && y >= top && y < bottom);
+            } else {
+                center = true;
+            }
+            Ok(center)
+        })();
+
+        if center.unwrap_or(true) {
+            trace_err!(win.center(), "set win center");
         }
 
         #[cfg(all(debug_assertions, not(feature = "e2e")))]
         {
             if label != crate::consts::TRAY_MENU_WINDOW_LABEL {
-                window.open_devtools();
+                win.open_devtools();
             }
         }
 
-        kind.on_created(&window);
+        kind.on_created(&win);
 
-        // The frontend may have reported ready during construction.
-        // Drop the non-reentrant table lock before start_fallback(), which
-        // takes that same lock to register its watchdog. Match ref's lock
-        // boundary: compute the transition first, then perform side effects.
+        // The window is built and set up, so it can be acted on from now on.
         let awaiting_ready = self.table.lock().built(label);
         match awaiting_ready {
             Some(true) => {
@@ -226,25 +424,32 @@ impl WindowManager {
         Ok(())
     }
 
-    fn watch<K: AppWindow>(&self, kind: &K, label: &str, window: &WebviewWindow) {
+    /// Follows the window's events: the kind reacts first, a close request
+    /// from the user is a close like any other, and destruction removes the
+    /// window from the table.
+    fn watch<K: AppWindow>(&self, kind: &K, label: &str, win: &WebviewWindow) {
         let kind = kind.clone();
-        let event_window = window.clone();
+        let window = win.clone();
         let handle = self.app_handle.clone();
-        let event_label = label.to_owned();
-
-        window.on_window_event(move |event| {
-            kind.on_window_event(&event_window, event);
+        let event_label = label.to_string();
+        win.on_window_event(move |event| {
+            kind.on_window_event(&window, event);
             match event {
                 WindowEvent::CloseRequested { api, .. } => {
-                    if let Some(manager) = handle.try_state::<WindowManager>() {
+                    // The window closes through the table, and what that means
+                    // for it is decided when the table is applied.
+                    if let Some(windows) = handle.try_state::<WindowManager>() {
                         api.prevent_close();
-                        manager.close(&event_label);
+                        windows.close(&event_label);
                     }
                 }
-                WindowEvent::Resized(_) => follow_minimized(&event_window),
+                // Minimizing and restoring resize the window, whoever does it:
+                // the taskbar and the title bar never go through the manager.
+                WindowEvent::Resized(_) => follow_minimized(&window),
                 WindowEvent::Destroyed => {
-                    if let Some(manager) = handle.try_state::<WindowManager>() {
-                        manager.table.lock().remove(&event_label);
+                    tracing::debug!("window {} destroyed, removing from the table", event_label);
+                    if let Some(windows) = handle.try_state::<WindowManager>() {
+                        windows.table.lock().remove(&event_label);
                     }
                 }
                 _ => {}
@@ -252,44 +457,63 @@ impl WindowManager {
         });
     }
 
+    /// Marks a window ready once [`READY_FALLBACK`] has passed without its
+    /// webview reporting, so a crashed or hung webview cannot leave it unseen.
     fn start_fallback(&self, label: &str) {
         let handle = self.app_handle.clone();
-        let fallback_label = label.to_owned();
+        let fallback_label = label.to_string();
         let fallback = tauri::async_runtime::spawn(async move {
             tokio::time::sleep(READY_FALLBACK).await;
-            let Some(manager) = handle.try_state::<WindowManager>() else {
+            let Some(windows) = handle.try_state::<WindowManager>() else {
                 return;
             };
-            if manager.table.lock().ready(&fallback_label) == Some(true) {
+            let first = windows.table.lock().ready(&fallback_label);
+            if first == Some(true) {
                 tracing::warn!(
                     "Window '{}' did not report ready within {}s, treating it as ready",
                     fallback_label,
                     READY_FALLBACK.as_secs()
                 );
-                manager.queue_apply(&fallback_label);
+                windows.queue_apply(&fallback_label);
             }
         });
-        // Tauri JoinHandle wraps Tokio's JoinHandle.
-        let abort = fallback.inner().abort_handle();
-        if !self.table.lock().set_watchdog(label, &abort) {
+        let fallback = fallback.inner();
+        let kept = self
+            .table
+            .lock()
+            .set_watchdog(label, &fallback.abort_handle());
+        // The window is already ready or destroyed, so nothing is left to wait for.
+        if !kept {
             fallback.abort();
         }
     }
 }
 
-/// Read the latest facts on the main thread, so stale queued applies cannot
-/// resurrect closed windows. No table lock is held during Webview operations.
+/// Makes the native window match the table, on the main thread, where a close
+/// request is also handled: shown when it is ready and wanted, and gone, or
+/// hidden, when it is not wanted. It reads the facts when it runs, so which
+/// events queued it, and in which order, does not matter; one queued for a
+/// window that is gone or replaced sees the facts of what is there. It never
+/// builds a window, which would deadlock here on Windows. The table is not
+/// held while Tauri is called, as showing a window can re-enter the event
+/// handler.
 fn apply(handle: &AppHandle, label: &str) {
-    let Some(manager) = handle.try_state::<WindowManager>() else {
+    let Some(windows) = handle.try_state::<WindowManager>() else {
         return;
     };
-    let Some(facts) = manager.table.lock().facts(label) else {
+    let Some(facts) = windows.table.lock().facts(label) else {
         return;
     };
     let Some(window) = handle.get_webview_window(label) else {
+        if let Some(attempt) = facts.presentation {
+            windows.table.lock().complete_presentation(
+                label,
+                &attempt,
+                Err("native window is unavailable".into()),
+            );
+        }
         return;
     };
-
     let presented = window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false);
     let actions = facts.actions(presented);
 
@@ -299,37 +523,55 @@ fn apply(handle: &AppHandle, label: &str) {
 
     if actions.show {
         #[cfg(target_os = "macos")]
-        if label == crate::consts::MAIN_WINDOW_LABEL || label == crate::consts::LEGACY_WINDOW_LABEL
-        {
+        if matches!(
+            label,
+            crate::consts::MAIN_WINDOW_LABEL | crate::consts::LEGACY_WINDOW_LABEL
+        ) {
             crate::utils::dock::macos::show_dock_icon();
         }
 
+        // The webview is in sight before its window, so it has drawn by then.
         engine::set_in_sight(&window, true);
-        crate::trace_err!(window.unminimize(), "set win unminimize");
-        crate::trace_err!(window.show(), "set win visible");
-        crate::trace_err!(window.set_focus(), "set win focus");
+        trace_err!(window.unminimize(), "set win unminimize");
+        let shown = window.show();
+        if let Err(error) = &shown {
+            tracing::warn!(%error, %label, "failed to show window");
+        }
+        trace_err!(window.set_focus(), "set win focus");
+        if let Some(attempt) = facts.presentation {
+            let result = shown
+                .and_then(|()| Ok(window.is_visible()? && !window.is_minimized()?))
+                .map_err(|error| error.to_string())
+                .and_then(|visible| {
+                    visible
+                        .then_some(())
+                        .ok_or_else(|| "window remained hidden".into())
+                });
+            windows
+                .table
+                .lock()
+                .complete_presentation(label, &attempt, result);
+        }
     } else if actions.retire {
         if actions.dismiss {
+            log_err!(
+                facts.hooks.queue_geometry_save(&window),
+                "failed to save window geometry"
+            );
             facts.hooks.on_dismissed(&window);
         }
-        // Read the actor-owned, persisted application snapshot, exactly as
-        // ref's WindowManager reads its application client. Missing/unavailable
-        // settings keep the existing Destroy default.
         let settings = handle
-            .try_state::<crate::client::ChimeraClient>()
-            .and_then(|client| client.get_app_config().ok())
-            .map(|config| config.window_close)
+            .try_state::<chimera_core::client::ChimeraClient>()
+            .map(|client| client.app_config_snapshot().window_close)
             .unwrap_or_default();
         match facts
             .hooks
             .close_override(&settings)
             .resolve(settings.global)
         {
-            WindowCloseBehavior::Destroy => {
-                crate::trace_err!(window.destroy(), "destroy window");
-            }
+            WindowCloseBehavior::Destroy => trace_err!(window.destroy(), "destroy window"),
             WindowCloseBehavior::Hide if actions.dismiss => {
-                crate::trace_err!(window.hide(), "hide window");
+                trace_err!(window.hide(), "hide window");
                 engine::set_in_sight(&window, false);
             }
             WindowCloseBehavior::Hide => {}
@@ -337,8 +579,12 @@ fn apply(handle: &AppHandle, label: &str) {
     }
 }
 
-/// Webview2 remains visible independently of a native minimized window.
-/// The monitor's synchronous controller call does not dispatch window events.
+/// Puts the webview out of sight when its window is minimized, and back when
+/// a shown window is restored. Run inline from the window's listener, so a
+/// restore by the taskbar reaches the webview while the window handles it,
+/// which is the earliest anything can; that is safe because it only reads the
+/// window and sets its webview, which dispatches no event for the window. A
+/// hidden window is left to [`apply`], which hides it and shows it.
 fn follow_minimized(window: &WebviewWindow) {
     if window.is_minimized().unwrap_or(false) {
         engine::set_in_sight(window, false);
