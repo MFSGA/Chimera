@@ -1,4 +1,15 @@
-use chimera_core::clash::ws::ClashConnectionsConnectorEvent;
+use crate::desktop::effects::ports::{
+    ConnectWidgetSnafu, CreateIpcServerSnafu, DuplicateStdioSnafu, LocateExecutableSnafu,
+    ShutdownBeforeConnectSnafu, ShuttingDownSnafu, SpawnWidgetSnafu, StopPreviousSnafu,
+    WaitWidgetSnafu, WidgetExitedSnafu,
+};
+pub use crate::{
+    adapters::ui_effects::ports::WIDGET_STOP_BOUND, desktop::effects::ports::WidgetError,
+};
+use chimera_core::{
+    clash::ws::ClashConnectionsConnectorEvent, client::effects::status::failure_text,
+};
+
 use chimera_widget_protocol::{
     Logo, Message, StatisticMessage, StatisticWidgetVariant,
     ipc::{Bootstrap, WidgetIpcError, WidgetSender, accept, create_server, send_message},
@@ -18,62 +29,6 @@ use tokio::{
     time::Instant,
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
-
-use chimera_runtime_values::configuration::EffectFailureCode;
-
-/// Why a widget effect could not be applied.
-///
-/// A controller that has not been handed its runtime yet is a startup
-/// ordering fact the caller can retry, while every other variant names a step
-/// of starting or stopping the widget itself. `StillOwned` is a stop that
-/// ran out of time: the widget is still owned, and the caller must not report
-/// it gone.
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub))]
-pub enum WidgetError {
-    #[snafu(display("the network statistic widget is not available yet"))]
-    Unavailable,
-    #[snafu(display("the app is shutting down; no widget starts"))]
-    ShuttingDown,
-    #[snafu(display("could not stop the running widget before starting another"))]
-    StopPrevious {
-        #[snafu(source(from(WidgetError, Box::new)))]
-        source: Box<WidgetError>,
-    },
-    #[snafu(display("could not locate the running executable"))]
-    LocateExecutable { source: std::io::Error },
-    #[snafu(display("could not create the widget's IPC server"))]
-    CreateIpcServer { source: WidgetIpcError },
-    #[snafu(display("could not hand the app's output to the widget"))]
-    DuplicateStdio { source: std::io::Error },
-    #[snafu(display("could not spawn the {variant} widget"))]
-    SpawnWidget {
-        variant: String,
-        source: std::io::Error,
-    },
-    #[snafu(display("the widget did not connect back"))]
-    ConnectWidget { source: WidgetIpcError },
-    #[snafu(display("the widget process exited before it connected: {status}"))]
-    WidgetExited { status: String },
-    #[snafu(display("could not wait for the widget process"))]
-    WaitWidget { source: std::io::Error },
-    #[snafu(display("the app is shutting down before the widget connected"))]
-    ShutdownBeforeConnect,
-    #[snafu(display("widget process still owned, exit not confirmed"))]
-    StillOwned,
-}
-
-impl WidgetError {
-    pub fn code(&self) -> EffectFailureCode {
-        match self {
-            Self::Unavailable => EffectFailureCode::WidgetUnavailable,
-            _ => EffectFailureCode::WidgetApplyFailed,
-        }
-    }
-}
-
-/// The bound on stopping and reaping an owned widget.
-pub const WIDGET_STOP_BOUND: Duration = Duration::from_secs(3);
 
 /// How long a running widget gets to leave on its own after `Stop`.
 const STOP_GRACE: Duration = Duration::from_millis(500);
@@ -338,7 +293,7 @@ impl WidgetManager {
                         Ok(Err(error)) => {
                             tracing::warn!(
                                 "failed to send stop message to widget: {}",
-                                anyhow::Error::new(error)
+                                failure_text(&error)
                             )
                         }
                         Err(_) => tracing::warn!("widget stop message did not go out in time"),

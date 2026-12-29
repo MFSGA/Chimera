@@ -158,7 +158,7 @@ fn group(kind: EffectKind) -> usize {
         | EffectKind::Widget
         | EffectKind::WidgetLogo
         | EffectKind::Tray => 2,
-        EffectKind::CoreLogStorage | EffectKind::TransparentProxy => 3,
+        EffectKind::CoreLogLevel | EffectKind::CoreLogStorage | EffectKind::TransparentProxy => 3,
     }
 }
 

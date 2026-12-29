@@ -12,7 +12,7 @@ use chimera_config::{
     clash::config::{
         ClashConfig, ClashControlChannel, TransparentProxyConfig, TransparentProxyMode,
         clash_strategy::port::{ExternalControllerStrategy, PortStrategy},
-        overrides::Mode,
+        overrides::{LogLevel, Mode},
         tun_stack::TunStack,
     },
     runtime::executor::ResolvedPortBindings,
@@ -65,6 +65,7 @@ pub struct ClashEffectFields {
     pub redir_port: Option<PortStrategy>,
     pub tproxy_port: Option<PortStrategy>,
     pub mode: Mode,
+    pub log_level: LogLevel,
     pub enable_tun_mode: bool,
     pub tun_stack: TunStack,
     pub mips_congestion_controller:
@@ -113,6 +114,7 @@ impl From<&ClashConfig> for ClashEffectFields {
             redir_port: clash.redir_port.clone(),
             tproxy_port: clash.tproxy_port.clone(),
             mode: clash.overrides.mode(),
+            log_level: clash.overrides.log_level(),
             enable_tun_mode: clash.enable_tun_mode,
             tun_stack: clash.tun_stack,
             mips_congestion_controller: (clash.tun_stack == TunStack::Mips)
@@ -157,6 +159,7 @@ impl ApplicationEffectInputs {
                 max_files: app.max_log_files,
                 max_file_size: app.max_log_file_size,
             },
+            core_log_level: self.clash.log_level,
             core_log_storage: app.core_logs,
             auto_launch: app.enable_auto_launch,
             system_proxy: SystemProxyDesired {
@@ -322,6 +325,7 @@ pub struct TrayView {
 struct ApplicationDesired {
     locale: I18nLanguage,
     logger: LoggerDesired,
+    core_log_level: LogLevel,
     core_log_storage: CoreLogSettings,
     auto_launch: bool,
     system_proxy: SystemProxyDesired,
@@ -355,6 +359,7 @@ impl ApplicationDesired {
 pub enum ApplicationEffect {
     Locale(I18nLanguage),
     Logger(LoggerDesired),
+    CoreLogLevel(LogLevel),
     CoreLogStorage(CoreLogSettings),
     AutoLaunch(bool),
     SystemProxy(SystemProxyDesired),
@@ -371,6 +376,7 @@ impl ApplicationEffect {
         match self {
             Self::Locale(_) => EffectKind::Locale,
             Self::Logger(_) => EffectKind::Logger,
+            Self::CoreLogLevel(_) => EffectKind::CoreLogLevel,
             Self::CoreLogStorage(_) => EffectKind::CoreLogStorage,
             Self::AutoLaunch(_) => EffectKind::AutoLaunch,
             Self::SystemProxy(_) => EffectKind::SystemProxy,
@@ -457,6 +463,7 @@ impl ApplicationEffectPlan {
         let ApplicationDesiredChanges {
             locale,
             logger,
+            core_log_level,
             core_log_storage,
             auto_launch,
             system_proxy,
@@ -473,6 +480,7 @@ impl ApplicationEffectPlan {
         let mut effects = Vec::new();
         effects.extend(locale.map(ApplicationEffect::Locale));
         effects.extend(logger.map(ApplicationEffect::Logger));
+        effects.extend(core_log_level.map(ApplicationEffect::CoreLogLevel));
         effects.extend(core_log_storage.map(ApplicationEffect::CoreLogStorage));
         effects.extend(auto_launch.map(ApplicationEffect::AutoLaunch));
         effects.extend(system_proxy.map(ApplicationEffect::SystemProxy));
@@ -636,6 +644,7 @@ mod tests {
                 redir_port: None,
                 tproxy_port: None,
                 mode: Mode::Rule,
+                log_level: LogLevel::Info,
                 enable_tun_mode: false,
                 tun_stack: TunStack::default(),
                 mips_congestion_controller: None,
@@ -1028,6 +1037,20 @@ mod tests {
     }
 
     #[test]
+    fn core_log_level_change_produces_only_its_effect() {
+        let before = inputs();
+        let mut after = inputs();
+        after.clash.log_level = LogLevel::Silent;
+
+        let plan = ApplicationEffectPlan::diff(&before, &after);
+
+        assert_eq!(
+            plan.effects(),
+            [ApplicationEffect::CoreLogLevel(LogLevel::Silent)]
+        );
+    }
+
+    #[test]
     fn core_log_storage_change_produces_only_its_effect() {
         let before = inputs();
         let mut after = before.clone();
@@ -1048,6 +1071,7 @@ mod tests {
             vec![
                 EffectKind::Locale,
                 EffectKind::Logger,
+                EffectKind::CoreLogLevel,
                 EffectKind::CoreLogStorage,
                 EffectKind::AutoLaunch,
                 EffectKind::SystemProxy,

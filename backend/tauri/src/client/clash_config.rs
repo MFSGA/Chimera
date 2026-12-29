@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Result, bail};
 use camino::Utf8PathBuf;
 use chimera_config::clash::config::{
     ClashConfig, ClashConfigPatch,
@@ -304,6 +304,14 @@ impl ClashConfigClient {
                 .iter()
                 .any(|item| item.code == "clash_runtime_deferred" && item.retryable),
         );
+        // Only the Checked route above publishes from the source owner.
+        // A newer commit can land during the inline runtime apply, so send
+        // the current source rather than replaying the earlier report.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        super::effects::ports::CommitNotifications::clash_committed(
+            &owner.inner.effects,
+            (&self.snapshot().state).into(),
+        );
         Ok(report)
     }
 }
@@ -384,6 +392,7 @@ impl ChimeraClient {
                 "Clash patch committed with degraded follow-up"
             );
         }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         self.refresh_stream_log_level().await;
         Ok(())
     }
@@ -397,6 +406,7 @@ impl ChimeraClient {
             .clash_config
             .patch_running_overrides(self, overrides)
             .await;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         self.refresh_stream_log_level().await;
         outcome
     }
@@ -454,3 +464,61 @@ use chimera_core::client::clash_operations::{
     ClashCommitReport, ClashPatchContext, ClashPatchPlan, apply_mapping_to_typed_clash,
     checked_raw_clash_patch_eligible, patch_changes_mixed_port, plan_clash_patch,
 };
+
+#[cfg(all(test, desktop))]
+#[tokio::test]
+async fn running_override_publishes_the_committed_log_level() {
+    use crate::desktop::test_process;
+    use chimera_config::clash::config::overrides::LogLevel;
+    use chimera_core::client::effects::{plan::EffectKind, status::EffectHealth};
+
+    const CASE: &str = "client::clash_config::running_override_publishes_the_committed_log_level";
+    const MARKER: &str = "verified committed log level";
+    let Some(mode) = test_process::mode(CASE) else {
+        test_process::run(CASE, "running-override", 0, MARKER).await;
+        return;
+    };
+    assert_eq!(mode, "running-override");
+    let (client, _) = super::tests::recording_client(false).await;
+    let effects = &client.inner.effects;
+    effects.barrier().await;
+    let mut updates = effects.subscribe();
+    let previous = updates.borrow().revision;
+    let (wire, level) = match client.get_clash_config().unwrap().overrides.log_level() {
+        LogLevel::Warning => ("debug", LogLevel::Debug),
+        _ => ("warning", LogLevel::Warning),
+    };
+    client
+        .patch_running_clash_overrides(ClashConfigOverrides {
+            log_level: Some(wire.to_owned()),
+            ..Default::default()
+        })
+        .await
+        .into_result()
+        .unwrap();
+    assert_eq!(
+        client.get_clash_config().unwrap().overrides.log_level(),
+        level
+    );
+    let applied = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        updates.wait_for(|snapshot| {
+            snapshot.effects.iter().any(|effect| {
+                effect.status.kind == EffectKind::CoreLogLevel
+                    && effect.status.applied_revision.get() > previous
+            })
+        }),
+    )
+    .await
+    .expect("the log level owner should apply the inline commit")
+    .expect("the effects actor should still be running");
+    let status = &applied
+        .effects
+        .iter()
+        .find(|effect| effect.status.kind == EffectKind::CoreLogLevel)
+        .expect("the inline commit must reach the effects owner")
+        .status;
+    assert!(status.applied_revision.get() > previous);
+    assert_eq!(status.health, EffectHealth::Healthy);
+    println!("{MARKER}");
+}
