@@ -1,7 +1,7 @@
 //! ProfilesActor: single owner of the profiles document.
 //! Tauri-free; every filesystem/network effect goes through the ports.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc};
 
 use crate::{
     profile_import::remote_import_definition,
@@ -40,11 +40,6 @@ use super::{
     },
     scheduler::ExternalWatchers,
 };
-
-/// Actor-owned recovery pass over durable materialization/cleanup journals.
-/// Background work only casts [`ProfilesActorMessage::ReconcileMaterializations`];
-/// the actor performs the blocking reconcile under message serialization.
-const MATERIALIZATION_RECONCILE_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProfilesError {
@@ -904,21 +899,24 @@ impl ProfilesActor {
     async fn start_producers(
         myself: &ActorRef<ProfilesActorMessage>,
         state: &mut ProfilesActorState,
+        reply: RpcReplyPort<Result<(), ProfilesError>>,
     ) {
         if state.gate != ProducerGate::Held {
+            let _ = reply.send(Ok(()));
             return;
         }
-
         state.gate = ProducerGate::Running;
         let snapshot = Self::current_state(state);
         Self::reconcile_committed(myself, state, &snapshot).await;
         state.jobs.catch_up(&snapshot).await;
-
+        // Acknowledge registration, without making the first window wait
+        // for reads from external volumes. The actor still serializes the scan.
+        let _ = reply.send(Ok(()));
+        Self::catch_up_mirrors(myself, state, &snapshot).await;
         let actor = myself.clone();
         state.reconcile_task = Some(tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(MATERIALIZATION_RECONCILE_INTERVAL);
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(5 * 60));
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            // Startup already reconciled in pre_start; skip the immediate first tick.
             ticker.tick().await;
             loop {
                 ticker.tick().await;
@@ -930,6 +928,54 @@ impl ProfilesActor {
                 }
             }
         }));
+    }
+
+    /// Queues the change event a watcher would have sent for every Mirror
+    /// whose target differs from its managed copy. The watchers only see
+    /// edits made while they run, so this covers edits made while the
+    /// application was closed. A target that cannot be read is queued too,
+    /// so the failure is reported as it would be for a watcher event.
+    async fn catch_up_mirrors(
+        myself: &ActorRef<ProfilesActorMessage>,
+        state: &ProfilesActorState,
+        snapshot: &Profiles,
+    ) {
+        for (uid, item) in &snapshot.items {
+            let Some(ProfileSource::Local {
+                binding:
+                    LocalBinding::External {
+                        materialized,
+                        target,
+                        mode: ExternalMode::Mirror,
+                    },
+            }) = item.definition.source()
+            else {
+                continue;
+            };
+            if Self::mirror_is_current(state, target, &materialized.file).await {
+                continue;
+            }
+            if myself
+                .cast(ProfilesActorMessage::ExternalFileChanged { uid: uid.clone() })
+                .is_err()
+            {
+                break;
+            }
+        }
+    }
+
+    async fn mirror_is_current(
+        state: &ProfilesActorState,
+        target: &ExternalProfilePath,
+        managed: &ManagedProfilePath,
+    ) -> bool {
+        let Ok(external) = Self::read_external(&state.fs, target).await else {
+            return false;
+        };
+        let fs = Arc::clone(&state.fs);
+        let managed = managed.clone();
+        let copy = Self::blocking(tokio::task::spawn_blocking(move || fs.read(&managed))).await;
+        matches!(copy, Ok(Ok(content)) if content == external)
     }
 
     fn record_source(
@@ -951,33 +997,24 @@ impl ProfilesActor {
         expected_path: ManagedProfilePath,
         definition: ProfileDefinition,
     ) -> SourceOutcome {
-        let expected_fingerprint = match serde_yaml::to_string(&definition) {
+        let expected_fingerprint = match Self::fingerprint(uid, &definition) {
             Ok(fingerprint) => fingerprint,
-            Err(_error) => {
+            Err(_) => {
                 return SourceOutcome::Failed {
                     message: "external profile could not be read or fingerprinted".into(),
                 };
             }
         };
-        let fs = Arc::clone(&state.fs);
-        let read_target = expected_target.clone();
-        let content = match tokio::task::spawn_blocking(move || fs.read_external(&read_target))
-            .await
-            .map_err(anyhow::Error::from)
-            .and_then(|content| content)
-        {
+        let content = match Self::read_external(&state.fs, &expected_target).await {
             Ok(content) => content,
-            Err(_error) => {
+            Err(_) => {
                 return SourceOutcome::Failed {
                     message: "external profile could not be read or fingerprinted".into(),
                 };
             }
         };
-        if let Err(_error) = Self::validate_fetched_content(&definition, &content) {
-            return SourceOutcome::rejected(
-                SourceOutcome::EXTERNAL_SOURCE_REJECTED,
-                "external profile content failed validation",
-            );
+        if let Err(error) = Self::validate_fetched_content_typed(&definition, &content) {
+            return SourceOutcome::rejected(SourceOutcome::EXTERNAL_SOURCE_REJECTED, error);
         }
 
         let versioned = state.manager.snapshot_handle().load();
@@ -1061,14 +1098,9 @@ impl ProfilesActor {
                 uid: uid.clone(),
             });
         };
-        let current_fingerprint = match serde_yaml::to_string(&current.definition) {
+        let current_fingerprint = match Self::fingerprint(uid, &current.definition) {
             Ok(fingerprint) => fingerprint,
-            Err(error) => {
-                return RefreshConclusion::Failed(ProfilesError::FingerprintDefinition {
-                    uid: uid.clone(),
-                    source: error,
-                });
-            }
+            Err(error) => return RefreshConclusion::Failed(error),
         };
         let path = match current.definition.source() {
             Some(ProfileSource::Remote {
@@ -1168,6 +1200,19 @@ impl ProfilesActor {
         })
     }
 
+    async fn blocking<T>(task: JoinHandle<T>) -> Result<T, ProfilesError> {
+        match task.await {
+            Ok(value) => Ok(value),
+            Err(error) => match error.try_into_panic() {
+                Ok(panic) => std::panic::resume_unwind(panic),
+                Err(error) => Err(Self::materialization_error(
+                    "blocking task cancelled",
+                    error,
+                )),
+            },
+        }
+    }
+
     async fn materialization_call<T, F>(
         state: &ProfilesActorState,
         operation: F,
@@ -1199,6 +1244,29 @@ impl ProfilesActor {
             },
             Err(error) => ProfilesError::Materialization(format!("{context}: {error}")),
         }
+    }
+
+    async fn read_external(
+        fs: &Arc<dyn ProfileFsPort>,
+        target: &ExternalProfilePath,
+    ) -> Result<String, ProfilesError> {
+        let fs = Arc::clone(fs);
+        let read_target = target.clone();
+        Self::blocking(tokio::task::spawn_blocking(move || {
+            fs.read_external(&read_target)
+        }))
+        .await?
+        .map_err(|error| Self::materialization_error("failed to read mirror source", error))
+    }
+
+    fn fingerprint(
+        uid: &ProfileId,
+        definition: &ProfileDefinition,
+    ) -> Result<String, ProfilesError> {
+        serde_yaml::to_string(definition).map_err(|source| ProfilesError::FingerprintDefinition {
+            uid: uid.clone(),
+            source,
+        })
     }
 
     async fn resource_for_definition(
@@ -1233,16 +1301,7 @@ impl ProfilesActor {
                         ..
                     },
             } => {
-                let fs = Arc::clone(&state.fs);
-                let target = target.clone();
-                let content = tokio::task::spawn_blocking(move || fs.read_external(&target))
-                    .await
-                    .map_err(|error| {
-                        Self::materialization_error("mirror source read task failed", error)
-                    })?
-                    .map_err(|error| {
-                        Self::materialization_error("failed to read mirror source", error)
-                    })?;
+                let content = Self::read_external(&state.fs, target).await?;
                 Self::validate_fetched_content(definition, &content).map_err(|error| {
                     ProfilesError::Materialization(format!(
                         "mirror source validation failed: {error}"
@@ -2492,7 +2551,7 @@ impl Actor for ProfilesActor {
                 };
 
                 let definition = item.definition.clone();
-                let definition_fingerprint = match serde_yaml::to_string(&definition) {
+                let definition_fingerprint = match Self::fingerprint(&uid, &definition) {
                     Ok(fingerprint) => fingerprint,
                     Err(error) => {
                         Self::record_source(
@@ -2505,10 +2564,7 @@ impl Actor for ProfilesActor {
                             },
                         );
                         if let Some(reply) = reply {
-                            let _ = reply.send(Err(ProfilesError::FingerprintDefinition {
-                                uid: uid.clone(),
-                                source: error,
-                            }));
+                            let _ = reply.send(Err(error));
                         }
                         return Ok(());
                     }
@@ -2916,8 +2972,7 @@ impl Actor for ProfilesActor {
                 }
             }
             ProfilesActorMessage::StartProducers { reply } => {
-                Self::start_producers(&myself, state).await;
-                let _ = reply.send(Ok(()));
+                Self::start_producers(&myself, state, reply).await;
             }
         }
         Ok(())

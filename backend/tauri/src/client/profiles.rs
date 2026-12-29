@@ -60,6 +60,10 @@ mod tests {
         ScriptRuntime, ScriptTransform, SubscriptionInfo, TransformDefinition,
     };
     use chimera_contracts::profiles::error::SubscriptionFetchError;
+    use chimera_core::client::configuration::{
+        ConvergenceHealth, SourceOrigin, SourceOutcome, SourceStatus,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use struct_patch::Patch as _;
     use tempfile::{TempDir, tempdir};
     use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -814,7 +818,6 @@ mod tests {
 
     #[tokio::test]
     async fn failed_refresh_receipt_is_sanitized_and_pruned_on_delete() {
-        use chimera_core::client::configuration::{SourceOrigin, SourceOutcome};
         use chimera_core::client::convergence::ConvergenceHealth;
         let mut fetcher = MockSubscriptionFetcher::new();
         fetcher
@@ -865,7 +868,6 @@ mod tests {
 
     #[tokio::test]
     async fn obsolete_failed_download_is_superseded_not_a_current_source_failure() {
-        use chimera_core::client::configuration::SourceOutcome;
         use chimera_core::client::convergence::ConvergenceHealth;
         let (started, started_rx) = tokio::sync::oneshot::channel();
         let release = Arc::new(tokio::sync::Notify::new());
@@ -1328,8 +1330,7 @@ mod tests {
                 reply: None,
             })
             .unwrap();
-        let barrier = client.refresh(ProfileId("missing".into()), None).await;
-        assert!(matches!(barrier, Err(ProfilesError::ProfileNotFound(_))));
+        round_trip(&client).await;
         assert_eq!(fetch_count.load(std::sync::atomic::Ordering::SeqCst), 0);
         client.start_producers().await.unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -1350,6 +1351,586 @@ mod tests {
             1,
             "releasing producers twice must not schedule a second catch-up"
         );
+    }
+
+    // refresh() can reject an unknown ID from its snapshot without entering
+    // the mailbox. Send the request straight to the actor to fence earlier casts.
+    async fn round_trip(client: &ProfilesClient) {
+        let result = client
+            .test_actor_ref()
+            .call(
+                |reply| ProfilesActorMessage::RefreshRemote {
+                    uid: ProfileId("ghost".into()),
+                    patch: None,
+                    origin: RefreshOrigin::Manual,
+                    context: None,
+                    reply: Some(reply),
+                },
+                Some(Duration::from_secs(5)),
+            )
+            .await
+            .expect("profiles actor must survive");
+        assert!(
+            matches!(result, ractor::rpc::CallResult::Success(Err(ProfilesError::ProfileNotFound(uid))) if uid.0 == "ghost")
+        );
+    }
+
+    // The first reply follows the scan. The second also follows any change
+    // queued by that scan while the first request was already in the mailbox.
+    async fn finish_mirror_scan(client: &ProfilesClient) {
+        round_trip(client).await;
+        round_trip(client).await;
+    }
+
+    fn cast(client: &ProfilesClient, message: ProfilesActorMessage) {
+        client.test_actor_ref().cast(message).unwrap();
+    }
+
+    fn yaml(profiles: &Profiles) -> String {
+        serde_yaml::to_string(profiles).unwrap()
+    }
+
+    async fn wait_for_source(
+        client: &ProfilesClient,
+        uid: &str,
+        accept: impl Fn(&SourceStatus) -> bool,
+    ) -> SourceStatus {
+        let mut sources = client.subscribe_sources();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let found = sources
+                    .borrow_and_update()
+                    .entries
+                    .iter()
+                    .find(|status| status.profile.0 == uid && accept(status))
+                    .cloned();
+                if let Some(status) = found {
+                    return status;
+                }
+                sources.changed().await.expect("profiles actor is alive");
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            let last = client.sources();
+            let health = last
+                .entries
+                .iter()
+                .find(|entry| entry.profile.0 == uid)
+                .map(|entry| entry.health);
+            panic!(
+                "no matching receipt for {uid} within 5s, seq={}, health={health:?}, revision={}",
+                last.event_seq,
+                client.snapshot().revision()
+            );
+        })
+    }
+
+    /// Counts the commits that staged content and refuses to promote them,
+    /// so a test can tell content refused before the source transaction from
+    /// content the transaction itself refused.
+    fn refusing_materialization_port(
+        staged: Arc<AtomicUsize>,
+    ) -> Arc<dyn ProfileMaterializationPort> {
+        let mut materialization = MockProfileMaterializationPort::new();
+        materialization
+            .expect_reconcile()
+            .returning(|_| Ok(MaterializationReconcileReport::default()));
+        materialization
+            .expect_prepare_file_first()
+            .returning(move |_, _, _| {
+                staged.fetch_add(1, Ordering::SeqCst);
+                Ok(PreparedMaterialization::new("file".into()))
+            });
+        materialization
+            .expect_promote()
+            .returning(|_| Err(anyhow::anyhow!("disk full")));
+        materialization.expect_compensate().returning(|_| Ok(()));
+        Arc::new(materialization)
+    }
+
+    fn rejected_external(status: &SourceStatus) -> bool {
+        matches!(
+            &status.outcome,
+            SourceOutcome::Rejected { code, .. } if code == SourceOutcome::EXTERNAL_SOURCE_REJECTED
+        )
+    }
+
+    /// A Mirror profile over a real file service. Its managed copy already
+    /// matches the target, as after a first sync, so starting the producers
+    /// finds nothing to catch up. The watcher is live once the producers
+    /// start, so a test writes the target only while the outcome of every
+    /// event is the same.
+    struct ExternalFixture {
+        client: ProfilesClient,
+        target: std::path::PathBuf,
+        mirrored: std::path::PathBuf,
+        _dirs: [TempDir; 3],
+    }
+
+    impl ExternalFixture {
+        async fn new(materialization: Option<Arc<dyn ProfileMaterializationPort>>) -> Self {
+            let config_dir = tempdir().unwrap();
+            let data_dir = tempdir().unwrap();
+            let target_dir = tempdir().unwrap();
+            let target = target_dir.path().join("external.yaml");
+            std::fs::write(&target, "proxies: []\n").unwrap();
+            let paths = PathResolver::with_base_dirs(
+                config_dir.path().to_path_buf(),
+                data_dir.path().to_path_buf(),
+            );
+            let fs = Arc::new(ProfileFileService::new(paths, Arc::new(NoProxyPort)));
+            let client = test_client_new(
+                crate::state::mutation::MutationCoordinator::isolated(),
+                temp_profiles_path(&config_dir),
+                fs.clone() as Arc<dyn ProfileFsPort>,
+                Arc::new(MockSubscriptionFetcher::new()),
+                materialization.unwrap_or(fs as Arc<dyn ProfileMaterializationPort>),
+            )
+            .await
+            .unwrap();
+            let mut profiles = Profiles::default();
+            profiles.append_item(external_item(
+                "ext1",
+                ExternalMode::Mirror,
+                external_path(&target),
+            ));
+            client.replace(profiles).await.unwrap();
+            let mirrored = config_dir.path().join("profiles").join("ext1.yaml");
+            std::fs::create_dir_all(mirrored.parent().unwrap()).unwrap();
+            std::fs::write(&mirrored, "proxies: []\n").unwrap();
+            Self {
+                client,
+                target,
+                mirrored,
+                _dirs: [config_dir, data_dir, target_dir],
+            }
+        }
+    }
+
+    /// P1: an external file event is dropped while held and applied once the
+    /// producers run.
+    #[tokio::test]
+    async fn external_file_events_wait_for_start() {
+        let fixture = ExternalFixture::new(None).await;
+        std::fs::write(&fixture.target, "proxies: []\n# edited\n").unwrap();
+        let before = yaml(&fixture.client.snapshot());
+
+        cast(
+            &fixture.client,
+            ProfilesActorMessage::ExternalFileChanged {
+                uid: ProfileId("ext1".into()),
+            },
+        );
+        round_trip(&fixture.client).await;
+        assert_eq!(yaml(&fixture.client.snapshot()), before);
+        assert_eq!(
+            std::fs::read_to_string(&fixture.mirrored).unwrap(),
+            "proxies: []\n"
+        );
+        assert!(fixture.client.sources().entries.is_empty());
+        assert!(
+            fixture.client.snapshot().items[&ProfileId("ext1".into())]
+                .definition
+                .source()
+                .unwrap()
+                .materialized()
+                .updated_at
+                .is_none()
+        );
+
+        fixture.client.start_producers().await.unwrap();
+        cast(
+            &fixture.client,
+            ProfilesActorMessage::ExternalFileChanged {
+                uid: ProfileId("ext1".into()),
+            },
+        );
+        let status = wait_for_source(&fixture.client, "ext1", |status| {
+            matches!(status.outcome, SourceOutcome::Committed { .. })
+        })
+        .await;
+        assert_eq!(status.origin, SourceOrigin::ExternalFile);
+        assert!(
+            std::fs::read_to_string(&fixture.mirrored)
+                .unwrap()
+                .contains("# edited")
+        );
+    }
+
+    /// An edit made while the application was closed reaches no watcher, so the
+    /// producers compare the target with the managed copy when they start.
+    #[tokio::test]
+    async fn mirror_edited_while_closed_is_synced_on_start() {
+        let fixture = ExternalFixture::new(None).await;
+        std::fs::write(&fixture.target, "proxies: []\n# edited while closed\n").unwrap();
+
+        fixture.client.start_producers().await.unwrap();
+
+        let status = wait_for_source(&fixture.client, "ext1", |status| {
+            matches!(status.outcome, SourceOutcome::Committed { .. })
+        })
+        .await;
+        assert_eq!(status.origin, SourceOrigin::ExternalFile);
+        assert!(
+            std::fs::read_to_string(&fixture.mirrored)
+                .unwrap()
+                .contains("# edited while closed")
+        );
+    }
+
+    async fn open_mirror_client(
+        config_dir: &TempDir,
+        data_dir: &TempDir,
+        shutdown: &CancellationToken,
+        tasks: &TaskTracker,
+    ) -> ProfilesClient {
+        let paths = PathResolver::with_base_dirs(
+            config_dir.path().to_path_buf(),
+            data_dir.path().to_path_buf(),
+        );
+        let jobs = crate::client::jobs::start(
+            paths.jobs_path(),
+            crate::client::jobs::capture(),
+            shutdown.clone(),
+            tasks,
+        )
+        .await
+        .unwrap();
+        let fs = Arc::new(ProfileFileService::new(paths, Arc::new(NoProxyPort)));
+        let mut client = ProfilesClient::new_with_jobs(
+            Arc::new(MutationCoordinator::isolated()),
+            temp_profiles_path(config_dir),
+            jobs,
+            fs.clone(),
+            Arc::new(MockSubscriptionFetcher::new()),
+            fs,
+            shutdown.clone(),
+            tasks,
+        )
+        .await
+        .unwrap();
+        client.attach_test_owner(shutdown.clone(), tasks.clone());
+        client
+    }
+
+    #[tokio::test]
+    async fn mirror_reopens_committed_content_after_an_offline_edit() {
+        let config = tempdir().unwrap();
+        let data = tempdir().unwrap();
+        let external = tempdir().unwrap();
+        let target = external.path().join("external.yaml");
+        let mirrored = config.path().join("profiles/ext1.yaml");
+        let original = "proxies: []\n";
+        let edited = "mode: rule\nproxies: []\n# offline edit\n";
+        std::fs::write(&target, original).unwrap();
+
+        let mut saved_revision = None;
+        let uid = ProfileId("ext1".into());
+        for startup in 0..3 {
+            let shutdown = CancellationToken::new();
+            let tasks = TaskTracker::new();
+            let client = open_mirror_client(&config, &data, &shutdown, &tasks).await;
+            if startup == 0 {
+                let mut profiles = Profiles::default();
+                profiles.append_item(external_item(
+                    "ext1",
+                    ExternalMode::Mirror,
+                    external_path(&target),
+                ));
+                client.replace(profiles).await.unwrap();
+                std::fs::create_dir_all(mirrored.parent().unwrap()).unwrap();
+                std::fs::write(&mirrored, original).unwrap();
+            }
+            let before = client.snapshot().revision();
+            if let Some(revision) = saved_revision {
+                assert_eq!(before, revision, "reopened the previous commit");
+            }
+            if startup == 1 {
+                assert_eq!(std::fs::read_to_string(&mirrored).unwrap(), original);
+            }
+            client.start_producers().await.unwrap();
+            finish_mirror_scan(&client).await;
+            let expected = if startup == 0 { original } else { edited };
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), expected);
+            assert_eq!(std::fs::read_to_string(&mirrored).unwrap(), expected);
+            let snapshot = client.snapshot();
+            assert_eq!(snapshot.revision(), before + u64::from(startup == 1));
+            let updated = snapshot.items[&uid]
+                .definition
+                .source()
+                .unwrap()
+                .materialized()
+                .updated_at;
+            assert_eq!(updated.is_some(), startup != 0);
+            assert_eq!(client.sources().entries.len(), usize::from(startup == 1));
+            saved_revision = Some(snapshot.revision());
+            drop(client);
+            shutdown.cancel();
+            tasks.close();
+            tokio::time::timeout(Duration::from_secs(5), tasks.wait())
+                .await
+                .expect("actor and jobs owner stopped");
+            if startup == 0 {
+                std::fs::write(&target, edited).unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn mirror_registration_acknowledges_before_a_slow_startup_comparison() {
+        let config = tempdir().unwrap();
+        let target_dir = tempdir().unwrap();
+        let target = target_dir.path().join("external.yaml");
+        std::fs::write(&target, "proxies: []\n").unwrap();
+        let (entered, reading) = tokio::sync::oneshot::channel();
+        let (release, resume) = std::sync::mpsc::channel();
+        let mut fs = MockProfileFsPort::new();
+        fs.expect_read_external().times(1).return_once(move |_| {
+            entered.send(()).unwrap();
+            resume
+                .recv_timeout(Duration::from_secs(5))
+                .expect("test releases the read");
+            Ok("proxies: []\n".into())
+        });
+        fs.expect_read()
+            .times(1)
+            .return_once(|_| Ok("proxies: []\n".into()));
+        let client = test_client_new(
+            MutationCoordinator::isolated(),
+            temp_profiles_path(&config),
+            Arc::new(fs),
+            Arc::new(MockSubscriptionFetcher::new()),
+            test_materialization_port(),
+        )
+        .await
+        .unwrap();
+        let mut profiles = Profiles::default();
+        profiles.append_item(external_item(
+            "ext1",
+            ExternalMode::Mirror,
+            external_path(&target),
+        ));
+        client.replace(profiles).await.unwrap();
+        let (reply, mut registration) = tokio::sync::oneshot::channel();
+        cast(
+            &client,
+            ProfilesActorMessage::StartProducers {
+                reply: reply.into(),
+            },
+        );
+        tokio::time::timeout(Duration::from_secs(5), reading)
+            .await
+            .unwrap()
+            .unwrap();
+        let registered = registration.try_recv();
+        release.send(()).unwrap();
+        round_trip(&client).await;
+        registered
+            .expect("startup waited for the mirror read")
+            .unwrap();
+        assert!(client.sources().entries.is_empty());
+    }
+
+    #[tokio::test]
+    async fn mirror_stale_copy_is_repaired_without_a_target_event() {
+        let fixture = ExternalFixture::new(None).await;
+        // Change only the managed copy. The watcher never observes this path.
+        std::fs::write(&fixture.mirrored, "proxies: []\n# stale\n").unwrap();
+        assert!(fixture.client.sources().entries.is_empty());
+        let revision = fixture.client.snapshot().revision();
+        fixture.client.start_producers().await.unwrap();
+        finish_mirror_scan(&fixture.client).await;
+
+        assert_eq!(
+            std::fs::read_to_string(&fixture.mirrored).unwrap(),
+            "proxies: []\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&fixture.target).unwrap(),
+            "proxies: []\n"
+        );
+        assert_eq!(fixture.client.snapshot().revision(), revision + 1);
+        let sources = fixture.client.sources();
+        assert_eq!(sources.entries.len(), 1);
+        let status = &sources.entries[0];
+        assert_eq!(status.profile.0, "ext1");
+        assert_eq!(status.origin, SourceOrigin::ExternalFile);
+        assert!(matches!(status.outcome, SourceOutcome::Committed { .. }));
+        fixture.client.start_producers().await.unwrap();
+        finish_mirror_scan(&fixture.client).await;
+        assert_eq!(fixture.client.sources(), sources);
+        assert_eq!(fixture.client.snapshot().revision(), revision + 1);
+    }
+
+    #[tokio::test]
+    async fn mirror_without_a_managed_copy_is_synced_on_start() {
+        let fixture = ExternalFixture::new(None).await;
+        std::fs::remove_file(&fixture.mirrored).unwrap();
+
+        fixture.client.start_producers().await.unwrap();
+
+        wait_for_source(&fixture.client, "ext1", |status| {
+            matches!(status.outcome, SourceOutcome::Committed { .. })
+        })
+        .await;
+        assert_eq!(
+            std::fs::read_to_string(&fixture.mirrored).unwrap(),
+            "proxies: []\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn mirror_matching_its_managed_copy_is_left_alone_on_start() {
+        let fixture = ExternalFixture::new(None).await;
+        let before = yaml(&fixture.client.snapshot());
+
+        fixture.client.start_producers().await.unwrap();
+        finish_mirror_scan(&fixture.client).await;
+
+        assert!(fixture.client.sources().entries.is_empty());
+        assert_eq!(yaml(&fixture.client.snapshot()), before);
+    }
+
+    #[tokio::test]
+    async fn mirror_invalid_offline_edit_preserves_both_files_and_the_last_commit() {
+        let fixture = ExternalFixture::new(None).await;
+        let invalid = "proxies: [private-fixture-marker\n";
+        std::fs::write(&fixture.target, invalid).unwrap();
+        let before = yaml(&fixture.client.snapshot());
+        let stored = temp_profiles_path(&fixture._dirs[0]);
+        let document = std::fs::read(&stored).unwrap();
+        fixture.client.start_producers().await.unwrap();
+        finish_mirror_scan(&fixture.client).await;
+        let sources = fixture.client.sources();
+        assert_eq!(sources.entries.len(), 1);
+        let status = &sources.entries[0];
+        assert!(rejected_external(status));
+        assert_eq!(status.health, ConvergenceHealth::Blocked);
+        assert!(
+            !serde_json::to_string(status)
+                .unwrap()
+                .contains("private-fixture-marker")
+        );
+        assert_eq!(yaml(&fixture.client.snapshot()), before);
+        assert_eq!(std::fs::read(&stored).unwrap(), document);
+        assert_eq!(std::fs::read_to_string(&fixture.target).unwrap(), invalid);
+        assert_eq!(
+            std::fs::read_to_string(&fixture.mirrored).unwrap(),
+            "proxies: []\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn unreadable_mirror_target_is_reported_on_start() {
+        let fixture = ExternalFixture::new(None).await;
+        std::fs::remove_file(&fixture.target).unwrap();
+
+        fixture.client.start_producers().await.unwrap();
+
+        let status = wait_for_source(&fixture.client, "ext1", |status| {
+            matches!(status.outcome, SourceOutcome::Failed { .. })
+        })
+        .await;
+        assert_eq!(status.origin, SourceOrigin::ExternalFile);
+        assert!(!fixture.target.exists());
+        assert_eq!(
+            std::fs::read_to_string(&fixture.mirrored).unwrap(),
+            "proxies: []\n"
+        );
+    }
+
+    /// R4 (V33): Mirror content that fails validation is Rejected before it
+    /// reaches the source transaction; the external file keeps what the user
+    /// wrote and nothing is applied.
+    #[tokio::test]
+    async fn invalid_external_content_is_rejected_and_left_untouched() {
+        let staged = Arc::new(AtomicUsize::new(0));
+        let fixture =
+            ExternalFixture::new(Some(refusing_materialization_port(Arc::clone(&staged)))).await;
+        let before = yaml(&fixture.client.snapshot());
+        fixture.client.start_producers().await.unwrap();
+        finish_mirror_scan(&fixture.client).await;
+        assert!(fixture.client.sources().entries.is_empty());
+
+        std::fs::write(&fixture.target, "mode: rule\n").unwrap();
+        cast(
+            &fixture.client,
+            ProfilesActorMessage::ExternalFileChanged {
+                uid: ProfileId("ext1".into()),
+            },
+        );
+        let status = wait_for_source(&fixture.client, "ext1", rejected_external).await;
+        assert!(matches!(
+            &status.outcome,
+            SourceOutcome::Rejected { message, .. } if message.contains("proxies")
+        ));
+        assert_eq!(status.health, ConvergenceHealth::Blocked);
+        assert_eq!(
+            staged.load(Ordering::SeqCst),
+            0,
+            "invalid content never reaches the source transaction"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&fixture.target).unwrap(),
+            "mode: rule\n"
+        );
+        assert_eq!(yaml(&fixture.client.snapshot()), before);
+    }
+
+    /// R5 (V33): valid external content that the source transaction refuses
+    /// is Rejected the same way, with the external file untouched.
+    #[tokio::test]
+    async fn external_content_refused_by_the_source_transaction_is_rejected() {
+        let staged = Arc::new(AtomicUsize::new(0));
+        let fixture =
+            ExternalFixture::new(Some(refusing_materialization_port(Arc::clone(&staged)))).await;
+        let before = yaml(&fixture.client.snapshot());
+        fixture.client.start_producers().await.unwrap();
+        finish_mirror_scan(&fixture.client).await;
+        assert!(fixture.client.sources().entries.is_empty());
+
+        std::fs::write(&fixture.target, "proxies: []\n# edited\n").unwrap();
+        cast(
+            &fixture.client,
+            ProfilesActorMessage::ExternalFileChanged {
+                uid: ProfileId("ext1".into()),
+            },
+        );
+        let status = wait_for_source(&fixture.client, "ext1", rejected_external).await;
+        assert_eq!(status.health, ConvergenceHealth::Blocked);
+        assert!(
+            staged.load(Ordering::SeqCst) >= 1,
+            "valid content reaches the source transaction before it is refused"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&fixture.target).unwrap(),
+            "proxies: []\n# edited\n"
+        );
+        assert_eq!(yaml(&fixture.client.snapshot()), before);
+    }
+
+    async fn wait_for_external_update(client: &ProfilesClient, uid: &str) -> Arc<Profiles> {
+        // A timestamp alone cannot distinguish a startup repair from a live
+        // event. These fixtures add the profile after startup with no receipt.
+        let receipt = wait_for_source(client, uid, |_| true).await;
+        assert_eq!(receipt.origin, SourceOrigin::ExternalFile);
+        assert!(
+            matches!(receipt.outcome, SourceOutcome::Committed { .. }),
+            "external change did not commit, health was {:?}",
+            receipt.health
+        );
+        let snapshot = client.snapshot();
+        assert!(
+            snapshot.items[&ProfileId(uid.into())]
+                .definition
+                .source()
+                .unwrap()
+                .materialized()
+                .updated_at
+                .is_some()
+        );
+        snapshot
     }
 
     #[tokio::test]
@@ -1376,6 +1957,7 @@ mod tests {
         )
         .await
         .unwrap();
+        client.start_producers().await.unwrap();
         let mut profiles = Profiles::default();
         profiles.append_item(external_item(
             "ext1",
@@ -1383,38 +1965,13 @@ mod tests {
             external_path(&target_path),
         ));
         client.replace(profiles).await.unwrap();
+        assert!(client.sources().entries.is_empty());
 
         let mirrored = config_dir.path().join("profiles").join("ext1.yaml");
-        let before = std::fs::read_to_string(&mirrored).ok();
-        std::fs::write(&target_path, "proxies: []\n# held\n").unwrap();
-        client
-            .test_actor_ref()
-            .cast(ProfilesActorMessage::ExternalFileChanged {
-                uid: ProfileId("ext1".into()),
-            })
-            .unwrap();
-        let barrier = client.refresh(ProfileId("missing".into()), None).await;
-        assert!(matches!(barrier, Err(ProfilesError::ProfileNotFound(_))));
-        assert!(
-            client.snapshot().items[&ProfileId("ext1".into())]
-                .definition
-                .source()
-                .unwrap()
-                .materialized()
-                .updated_at
-                .is_none()
-        );
-        if let Some(before) = before {
-            assert_eq!(std::fs::read_to_string(&mirrored).unwrap(), before);
-        }
-
-        client.start_producers().await.unwrap();
-
-        // Production path: OS watcher casts ExternalFileChanged after the
-        // external binding target changes. Poll with yields (no sleep).
+        // A real target edit, with no synthetic actor event or startup comparison.
         std::fs::write(&target_path, "proxies: []\n# touched\n").unwrap();
 
-        let snapshot = wait_for_updated_at(&client, "ext1").await;
+        let snapshot = wait_for_external_update(&client, "ext1").await;
         assert!(
             snapshot.items[&ProfileId("ext1".into())]
                 .definition
@@ -1426,34 +1983,6 @@ mod tests {
         );
         let content = std::fs::read_to_string(mirrored).unwrap();
         assert!(content.contains("# touched"));
-        let mut sources = client.subscribe_sources();
-        let ledger = tokio::time::timeout(Duration::from_secs(5), async {
-            sources
-                .wait_for(|snapshot| {
-                    snapshot
-                        .entries
-                        .iter()
-                        .any(|entry| entry.profile == ProfileId("ext1".into()))
-                })
-                .await
-                .unwrap()
-                .clone()
-        })
-        .await
-        .expect("mirror commit publishes receipt");
-        let receipt = ledger
-            .entries
-            .iter()
-            .find(|entry| entry.profile == ProfileId("ext1".into()))
-            .unwrap();
-        assert_eq!(
-            receipt.origin,
-            chimera_core::client::configuration::SourceOrigin::ExternalFile
-        );
-        assert!(matches!(
-            receipt.outcome,
-            chimera_core::client::configuration::SourceOutcome::Committed { .. }
-        ));
     }
 
     #[tokio::test]
@@ -1480,6 +2009,7 @@ mod tests {
         )
         .await
         .unwrap();
+        client.start_producers().await.unwrap();
         let mut profiles = Profiles::default();
         profiles.append_item(external_item(
             "ext1",
@@ -1487,10 +2017,55 @@ mod tests {
             external_path(&target_path),
         ));
         client.replace(profiles).await.unwrap();
-        client.start_producers().await.unwrap();
+        assert!(client.sources().entries.is_empty());
+        let managed = config_dir.path().join("profiles/ext1.yaml");
+        assert_eq!(
+            std::fs::symlink_metadata(&managed).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
 
         std::fs::write(&target_path, "proxies: []\n# touched\n").unwrap();
-        wait_for_updated_at(&client, "ext1").await;
+        wait_for_external_update(&client, "ext1").await;
+        assert_eq!(
+            std::fs::read_to_string(&target_path).unwrap(),
+            "proxies: []\n# touched\n"
+        );
+        assert_eq!(
+            std::fs::symlink_metadata(&managed).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+    }
+
+    #[derive(Default)]
+    struct ExternalCommitGate {
+        checks: AtomicUsize,
+        versions: std::sync::Mutex<Vec<chimera_core::state::Version>>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::state::mutation::RuntimeGate for ExternalCommitGate {
+        async fn check(
+            &self,
+            candidate: crate::state::mutation::RuntimeCandidate,
+        ) -> Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>> {
+            assert_eq!(candidate.staged["ext1.yaml"], "proxies: []\n# touched\n");
+            let crate::state::mutation::DomainChange::Profiles { candidate } = candidate.change
+            else {
+                panic!("external commit requires a Profiles candidate")
+            };
+            assert_eq!(candidate.current, Some(ProfileId("ext1".into())));
+            self.checks.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn committed(
+            &self,
+            domain: chimera_contracts::mutation::ConfigDomain,
+            version: chimera_core::state::Version,
+        ) {
+            assert_eq!(domain, chimera_contracts::mutation::ConfigDomain::Profiles);
+            self.versions.lock().unwrap().push(version);
+        }
     }
 
     #[tokio::test]
@@ -1508,8 +2083,9 @@ mod tests {
             paths,
             std::sync::Arc::new(NoProxyPort),
         ));
+        let mutations = MutationCoordinator::isolated();
         let client = test_client_new(
-            crate::state::mutation::MutationCoordinator::isolated(),
+            mutations.clone(),
             Utf8PathBuf::from_path_buf(config_dir.path().join("profiles.yaml")).unwrap(),
             fs.clone() as Arc<dyn ProfileFsPort>,
             std::sync::Arc::new(MockSubscriptionFetcher::new()),
@@ -1517,6 +2093,7 @@ mod tests {
         )
         .await
         .unwrap();
+        client.start_producers().await.unwrap();
         let mut profiles = Profiles::default();
         profiles.append_item(external_item(
             "ext1",
@@ -1525,10 +2102,26 @@ mod tests {
         ));
         profiles.set_current(Some(ProfileId("ext1".into())));
         client.replace(profiles).await.unwrap();
-        client.start_producers().await.unwrap();
+        assert!(client.sources().entries.is_empty());
+        let gate = Arc::new(ExternalCommitGate::default());
+        mutations.install_test_runtime_gate(gate.clone());
 
         std::fs::write(&target_path, "proxies: []\n# touched\n").unwrap();
-        wait_for_updated_at(&client, "ext1").await;
+        let snapshot = wait_for_external_update(&client, "ext1").await;
+        assert_eq!(snapshot.current, Some(ProfileId("ext1".into())));
+        assert!(matches!(
+            &client.sources().entries[0].outcome,
+            SourceOutcome::Committed {
+                operation_id: Some(_)
+            }
+        ));
+        let version = client.snapshot_handle().load().version;
+        let committed = gate.versions.lock().unwrap();
+        assert_eq!(committed.last(), Some(&version));
+        assert_eq!(gate.checks.load(Ordering::SeqCst), committed.len());
+        let content =
+            std::fs::read_to_string(config_dir.path().join("profiles").join("ext1.yaml")).unwrap();
+        assert!(content.contains("# touched"));
     }
 
     #[tokio::test]
@@ -1557,6 +2150,7 @@ mod tests {
         )
         .await
         .unwrap();
+        client.start_producers().await.unwrap();
         let mut profiles = Profiles::default();
         profiles.append_item(external_item(
             "ext1",
@@ -1564,13 +2158,13 @@ mod tests {
             external_path(&target_path),
         ));
         client.replace(profiles).await.unwrap();
-        client.start_producers().await.unwrap();
+        assert!(client.sources().entries.is_empty());
 
         tokio::fs::write(&target_path, "mode: rule\nproxies: []\n")
             .await
             .unwrap();
 
-        let snapshot = wait_for_updated_at(&client, "ext1").await;
+        let snapshot = wait_for_external_update(&client, "ext1").await;
         assert!(
             snapshot.items[&ProfileId("ext1".into())]
                 .definition

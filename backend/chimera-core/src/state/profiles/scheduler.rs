@@ -8,7 +8,7 @@ use chimera_config::profile::{
     ExternalMode, ExternalProfilePath, LocalBinding, ProfileId, ProfileSource, Profiles,
 };
 use notify_debouncer_full::{
-    DebounceEventResult, Debouncer, RecommendedCache, new_debouncer,
+    DebounceEventResult, DebouncedEvent, Debouncer, RecommendedCache, new_debouncer,
     notify::{RecommendedWatcher, RecursiveMode},
 };
 use ractor::ActorRef;
@@ -62,7 +62,7 @@ impl ExternalWatchers {
                 None,
                 move |events: DebounceEventResult| match events {
                     Ok(events) => {
-                        if !events.is_empty() {
+                        if external_target_changed(&events) {
                             let _ = actor.cast(ProfilesActorMessage::ExternalFileChanged {
                                 uid: event_uid.clone(),
                             });
@@ -113,6 +113,23 @@ impl ExternalWatchers {
     }
 }
 
+fn external_target_changed(events: &[DebouncedEvent]) -> bool {
+    use notify_debouncer_full::notify::event::{AccessKind, AccessMode, EventKind};
+
+    // inotify also reports our own opens while comparing or syncing a mirror.
+    events.iter().any(|event| {
+        event.need_rescan()
+            || !matches!(
+                event.kind,
+                EventKind::Access(
+                    AccessKind::Open(_)
+                        | AccessKind::Read
+                        | AccessKind::Close(AccessMode::Read | AccessMode::Execute)
+                )
+            )
+    })
+}
+
 fn watch_path(target: &ExternalProfilePath, mode: ExternalMode) -> PathBuf {
     match mode {
         ExternalMode::Symlink => std::fs::canonicalize(target.as_path())
@@ -124,6 +141,50 @@ fn watch_path(target: &ExternalProfilePath, mode: ExternalMode) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use notify_debouncer_full::notify::{
+        Event, EventKind,
+        event::{AccessKind, AccessMode, CreateKind, Flag, ModifyKind, RemoveKind},
+    };
+
+    fn notification(kind: EventKind) -> DebouncedEvent {
+        DebouncedEvent::new(
+            Event::new(kind).add_path("external.yaml".into()),
+            std::time::Instant::now(),
+        )
+    }
+
+    #[test]
+    fn external_reads_do_not_retrigger_the_mirror_transaction() {
+        let open = notification(EventKind::Access(AccessKind::Open(AccessMode::Any)));
+        assert!(!external_target_changed(&[]));
+        assert!(!external_target_changed(std::slice::from_ref(&open)));
+        assert!(!external_target_changed(&[
+            open,
+            notification(EventKind::Access(AccessKind::Read)),
+            notification(EventKind::Access(AccessKind::Close(AccessMode::Read))),
+        ]));
+    }
+
+    #[test]
+    fn external_writes_and_rescans_survive_a_mixed_batch() {
+        let open = notification(EventKind::Access(AccessKind::Open(AccessMode::Any)));
+        for kind in [
+            EventKind::Access(AccessKind::Close(AccessMode::Write)),
+            EventKind::Modify(ModifyKind::Any),
+            EventKind::Create(CreateKind::File),
+            EventKind::Remove(RemoveKind::File),
+            EventKind::Any,
+        ] {
+            assert!(
+                external_target_changed(&[open.clone(), notification(kind)]),
+                "{kind:?}"
+            );
+        }
+        let mut rescan = open;
+        rescan.event.attrs.set_flag(Flag::Rescan);
+        assert!(external_target_changed(&[rescan]));
+    }
 
     #[test]
     fn mirror_watch_path_preserves_the_configured_target_path() {
