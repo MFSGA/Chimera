@@ -32,8 +32,8 @@ previous backup and database formats. Do not move files between roots.
 - Compared after `nyanpasu_` to `chimera_` and `Nyanpasu` to `Chimera`,
   the function signatures and bodies of `run_setup`, `request_shutdown`
   and `hotkey_action_pump` are identical. The pump runs in the shared
-  `track_until_shutdown`. The hotkey actor itself and the effects layer
-  retain the existing desktop bridge pending their own lifecycle review.
+  `track_until_shutdown`. The subsequent [desktop hotkey change](hotkey-bindings.md)
+  also registers the actor for shutdown and retains the effects reply.
 - `nyanpasu-core/src/actor_v2/local_host.rs` maps to the matching
   `chimera-core` path. Pass `chimera_paths::PathResolver` instead of
   rebuilding `LocalHostPaths`. Read `runtime_dir` and `core_working_dir`
@@ -55,8 +55,9 @@ previous backup and database formats. Do not move files between roots.
   can fail while reading user config. Prefer its actual file and preserve
   permission, busy and schema diagnostics. Use the resolved control
   directory for manager setup if no more specific path is known. Carry
-  the real path of a contested lock or unsafe artifact. Legacy client,
-  local RPC and hotkey setup still return `anyhow::Error`. Keep the top
+  the real path of a contested lock or unsafe artifact. Legacy client
+  and local RPC setup still return `anyhow::Error`. Hotkey setup now
+  has a typed desktop error. Keep the top
   cause downcastable at this boundary until those ports have typed
   errors. `Report::for_setup` uses the log override and checks backup
   availability before advertising recovery.
@@ -78,7 +79,8 @@ despite injected overrides for all four. These are temporary-root
 observations. The normal desktop entry does not configure these overrides.
 The regression now checks candidate creation, the selected runtime
 root, a real Jobs database under the override and private recording
-storage. It verifies the resolved PAC path without starting a PAC server.
+storage. The [hotkey follow-up](hotkey-bindings.md) also checks the PAC
+constructor argument without starting a PAC server.
 
 With the former `open_traffic_store` implementation, the test created a
 traffic directory link to a test-owned directory with mode `0750`.

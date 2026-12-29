@@ -488,10 +488,9 @@ pub fn run() -> std::process::ExitCode {
             // The event loop can no longer complete scheduled UI work.
             // Release hotkey actors awaiting a main-thread result.
             if let Some(handoff) = app_handle
-                .try_state::<std::sync::Arc<crate::client::hotkey::main_thread::MainThreadHandoff>>(
-                )
+                .try_state::<std::sync::Arc<crate::desktop::main_thread::MainThreadHandoff>>()
             {
-                handoff.mark_event_loop_lost();
+                handoff.event_loop_lost().cancel();
             }
         }
         tauri::RunEvent::WindowEvent { label, event, .. } => {

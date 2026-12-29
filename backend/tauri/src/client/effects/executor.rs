@@ -16,11 +16,9 @@ use super::{
     ports::ApplicationEffectsPort,
     status::{EffectHealth, EffectRevision, EffectStatus},
 };
-use crate::client::hotkey::{
-    HotkeyClient,
-    ports::{AcceleratorValidator, HotkeyBindings},
-};
+use crate::client::hotkey::ports::{AcceleratorValidator, HotkeyBindings};
 use crate::client::system_proxy::SystemProxyClient;
+use crate::desktop::hotkey::HotkeyClient;
 
 pub(crate) struct ApplicationEffectExecutor {
     system_proxy: SystemProxyClient,
@@ -345,12 +343,15 @@ mod tests {
     use super::*;
     use crate::client::{
         effects::{adapters::EffectAdapterError, plan::ApplicationEffectInputs},
-        hotkey::{
-            HotkeyArgs,
-            adapters::PlatformAcceleratorValidator,
-            ports::{HotkeyAction, HotkeyActionSink, ShortcutRegistrar},
-        },
+        hotkey::ports::HotkeyAction,
         system_proxy::{SystemProxyArgs, SystemProxyClient},
+    };
+    use crate::{
+        adapters::hotkey::PlatformAcceleratorValidator,
+        desktop::hotkey::{
+            HotkeyArgs,
+            ports::{HotkeyActionSink, ShortcutError, ShortcutRegistrar},
+        },
     };
     use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -444,16 +445,20 @@ mod tests {
                 auto_launch: Arc::new(auto_launch),
                 pac: Arc::new(pac),
                 schedule_guard_ticks: false,
-                shutdown,
+                shutdown: shutdown.child_token(),
             },
             &tasks,
         )
         .await
         .unwrap();
-        let hotkeys = HotkeyClient::spawn(HotkeyArgs {
-            registrar: Arc::new(NoopRegistrar),
-            sink: Arc::new(NoopSink),
-        })
+        let hotkeys = HotkeyClient::spawn(
+            HotkeyArgs {
+                registrar: Arc::new(NoopRegistrar),
+                sink: Arc::new(NoopSink),
+                shutdown: shutdown.child_token(),
+            },
+            &tasks,
+        )
         .await
         .unwrap();
         ApplicationEffectExecutor::new(
@@ -483,15 +488,15 @@ mod tests {
             _accelerator: &str,
             _action: HotkeyAction,
             _sink: Arc<dyn HotkeyActionSink>,
-        ) -> anyhow::Result<()> {
+        ) -> Result<(), ShortcutError> {
             Ok(())
         }
 
-        async fn unregister(&self, _accelerator: &str) -> anyhow::Result<()> {
+        async fn unregister(&self, _accelerator: &str) -> Result<(), ShortcutError> {
             Ok(())
         }
 
-        async fn unregister_all(&self) -> anyhow::Result<()> {
+        async fn unregister_all(&self) -> Result<(), ShortcutError> {
             Ok(())
         }
     }
@@ -501,53 +506,12 @@ mod tests {
         fn dispatch(&self, _action: HotkeyAction) {}
     }
 
-    struct EffectsLocalHost;
-
-    #[async_trait::async_trait]
-    impl chimera_core::actor_v2::endpoint::ControlEndpoint for EffectsLocalHost {
-        fn host(&self) -> chimera_core::actor_v2::endpoint::ExecutionHost {
-            chimera_core::actor_v2::endpoint::ExecutionHost::Local
-        }
-
-        async fn submit(
-            &self,
-            _: chimera_core::actor_v2::endpoint::CoreSubmission,
-        ) -> Result<chimera_ipc::api::core::v2::OperationInfo, chimera_core_manager::CoreError>
-        {
-            panic!("effects must not submit a Core lifecycle operation")
-        }
-
-        async fn wait_operation(
-            &self,
-            _: chimera_core_manager::OperationId,
-            _: std::time::Duration,
-        ) -> Option<chimera_ipc::api::core::v2::OperationInfo> {
-            panic!("effects must not wait for unrelated Core operations")
-        }
-
-        async fn status(
-            &self,
-        ) -> Result<
-            chimera_core::actor_v2::endpoint::CoreStatusSnapshot,
-            chimera_core_manager::CoreError,
-        > {
-            Ok(chimera_core::actor_v2::endpoint::CoreStatusSnapshot {
-                instance_id: None,
-                controller: None,
-                state: Some(chimera_ipc::api::status::CoreStateDetail::Stopped { reason: None }),
-                state_changed_at: 0,
-                revision: None,
-                source_hash: None,
-                healthy: Some(true),
-                applied_kind: None,
-            })
-        }
-    }
-
     #[tokio::test]
     async fn production_transparent_effect_uses_ref_host_fence_not_legacy_port() {
         use chimera_config::clash::config::TransparentProxyMode;
-        let core = chimera_core::actor_v2::CoreClient::spawn(Arc::new(EffectsLocalHost))
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let endpoint = Arc::new(crate::setup::tests::Endpoint(commands.clone()));
+        let core = chimera_core::actor_v2::CoreClient::spawn(endpoint)
             .await
             .unwrap();
         let executor = new_executor(Arc::new(RecordingAdapters::default()))
@@ -572,7 +536,12 @@ mod tests {
                 ..
             }
         ));
+        assert!(
+            commands.lock().unwrap().is_empty(),
+            "the effect cannot issue a lifecycle operation"
+        );
         core.finish_shutdown().await;
+        assert_eq!(*commands.lock().unwrap(), ["core stop"]);
     }
 
     #[tokio::test]

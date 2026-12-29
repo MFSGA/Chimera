@@ -1,9 +1,5 @@
 //! Desktop hotkey transaction and presentation adapters.
-pub mod adapters;
-pub(crate) mod main_thread;
 pub mod ports;
-#[cfg(test)]
-mod tests;
 
 use self::ports::{HotkeyAction, HotkeyBindings, HotkeyParseError};
 use super::{
@@ -14,7 +10,6 @@ use super::{
     },
 };
 use anyhow::Result;
-pub use chimera_core::client::hotkey::{HotkeyArgs, HotkeyClient};
 
 /// Keep the existing translated desktop message at the transport boundary.
 pub(crate) fn localized_parse_error(error: &HotkeyParseError) -> String {

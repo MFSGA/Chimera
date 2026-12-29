@@ -3,5 +3,9 @@
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod deep_link;
 pub mod first_run;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod hotkey;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod instance;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod main_thread;

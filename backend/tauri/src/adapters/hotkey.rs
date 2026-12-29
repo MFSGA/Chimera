@@ -3,15 +3,23 @@
 
 use std::{str::FromStr, sync::Arc};
 
-use anyhow::Context;
+use snafu::{ResultExt as _, ensure};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-use super::main_thread::{MainThreadError, MainThreadExecutor, MainThreadHandoff, MainThreadTask};
-use super::ports::{
-    AcceleratorValidator, HotkeyAction, HotkeyActionSink, HotkeyParseError, ShortcutRegistrar,
-    WindowControl, has_super_key,
+use crate::desktop::{
+    first_run::{self, EntryTrigger},
+    hotkey::ports::{
+        HotkeyActionSink, RegisterShortcutSnafu, ReleaseAllShortcutsSnafu, ReleaseShortcutSnafu,
+        RunShortcutWorkSnafu, ShortcutError, ShortcutRegistrar,
+    },
+    main_thread::MainThreadExecutor,
 };
-use crate::desktop::first_run::{self, EntryTrigger};
+use chimera_core::client::hotkey::ports::{
+    AcceleratorValidator, WindowControl, WindowError, has_super_key,
+};
+use chimera_runtime_values::hotkey::{
+    HotkeyAction, HotkeyParseError, MissingSuperKeySnafu, UnsupportedAcceleratorSnafu,
+};
 
 /// The accelerator rules the platform actually enforces: the shortcut plugin's
 /// own parser, plus the super-key requirement on top.
@@ -43,67 +51,28 @@ impl AcceleratorValidator for PlatformAcceleratorValidator {
             .join("+");
         // The plugin's own parse panics inside `register`, so an accelerator it
         // cannot read has to be rejected before it gets there (issue #287).
-        let shortcut = Shortcut::from_str(&normalized).map_err(|source| {
-            HotkeyParseError::UnsupportedAccelerator {
-                accelerator: accelerator.to_owned(),
-                source: Box::new(source),
-            }
-        })?;
+        let shortcut = Shortcut::from_str(&normalized)
+            .boxed()
+            .context(UnsupportedAcceleratorSnafu { accelerator })?;
         // Asked of what the user wrote, not of the canonical form: the
         // canonical spelling of a modifier-less accelerator would still have to
         // be rejected, and the message has to name what they typed.
-        if !has_super_key(accelerator) {
-            return Err(HotkeyParseError::MissingSuperKey {
-                accelerator: accelerator.to_owned(),
-            });
-        }
+        ensure!(
+            has_super_key(accelerator),
+            MissingSuperKeySnafu { accelerator }
+        );
         // Round-trips: the plugin's parser reads its own output back to the
         // same shortcut, so this is what gets handed to the OS.
         Ok(shortcut.into_string())
     }
 }
 
-/// UI-thread dispatcher, injected into OS-effect adapters rather than called
-/// synchronously from the hotkey actor. The thread id is captured by Tauri's
-/// setup callback, which runs on its event-loop thread.
-pub struct TauriMainThread<R: tauri::Runtime> {
-    app_handle: tauri::AppHandle<R>,
-    handoff: Arc<MainThreadHandoff>,
-    ui_thread: std::thread::ThreadId,
-}
-
-impl<R: tauri::Runtime> TauriMainThread<R> {
-    pub fn new(app_handle: tauri::AppHandle<R>, handoff: Arc<MainThreadHandoff>) -> Self {
-        Self {
-            app_handle,
-            handoff,
-            ui_thread: std::thread::current().id(),
-        }
-    }
-}
-
-impl<R: tauri::Runtime> MainThreadExecutor for TauriMainThread<R> {
-    fn execute(&self, task: MainThreadTask) -> Result<(), MainThreadError> {
-        if std::thread::current().id() == self.ui_thread {
-            task();
-            return Ok(());
-        }
-        match self.handoff.hand_over(task) {
-            Ok(()) => Ok(()),
-            Err(task) => self.app_handle.run_on_main_thread(task).map_err(|source| {
-                MainThreadError::HandOffToEventLoop {
-                    source: Box::new(source),
-                }
-            }),
-        }
-    }
-
-    fn event_loop_lost(&self) -> tokio_util::sync::CancellationToken {
-        self.handoff.event_loop_lost()
-    }
-}
-
 /// Global shortcuts through `tauri_plugin_global_shortcut`.
+///
+/// Every call runs its whole plugin sequence as one main-thread task. The
+/// plugin hops to the main thread for each step and blocks until it returns;
+/// already there, each hop runs inline, so no worker thread sits in a round
+/// trip while it holds the plugin's shortcut map.
 pub struct TauriShortcutRegistrar<R: tauri::Runtime> {
     app_handle: tauri::AppHandle<R>,
     main_thread: Arc<dyn MainThreadExecutor>,
@@ -131,56 +100,69 @@ impl<R: tauri::Runtime> ShortcutRegistrar for TauriShortcutRegistrar<R> {
         accelerator: &str,
         action: HotkeyAction,
         sink: Arc<dyn HotkeyActionSink>,
-    ) -> anyhow::Result<()> {
-        let handle = self.app_handle.clone();
+    ) -> Result<(), ShortcutError> {
+        let app_handle = self.app_handle.clone();
         let accelerator = accelerator.to_owned();
         self.main_thread
             .run(move || {
-                let manager = handle.global_shortcut();
-                // Release a previous OS grab before attempting to replace it.
+                let manager = app_handle.global_shortcut();
+                // Last writer wins: the grab may still be held from a binding
+                // this process has already dropped from its own map.
                 if manager.is_registered(accelerator.as_str()) {
-                    manager
-                        .unregister(accelerator.as_str())
-                        .with_context(|| format!("failed to release the shortcut {accelerator}"))?;
+                    manager.unregister(accelerator.as_str()).boxed().context(
+                        ReleaseShortcutSnafu {
+                            accelerator: &accelerator,
+                        },
+                    )?;
                 }
+
                 manager
                     .on_shortcut(accelerator.as_str(), move |_app_handle, shortcut, event| {
+                        // Both edges arrive; acting on the release would run
+                        // every action twice.
                         if event.state == ShortcutState::Pressed {
                             tracing::info!(%shortcut, %action, "hotkey pressed");
                             sink.dispatch(action);
                         }
                     })
-                    .with_context(|| format!("failed to register the shortcut {accelerator}"))
+                    .boxed()
+                    .context(RegisterShortcutSnafu {
+                        accelerator: &accelerator,
+                    })
             })
             .await
-            .context("failed to dispatch shortcut registration to the main thread")?
+            .context(RunShortcutWorkSnafu)?
     }
 
-    async fn unregister(&self, accelerator: &str) -> anyhow::Result<()> {
-        let handle = self.app_handle.clone();
+    async fn unregister(&self, accelerator: &str) -> Result<(), ShortcutError> {
+        let app_handle = self.app_handle.clone();
         let accelerator = accelerator.to_owned();
         self.main_thread
             .run(move || {
-                handle
+                app_handle
                     .global_shortcut()
                     .unregister(accelerator.as_str())
-                    .with_context(|| format!("failed to release the shortcut {accelerator}"))
+                    .boxed()
+                    .context(ReleaseShortcutSnafu {
+                        accelerator: &accelerator,
+                    })
             })
             .await
-            .context("failed to dispatch shortcut release to the main thread")?
+            .context(RunShortcutWorkSnafu)?
     }
 
-    async fn unregister_all(&self) -> anyhow::Result<()> {
-        let handle = self.app_handle.clone();
+    async fn unregister_all(&self) -> Result<(), ShortcutError> {
+        let app_handle = self.app_handle.clone();
         self.main_thread
             .run(move || {
-                handle
+                app_handle
                     .global_shortcut()
                     .unregister_all()
-                    .context("failed to release the registered shortcuts")
+                    .boxed()
+                    .context(ReleaseAllShortcutsSnafu)
             })
             .await
-            .context("failed to dispatch shortcut cleanup to the main thread")?
+            .context(RunShortcutWorkSnafu)?
     }
 }
 
@@ -222,7 +204,14 @@ impl WindowControl for TauriWindowControl {
     /// Awaited by the hotkey pump, so two quick presses cannot interleave into
     /// a no-op. Not on the main thread: building a window from a main-thread
     /// handler can deadlock on Windows.
-    async fn toggle_dashboard(&self) -> anyhow::Result<()> {
-        first_run::open_app_entry(&self.app_handle, EntryTrigger::Hotkey)
+    async fn toggle_dashboard(&self) -> Result<(), WindowError> {
+        first_run::open_app_entry(&self.app_handle, EntryTrigger::Hotkey).map_err(|error| {
+            WindowError::ToggleDashboard {
+                source: error.into_boxed_dyn_error(),
+            }
+        })
     }
 }
+
+#[cfg(test)]
+mod tests;
