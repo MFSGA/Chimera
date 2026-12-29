@@ -35,7 +35,7 @@ const getProxyColor = (text: string) => {
 
 const RuleItem = ({ index, value, searchText = '' }: Props) => {
   return (
-    <div className="grid grid-cols-[5rem_10rem_minmax(0,1fr)_10rem] items-start gap-4 border-b border-black/5 px-8 py-3 select-text last:border-b-0 dark:border-white/5">
+    <div className="grid grid-cols-[5rem_10rem_minmax(0,1fr)_10rem] items-start gap-4 border-b border-black/5 px-8 py-3 select-text dark:border-white/5">
       <div className="text-on-surface-variant text-sm tabular-nums">
         {index + 1}
       </div>

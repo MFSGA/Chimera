@@ -1,6 +1,6 @@
 import { BasePage } from '@chimera/ui';
 import { createFileRoute } from '@tanstack/react-router';
-import { lazy, Suspense, useRef, type RefObject } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import LogHeader from '@/components/logs/log-header';
 import { LogProvider } from '@/components/logs/log-provider';
 import * as m from '@/paraglide/messages';
@@ -12,7 +12,9 @@ export const Route = createFileRoute('/(legacy)/logs')({
 });
 
 function LogRoutePage() {
-  const viewportRef = useRef<HTMLDivElement>(null);
+  const [viewportElement, setViewportElement] = useState<HTMLDivElement | null>(
+    null,
+  );
 
   return (
     <LogProvider>
@@ -20,10 +22,10 @@ function LogRoutePage() {
         full
         title={m.navbar_label_logs()}
         header={<LogHeader />}
-        viewportRef={viewportRef}
+        viewportRef={setViewportElement}
       >
         <Suspense fallback={null}>
-          <LogPageComponent scrollRef={viewportRef as RefObject<HTMLElement>} />
+          <LogPageComponent viewportElement={viewportElement} />
         </Suspense>
       </BasePage>
     </LogProvider>
