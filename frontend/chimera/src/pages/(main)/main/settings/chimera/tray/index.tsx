@@ -5,8 +5,10 @@ import { isMacOS, OS } from '@/consts';
 import * as m from '@/paraglide/messages';
 import TrayIconConfig from '../_modules/tray-icon-config';
 import { SettingsGroup, SettingsLabel } from '../../_modules/settings-card';
+import TrayLeftClickActionSelector from './_modules/tray-left-click-action';
 import TrayMenuModeSelector from './_modules/tray-menu-mode';
 import TrayProxiesSelector from './_modules/tray-proxies-selector';
+import TrayTextSwitch from './_modules/tray-text-switch';
 import WindowCloseBehaviorCards from './_modules/window-close-behavior';
 
 export const Route = createFileRoute('/(main)/main/settings/chimera/tray/')({
@@ -30,9 +32,11 @@ function RouteComponent() {
           <SettingsLabel>{m.settings_chimera_tray()}</SettingsLabel>
           <SettingsGroup>
             {OS !== 'linux' && <TrayMenuModeSelector />}
+            <TrayLeftClickActionSelector />
             {!webview && <TrayProxiesSelector />}
+            {(isMacOS || OS === 'linux') && <TrayTextSwitch />}
           </SettingsGroup>
-          {!isMacOS && <TrayIconConfig />}
+          <TrayIconConfig />
         </div>
         <div data-slot="window-settings-container">
           <SettingsLabel>{m.settings_chimera_window_close()}</SettingsLabel>

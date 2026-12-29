@@ -2452,7 +2452,10 @@ pub(crate) mod tests {
             image::load_from_memory(image).unwrap().into_rgba8()
         );
         let cached = crate::core::tray::icon::get_icon(&dependencies.paths, &TrayIcon::Tun);
-        assert_eq!(image::load_from_memory(&cached).unwrap().width(), 32);
+        assert_eq!(
+            image::load_from_memory(&cached).unwrap().width(),
+            crate::utils::help::TrayIconSize::current(1.0).canvas
+        );
         assert!(
             with.call(
                 RpcTransport::TauriIpc,
@@ -3509,14 +3512,14 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn runtime_rebuild_does_not_emit_profile_change_side_effects() {
         let (client, events) = recording_client(false).await;
-        client.rebuild_running_config().await.unwrap();
+        client.reconcile_core().await.unwrap();
         assert_eq!(events.lock().unwrap().as_slice(), ["rebuild", "refresh-ui"]);
     }
 
     #[tokio::test]
     async fn rebuild_failure_stops_follow_up_side_effects() {
         let (client, events) = recording_client(true).await;
-        let error = client.rebuild_running_config().await.unwrap_err();
+        let error = client.reconcile_core().await.unwrap_err();
         assert!(error.to_string().contains("injected rebuild failure"));
         assert_eq!(
             events.lock().unwrap().as_slice(),

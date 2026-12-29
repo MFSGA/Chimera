@@ -1,3 +1,4 @@
+use crate::utils::help::TrayIconSize;
 use chimera_paths::PathResolver;
 use chimera_rpc_protocol::values::TrayIcon;
 use std::{borrow::Cow, path::PathBuf};
@@ -14,7 +15,7 @@ pub(crate) fn tray_icons_path(paths: &PathResolver, mode: &str) -> PathBuf {
 pub fn raw_bytes(mode: &TrayIcon) -> &'static [u8] {
     // Keep Chimera artwork rather than importing the upstream cat identity.
     match mode {
-        TrayIcon::Normal | TrayIcon::Tun | TrayIcon::SystemProxy => {
+        TrayIcon::Normal | TrayIcon::Tun | TrayIcon::SystemProxy | TrayIcon::TransparentProxy => {
             include_bytes!("../../../icons/32x32.png")
         }
     }
@@ -49,9 +50,9 @@ fn cache_file(paths: &PathResolver, mode: &TrayIcon) -> camino::Utf8PathBuf {
 }
 
 #[tracing_attributes::instrument(skip(paths))]
-fn resize_image(paths: &PathResolver, mode: TrayIcon, scale_factor: f64) -> anyhow::Result<()> {
+fn resize_image(paths: &PathResolver, mode: TrayIcon, size: TrayIconSize) -> anyhow::Result<()> {
     let raw_icon = get_raw_icon(paths, mode);
-    let icon = match crate::utils::help::resize_tray_image(&raw_icon, scale_factor) {
+    let icon = match crate::utils::help::resize_tray_image(&raw_icon, size) {
         Ok(icon) => icon,
         Err(error) => {
             tracing::warn!(%error, ?mode, "failed to resize tray icon; using raw icon");
@@ -66,11 +67,19 @@ fn resize_image(paths: &PathResolver, mode: TrayIcon, scale_factor: f64) -> anyh
 
 #[tracing_attributes::instrument(skip(paths))]
 pub fn resize_images(paths: &PathResolver, scale_factor: f64) {
+    let size = TrayIconSize::current(scale_factor);
     for mode in TrayIcon::all_supported() {
-        if let Err(error) = resize_image(paths, *mode, scale_factor) {
+        if let Err(error) = resize_image(paths, *mode, size) {
             tracing::warn!(%error, ?mode, "failed to resize tray icon");
         }
     }
+}
+
+/// Resizes the cached icons after a window's scale changed. On Windows this
+/// only asks the taskbar for its slot again, so a window on another display
+/// does not size the icons for that display.
+pub fn on_scale_factor_changed(paths: &PathResolver, scale_factor: f64) {
+    resize_images(paths, scale_factor);
 }
 
 pub fn get_icon(paths: &PathResolver, mode: &TrayIcon) -> Vec<u8> {
@@ -100,7 +109,7 @@ pub fn set_icon(
             _ => {}
         },
     }
-    resize_image(paths, mode, scale_factor)?;
+    resize_image(paths, mode, TrayIconSize::current(scale_factor))?;
     Ok(())
 }
 
@@ -115,7 +124,7 @@ pub fn set_icon_from_bytes(
     let path = tray_icons_path(paths, mode.as_str());
     std::fs::create_dir_all(path.parent().expect("icon path has a parent"))?;
     image.save_with_format(path, image::ImageFormat::Png)?;
-    resize_image(paths, mode, scale_factor)?;
+    resize_image(paths, mode, TrayIconSize::current(scale_factor))?;
     Ok(())
 }
 
@@ -142,7 +151,7 @@ mod tests {
             image::load_from_memory(&get_icon(&paths, &mode))
                 .unwrap()
                 .width(),
-            64
+            TrayIconSize::current(2.0).canvas
         );
         set_icon(&paths, mode, None, 1.0).unwrap();
         assert!(!tray_icons_path(&paths, mode.as_str()).exists());
@@ -151,7 +160,7 @@ mod tests {
             image::load_from_memory(&get_icon(&paths, &mode))
                 .unwrap()
                 .width(),
-            32
+            TrayIconSize::current(1.0).canvas
         );
         set_icon(&paths, mode, None, 1.0).unwrap();
     }
@@ -166,8 +175,14 @@ mod tests {
         set_icon_from_bytes(&paths, mode, stored, 2.0).unwrap();
         let before = get_raw_icon(&paths, mode).into_owned();
         let cached = get_icon(&paths, &mode);
-        assert_eq!(image::load_from_memory(&cached).unwrap().width(), 64);
-        assert_eq!(image::load_from_memory(&cached).unwrap().height(), 64);
+        assert_eq!(
+            image::load_from_memory(&cached).unwrap().width(),
+            TrayIconSize::current(2.0).canvas
+        );
+        assert_eq!(
+            image::load_from_memory(&cached).unwrap().height(),
+            TrayIconSize::current(2.0).canvas
+        );
         check_icon(&cached).unwrap();
         assert!(set_icon_from_bytes(&paths, mode, b"invalid", 2.0).is_err());
         assert_eq!(get_raw_icon(&paths, mode).as_ref(), before);
@@ -176,7 +191,7 @@ mod tests {
             image::load_from_memory(&get_icon(&paths, &mode))
                 .unwrap()
                 .width(),
-            32
+            TrayIconSize::current(1.0).canvas
         );
     }
 

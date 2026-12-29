@@ -76,9 +76,31 @@ pub enum TrayMenuMode {
 impl Default for TrayMenuMode {
     fn default() -> Self {
         if cfg!(windows) {
-            Self::Webview
+            TrayMenuMode::Webview
         } else {
-            Self::Native
+            TrayMenuMode::Native
+        }
+    }
+}
+
+/// What a left click on the tray icon does. A right click always opens the
+/// tray menu.
+///
+/// Platform-dependent default: `OpenMenu` on macOS, where a menu bar item opens
+/// its menu on click, and `OpenApp` elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum TrayLeftClickAction {
+    OpenApp,
+    OpenMenu,
+}
+
+impl Default for TrayLeftClickAction {
+    fn default() -> Self {
+        if cfg!(target_os = "macos") {
+            TrayLeftClickAction::OpenMenu
+        } else {
+            TrayLeftClickAction::OpenApp
         }
     }
 }
@@ -201,6 +223,12 @@ pub struct ChimeraAppConfig {
     pub always_on_top: bool,
     #[patch(attribute(specta(optional)))]
     pub tray_menu_mode: TrayMenuMode,
+
+    /// What a left click on the tray icon does.
+    #[serde(default)]
+    #[patch(attribute(specta(optional)))]
+    pub tray_left_click_action: TrayLeftClickAction,
+
     /// Ref-style window close policy. A missing field preserves Destroy.
     #[patch(nesting)]
     #[serde(default)]
@@ -292,6 +320,7 @@ impl Default for ChimeraAppConfig {
             tray_selector_mode: ProxiesSelectorMode::default(),
             always_on_top: false,
             tray_menu_mode: TrayMenuMode::default(),
+            tray_left_click_action: TrayLeftClickAction::default(),
             window_close: WindowCloseSettings::default(),
             tray_menu_close_behavior: TrayMenuCloseBehavior::default(),
             network_statistic_widget: NetworkStatisticWidgetConfig::default(),

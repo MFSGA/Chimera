@@ -1,4 +1,9 @@
-import { cachedIconUrl, trayIconUrl, widgetIconUrl } from '@chimera/interface';
+import {
+  cachedIconUrl,
+  trayIconUrl,
+  widgetIconUrl,
+  type TrayIcon,
+} from '@chimera/interface';
 import { LazyImage, type LazyImageProps } from '@chimera/ui';
 
 type SharedImageProps = Omit<LazyImageProps, 'src'>;
@@ -23,7 +28,7 @@ export function TrayImage({
   version,
   ...props
 }: SharedImageProps & {
-  mode: 'system_proxy' | 'tun' | 'normal';
+  mode: TrayIcon;
   version?: number;
 }) {
   const src = trayIconUrl(mode, version);
@@ -36,7 +41,7 @@ export function WidgetImage({
   version,
   ...props
 }: SharedImageProps & {
-  mode: 'system_proxy' | 'tun' | 'normal';
+  mode: TrayIcon;
   version?: number;
 }) {
   const src = widgetIconUrl(mode, version);

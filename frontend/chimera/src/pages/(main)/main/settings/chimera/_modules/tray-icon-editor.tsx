@@ -16,9 +16,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useState } from 'react';
 import { m } from '@/paraglide/messages';
 import { SettingsLabel } from '../../_modules/settings-card';
-import { useIconSetStore } from './icon-set-store';
-
-export type TrayIconStateMode = 'normal' | 'tun' | 'system_proxy';
+import { useIconSetStore, type TrayIconStateMode } from './icon-set-store';
 
 export interface TrayIconLibraryItem {
   id: string;
@@ -27,8 +25,6 @@ export interface TrayIconLibraryItem {
 }
 
 const DRAGGABLE_TYPE = 'tray-icon';
-
-const STATE_MODES: TrayIconStateMode[] = ['normal', 'tun', 'system_proxy'];
 
 const SPRING = { type: 'spring', stiffness: 520, damping: 34 } as const;
 
@@ -269,6 +265,8 @@ export const TrayIconEditor = ({
 }) => {
   const reducedMotion = useReducedMotion();
 
+  const store = useIconSetStore();
+
   // The slot that the click and Enter paths apply an icon to.
   const [target, setTarget] = useState<TrayIconStateMode>('normal');
 
@@ -313,7 +311,7 @@ export const TrayIconEditor = ({
           data-slot="tray-icon-slots"
           className="grid grid-cols-3 gap-2 sm:gap-3"
         >
-          {STATE_MODES.map((mode) => (
+          {store.modes.map((mode) => (
             <StateSlot
               key={mode}
               mode={mode}

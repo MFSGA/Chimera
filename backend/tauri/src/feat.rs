@@ -4,10 +4,8 @@ use serde_yaml::Mapping;
 use tauri::{AppHandle, Manager};
 
 use crate::{
-    client::ChimeraClient,
-    config::runtime::ClashConfigOverrides,
-    core::{clash::transaction::TransactionOutcome, handle},
-    log_err,
+    client::ChimeraClient, config::runtime::ClashConfigOverrides,
+    core::clash::transaction::TransactionOutcome,
 };
 
 /// Commits typed Clash overrides after candidate validation, then asks the
@@ -109,22 +107,5 @@ pub fn toggle_tun_mode(app_handle: &AppHandle) {
         if let Err(err) = client.patch_clash_config(patch).await {
             log::error!(target: "app", "failed to toggle tun mode: {err:?}");
         }
-    });
-}
-
-pub fn restart_clash_core(app_handle: &AppHandle) {
-    let Some(client) = app_handle
-        .try_state::<ChimeraClient>()
-        .map(|state| state.inner().clone())
-    else {
-        log::error!(target: "app", "failed to resolve client for core restart");
-        return;
-    };
-    tauri::async_runtime::spawn(async move {
-        if let Err(err) = client.rebuild_running_config().await {
-            log::error!(target: "app", "failed to restart clash core: {err:?}");
-            return;
-        }
-        log_err!(handle::Handle::update_systray_part());
     });
 }

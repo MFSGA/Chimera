@@ -9,8 +9,16 @@ import { createContext, useContext, type ComponentType } from 'react';
 import { TrayImage } from '@/components/ui/image';
 import { m } from '@/paraglide/messages';
 
+export type TrayIconStateMode = TrayIcon;
+
+export const ICON_SET_MODES: TrayIconStateMode[] = [
+  'normal',
+  'tun',
+  'system_proxy',
+];
+
 /**
- * Where an icon set with a normal, a TUN and a system proxy icon is stored:
+ * Where the icons for the enabled states are stored:
  * the tray's, or the statistic widget's own. The icon set editor reads and
  * writes through it, so one editor serves both.
  */
@@ -24,6 +32,7 @@ export interface IconSetStore {
   setIconFromBytes: typeof mutations.setTrayIconFromBytes;
   /** Identifies the icon set in preset detection. */
   kind: 'tray' | 'widget';
+  modes: TrayIconStateMode[];
   isSetKey: string;
   /** Whether the preset cards are offered; otherwise each state is edited on its own. */
   presets: boolean;
@@ -42,6 +51,7 @@ export const TRAY_ICON_STORE: IconSetStore = {
   setIcon: mutations.setTrayIcon,
   setIconFromBytes: mutations.setTrayIconFromBytes,
   kind: 'tray',
+  modes: ICON_SET_MODES,
   isSetKey: 'isTrayIconSet',
   presets: false,
   messages: {

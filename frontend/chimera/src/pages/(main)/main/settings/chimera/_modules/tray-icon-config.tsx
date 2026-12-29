@@ -22,26 +22,22 @@ import {
   SettingsLabel,
 } from '../../_modules/settings-card';
 import {
+  ICON_SET_MODES,
   IconSetStoreProvider,
   TRAY_ICON_STORE,
   useIconSetStore,
   type IconSetStore,
-} from './icon-set-store';
-import {
-  TrayIconEditor,
-  type TrayIconLibraryItem,
   type TrayIconStateMode,
-} from './tray-icon-editor';
+} from './icon-set-store';
+import { TrayIconEditor, type TrayIconLibraryItem } from './tray-icon-editor';
 
-enum TrayIconMode {
-  normal = 'normal',
-  tun = 'tun',
-  system_proxy = 'system_proxy',
-}
-
-// The application has one branded built-in icon set, not the ref cat/mascot assets.
 const TRAY_PRESETS = {
-  chimera: { normal: chimeraIcon, tun: chimeraIcon, system_proxy: chimeraIcon },
+  chimera: {
+    normal: chimeraIcon,
+    tun: chimeraIcon,
+    system_proxy: chimeraIcon,
+    transparent_proxy: chimeraIcon,
+  },
 } as const;
 
 const bytesToBase64 = (bytes: Uint8Array) => {
@@ -71,7 +67,7 @@ const pickIcon = async () => {
 
 const setIconFromSelection = async (
   store: IconSetStore,
-  mode: TrayIconMode,
+  mode: TrayIconStateMode,
   path: string,
 ) => {
   await invokeMutation(store.setIcon, { mode, path });
@@ -107,13 +103,16 @@ const isSamePixels = (a: ImageData, b: ImageData) =>
 const useActivePreset = (revisions: Record<TrayIconStateMode, number>) => {
   const store = useIconSetStore();
 
-  const normal = store.useIcon(TrayIconMode.normal, revisions.normal);
-  const tun = store.useIcon(TrayIconMode.tun, revisions.tun);
-  const systemProxy = store.useIcon(
-    TrayIconMode.system_proxy,
-    revisions.system_proxy,
-  );
-  const urls = [normal, tun, systemProxy];
+  const icons: Record<TrayIconStateMode, string | undefined> = {
+    normal: store.useIcon('normal', revisions.normal),
+    tun: store.useIcon('tun', revisions.tun),
+    system_proxy: store.useIcon('system_proxy', revisions.system_proxy),
+    transparent_proxy: store.useIcon(
+      'transparent_proxy',
+      revisions.transparent_proxy,
+    ),
+  };
+  const urls = store.modes.map((mode) => icons[mode]);
 
   return useQuery({
     queryKey: ['iconSetActivePreset', store.kind, ...urls],
@@ -123,9 +122,7 @@ const useActivePreset = (revisions: Record<TrayIconStateMode, number>) => {
 
       for (const preset of Object.keys(TRAY_PRESETS) as TrayPreset[]) {
         const candidates = await Promise.all(
-          Object.values(TrayIconMode).map((mode) =>
-            imagePixels(TRAY_PRESETS[preset][mode]),
-          ),
+          store.modes.map((mode) => imagePixels(TRAY_PRESETS[preset][mode])),
         );
         if (candidates.every((pixels, i) => isSamePixels(pixels, current[i]))) {
           return preset;
@@ -136,6 +133,13 @@ const useActivePreset = (revisions: Record<TrayIconStateMode, number>) => {
     },
   });
 };
+
+const stateLabels = (): Record<TrayIconStateMode, string> => ({
+  normal: m.settings_chimera_tray_icon_normal(),
+  tun: m.settings_chimera_tray_icon_tun(),
+  system_proxy: m.settings_chimera_tray_icon_system_proxy(),
+  transparent_proxy: m.settings_chimera_tray_icon_transparent_proxy(),
+});
 
 const ModeCard = ({
   selected,
@@ -213,7 +217,7 @@ const TrayIconItem = ({
   version,
   onRefresh,
 }: {
-  mode: TrayIconMode;
+  mode: TrayIconStateMode;
   disabled: boolean;
   onBusyChange: (busy: boolean) => void;
   version: number;
@@ -274,11 +278,7 @@ const TrayIconItem = ({
     }
   });
 
-  const messages = {
-    [TrayIconMode.normal]: m.settings_chimera_tray_icon_normal(),
-    [TrayIconMode.tun]: m.settings_chimera_tray_icon_tun(),
-    [TrayIconMode.system_proxy]: m.settings_chimera_tray_icon_system_proxy(),
-  };
+  const messages = stateLabels();
 
   return (
     <SettingsCard
@@ -370,7 +370,7 @@ function TrayIconConfigContent() {
   const [applyingPreset, setApplyingPreset] = useState<TrayPreset>();
   const [pendingMode, setPendingMode] = useState<TrayIconStateMode>();
   const [revisions, setRevisions] = useState<Record<TrayIconStateMode, number>>(
-    { normal: 0, tun: 0, system_proxy: 0 },
+    { normal: 0, tun: 0, system_proxy: 0, transparent_proxy: 0 },
   );
   // The mode the user picked. Until then it follows the preset the saved icons
   // match, so a custom mix that happens to equal a preset is not mistaken for
@@ -404,7 +404,7 @@ function TrayIconConfigContent() {
       setApplyingPreset(preset);
       try {
         // The only built-in preset is the bundled set: reset all states.
-        for (const mode of Object.values(TrayIconMode)) {
+        for (const mode of store.modes) {
           await invokeMutation(store.setIcon, { mode, path: null });
         }
         setChosenMode(preset);
@@ -415,7 +415,7 @@ function TrayIconConfigContent() {
         });
       } finally {
         // Refresh even after a failure: earlier writes may have succeeded.
-        await refreshIcons(Object.values(TrayIconMode));
+        await refreshIcons(store.modes);
         setApplyingPreset(undefined);
       }
     });
@@ -440,7 +440,7 @@ function TrayIconConfigContent() {
         console.error(error);
         message(failure, { kind: 'error' });
       } finally {
-        await refreshIcons([mode as TrayIconMode]);
+        await refreshIcons([mode]);
         setPendingMode(undefined);
       }
     });
@@ -470,7 +470,7 @@ function TrayIconConfigContent() {
         const selected = await pickIcon();
         if (!selected) return null;
 
-        await setIconFromSelection(store, mode as TrayIconMode, selected);
+        await setIconFromSelection(store, mode, selected);
 
         return store.messages.setSuccess();
       },
@@ -481,16 +481,11 @@ function TrayIconConfigContent() {
     chimera: m.settings_label_chimera(),
   };
 
-  const modeLabels = {
-    normal: m.settings_chimera_tray_icon_normal(),
-    tun: m.settings_chimera_tray_icon_tun(),
-    system_proxy: m.settings_chimera_tray_icon_system_proxy(),
-  };
-
+  const modeLabels = stateLabels();
   const library: TrayIconLibraryItem[] = (
     Object.keys(TRAY_PRESETS) as TrayPreset[]
   ).flatMap((preset) =>
-    Object.values(TrayIconMode).map((mode) => ({
+    store.modes.map((mode) => ({
       id: `${preset}-${mode}`,
       src: TRAY_PRESETS[preset][mode],
       label: `${presetLabels[preset]} · ${modeLabels[mode]}`,
@@ -498,7 +493,7 @@ function TrayIconConfigContent() {
   );
 
   if (!store.presets) {
-    return Object.values(TrayIconMode).map((mode) => (
+    return store.modes.map((mode) => (
       <TrayIconItem
         key={mode}
         mode={mode}
@@ -534,7 +529,7 @@ function TrayIconConfigContent() {
               onSelect={() => applyPreset(preset)}
             >
               <span className="flex w-full justify-around gap-2">
-                {Object.values(TrayIconMode).map((mode) => (
+                {store.modes.map((mode) => (
                   <MaterialShape key={mode} className="bg-surface size-12">
                     <img
                       src={TRAY_PRESETS[preset][mode]}
@@ -578,13 +573,21 @@ function TrayIconConfigContent() {
 
 export default function TrayIconConfig() {
   const inheritedStore = useIconSetStore();
+  const linux = OS === 'linux';
   const windows = OS === 'windows';
-  const store = useMemo(
+  // Only a Linux tray shows the transparent proxy state.
+  const store = useMemo<IconSetStore>(
     () =>
       inheritedStore === TRAY_ICON_STORE
-        ? { ...TRAY_ICON_STORE, presets: windows }
+        ? {
+            ...TRAY_ICON_STORE,
+            presets: windows,
+            modes: linux
+              ? [...ICON_SET_MODES, 'transparent_proxy']
+              : ICON_SET_MODES,
+          }
         : inheritedStore,
-    [inheritedStore, windows],
+    [inheritedStore, linux, windows],
   );
   return (
     <IconSetStoreProvider value={store}>

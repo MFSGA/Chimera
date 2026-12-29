@@ -77,6 +77,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             tray_selector_mode,
             always_on_top,
             tray_menu_mode,
+            tray_left_click_action,
             window_close,
             network_statistic_widget,
             network_statistic_widget_logo,
@@ -121,6 +122,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             tray_selector_mode,
             always_on_top,
             tray_menu_mode,
+            tray_left_click_action,
             network_statistic_widget,
             network_statistic_widget_logo,
             traffic_retention,
@@ -231,7 +233,7 @@ mod tests {
         fields
     }
 
-    const REFUSED: [&str; 34] = [
+    const REFUSED: [&str; 35] = [
         "hotkeys",
         "enable_service_mode",
         "core",
@@ -256,6 +258,7 @@ mod tests {
         "tray_selector_mode",
         "always_on_top",
         "tray_menu_mode",
+        "tray_left_click_action",
         "window_close",
         "traffic_retention",
         "enable_local_ip_probe",

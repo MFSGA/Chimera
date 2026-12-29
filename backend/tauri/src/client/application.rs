@@ -412,7 +412,7 @@ async fn apply_verge_runtime_change(client: &ChimeraClient, plan: &VergePatchPla
         && ipc_state.is_connected()
     {
         log::debug!(target: "app", "change service mode to {}", service_mode);
-        client.rebuild_running_config().await?;
+        client.reconcile_core().await?;
     }
 
     Ok(())

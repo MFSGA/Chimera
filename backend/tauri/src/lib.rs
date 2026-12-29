@@ -404,9 +404,6 @@ pub fn run() -> std::process::ExitCode {
                     #[cfg(feature = "agent")]
                     features::agent::setup(app);
 
-                    // All window/IPC state must exist before the first webview loads.
-                    app.manage(crate::window::WindowManager::new(app.handle().clone()));
-                    app.manage(crate::window::kinds::TrayMenuWindowController::default());
                     app.manage(crate::utils::resolve::AppStartupStatus::default());
 
                     #[cfg(target_os = "macos")]
@@ -510,19 +507,23 @@ pub fn run() -> std::process::ExitCode {
                 || label == crate::consts::MAIN_WINDOW_LABEL
             {
                 match &event {
-                    tauri::WindowEvent::CloseRequested { .. } => {
-                        // WindowManager queues geometry through SessionState.
-                        log::debug!(target: "app", "window close requested: {label}");
+                    tauri::WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                        core::tray::on_scale_factor_changed(
+                            &app_handle.state::<chimera_paths::PathResolver>(),
+                            *scale_factor,
+                        );
+                        // The tray owns a copy of the image. Publish the resized
+                        // cache even if no configuration or proxy change follows.
+                        log_err!(core::tray::Tray::request(
+                            app_handle,
+                            core::tray::TrayWork::PART
+                        ));
                     }
                     tauri::WindowEvent::Destroyed => {
                         log::debug!(target: "app", "window destroyed");
                     }
                     _ => {}
                 }
-            }
-            #[cfg(any(windows, target_os = "linux"))]
-            if matches!(event, tauri::WindowEvent::ScaleFactorChanged { .. }) {
-                crate::log_err!(crate::core::tray::Tray::on_scale_factor_changed(app_handle));
             }
 
             // Every webview's connection-detail subscriptions must end on

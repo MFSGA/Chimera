@@ -438,7 +438,7 @@ async fn validate_external_controller_change(
 }
 
 async fn update_core_config(client: &ChimeraClient) -> Result<()> {
-    match client.rebuild_running_config().await {
+    match client.reconcile_core().await {
         Ok(_) => {
             handle::Handle::notice_message(&handle::Message::SetConfig(Ok(())));
             Ok(())
