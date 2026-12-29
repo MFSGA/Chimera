@@ -16,7 +16,7 @@ use tokio::sync::watch;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 pub struct TrafficArgs {
-    pub store: Arc<TrafficFileStorage>,
+    pub store: Arc<dyn TrafficOwnerFactory>,
     pub profiles: Arc<dyn ProfileSelection>,
     pub retention: Arc<dyn RetentionPolicy>,
     pub clock: Arc<dyn Clock>,

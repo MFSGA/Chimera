@@ -1,34 +1,7 @@
-//! Desktop path and executable discovery for the shared local CoreControl.
-use crate::{config::chimera::ClashCore, utils::path::PathResolver};
+//! Desktop executable discovery for the supported Chimera core variants.
+use crate::config::chimera::ClashCore;
 use anyhow::Result as AnyResult;
-pub use chimera_core::actor_v2::local_host::Error;
-use chimera_core::actor_v2::local_host::LocalHostPaths;
-use chimera_core_manager::{CoreControl, CoreKind, CoreSpec};
-use chimera_utils::process::AtomicStopStrategy;
-use std::sync::Arc;
-
-fn host_paths(paths: &PathResolver) -> LocalHostPaths {
-    LocalHostPaths {
-        config_dir: paths.app_config_dir().to_owned(),
-        data_dir: paths.app_data_dir().to_owned(),
-        application_config: paths.application_config_path(),
-        legacy_config: paths.chimera_config_path(),
-    }
-}
-
-pub async fn build(
-    paths: &PathResolver,
-    shutdown_helper: &std::path::Path,
-    stop_strategy: Arc<AtomicStopStrategy>,
-) -> Result<CoreControl, Error> {
-    chimera_core::actor_v2::local_host::build(&host_paths(paths), shutdown_helper, stop_strategy)
-        .await
-}
-
-#[cfg(test)]
-fn configured_core_kind(paths: &PathResolver) -> Result<Option<CoreKind>, Error> {
-    chimera_core::actor_v2::local_host::configured_core_kind(&host_paths(paths))
-}
+use chimera_core_manager::CoreSpec;
 
 /// Resolve an application core choice to the executable identity understood
 /// by the shared process manager. `ChimeraClient` deliberately keeps its own
@@ -57,13 +30,25 @@ fn core_spec_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chimera_core::actor_v2::local_host::{Error, build, configured_core_kind};
+    use chimera_core_manager::CoreKind;
+    use chimera_paths::{PathOverrides, PathResolver};
+    use chimera_utils::process::AtomicStopStrategy;
+    use std::sync::Arc;
 
     #[tokio::test]
     async fn local_control_uses_isolated_runtime_paths() {
         let root = tempfile::TempDir::new().unwrap();
-        let paths =
-            PathResolver::with_base_dirs(root.path().join("config"), root.path().join("data"));
+        let paths = PathResolver::with_base_dirs(
+            root.path().join("config").try_into().unwrap(),
+            root.path().join("data").try_into().unwrap(),
+        );
 
+        let paths = paths.with_overrides(PathOverrides {
+            runtime_dir: Some(root.path().join("volatile").try_into().unwrap()),
+            core_working_dir: Some(root.path().join("work").try_into().unwrap()),
+            ..Default::default()
+        });
         let control = build(
             &paths,
             &root.path().join("helper.exe"),
@@ -78,6 +63,9 @@ mod tests {
             control.status().state,
             chimera_core_manager::CoreState::Stopped { .. }
         ));
+        assert!(paths.runtime_dir().join("control").is_dir());
+        assert!(paths.core_working_dir().is_dir());
+        assert!(!paths.app_config_dir().join("runtime").exists());
         assert!(!control.executor_is_closed());
         control.shutdown().await.unwrap();
     }
@@ -85,8 +73,10 @@ mod tests {
     #[tokio::test]
     async fn typed_config_takes_precedence_and_legacy_parse_errors_are_preserved() {
         let root = tempfile::TempDir::new().unwrap();
-        let paths =
-            PathResolver::with_base_dirs(root.path().join("config"), root.path().join("data"));
+        let paths = PathResolver::with_base_dirs(
+            root.path().join("config").try_into().unwrap(),
+            root.path().join("data").try_into().unwrap(),
+        );
         std::fs::create_dir_all(paths.app_config_dir()).unwrap();
         std::fs::create_dir_all(paths.app_data_dir()).unwrap();
         std::fs::write(paths.application_config_path(), "core: chimera-client\n").unwrap();
@@ -120,7 +110,7 @@ mod tests {
         let Err(error) = result else {
             panic!("the malformed legacy config must be rejected");
         };
-        let legacy_path = paths.chimera_config_path();
+        let legacy_path = paths.chimera_config_path().into_std_path_buf();
         assert!(matches!(
             error,
             Error::ReadCoreKind { ref path, .. } if path == &legacy_path

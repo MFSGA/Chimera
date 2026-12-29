@@ -126,7 +126,7 @@ pub(super) struct ChimeraClientInner {
     proxies: crate::proxies::ProxiesClient,
     typed_profiles: Option<profiles::ProfilesClient>,
     system_dns: Arc<dyn SystemDnsCache>,
-    traffic_store: parking_lot::Mutex<Option<Arc<crate::traffic::TrafficFileStorage>>>,
+    traffic_store: parking_lot::Mutex<Option<Arc<dyn crate::traffic::TrafficOwnerFactory>>>,
     traffic: parking_lot::RwLock<Option<crate::traffic::TrafficClient>>,
     local_source: Arc<traffic::LocalSourceCache>,
     geo_index: parking_lot::RwLock<Option<crate::geo::GeoIndexClient>>,
@@ -400,7 +400,7 @@ impl ChimeraClient {
     /// leaves geography unknown instead of preventing the client from starting.
     pub async fn initialize_traffic(
         &self,
-        store: Option<Arc<crate::traffic::TrafficFileStorage>>,
+        store: Option<Arc<dyn crate::traffic::TrafficOwnerFactory>>,
         data_dir: std::path::PathBuf,
         cache_dir: std::path::PathBuf,
     ) -> Result<()> {

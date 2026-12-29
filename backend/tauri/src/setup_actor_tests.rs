@@ -3,54 +3,19 @@
 
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
+use super::tests::Endpoint;
 use chimera_contracts::service::{ServiceCommandError, ServiceProcessControl};
 use chimera_core::actor_v2::{
-    endpoint::{
-        ControlEndpoint, CoreStatusSnapshot, CoreSubmission, EndpointHandle, ExecutionHost,
-    },
+    endpoint::{EndpointHandle, ExecutionHost},
     service_endpoint_factory::IpcServiceEndpointFactory,
 };
-use chimera_core_manager::{CoreError, OperationId};
-use chimera_ipc::{
-    api::{core::v2::OperationInfo, status::CoreStateDetail},
-    types::{ServiceStatus, StatusInfo},
-};
-
-struct StoppedLocal;
-
-#[async_trait::async_trait]
-impl ControlEndpoint for StoppedLocal {
-    fn host(&self) -> ExecutionHost {
-        ExecutionHost::Local
-    }
-
-    async fn submit(&self, _: CoreSubmission) -> Result<OperationInfo, CoreError> {
-        panic!("an already stopped core must not receive a mutating command")
-    }
-
-    async fn wait_operation(&self, _: OperationId, _: Duration) -> Option<OperationInfo> {
-        panic!("an already stopped core cannot have an outstanding stop")
-    }
-
-    async fn status(&self) -> Result<CoreStatusSnapshot, CoreError> {
-        Ok(CoreStatusSnapshot {
-            instance_id: None,
-            controller: None,
-            state: Some(CoreStateDetail::Stopped { reason: None }),
-            state_changed_at: 0,
-            revision: None,
-            source_hash: None,
-            healthy: Some(true),
-            applied_kind: None,
-        })
-    }
-}
+use chimera_ipc::types::{ServiceStatus, StatusInfo};
 
 #[derive(Default)]
 struct OfflineService {
@@ -199,24 +164,28 @@ fn synchronous_tauri_setup_registers_service_drain_on_the_runtime() {
     let factory = Arc::new(IpcServiceEndpointFactory::new(|| -> EndpointHandle {
         panic!("an uninstalled daemon must not create a Core endpoint")
     }));
-    let service = tauri::async_runtime::block_on(async {
-        chimera_core::actor_v2::service_actor::ServiceClient::spawn(offline, factory, 3)
-            .await
-            .expect("service actor must start on Tauri's runtime")
-    });
-    let tasks = tokio_util::task::TaskTracker::new();
-    let shutdown = tokio_util::sync::CancellationToken::new();
-
-    // This is exactly how the synchronous production setup registers the
-    // shutdown watcher; registration itself must never require a reactor on
-    // the calling thread.
-    super::register_service_drain_on_tauri_runtime(&service, &tasks, shutdown.clone());
-    shutdown.cancel();
-    tasks.close();
+    let dir = tempfile::tempdir().unwrap();
+    let paths = super::tests::test_paths(&dir);
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let mut owners = super::StartupOwners::default();
+    let (_, service, jobs) = tauri::async_runtime::block_on(super::start_runtime_owners(
+        &mut owners,
+        Arc::new(Endpoint(commands.clone())),
+        offline,
+        factory,
+        &paths,
+        chimera_core::client::jobs::capture(),
+    ))
+    .expect("all three startup owners run on Tauri's runtime");
     tauri::async_runtime::block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), tasks.wait())
+        jobs.inspect().await.unwrap();
+        assert!(commands.lock().unwrap().is_empty());
+        owners.request_shutdown();
+        tokio::time::timeout(Duration::from_secs(5), owners.wait_shutdown())
             .await
             .expect("registered ServiceActor shutdown watcher must drain");
+        assert_eq!(*commands.lock().unwrap(), ["core stop"]);
+        assert!(jobs.inspect().await.is_err(), "Jobs must be closed");
         assert!(
             service.probe().await.is_err(),
             "ServiceActor must be closed"
@@ -393,21 +362,29 @@ async fn actor_owners_follow_ref_spawn_order_and_drain_on_failed_setup() {
     let factory = Arc::new(IpcServiceEndpointFactory::new(|| -> EndpointHandle {
         panic!("a not-installed service must never supply a core endpoint")
     }));
-    let (core, service) = super::start_runtime_owners(
+    let dir = tempfile::tempdir().unwrap();
+    let paths = super::tests::test_paths(&dir);
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let (core, service, jobs) = super::start_runtime_owners(
         &mut owners,
-        Arc::new(StoppedLocal),
+        Arc::new(Endpoint(commands.clone())),
         offline.clone(),
         factory.clone(),
+        &paths,
+        chimera_core::client::jobs::capture(),
     )
     .await
-    .expect("spawn both ref actor owners");
+    .expect("spawn all three runtime owners");
+    jobs.inspect().await.unwrap();
+    assert!(paths.jobs_path().is_file());
+    assert!(!paths.app_data_dir().join("jobs.redb").exists());
 
     assert!(
         owners.core.is_some(),
         "partial Core ownership must be retained"
     );
     assert!(
-        owners.legacy_core.is_none(),
+        owners.core_executor.is_none(),
         "must not duplicate the core owner"
     );
     assert_eq!(core.status().host, ExecutionHost::Local);
@@ -416,17 +393,28 @@ async fn actor_owners_follow_ref_spawn_order_and_drain_on_failed_setup() {
 
     // A second startup would fork two routing authorities. Reject before
     // starting any second Service process adapter or endpoint.
-    let duplicate =
-        super::start_runtime_owners(&mut owners, Arc::new(StoppedLocal), offline, factory).await;
+    let duplicate = super::start_runtime_owners(
+        &mut owners,
+        Arc::new(Endpoint(commands.clone())),
+        offline,
+        factory,
+        &paths,
+        chimera_core::client::jobs::capture(),
+    )
+    .await;
     assert!(
         duplicate.is_err_and(|error| error.to_string().contains("another Core owner")),
         "duplicate actor composition must be refused"
     );
 
+    assert!(commands.lock().unwrap().is_empty());
     owners.request_shutdown();
     tokio::time::timeout(Duration::from_secs(5), owners.wait_shutdown())
         .await
         .expect("partial owners must drain promptly");
+    assert_eq!(*commands.lock().unwrap(), ["core stop"]);
+    assert!(jobs.inspect().await.is_err());
+    let _reopened = redb::Database::open(paths.jobs_path()).unwrap();
     assert!(
         core.connected_endpoint().await.is_err(),
         "the Core Actor must be drained"
@@ -457,17 +445,20 @@ async fn routed_bootstrap_refuses_a_legacy_core_owner_without_probing_service() 
         ControlOptions::new(runtime_dir.join("staging"), runtime_dir.join("working")),
     );
     let mut owners = super::StartupOwners {
-        legacy_core: Some(control.clone()),
+        core_executor: Some(control.clone()),
         ..super::StartupOwners::default()
     };
     let offline = Arc::new(OfflineService::default());
+    let commands = Arc::new(Mutex::new(Vec::new()));
     let result = super::start_runtime_owners(
         &mut owners,
-        Arc::new(StoppedLocal),
+        Arc::new(Endpoint(commands.clone())),
         offline.clone(),
         Arc::new(IpcServiceEndpointFactory::new(|| -> EndpointHandle {
             panic!("a duplicate owner must never create a Service endpoint")
         })),
+        &super::tests::test_paths(&directory),
+        chimera_core::client::jobs::capture(),
     )
     .await;
     assert!(
@@ -478,6 +469,7 @@ async fn routed_bootstrap_refuses_a_legacy_core_owner_without_probing_service() 
     );
     assert_eq!(offline.probes.load(Ordering::SeqCst), 0);
     assert!(owners.core.is_none());
+    assert!(commands.lock().unwrap().is_empty());
 
     owners.request_shutdown();
     owners.wait_shutdown().await;

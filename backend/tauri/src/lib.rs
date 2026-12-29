@@ -176,11 +176,11 @@ pub fn run() -> std::process::ExitCode {
     }
     host_paths::install(&paths);
     let startup_paths = PathResolver::from(&paths);
-    let setup_failure_capture = parking_lot::Mutex::new(None);
-    let backup = match init::run_pending_migrations(&paths, &setup_failure_capture) {
+    let migration_failure_capture = parking_lot::Mutex::new(None);
+    let backup = match init::run_pending_migrations(&paths, &migration_failure_capture) {
         Ok(backup) => backup,
         Err(error) => {
-            let report = setup_failure_capture.lock().take().unwrap_or_else(|| {
+            let report = migration_failure_capture.lock().take().unwrap_or_else(|| {
                 startup_failure::Report::from_error(
                     error.as_ref(),
                     startup_failure::StartupStage::MigrationRun,
@@ -354,24 +354,26 @@ pub fn run() -> std::process::ExitCode {
         .setup(move |app| {
             let failure_host = setup::TauriStartupFailureHost {
                 handle: app.handle().clone(),
+                paths: paths.clone(),
+                backup: setup_backup,
             };
 
             let result = setup::run_setup(
                 setup::StartupOwners::default(),
                 |owners| {
                     transport_builder.mount_events(app);
-                    setup::setup(
-                        app,
-                        paths,
-                        jobs_capture,
-                        setup_backup.as_ref(),
-                        metadata,
-                        owners,
-                        &setup_failure_capture,
-                    )?;
+                    setup::setup(app, metadata, jobs_capture, paths.clone(), owners)
+                        .map_err(|error| startup_failure::StartupFailure::from_setup(&error, &paths))?;
                     app.manage(owners.clone());
                     core::updater::recover_interrupted_update();
-                    core::clash::setup(app)?;
+                    let setup_failure = |error: anyhow::Error| {
+                        startup_failure::StartupFailure::from_error(
+                            error.as_ref(),
+                            startup_failure::StartupStage::Setup,
+                            &setup_paths,
+                        )
+                    };
+                    core::clash::setup(app).map_err(setup_failure)?;
 
                     #[cfg(feature = "agent")]
                     features::agent::setup(app);
@@ -422,7 +424,7 @@ pub fn run() -> std::process::ExitCode {
                             crate::log_err!(utils::exit::shutdown_before_exit_blocking(
                                 &app_handle
                             ));
-                        })?;
+                        }).map_err(setup_failure)?;
                     }
 
                     #[cfg(desktop)]
@@ -450,16 +452,6 @@ pub fn run() -> std::process::ExitCode {
                         }
                     }
                     Ok(())
-                },
-                |error| {
-                    setup_failure_capture.lock().take().unwrap_or_else(|| {
-                        startup_failure::Report::from_error_with_backup(
-                            error.as_ref(),
-                            startup_failure::StartupStage::Setup,
-                            &setup_paths,
-                            setup_backup.as_ref(),
-                        )
-                    })
                 },
                 &failure_host,
             );
