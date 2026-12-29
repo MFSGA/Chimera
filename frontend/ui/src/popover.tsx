@@ -1,8 +1,41 @@
 import { cn } from '@chimera/utils';
 import { useControllableState } from '@radix-ui/react-use-controllable-state';
+import { cva } from 'class-variance-authority';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Popover as PopoverPrimitive } from 'radix-ui';
 import { ComponentProps, createContext, useContext } from 'react';
+import { useFloatingBoundary } from './floating-boundary';
+import {
+  floatingSurfaceVariants,
+  type FloatingSurfaceVariant,
+} from './glass-surface';
+import { getPopupRevealMotion, M3E_MOTION } from './m3e-motion';
+
+export type PopoverShape = 'medium' | 'large' | 'largeIncreased' | 'extraLarge';
+
+export type PopoverSurfaceVariant = FloatingSurfaceVariant;
+
+export const popoverSurfaceVariants = cva(
+  'z-50 flex w-72 flex-col overflow-hidden',
+  {
+    variants: {
+      surface: {
+        solid: floatingSurfaceVariants({ surface: 'solid' }),
+        glass: floatingSurfaceVariants({ surface: 'glass' }),
+      },
+      shape: {
+        medium: 'rounded-medium',
+        large: 'rounded-large',
+        largeIncreased: 'rounded-large-increased',
+        extraLarge: 'rounded-extra-large',
+      },
+    },
+    defaultVariants: {
+      surface: 'solid',
+      shape: 'extraLarge',
+    },
+  },
+);
 
 const PopoverOpenContext = createContext(false);
 
@@ -41,25 +74,65 @@ function PopoverSurface({
   children,
   className,
   style,
+  surface = 'solid',
+  shape = 'extraLarge',
+  unframed = false,
   'data-side': side,
+  'data-align': align,
   ...props
-}: ComponentProps<typeof motion.div> & { 'data-side'?: string }) {
+}: ComponentProps<typeof motion.div> & {
+  'data-side'?: string;
+  'data-align'?: string;
+  surface?: PopoverSurfaceVariant;
+  shape?: PopoverShape;
+  unframed?: boolean;
+}) {
   const open = useContext(PopoverOpenContext);
-  const reducedMotion = useReducedMotion();
-  const collapsed =
-    side === 'top'
-      ? 'inset(92% 44% 0% 44% round 12px)'
-      : 'inset(0% 44% 92% 44% round 12px)';
+  const reducedMotion = Boolean(useReducedMotion());
+  const reveal = getPopupRevealMotion({
+    side,
+    speed: 'default',
+    reducedMotion,
+  });
+
+  // Unframed popovers host independently blurred glass cards/pills. Skipping
+  // ancestor `opacity`/`transform` reveal prevents Chromium from promoting a
+  // Backdrop Root that hides child `backdrop-filter` until settlement.
+  if (unframed) {
+    return (
+      <div
+        {...(props as ComponentProps<'div'>)}
+        data-side={side}
+        data-align={align}
+        data-slot="popover-content"
+        inert={!open}
+        aria-hidden={!open || undefined}
+        className={cn(
+          'z-50 flex w-72 flex-col overflow-visible',
+          !open && 'pointer-events-none',
+          className,
+        )}
+        style={{
+          ...(style as ComponentProps<'div'>['style']),
+          maxWidth: 'calc(100vw - 24px)',
+          maxHeight: 'var(--radix-popover-content-available-height)',
+        }}
+      >
+        {children as ComponentProps<'div'>['children']}
+      </div>
+    );
+  }
 
   return (
     <motion.div
       {...props}
       data-side={side}
+      data-align={align}
       data-slot="popover-content"
       inert={!open}
       aria-hidden={!open || undefined}
       className={cn(
-        'border-outline-variant/50 bg-surface text-on-surface z-50 flex w-72 flex-col overflow-hidden rounded-3xl border shadow-lg',
+        popoverSurfaceVariants({ surface, shape }),
         !open && 'pointer-events-none',
         className,
       )}
@@ -69,35 +142,21 @@ function PopoverSurface({
         maxHeight: 'var(--radix-popover-content-available-height)',
         transformOrigin: 'var(--radix-popover-content-transform-origin)',
       }}
-      initial={
-        reducedMotion
-          ? { opacity: 0 }
-          : { opacity: 0, clipPath: collapsed, scale: 0.96 }
-      }
-      animate={{
-        opacity: 1,
-        clipPath: 'inset(0% 0% 0% 0% round 24px)',
-        scale: 1,
-      }}
-      exit={
-        reducedMotion
-          ? { opacity: 0 }
-          : { opacity: 0, clipPath: collapsed, scale: 0.96 }
-      }
-      transition={{
-        duration: reducedMotion ? 0 : open ? 0.26 : 0.18,
-        ease: [0.22, 1, 0.36, 1],
-      }}
+      {...reveal}
     >
       <motion.div
         className="flex min-h-0 flex-auto flex-col"
         data-slot="popover-body"
-        initial={{ opacity: reducedMotion ? 1 : 0 }}
+        initial={reducedMotion ? false : { opacity: 0 }}
         animate={{ opacity: open ? 1 : 0 }}
-        transition={{
-          duration: reducedMotion ? 0 : 0.12,
-          delay: open && !reducedMotion ? 0.08 : 0,
-        }}
+        transition={
+          reducedMotion
+            ? M3E_MOTION.instant
+            : {
+                ...M3E_MOTION.expressive.fastEffects,
+                delay: open ? 0.06 : 0,
+              }
+        }
       >
         {children}
       </motion.div>
@@ -109,16 +168,26 @@ export function PopoverContent({
   children,
   className,
   style,
+  surface = 'solid',
+  shape = 'extraLarge',
+  unframed = false,
   side = 'bottom',
   align = 'center',
   sideOffset = 16,
+  collisionBoundary,
   collisionPadding = 12,
   ...props
 }: Omit<
   ComponentProps<typeof PopoverPrimitive.Content>,
   'asChild' | 'forceMount'
->) {
+> & {
+  surface?: PopoverSurfaceVariant;
+  shape?: PopoverShape;
+  /** Skip shell surface and ancestor opacity/transform reveal so child glass keeps live backdrop-blur. */
+  unframed?: boolean;
+}) {
   const open = useContext(PopoverOpenContext);
+  const defaultBoundary = useFloatingBoundary();
 
   return (
     <AnimatePresence>
@@ -131,9 +200,16 @@ export function PopoverContent({
             side={side}
             align={align}
             sideOffset={sideOffset}
+            collisionBoundary={collisionBoundary ?? defaultBoundary}
             collisionPadding={collisionPadding}
           >
-            <PopoverSurface className={className} style={style}>
+            <PopoverSurface
+              surface={surface}
+              shape={shape}
+              unframed={unframed}
+              className={className}
+              style={style}
+            >
               {children}
             </PopoverSurface>
           </PopoverPrimitive.Content>

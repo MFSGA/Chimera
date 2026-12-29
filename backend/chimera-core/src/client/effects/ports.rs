@@ -4,7 +4,9 @@
 //! fan-out to actor clients and adapters stays inside the executor. There is no
 //! lookup API here, so this is not a service locator.
 
-use chimera_config::profile::ProfileId;
+use chimera_config::{application::LoggingLevel, profile::ProfileId};
+use chimera_runtime_values::configuration::EffectFailureCode;
+use snafu::Snafu;
 
 #[cfg(any(test, feature = "test-support"))]
 use super::status::EffectHealth;
@@ -12,6 +14,43 @@ use super::{
     plan::ApplicationEffectPlan,
     status::{EffectRevision, EffectStatus},
 };
+
+/// Why the running logger could not be reconfigured.
+#[derive(Debug, Snafu)]
+#[snafu(visibility(pub))]
+pub enum LoggerError {
+    #[snafu(display("the logger reload thread has stopped"))]
+    ReloadThreadStopped,
+}
+
+impl LoggerError {
+    pub fn code(&self) -> EffectFailureCode {
+        EffectFailureCode::LoggerRefreshFailed
+    }
+}
+
+/// How the log file is split and how many of its files are kept. The two
+/// limits change together because the file writer is rebuilt from both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogRotation {
+    pub max_files: usize,
+    /// Split the current file once it exceeds this many MiB.
+    pub max_file_size: u64,
+}
+
+/// Reconfigures the running logger.
+///
+/// The two `Option`s are the shape the underlying reload signal already has:
+/// `None` means "leave this half alone". The plan always carries both, but the
+/// port keeps the signal's own vocabulary so the adapter stays a pass-through.
+#[cfg_attr(any(test, feature = "test-support"), mockall::automock)]
+pub trait LoggerRefresher: Send + Sync + 'static {
+    fn refresh(
+        &self,
+        level: Option<LoggingLevel>,
+        rotation: Option<LogRotation>,
+    ) -> Result<(), LoggerError>;
+}
 
 #[cfg_attr(any(test, feature = "test-support"), mockall::automock)]
 #[async_trait::async_trait]

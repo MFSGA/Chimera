@@ -9,7 +9,13 @@ use crate::{
 
 pub(crate) fn application_from_legacy(legacy: &IVerge) -> anyhow::Result<ChimeraAppConfig> {
     let mut next = ChimeraAppConfig::default();
+    apply_legacy_application_patch(&mut next, legacy);
+    Ok(next)
+}
 
+// Only migration starts from defaults. A live legacy update must retain
+// fields that have no IVerge representation, including max_log_file_size.
+pub(crate) fn apply_legacy_application_patch(next: &mut ChimeraAppConfig, legacy: &IVerge) {
     if let Some(value) = &legacy.app_log_level {
         next.app_log_level = value.clone();
     }
@@ -72,8 +78,6 @@ pub(crate) fn application_from_legacy(legacy: &IVerge) -> anyhow::Result<Chimera
     if let Some(value) = legacy.window_type {
         next.window_type = value;
     }
-
-    Ok(next)
 }
 
 pub(crate) fn apply_app_config_to_legacy_verge(
@@ -264,6 +268,26 @@ mod tests {
         assert!(typed.enable_builtin_enhanced);
         assert_eq!(typed.max_log_files, 7);
         assert_eq!(typed.traffic_retention, TrafficRetention::SevenDays);
+    }
+
+    #[test]
+    fn legacy_language_patch_preserves_typed_log_limits() {
+        let mut typed = ChimeraAppConfig {
+            language: I18nLanguage::English,
+            max_log_files: 14,
+            max_log_file_size: 50,
+            ..Default::default()
+        };
+        apply_legacy_application_patch(
+            &mut typed,
+            &IVerge {
+                language: Some("ja".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(typed.language, I18nLanguage::Japanese);
+        assert_eq!(typed.max_log_files, 14);
+        assert_eq!(typed.max_log_file_size, 50);
     }
 
     #[test]

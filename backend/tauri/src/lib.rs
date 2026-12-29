@@ -270,7 +270,7 @@ pub fn run() -> std::process::ExitCode {
         );
         return std::process::ExitCode::FAILURE;
     }
-    init::logging::refresh_from_config();
+    init::logging::refresh_from_config(&logger_reload);
 
     let transport_builder = specta_export::build_transport_builder();
     #[cfg(all(debug_assertions, not(feature = "e2e")))]
@@ -395,9 +395,15 @@ pub fn run() -> std::process::ExitCode {
                 setup::StartupOwners::default(),
                 |owners| {
                     transport_builder.mount_events(app);
-                    setup::setup(app, metadata, jobs_capture, paths.clone(), owners).map_err(
-                        |error| startup_failure::StartupFailure::from_setup(&error, &paths),
-                    )?;
+                    setup::setup(
+                        app,
+                        metadata,
+                        logger_reload,
+                        jobs_capture,
+                        paths.clone(),
+                        owners,
+                    )
+                    .map_err(|error| startup_failure::StartupFailure::from_setup(&error, &paths))?;
                     app.manage(owners.clone());
                     core::updater::recover_interrupted_update();
 

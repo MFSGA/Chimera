@@ -1389,6 +1389,7 @@ export type ApplicationPreferencesPatch_Deserialize = {
   enable_builtin_enhanced?: boolean | null;
   proxy_layout_column?: number | null;
   max_log_files?: number | null;
+  max_log_file_size?: number | null;
   enable_auto_check_update?: boolean | null;
   enable_auto_download_update?: boolean | null;
   release_channel?: ReleaseChannel | null;
@@ -1437,6 +1438,7 @@ export type ApplicationPreferencesPatch_Serialize = {
   enable_builtin_enhanced?: boolean | null;
   proxy_layout_column?: number | null;
   max_log_files?: number | null;
+  max_log_file_size?: number | null;
   enable_auto_check_update?: boolean | null;
   enable_auto_download_update?: boolean | null;
   release_channel?: ReleaseChannel | null;
@@ -1501,6 +1503,7 @@ export type ApplicationSettings_Deserialize = {
   enable_builtin_enhanced: boolean;
   proxy_layout_column: number;
   max_log_files: number;
+  max_log_file_size: number;
   enable_auto_check_update: boolean;
   enable_auto_download_update: boolean;
   release_channel: ReleaseChannel | null;
@@ -1564,6 +1567,7 @@ export type ApplicationSettings_Serialize = {
   enable_builtin_enhanced: boolean;
   proxy_layout_column: number;
   max_log_files: number;
+  max_log_file_size: number;
   enable_auto_check_update: boolean;
   enable_auto_download_update: boolean;
   release_channel: ReleaseChannel | null;
@@ -1702,6 +1706,7 @@ export type ChimeraAppConfigPatch_Deserialize = {
   enable_builtin_enhanced?: boolean | null;
   proxy_layout_column?: number | null;
   max_log_files?: number | null;
+  max_log_file_size?: number | null;
   core_logs?: CoreLogSettings | null;
   enable_auto_check_update?: boolean | null;
   enable_auto_download_update?: boolean | null;
@@ -1750,6 +1755,7 @@ export type ChimeraAppConfigPatch_Serialize = {
   enable_builtin_enhanced?: boolean | null;
   proxy_layout_column?: number | null;
   max_log_files?: number | null;
+  max_log_file_size?: number | null;
   core_logs?: CoreLogSettings | null;
   enable_auto_check_update?: boolean | null;
   enable_auto_download_update?: boolean | null;
@@ -1813,6 +1819,8 @@ export type ChimeraAppConfig_Deserialize = {
   /**  proxy page layout column count */
   proxy_layout_column?: number;
   max_log_files?: number;
+  /**  单个日志文件的大小上限，单位：MiB */
+  max_log_file_size?: number;
   core_logs?: CoreLogSettings;
   enable_auto_check_update?: boolean;
   enable_auto_download_update?: boolean;
@@ -1889,6 +1897,8 @@ export type ChimeraAppConfig_Serialize = {
   /**  proxy page layout column count */
   proxy_layout_column: number;
   max_log_files: number;
+  /**  单个日志文件的大小上限，单位：MiB */
+  max_log_file_size: number;
   core_logs: CoreLogSettings;
   enable_auto_check_update: boolean;
   enable_auto_download_update: boolean;

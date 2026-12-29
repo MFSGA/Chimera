@@ -198,6 +198,12 @@ pub struct ChimeraAppConfig {
     pub proxy_layout_column: i32,
     #[patch(attribute(specta(optional)))]
     pub max_log_files: usize,
+
+    /// 单个日志文件的大小上限，单位：MiB
+    #[serde(default = "default_max_log_file_size")]
+    #[patch(attribute(specta(optional)))]
+    pub max_log_file_size: u64,
+
     #[serde(default)]
     #[patch(attribute(specta(optional)))]
     pub core_logs: CoreLogSettings,
@@ -285,6 +291,10 @@ impl ChimeraAppConfig {
     }
 }
 
+fn default_max_log_file_size() -> u64 {
+    10
+}
+
 impl Default for ChimeraAppConfig {
     fn default() -> Self {
         Self {
@@ -312,6 +322,7 @@ impl Default for ChimeraAppConfig {
             enable_builtin_enhanced: true,
             proxy_layout_column: 0,
             max_log_files: 7,
+            max_log_file_size: default_max_log_file_size(),
             core_logs: CoreLogSettings::default(),
             enable_auto_check_update: true,
             enable_auto_download_update: false,
@@ -341,6 +352,14 @@ impl Default for ChimeraAppConfig {
 mod tests {
     use super::*;
     use struct_patch::Status;
+
+    #[test]
+    fn max_log_file_size_defaults_for_existing_configurations() {
+        let mut value = serde_json::to_value(ChimeraAppConfig::default()).unwrap();
+        value.as_object_mut().unwrap().remove("max_log_file_size");
+        let config: ChimeraAppConfig = serde_json::from_value(value).unwrap();
+        assert_eq!(config.max_log_file_size, 10);
+    }
 
     #[test]
     fn remote_access_defaults_off_and_cannot_be_written_by_generic_settings() {

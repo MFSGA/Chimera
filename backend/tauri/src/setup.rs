@@ -29,6 +29,7 @@ mod actor_tests;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod local_rpc;
+use crate::utils::init::logging::ReloadSignal;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::{
@@ -38,6 +39,7 @@ use crate::{
             TauriWindowControl,
         },
         main_thread::TauriMainThread,
+        ui_effects::adapters::TracingLoggerRefresher,
     },
     client::{
         effects::{
@@ -267,6 +269,7 @@ pub(crate) enum Error {
 pub fn setup<M: tauri::Manager<tauri::Wry>>(
     app: &M,
     bundle_metadata: chimera_contracts::bundle_metadata::BundleMetadata,
+    logger_reload: std::sync::mpsc::Sender<ReloadSignal>,
     jobs_capture: chimera_jobs::LogCapture,
     paths: PathResolver,
     owners: &mut StartupOwners,
@@ -411,6 +414,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         os_proxy,
         &paths,
         hotkey_tx,
+        logger_reload,
         #[cfg(test)]
         core_bridge.clone(),
         &shutdown,
@@ -795,6 +799,7 @@ fn build_application_effects(
     os_proxy: Arc<dyn OsProxyPort>,
     paths: &PathResolver,
     hotkey_tx: tokio::sync::mpsc::UnboundedSender<HotkeyAction>,
+    logger_reload: std::sync::mpsc::Sender<ReloadSignal>,
     #[cfg(test)] core_bridge: Arc<dyn crate::client::core_lifecycle::CoreLifecyclePort>,
     shutdown: &CancellationToken,
     tasks: &TaskTracker,
@@ -854,6 +859,7 @@ fn build_application_effects(
     let adapters = Arc::new(TauriApplicationEffectAdapters::new(
         app_handle.clone(),
         widget.clone(),
+        TracingLoggerRefresher::new(logger_reload),
     ));
     let executor = Arc::new(ApplicationEffectExecutor::new(
         system_proxy.clone(),

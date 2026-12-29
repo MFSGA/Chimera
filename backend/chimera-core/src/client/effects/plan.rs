@@ -47,6 +47,7 @@ pub struct ApplicationEffectFields {
     pub language: I18nLanguage,
     pub app_log_level: LoggingLevel,
     pub max_log_files: usize,
+    pub max_log_file_size: u64,
     pub core_logs: CoreLogSettings,
     pub tray_selector_mode: ProxiesSelectorMode,
     pub tray_menu_mode: TrayMenuMode,
@@ -92,6 +93,7 @@ impl From<&ChimeraAppConfig> for ApplicationEffectFields {
             language: app.language,
             app_log_level: app.app_log_level.clone(),
             max_log_files: app.max_log_files,
+            max_log_file_size: app.max_log_file_size,
             core_logs: app.core_logs,
             tray_selector_mode: app.tray_selector_mode,
             tray_menu_mode: app.tray_menu_mode,
@@ -153,6 +155,7 @@ impl ApplicationEffectInputs {
             logger: LoggerDesired {
                 level: app.app_log_level.clone(),
                 max_files: app.max_log_files,
+                max_file_size: app.max_log_file_size,
             },
             core_log_storage: app.core_logs,
             auto_launch: app.enable_auto_launch,
@@ -251,6 +254,7 @@ pub struct TransparentProxyDesired {
 pub struct LoggerDesired {
     pub level: LoggingLevel,
     pub max_files: usize,
+    pub max_file_size: u64,
 }
 
 /// Which proxy state's icon the widget logo shows, in the tray's order: TUN
@@ -616,6 +620,7 @@ mod tests {
                 language: I18nLanguage::English,
                 app_log_level: LoggingLevel::Info,
                 max_log_files: 7,
+                max_log_file_size: 10,
                 core_logs: CoreLogSettings::default(),
                 tray_selector_mode: ProxiesSelectorMode::Normal,
                 tray_menu_mode: TrayMenuMode::Native,
@@ -886,6 +891,7 @@ mod tests {
             ApplicationEffect::Logger(LoggerDesired {
                 level: LoggingLevel::Debug,
                 max_files: 7,
+                max_file_size: 10,
             })
         );
     }
@@ -1095,6 +1101,16 @@ mod tests {
             &[ApplicationEffect::Logger(LoggerDesired {
                 level: LoggingLevel::Info,
                 max_files: 14,
+                max_file_size: 10,
+            })],
+        );
+        assert_case(
+            "max_log_file_size",
+            |after| after.app.max_log_file_size = 20,
+            &[ApplicationEffect::Logger(LoggerDesired {
+                level: LoggingLevel::Info,
+                max_files: 7,
+                max_file_size: 20,
             })],
         );
         assert_case(
@@ -1484,7 +1500,10 @@ pub fn requested_owners(
     if patch.language.is_some() {
         kinds.push(EffectKind::Locale);
     }
-    if patch.app_log_level.is_some() || patch.max_log_files.is_some() {
+    if patch.app_log_level.is_some()
+        || patch.max_log_files.is_some()
+        || patch.max_log_file_size.is_some()
+    {
         kinds.push(EffectKind::Logger);
     }
     if patch.core_logs.is_some() {

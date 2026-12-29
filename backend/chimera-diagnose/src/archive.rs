@@ -81,10 +81,11 @@ impl Archive {
             let entry = entry.map_err(|e| e.to_string())?;
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if !name.starts_with("clash-chimera.")
-                || !name.ends_with(".app.log")
-                || !entry.file_type().map_err(|e| e.to_string())?.is_file()
-            {
+            // The viewer accepts both the original daily files and the
+            // timestamped files written by flexi_logger.
+            let appender = name.starts_with("clash-chimera.") && name.ends_with(".app.log");
+            let flexi = name.starts_with("clash-chimera_") && name.ends_with(".log");
+            if !(appender || flexi) || !entry.file_type().map_err(|e| e.to_string())?.is_file() {
                 continue;
             }
             let metadata = entry.metadata().map_err(|e| e.to_string())?;
@@ -228,6 +229,11 @@ mod tests {
             "你好 password=abc\nhttps://u:p@host?x=abc\n/home/test/file\n",
         )
         .unwrap();
+        fs::write(
+            dir.path().join("clash-chimera_2026-09-29_08-00-00.log"),
+            "rotated password=abc\n",
+        )
+        .unwrap();
         fs::write(dir.path().join("other.log"), "excluded").unwrap();
         for _ in 0..7 {
             let mut archive = Archive::new(dir.path(), Some("/home/test".into())).unwrap();
@@ -245,7 +251,14 @@ mod tests {
             assert!(text.contains("~/file"));
             assert!(text.contains("你好"));
             assert!(zip.by_name("logs/app/other.log").is_err());
-            assert_eq!(zip.len(), 2);
+            let mut rotated = String::new();
+            zip.by_name("logs/app/clash-chimera_2026-09-29_08-00-00.log")
+                .unwrap()
+                .read_to_string(&mut rotated)
+                .unwrap();
+            assert!(rotated.contains("rotated"));
+            assert!(!rotated.contains("abc"));
+            assert_eq!(zip.len(), 3);
         }
         assert_eq!(
             fs::read_dir(dir.path().join("diagnostics"))

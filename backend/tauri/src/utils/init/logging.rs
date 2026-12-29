@@ -1,26 +1,23 @@
-use crate::{config::core::Config, utils::profiling::Profilers};
+use crate::utils::profiling::Profilers;
 use chimera_config::application::LoggingLevel;
+use chimera_core::client::effects::ports::LogRotation;
 use chimera_paths::PathResolver;
+use flexi_logger::{
+    Age, Cleanup, Criterion, FileSpec, Naming,
+    writers::{ArcFileLogWriter, FileLogWriter, FileLogWriterHandle},
+};
 use snafu::ResultExt as _;
 #[cfg(debug_assertions)]
 use std::io::IsTerminal;
 use std::{
     fs,
-    io::{self, Write},
     path::PathBuf,
-    sync::{
-        Arc, OnceLock,
-        mpsc::{self, Sender},
-    },
+    sync::mpsc::{self, Sender},
     thread,
 };
 use tracing::error;
-use tracing_appender::{
-    non_blocking::{NonBlocking, NonBlockingBuilder, WorkerGuard},
-    rolling::{RollingFileAppender, Rotation},
-};
+use tracing_appender::non_blocking::{NonBlocking, NonBlockingBuilder, WorkerGuard};
 use tracing_log::log_tracer;
-use tracing_subscriber::fmt::MakeWriter as _;
 use tracing_subscriber::{EnvFilter, Layer as _, filter, fmt, layer::SubscriberExt, reload};
 
 #[derive(Debug, snafu::Snafu)]
@@ -35,7 +32,7 @@ pub(crate) enum Error {
     #[snafu(display("failed to create log writer in {}", path.display()))]
     CreateWriter {
         path: PathBuf,
-        source: tracing_appender::rolling::InitError,
+        source: flexi_logger::FlexiLoggerError,
     },
     #[snafu(display("failed to install log tracer"))]
     InstallLogTracer { source: log::SetLoggerError },
@@ -45,13 +42,9 @@ pub(crate) enum Error {
     },
 }
 
-// Bridge the existing effect adapter to the same sender returned by init.
-// Remove this slot once the effects owner takes the sender directly.
-static LOGGER_RELOAD: OnceLock<Sender<ReloadSignal>> = OnceLock::new();
-
 #[derive(Debug)]
 pub enum ReloadSignal {
-    Reload(Option<LoggingLevel>, Option<usize>),
+    Reload(Option<LoggingLevel>, Option<LogRotation>),
     StartupFailure { detail: String, done: Sender<()> },
     Finish(Sender<()>),
 }
@@ -80,31 +73,20 @@ impl LoggingShutdown {
     }
 }
 
-/// The worker and the synchronous failure path must append to the same
-/// rolling file. The appender's MakeWriter handles rotation for both.
-#[derive(Clone)]
-struct FileLogWriter(Arc<RollingFileAppender>);
-
-impl Write for FileLogWriter {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.make_writer().write(buf)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.0.make_writer().flush()
-    }
-}
-
-// Fields drop in order. Drain the queue before releasing the direct writer.
+/// Keeps the file writer alive. Fields drop in declaration order: the guard
+/// flushes the non-blocking queue into the file writer before the handle shuts
+/// that writer down.
 struct FileAppenderGuard {
     _worker: WorkerGuard,
-    direct: FileLogWriter,
+    direct: ArcFileLogWriter,
+    _writer: FileLogWriterHandle,
 }
 
 impl FileAppenderGuard {
     /// WorkerGuard's Drop has a bounded flush. Record this fatal startup event
     /// synchronously on the reload thread so that bound cannot lose its cause.
     fn record_startup_failure(&mut self, detail: &str) -> std::io::Result<()> {
+        use std::io::Write as _;
         let writer = self.direct.clone();
         let subscriber = fmt::Subscriber::builder()
             .json()
@@ -118,24 +100,50 @@ impl FileAppenderGuard {
     }
 }
 
-/// Keep Chimera's daily *.app.log files and max_files policy. Its runtime
-/// effect still supplies a count only, without a size-based rotation policy.
-fn file_log_writer(log_dir: PathBuf, max_files: usize) -> Result<FileLogWriter, Error> {
-    let writer = RollingFileAppender::builder()
-        .filename_prefix("clash-chimera")
-        .filename_suffix("app.log")
-        .rotation(Rotation::DAILY)
-        .max_log_files(max_files)
-        .build(&log_dir)
+/// Every file is named after the local time it was opened at, to the second,
+/// so the names sort in write order: a new file per start, per local day and
+/// per `max_file_size`. A day-only name would make a restart reopen the day's
+/// first file, which then sorts as the oldest and is the first to be cleaned.
+fn file_log_writer(
+    log_dir: PathBuf,
+    rotation: Option<LogRotation>,
+) -> Result<(ArcFileLogWriter, FileLogWriterHandle), Error> {
+    // flexi_logger cleans up as soon as it opens the first file. Before
+    // preferences load we do not know how many files the user keeps.
+    let cleanup = rotation.map_or(Cleanup::Never, |r| Cleanup::KeepLogFiles(r.max_files));
+    let max_file_size = rotation.map_or(10, |r| r.max_file_size);
+    let (mut writer, handle) = FileLogWriter::builder(
+        FileSpec::default()
+            .directory(&log_dir)
+            .basename("clash-chimera")
+            .suffix("log"),
+    )
+    .append()
+    .rotate(
+        Criterion::AgeOrSize(Age::Day, max_file_size.saturating_mul(1024 * 1024)),
+        Naming::TimestampsCustomFormat {
+            current_infix: None,
+            format: "%Y-%m-%d_%H-%M-%S",
+        },
+        cleanup,
+    )
+    .try_build_with_handle()
+    .context(CreateWriterSnafu {
+        path: log_dir.clone(),
+    })?;
+    // The builder only checks the directory. Force the lazy open before
+    // installing this writer or giving up a working one on reload.
+    let _ = std::io::Write::write(&mut writer, b"")
+        .map_err(flexi_logger::FlexiLoggerError::from)
         .context(CreateWriterSnafu { path: log_dir })?;
-    Ok(FileLogWriter(Arc::new(writer)))
+    Ok((writer, handle))
 }
 
 fn get_file_appender(
     logs_dir: PathBuf,
-    max_files: usize,
+    rotation: Option<LogRotation>,
 ) -> Result<(NonBlocking, FileAppenderGuard), Error> {
-    let writer = file_log_writer(logs_dir, max_files)?;
+    let (writer, handle) = file_log_writer(logs_dir, rotation)?;
     let (appender, worker) = NonBlockingBuilder::default()
         .buffered_lines_limit(4096)
         .finish(writer.clone());
@@ -144,6 +152,7 @@ fn get_file_appender(
         FileAppenderGuard {
             _worker: worker,
             direct: writer,
+            _writer: handle,
         },
     ))
 }
@@ -184,13 +193,13 @@ pub fn init(
     profilers: &mut Profilers,
     paths: &PathResolver,
 ) -> Result<(Sender<ReloadSignal>, chimera_jobs::LogCapture), Error> {
-    let jobs = crate::client::jobs::capture();
+    let jobs = chimera_core::client::jobs::capture();
     let log_dir = paths.app_logs_dir();
     fs::create_dir_all(&log_dir).context(CreateDirectorySnafu {
         path: log_dir.as_std_path(),
     })?;
     // This is intended to capture config loading errors
-    let (log_level, log_rotation) = (LoggingLevel::Debug, 7);
+    let (log_level, log_rotation) = (LoggingLevel::Debug, None);
     let (filter, filter_handle) = reload::Layer::new(app_filter(log_level));
 
     // register the logger
@@ -217,7 +226,7 @@ pub fn init(
                     ReloadSignal::Reload(level, rotation) => (level, rotation),
                     ReloadSignal::StartupFailure { detail, done } => {
                         if let Err(error) = _guard.record_startup_failure(&detail) {
-                            eprintln!("failed to flush startup error to disk: {error}");
+                            eprintln!("failed to flush startup error to disk: {error}\n{detail}");
                         }
                         let _ = done.send(());
                         continue;
@@ -240,28 +249,29 @@ pub fn init(
                 // Rebuilding the writer opens a new file, so an unchanged rotation
                 // (such as the startup effect replaying the defaults) keeps the
                 // current one.
-                if let Some(rotation) = rotation.filter(|r| *r != current_rotation) {
-                    let (appender, guard) =
-                        match get_file_appender(paths.app_logs_dir().into_std_path_buf(), rotation)
-                        {
-                            Ok(x) => x,
-                            Err(e) => {
-                                error!("failed to create file appender: {}", e);
-                                continue;
-                            }
-                        };
+                if let Some(rotation) = rotation.filter(|r| Some(*r) != current_rotation) {
+                    let (appender, guard) = match get_file_appender(
+                        paths.app_logs_dir().into_std_path_buf(),
+                        Some(rotation),
+                    ) {
+                        Ok(x) => x,
+                        Err(e) => {
+                            error!("failed to create file appender: {}", e);
+                            continue;
+                        }
+                    };
                     if let Err(e) = file_handle.modify(|layer| *layer.writer_mut() = appender) {
                         error!("failed to modify file appender: {}", e);
                         continue;
                     }
                     _guard = guard;
-                    current_rotation = rotation;
+                    current_rotation = Some(rotation);
                 }
             }
         })
         .context(StartReloadThreadSnafu)?;
 
-    // The terminal and file share the reloadable application filter.
+    // if debug build, log to stdout and stderr with all levels
     #[cfg(debug_assertions)]
     let terminal_layer = fmt::Layer::new()
         .with_ansi(std::io::stdout().is_terminal())
@@ -287,30 +297,19 @@ pub fn init(
         LoggingShutdown(sender).finish_blocking();
         return Err(error);
     }
-    // Publish before returning so the first configuration refresh cannot
-    // race thread startup. Global subscriber installation is process-unique.
-    let _ = LOGGER_RELOAD.set(sender.clone());
     Ok((sender, jobs))
 }
 
-pub fn refresh_logger(
-    (level, max_files): (Option<LoggingLevel>, Option<usize>),
-) -> anyhow::Result<()> {
-    let sender = LOGGER_RELOAD
-        .get()
-        .ok_or_else(|| anyhow::anyhow!("no logger channel"))?;
-    sender
-        .send(ReloadSignal::Reload(level, max_files))
-        .map_err(|_| anyhow::anyhow!("logging reload thread has stopped"))
-}
-
-/// Only after init_config has settled the migrated legacy projection.
-pub(crate) fn refresh_from_config() {
-    let config = Config::verge();
-    let log_level = config.latest().get_log_level();
-    let log_max_files = config.latest().max_log_files;
-    if let Err(error) = refresh_logger((Some(log_level), log_max_files)) {
-        tracing::warn!(%error, "failed to update migrated logger settings");
+/// Apply the migrated logging preference before the desktop can start.
+/// The first committed logger effect supplies both rotation limits.
+pub(crate) fn refresh_from_config(logger_reload: &Sender<ReloadSignal>) {
+    let config = crate::config::core::Config::verge();
+    let level = config.latest().get_log_level();
+    if logger_reload
+        .send(ReloadSignal::Reload(Some(level), None))
+        .is_err()
+    {
+        tracing::warn!("failed to update migrated logger settings");
     }
 }
 
@@ -318,6 +317,7 @@ pub(crate) fn refresh_from_config() {
 mod tests {
     use super::*;
     use chimera_logging::{FsLogFiles, LogFiles};
+    use std::io::Write;
 
     #[test]
     fn logging_init_reports_the_unwritable_directory_before_installing_globals() {
@@ -337,7 +337,14 @@ mod tests {
     #[test]
     fn startup_failure_is_on_disk_before_the_logging_guard_drops() {
         let dir = tempfile::tempdir().unwrap();
-        let (_appender, mut guard) = get_file_appender(dir.path().into(), 3).unwrap();
+        let (_appender, mut guard) = get_file_appender(
+            dir.path().into(),
+            Some(LogRotation {
+                max_files: 3,
+                max_file_size: 1,
+            }),
+        )
+        .unwrap();
         guard
             .record_startup_failure("setup -> application.yaml -> line 18 column 7")
             .unwrap();
@@ -367,10 +374,50 @@ mod tests {
         ] {
             let filter = app_filter(level).to_string();
             let directives: Vec<_> = filter.split(',').collect();
-            for target in ["chimera", "clash_chimera", "chimera_lib"] {
+            for target in ["chimera", "chimera_lib", "clash_chimera"] {
                 let expected = format!("{target}={spelled}");
                 assert!(directives.contains(&expected.as_str()), "{filter}");
             }
+        }
+    }
+
+    /// The files the writer rotates into are the ones the log viewer lists,
+    /// newest first, and no more of them than `max_files` are kept.
+    #[test]
+    fn rotated_files_are_listed_by_the_log_viewer_newest_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut writer, handle) = file_log_writer(
+            dir.path().into(),
+            Some(LogRotation {
+                max_files: 3,
+                max_file_size: 1,
+            }),
+        )
+        .unwrap();
+        let line = format!("{{\"pad\":\"{}\"}}\n", "x".repeat(1024));
+        for _ in 0..(5 * 1024) {
+            writer.write_all(line.as_bytes()).unwrap();
+        }
+        writer.write_all(b"{\"last\":true}\n").unwrap();
+        writer.flush().unwrap();
+        drop(handle);
+
+        let catalog = FsLogFiles::new(dir.path().into(), "clash-chimera".into())
+            .catalog()
+            .unwrap();
+        let names: Vec<_> = catalog.iter().map(|file| file.name.as_str()).collect();
+        assert_eq!(names.len(), 3, "{names:?}");
+        assert!(
+            names
+                .iter()
+                .all(|name| name.starts_with("clash-chimera_") && name.ends_with(".log")),
+            "{names:?}"
+        );
+        let newest = fs::read_to_string(dir.path().join(names[0])).unwrap();
+        assert!(newest.ends_with("{\"last\":true}\n"));
+        for name in &names[1..] {
+            let len = fs::metadata(dir.path().join(name)).unwrap().len();
+            assert!(len <= 1024 * 1024 + line.len() as u64, "{name}: {len}");
         }
     }
 
@@ -380,7 +427,14 @@ mod tests {
         let log_dir = temp.path().join("only-these-logs");
         fs::create_dir_all(&log_dir).unwrap();
 
-        let (mut writer, guard) = get_file_appender(log_dir.clone(), 7).unwrap();
+        let (mut writer, guard) = get_file_appender(
+            log_dir.clone(),
+            Some(LogRotation {
+                max_files: 7,
+                max_file_size: 10,
+            }),
+        )
+        .unwrap();
         writer.write_all(b"injected-log-root\n").unwrap();
         drop(writer);
         drop(guard);
@@ -433,25 +487,76 @@ mod tests {
             dir.path().join("config").try_into().unwrap(),
             dir.path().join("data").try_into().unwrap(),
         );
+        let root = paths.app_logs_dir();
+        fs::create_dir_all(&root).unwrap();
+        let saved: Vec<_> = (1..=10)
+            .map(|day| root.join(format!("clash-chimera_2024-01-{day:02}_12-00-00.log")))
+            .collect();
+        for file in &saved {
+            fs::write(file, b"prior session\n").unwrap();
+        }
         let (reload, _jobs) = init(&mut Profilers::default(), &paths).unwrap();
-        let shutdown = LoggingShutdown(reload);
-        refresh_logger((Some(LoggingLevel::Silent), Some(3))).unwrap();
+        use crate::adapters::ui_effects::adapters::TracingLoggerRefresher;
+        use chimera_core::client::effects::ports::LoggerRefresher as _;
+        let shutdown = LoggingShutdown(reload.clone());
+        let logger = TracingLoggerRefresher::new(reload);
+        // Exercise a synchronous first write before the configured count arrives.
+        shutdown.record_startup_failure("early in startup".into());
+        for file in &saved {
+            assert_eq!(fs::read(file).unwrap(), b"prior session\n");
+        }
+        #[cfg(unix)]
+        {
+            // Force an open failure on reload. The live handle still refers
+            // to the renamed directory and must accept the next record.
+            let moved = root.with_file_name("moved");
+            fs::rename(&root, &moved).unwrap();
+            fs::write(&root, b"not a directory").unwrap();
+            logger
+                .refresh(
+                    None,
+                    Some(LogRotation {
+                        max_files: 14,
+                        max_file_size: 10,
+                    }),
+                )
+                .unwrap();
+            shutdown.record_startup_failure("during failed reload".into());
+            assert_eq!(fs::read(&root).unwrap(), b"not a directory");
+            fs::remove_file(&root).unwrap();
+            fs::rename(&moved, &root).unwrap();
+        }
+        logger
+            .refresh(
+                Some(LoggingLevel::Silent),
+                Some(LogRotation {
+                    max_files: 14,
+                    max_file_size: 10,
+                }),
+            )
+            .unwrap();
         // Failure acknowledgement also fences the preceding reload.
         shutdown.record_startup_failure("synthetic startup failure".into());
         tracing::error!(target: "chimera_lib", "filtered error");
-        refresh_logger((Some(LoggingLevel::Info), None)).unwrap();
+        logger.refresh(Some(LoggingLevel::Info), None).unwrap();
         shutdown.record_startup_failure("synthetic second failure".into());
         tracing::info!(target: "chimera_lib", "final buffered line");
         shutdown.finish_blocking();
         shutdown.finish_blocking();
-        assert!(refresh_logger((Some(LoggingLevel::Debug), None)).is_err());
+        assert!(logger.refresh(Some(LoggingLevel::Debug), None).is_err());
 
-        let root = paths.app_logs_dir();
+        for file in &saved {
+            assert_eq!(fs::read(file).unwrap(), b"prior session\n");
+        }
+
         let files = FsLogFiles::new(root.clone().into_std_path_buf(), "clash-chimera".into());
         let mut content = String::new();
         for file in files.catalog().unwrap() {
             content.push_str(&fs::read_to_string(root.join(file.name)).unwrap());
         }
+        assert_eq!(content.matches("early in startup").count(), 1);
+        #[cfg(unix)]
+        assert_eq!(content.matches("during failed reload").count(), 1);
         assert_eq!(
             content.matches("synthetic startup failure").count(),
             1,
