@@ -1,11 +1,11 @@
 {
   "_version": 1,
   "hotkey_error": {
-    "malformed_entry": "잘못된 단축키 항목: {entry}",
-    "unknown_function": "알 수 없는 단축키 동작: {function}",
-    "invalid_hotkey": "잘못된 단축키: {hotkey}",
+    "malformed_entry": "잘못된 단축키 항목: %{entry}",
+    "unknown_function": "알 수 없는 단축키 동작: %{function}",
+    "invalid_hotkey": "잘못된 단축키: %{hotkey}",
     "missing_super_key": "전역 단축키에 보조 키를 포함해야 합니다",
-    "duplicate_accelerator": "이미 할당된 단축키: {hotkey}"
+    "duplicate_accelerator": "이미 할당된 단축키: %{hotkey}"
   },
   "tray": {
     "copy_env": {

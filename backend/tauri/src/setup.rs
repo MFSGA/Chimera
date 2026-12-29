@@ -20,7 +20,7 @@ const RESTART_BUDGET: u8 = 3;
 
 #[cfg(test)]
 #[path = "setup_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "setup_actor_tests.rs"]
@@ -30,15 +30,38 @@ mod actor_tests;
 mod local_rpc;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use crate::client::hotkey::{
-    HotkeyArgs, HotkeyClient,
+use crate::{
     adapters::{
-        ChannelActionSink, PlatformAcceleratorValidator, TauriMainThread, TauriShortcutRegistrar,
-        TauriWindowControl,
+        hotkey::{
+            ChannelActionSink, PlatformAcceleratorValidator, TauriShortcutRegistrar,
+            TauriWindowControl,
+        },
+        main_thread::TauriMainThread,
     },
-    main_thread::{MainThreadExecutor, MainThreadHandoff},
-    ports::{HotkeyAction, WindowControl},
+    client::{
+        effects::{
+            adapters::TauriApplicationEffectAdapters, executor::ApplicationEffectExecutor,
+            widget::TauriWidgetController,
+        },
+        system_proxy::{SystemProxyArgs, SystemProxyClient},
+    },
+    desktop::{
+        hotkey::{HotkeyArgs, HotkeyClient},
+        main_thread::MainThreadExecutor,
+    },
 };
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use chimera_contracts::system_proxy::OsProxyPort;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use chimera_core::client::hotkey::ports::WindowControl;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use chimera_os::{
+    autostart::{AutoLaunchBackend, AutoLaunchConfig},
+    pac::HttpPacBackend,
+    system_proxy::SysproxyOsProxy,
+};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use chimera_runtime_values::hotkey::HotkeyAction;
 
 #[cfg(test)]
 fn migrate_before_legacy_defaults(
@@ -205,11 +228,7 @@ pub(crate) enum Error {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     #[snafu(display("failed to spawn hotkeys"))]
     SpawnHotkeys {
-        #[snafu(source(from(
-            anyhow::Error,
-            anyhow::Error::reallocate_into_boxed_dyn_error_without_backtrace
-        )))]
-        source: chimera_contracts::BoxedCause,
+        source: crate::desktop::hotkey::Error,
     },
     #[snafu(display("failed to open storage"))]
     OpenStorage {
@@ -255,9 +274,9 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     let rpc_events = chimera_rpc::events::EventBus::new();
     app.manage(rpc_events.clone());
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let main_thread_handoff = Arc::new(MainThreadHandoff::default());
+    let main_thread_handoff = Arc::new(crate::desktop::main_thread::MainThreadHandoff::default());
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    app.manage(Arc::clone(&main_thread_handoff));
+    app.manage(main_thread_handoff.clone());
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let main_thread: Arc<dyn MainThreadExecutor> = Arc::new(TauriMainThread::new(
         app_handle.clone(),
@@ -358,76 +377,21 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let (hotkey_tx, hotkey_rx) = tokio::sync::mpsc::unbounded_channel();
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let hotkeys = tauri::async_runtime::block_on(HotkeyClient::spawn(HotkeyArgs {
-        registrar: Arc::new(TauriShortcutRegistrar::new(app_handle.clone(), main_thread)),
-        sink: Arc::new(ChannelActionSink::new(hotkey_tx)),
-    }))
-    .context(SpawnHotkeysSnafu)?;
+    let os_proxy: Arc<dyn OsProxyPort> = Arc::new(SysproxyOsProxy);
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let (effects, widget_controller, system_proxy) = build_application_effects(
+        &app_handle,
+        main_thread,
+        os_proxy,
+        &paths,
+        hotkey_tx,
+        #[cfg(test)]
+        core_bridge.clone(),
+        &shutdown,
+        &tasks,
+    )?;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let accelerators = Arc::new(PlatformAcceleratorValidator);
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let appimage = {
-        #[cfg(target_os = "linux")]
-        {
-            use tauri::Manager as _;
-            app_handle
-                .env()
-                .appimage
-                .and_then(|path| path.into_string().ok())
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            None
-        }
-    };
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let auto_launch = tauri::utils::platform::current_exe()
-        .map_err(
-            |source| chimera_contracts::system_proxy::AutoLaunchError::LocateExecutable { source },
-        )
-        .and_then(|exe| chimera_os::autostart::AutoLaunchConfig::resolve(&exe, appimage))
-        .and_then(chimera_os::autostart::AutoLaunchBackend::new)
-        .context(BuildAutoLaunchSnafu)?;
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let pac = {
-        chimera_os::pac::HttpPacBackend::new(paths.cache_dir().join("pac.js"))
-            .context(BuildPacSnafu)?
-    };
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let system_proxy =
-        tauri::async_runtime::block_on(crate::client::system_proxy::SystemProxyClient::spawn(
-            crate::client::system_proxy::SystemProxyArgs {
-                os: Arc::new(chimera_os::system_proxy::SysproxyOsProxy),
-                auto_launch: Arc::new(auto_launch),
-                pac: Arc::new(pac),
-                schedule_guard_ticks: true,
-                shutdown: shutdown.child_token(),
-            },
-            &tasks,
-        ))
-        .context(SpawnSystemProxySnafu)?;
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let widget_controller = Arc::new(crate::client::effects::widget::TauriWidgetController::new(
-        paths.clone(),
-    ));
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let effect_adapters = Arc::new(
-        crate::client::effects::adapters::TauriApplicationEffectAdapters::new(
-            app_handle.clone(),
-            widget_controller.clone(),
-        ),
-    );
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let effects = Arc::new(
-        crate::client::effects::executor::ApplicationEffectExecutor::new(
-            system_proxy.clone(),
-            hotkeys,
-            accelerators.clone(),
-            effect_adapters,
-            #[cfg(test)]
-            core_bridge.clone(),
-        ),
-    );
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let window: Arc<dyn WindowControl> = Arc::new(TauriWindowControl::new(app_handle.clone()));
 
@@ -700,4 +664,95 @@ async fn hotkey_action_pump(
             tracing::warn!(%error, %action, "hotkey action failed");
         }
     }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+/// Builds the effect executor and the actors behind it. The desktop
+/// transaction facade still reads the same proxy actor directly.
+#[allow(clippy::too_many_arguments)]
+fn build_application_effects(
+    app_handle: &tauri::AppHandle,
+    main_thread: Arc<dyn MainThreadExecutor>,
+    os_proxy: Arc<dyn OsProxyPort>,
+    paths: &PathResolver,
+    hotkey_tx: tokio::sync::mpsc::UnboundedSender<HotkeyAction>,
+    #[cfg(test)] core_bridge: Arc<dyn crate::client::core_lifecycle::CoreLifecyclePort>,
+    shutdown: &CancellationToken,
+    tasks: &TaskTracker,
+) -> Result<
+    (
+        Arc<ApplicationEffectExecutor>,
+        Arc<TauriWidgetController>,
+        SystemProxyClient,
+    ),
+    Error,
+> {
+    // The AppImage path is read here, at the only place that legitimately has
+    // the Tauri environment, and handed to the adapter as a plain value.
+    #[cfg(target_os = "linux")]
+    let appimage = {
+        use tauri::Manager as _;
+        app_handle
+            .env()
+            .appimage
+            .and_then(|path| path.into_string().ok())
+    };
+    #[cfg(not(target_os = "linux"))]
+    let appimage = {
+        let _ = app_handle;
+        None
+    };
+
+    let auto_launch = tauri::utils::platform::current_exe()
+        .context(chimera_contracts::system_proxy::LocateExecutableSnafu)
+        .and_then(|executable| AutoLaunchConfig::resolve(&executable, appimage))
+        .and_then(AutoLaunchBackend::new)
+        .context(BuildAutoLaunchSnafu)?;
+    let pac = build_pac(paths, HttpPacBackend::new)?;
+
+    let system_proxy = tauri::async_runtime::block_on(SystemProxyClient::spawn(
+        SystemProxyArgs {
+            os: os_proxy,
+            auto_launch: Arc::new(auto_launch),
+            pac: Arc::new(pac),
+            schedule_guard_ticks: true,
+            shutdown: shutdown.child_token(),
+        },
+        tasks,
+    ))
+    .context(SpawnSystemProxySnafu)?;
+    let hotkeys = tauri::async_runtime::block_on(HotkeyClient::spawn(
+        HotkeyArgs {
+            registrar: Arc::new(TauriShortcutRegistrar::new(app_handle.clone(), main_thread)),
+            sink: Arc::new(ChannelActionSink::new(hotkey_tx)),
+            shutdown: shutdown.child_token(),
+        },
+        tasks,
+    ))
+    .context(SpawnHotkeysSnafu)?;
+
+    let widget = Arc::new(TauriWidgetController::new(paths.clone()));
+    let adapters = Arc::new(TauriApplicationEffectAdapters::new(
+        app_handle.clone(),
+        widget.clone(),
+    ));
+    let executor = Arc::new(ApplicationEffectExecutor::new(
+        system_proxy.clone(),
+        hotkeys,
+        Arc::new(PlatformAcceleratorValidator),
+        adapters,
+        #[cfg(test)]
+        core_bridge,
+    ));
+    Ok((executor, widget, system_proxy))
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn build_pac(
+    paths: &PathResolver,
+    new: impl FnOnce(
+        camino::Utf8PathBuf,
+    ) -> Result<HttpPacBackend, chimera_contracts::system_proxy::PacError>,
+) -> Result<HttpPacBackend, Error> {
+    new(paths.cache_dir().join("pac.js")).context(BuildPacSnafu)
 }

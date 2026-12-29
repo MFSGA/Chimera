@@ -22,7 +22,7 @@ use chimera_core::actor_v2::endpoint::{
     ControlEndpoint, CoreStatusSnapshot, CoreSubmission, EndpointHandle,
 };
 
-pub(super) struct Endpoint(pub(super) Arc<Mutex<Vec<&'static str>>>);
+pub(crate) struct Endpoint(pub(crate) Arc<Mutex<Vec<&'static str>>>);
 
 #[async_trait::async_trait]
 impl ControlEndpoint for Endpoint {
@@ -278,6 +278,12 @@ async fn startup_preserves_runtime_and_storage_path_overrides() {
     let runtime = super::RuntimePaths::from_resolver(&paths);
     let traffic = super::open_traffic_store(&paths).unwrap();
     let candidate = runtime.create_candidate(b"proxies: []\n").await.unwrap();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let _pac = super::build_pac(&paths, |path| {
+        assert_eq!(path, root.join("temporary/pac.js"));
+        chimera_os::pac::HttpPacBackend::new(path)
+    })
+    .expect("build the real PAC client without applying any system settings");
     let observed = [
         runtime.product().as_std_path().to_owned(),
         candidate.path().parent().unwrap().to_owned(),

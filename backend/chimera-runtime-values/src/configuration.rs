@@ -96,7 +96,18 @@ pub enum EffectKind {
 /// after the capability a shell lacks when several effects share it. The
 /// owner that classifies a failure is the one that picks the code; the
 /// message beside it is only the diagnostic text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, specta::Type)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    serde::Deserialize,
+    specta::Type,
+    strum::IntoStaticStr,
+)]
+#[strum(serialize_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum EffectFailureCode {
     Other,

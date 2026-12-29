@@ -1,11 +1,11 @@
 {
   "_version": 1,
   "hotkey_error": {
-    "malformed_entry": "ホットキーの項目が正しくありません: {entry}",
-    "unknown_function": "不明なホットキー操作です: {function}",
-    "invalid_hotkey": "ホットキーが正しくありません: {hotkey}",
+    "malformed_entry": "ホットキーの項目が正しくありません: %{entry}",
+    "unknown_function": "不明なホットキー操作です: %{function}",
+    "invalid_hotkey": "ホットキーが正しくありません: %{hotkey}",
     "missing_super_key": "グローバルホットキーには修飾キーが必要です",
-    "duplicate_accelerator": "このホットキーはすでに割り当てられています: {hotkey}"
+    "duplicate_accelerator": "このホットキーはすでに割り当てられています: %{hotkey}"
   },
   "tray": {
     "no_proxies": "プロキシなし",

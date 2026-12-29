@@ -1,13 +1,13 @@
 //! Pure hotkey parsing, validation, diffing and the window-control consumer port.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
 use chimera_runtime_values::hotkey::{
     DuplicateAcceleratorSnafu, EmptyKeySegmentSnafu, MalformedEntrySnafu, MissingSuperKeySnafu,
     UnknownFunctionSnafu,
 };
 pub use chimera_runtime_values::hotkey::{HotkeyAction, HotkeyParseError};
-use snafu::{OptionExt, ensure};
+use snafu::{OptionExt, Snafu, ensure};
 
 /// Modifiers that make an accelerator safe to grab globally. Matched as a
 /// lowercase substring, which is what the shipped validation did; a stricter
@@ -24,6 +24,18 @@ const SUPER_KEYS: &[&str] = &[
     "shift",
     "alt",
 ];
+
+/// Why the dashboard window could not be toggled.
+#[derive(Debug, Snafu)]
+#[snafu(visibility(pub(crate)))]
+pub enum WindowError {
+    #[snafu(display("toggling the dashboard window is not supported"))]
+    ToggleDashboardUnsupported,
+    #[snafu(display("could not toggle the dashboard window"))]
+    ToggleDashboard {
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+}
 
 /// Transparent capture is a Linux-only action.
 pub fn action_available(action: HotkeyAction) -> bool {
@@ -192,34 +204,10 @@ pub trait AcceleratorValidator: Send + Sync + 'static {
     fn canonical(&self, accelerator: &str) -> Result<String, HotkeyParseError>;
 }
 
-/// Platform global-shortcut registration.
-#[cfg_attr(any(test, feature = "test-support"), mockall::automock)]
-#[async_trait::async_trait]
-pub trait ShortcutRegistrar: Send + Sync + 'static {
-    /// The authoritative accelerator check, run before the OS is asked for the
-    /// grab. Separate from `register` so a failure is reported per accelerator.
-    fn validate(&self, accelerator: &str) -> Result<(), HotkeyParseError>;
-    async fn register(
-        &self,
-        accelerator: &str,
-        action: HotkeyAction,
-        sink: Arc<dyn HotkeyActionSink>,
-    ) -> anyhow::Result<()>;
-    async fn unregister(&self, accelerator: &str) -> anyhow::Result<()>;
-    async fn unregister_all(&self) -> anyhow::Result<()>;
-}
-
-/// Where a pressed shortcut goes. Fire-and-forget on purpose: the OS callback
-/// has nothing to do with the result, and blocking it would stall the key.
-#[cfg_attr(any(test, feature = "test-support"), mockall::automock)]
-pub trait HotkeyActionSink: Send + Sync + 'static {
-    fn dispatch(&self, action: HotkeyAction);
-}
-
 /// The one window operation a hotkey can perform. Narrow by design: the facade
 /// has no other reason to reach the window layer.
 #[cfg_attr(any(test, feature = "test-support"), mockall::automock)]
 #[async_trait::async_trait]
 pub trait WindowControl: Send + Sync + 'static {
-    async fn toggle_dashboard(&self) -> anyhow::Result<()>;
+    async fn toggle_dashboard(&self) -> Result<(), WindowError>;
 }

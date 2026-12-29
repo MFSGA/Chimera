@@ -702,7 +702,7 @@ impl ChimeraClient {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             None,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            Arc::new(hotkey::adapters::PlatformAcceleratorValidator),
+            Arc::new(crate::adapters::hotkey::PlatformAcceleratorValidator),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Arc::new(hotkey::ports::MockWindowControl::new()),
         )
@@ -3347,9 +3347,9 @@ pub(crate) mod tests {
     /// These checks must not depend on the process-global legacy application
     /// config used by unrelated concurrent tests. The source owner and CAS
     /// version are real; only the lower Core port is injected.
-    struct CoreSelectionMirror;
+    struct IsolatedApplicationMirror;
 
-    impl crate::state::mirror::VergeLegacyBridge for CoreSelectionMirror {
+    impl crate::state::mirror::VergeLegacyBridge for IsolatedApplicationMirror {
         fn prepare(
             &self,
             _next: &chimera_config::application::ChimeraAppConfig,
@@ -3362,21 +3362,23 @@ pub(crate) mod tests {
         }
     }
 
-    async fn isolated_core_selection_client(
+    pub(crate) async fn isolated_application_client(
         fail_rebuild: bool,
+        file: Option<camino::Utf8PathBuf>,
     ) -> (ChimeraClient, Arc<Mutex<Vec<&'static str>>>) {
         let (mut client, events) = recording_client(fail_rebuild).await;
-        let root = client
-            .inner
-            ._test_profile_dir
-            .as_ref()
-            .expect("test client retains a temporary root")
-            .path()
-            .join("core-selection-application.yaml");
+        let root = file.unwrap_or_else(|| {
+            let dir = client
+                .inner
+                ._test_profile_dir
+                .as_ref()
+                .expect("test client retains a temporary root");
+            camino::Utf8PathBuf::from_path_buf(dir.path().join("application.yaml")).unwrap()
+        });
         let application = ApplicationClient::new(
-            camino::Utf8PathBuf::from_path_buf(root).unwrap(),
+            root,
             chimera_config::application::ChimeraAppConfig::default(),
-            Arc::new(CoreSelectionMirror),
+            Arc::new(IsolatedApplicationMirror),
             chimera_config::application::ReleaseChannel::Stable,
         )
         .await
@@ -3403,7 +3405,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn change_core_is_a_committed_application_patch_not_a_direct_core_mutation() {
-        let (client, events) = isolated_core_selection_client(false).await;
+        let (client, events) = isolated_application_client(false, None).await;
         let outcome = client.change_core(ClashCore::Mihomo).await.unwrap();
         assert_eq!(client.get_app_config().unwrap().core, ClashCore::Mihomo);
         assert_eq!(outcome.value(), &());
@@ -3419,7 +3421,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn change_core_commits_source_even_when_postcommit_runtime_apply_fails() {
-        let (client, events) = isolated_core_selection_client(true).await;
+        let (client, events) = isolated_application_client(true, None).await;
         let outcome = client.change_core(ClashCore::ClashRs).await.unwrap();
         assert_eq!(client.get_app_config().unwrap().core, ClashCore::ClashRs);
         assert!(matches!(outcome, MutationOutcome::CommittedDegraded { .. }));

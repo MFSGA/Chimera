@@ -5,5 +5,9 @@ mod connection_details_tests;
 pub(crate) mod core_version;
 pub(crate) mod elevation;
 pub(crate) mod events;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) mod hotkey;
 pub(crate) mod icons;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) mod main_thread;
 pub(crate) mod rpc_host;
