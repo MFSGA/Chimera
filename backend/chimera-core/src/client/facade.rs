@@ -23,9 +23,7 @@ use crate::{
 };
 use anyhow::{Context as _, Result, anyhow};
 use chimera_config::{
-    application::ChimeraAppConfig,
-    clash::config::ClashConfig,
-    profile::{ProfileId, Profiles},
+    application::ChimeraAppConfig, clash::config::ClashConfig, profile::Profiles,
 };
 use chimera_contracts::{
     bundle_metadata::BundleMetadata,
@@ -681,36 +679,6 @@ impl ChimeraClient {
         }
         // Test-only legacy lifecycle injection.
         self.inner.core.transparent_proxy_status().await
-    }
-
-    pub async fn profile_sync_status(
-        &self,
-        uid: ProfileId,
-    ) -> anyhow::Result<profiles::ProfileSyncStatus> {
-        Ok(self.profiles_client()?.profile_sync_status(uid).await?)
-    }
-
-    pub async fn profile_sync_runs(
-        &self,
-        uid: ProfileId,
-        after: Option<chimera_jobs::dto::RunCursorDto>,
-    ) -> anyhow::Result<chimera_jobs::dto::RunPageDto> {
-        Ok(self
-            .profiles_client()?
-            .profile_sync_runs(uid, after)
-            .await?)
-    }
-
-    pub async fn profile_sync_logs(
-        &self,
-        uid: ProfileId,
-        run: String,
-        after: Option<String>,
-    ) -> anyhow::Result<chimera_jobs::dto::LogPageDto> {
-        Ok(self
-            .profiles_client()?
-            .profile_sync_logs(uid, run, after)
-            .await?)
     }
 
     pub fn get_app_config(&self) -> anyhow::Result<ChimeraAppConfig> {

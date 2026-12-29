@@ -5165,8 +5165,8 @@ export type ProfileSyncStatus = {
 };
 
 /**
- *  Secret-free status for ordinary UI surfaces. Registration errors may carry
- *  subscription URLs, so expose only their presence.
+ *  The secret-free view of [`ProfileSyncStatus`]. The registration error is owner text that can
+ *  carry the failing request's URL, so it is a flag.
  */
 export type ProfileSyncSummary = {
   scheduled: boolean;
@@ -6358,6 +6358,7 @@ export type SubscriptionInfo_Serialize = {
   Expire: number;
 };
 
+/**  A failed run is only `Failed`: its code and message are owner text. */
 export type SyncOutcomeKind =
   'succeeded' | 'failed' | 'cancelled' | 'interrupted' | 'skipped';
 
@@ -6373,7 +6374,7 @@ export type SyncRunStateSummary =
   | { kind: 'finalizing' }
   | { kind: 'finished'; outcome: SyncOutcomeKind; journal_degraded: boolean };
 
-/**  A sync run without job keys, output, failure text, or log counters. */
+/**  One sync run without its job key, completion output, failure code and message. */
 export type SyncRunSummary = {
   id: string;
   admission_sequence: string;

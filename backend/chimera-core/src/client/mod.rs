@@ -5,7 +5,7 @@ pub mod clash_info;
 mod clash_streams;
 mod error;
 use anyhow::Result;
-pub use error::{ClashReadError, CoreLogReadError};
+pub use error::{ClashReadError, CoreLogReadError, ProfileSyncReadError};
 pub mod convergence;
 pub mod rule_provider_content;
 
@@ -79,7 +79,15 @@ pub mod application_operations;
 
 pub mod clash_operations;
 
-pub mod profile_sync_summary;
+pub mod jobs;
+
+// Compatibility for consumers of the earlier read-only module path.
+pub mod profile_sync_summary {
+    pub use super::jobs::{
+        ProfileSyncSummary, SyncOutcomeKind, SyncRunPageSummary, SyncRunStateSummary,
+        SyncRunSummary,
+    };
+}
 
 pub mod configuration_mutations;
 

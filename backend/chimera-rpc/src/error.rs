@@ -53,6 +53,32 @@ pub fn application_error_for(
             }
             break;
         }
+        if let Some(sync) = cause.downcast_ref::<chimera_core::client::ProfileSyncReadError>() {
+            use chimera_core::client::ProfileSyncReadError as E;
+            result.domain_error = match visibility {
+                ResponseVisibility::Public => {
+                    use chimera_rpc_protocol::types::PublicProfileSyncReadError as P;
+                    let projected = match sync {
+                        E::UnknownProfile => P::UnknownProfile,
+                        E::NotRemote => P::NotRemote,
+                        E::InvalidCursor => P::InvalidCursor,
+                        E::Unavailable => P::Unavailable,
+                    };
+                    encode(PublicFailure::ProfileSyncRead(projected))
+                }
+                ResponseVisibility::Full => {
+                    use chimera_rpc_protocol::types::{IpcErrorKind, ProfileSyncReadError};
+                    let reason = match sync {
+                        E::UnknownProfile => ProfileSyncReadError::UnknownProfile,
+                        E::NotRemote => ProfileSyncReadError::NotRemote,
+                        E::InvalidCursor => ProfileSyncReadError::InvalidCursor,
+                        E::Unavailable => ProfileSyncReadError::Unavailable,
+                    };
+                    encode(IpcErrorKind::ProfileSyncRead(Box::new(reason)))
+                }
+            };
+            break;
+        }
         if let Some(log) = cause
             .downcast_ref::<chimera_core::client::CoreLogReadError>()
             .copied()
@@ -127,6 +153,37 @@ mod tests {
     use serde_json::json;
 
     use super::application_error_for;
+
+    #[test]
+    fn public_sync_summary_failures_carry_only_the_reason() {
+        use chimera_core::client::ProfileSyncReadError as E;
+        for (reason, kind) in [
+            (E::UnknownProfile, "unknown_profile"),
+            (E::NotRemote, "not_remote"),
+            (E::InvalidCursor, "invalid_cursor"),
+            (E::Unavailable, "unavailable"),
+        ] {
+            let full = application_error_for(ResponseVisibility::Full, reason);
+            let typed: chimera_rpc_protocol::types::IpcErrorKind =
+                serde_json::from_value(full.domain_error.unwrap().0).unwrap();
+            let chimera_rpc_protocol::types::IpcErrorKind::ProfileSyncRead(read) = typed else {
+                panic!("full clients require a profile sync reason");
+            };
+            assert_eq!(serde_json::to_value(read).unwrap(), json!({"kind": kind}));
+            let error = anyhow::Error::new(reason).context("private-journal-sentinel");
+            let failure = application_error_for(ResponseVisibility::Public, error);
+            assert_eq!(failure.message, "application command failed");
+            assert_eq!(
+                failure.domain_error.as_deref().unwrap().0,
+                json!({"domain": "profile_sync_read", "error": {"kind": kind}}),
+            );
+            assert!(
+                !serde_json::to_string(&failure)
+                    .unwrap()
+                    .contains("sentinel")
+            );
+        }
+    }
 
     #[test]
     fn public_log_failures_match_for_full_queries_and_summaries_without_storage_details() {

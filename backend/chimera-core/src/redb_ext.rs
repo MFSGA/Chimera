@@ -1,8 +1,6 @@
 //! Classify redb errors by what they say about the database file, so every
 //! redb owner decides recovery from the same facts.
 //!
-//! Local redb 4.3 lacks upstream redb 4.4 CursorError; classify the available
-//! underlying StorageError directly until the dependency pins converge.
 //! Classification is not policy: whether a corrupt or incompatible file may be
 //! preserved and rebuilt stays with the owner of that file.
 
@@ -56,6 +54,7 @@ pub fn find_failure(error: &(dyn Error + 'static)) -> Option<RedbFailure> {
             .or_else(|| downcast::<redb::SavepointError>(error))
             .or_else(|| downcast::<redb::CompactionError>(error))
             .or_else(|| downcast::<redb::SetDurabilityError>(error))
+            .or_else(|| downcast::<redb::CursorError>(error))
             .or_else(|| downcast::<redb::BackendError>(error));
         if failure.is_some() {
             return failure;
@@ -175,6 +174,15 @@ impl RedbErrorExt for redb::SetDurabilityError {
     }
 }
 
+impl RedbErrorExt for redb::CursorError {
+    fn failure(&self) -> RedbFailure {
+        match self {
+            redb::CursorError::Storage(error) => error.failure(),
+            _ => RedbFailure::Internal,
+        }
+    }
+}
+
 impl RedbErrorExt for redb::BackendError {
     fn failure(&self) -> RedbFailure {
         match self {
@@ -189,7 +197,7 @@ mod tests {
     use std::io::{Error as IoError, ErrorKind};
 
     use redb::{
-        BackendError, CommitError, CompactionError, Database, DatabaseError,
+        BackendError, CommitError, CompactionError, CursorError, Database, DatabaseError,
         MultimapTableDefinition, ReadableDatabase, SavepointError, SetDurabilityError,
         StorageError, TableDefinition, TableError, TransactionError,
     };
@@ -330,6 +338,11 @@ mod tests {
             RedbFailure::Internal
         );
         assert_eq!(
+            CursorError::Storage(StorageError::Corrupted("bad page".into())).failure(),
+            RedbFailure::Corrupt
+        );
+        assert_eq!(CursorError::UnorderedKey.failure(), RedbFailure::Internal);
+        assert_eq!(
             SavepointError::Storage(StorageError::Corrupted("bad page".into())).failure(),
             RedbFailure::Corrupt
         );
@@ -366,7 +379,29 @@ mod tests {
 
     #[derive(Debug, thiserror::Error)]
     #[error("failed to insert a run")]
-    struct InsertRun(#[source] StorageError);
+    struct InsertRun(#[source] CursorError);
+
+    #[test]
+    fn direct_storage_failures_and_cursor_failures_keep_their_distinct_causes() {
+        #[derive(Debug, thiserror::Error)]
+        #[error("failed to write a run")]
+        struct WriteRun(#[source] StorageError);
+
+        assert_eq!(
+            find_failure(&WriteRun(StorageError::Corrupted("bad page".into()))),
+            Some(RedbFailure::Corrupt)
+        );
+        assert_eq!(
+            find_failure(&InsertRun(CursorError::Storage(StorageError::Io(
+                IoError::from(ErrorKind::PermissionDenied),
+            )))),
+            Some(RedbFailure::Io(IoFailure::PermissionDenied))
+        );
+        assert_eq!(
+            find_failure(&InsertRun(CursorError::UnorderedKey)),
+            Some(RedbFailure::Internal)
+        );
+    }
 
     #[test]
     fn find_failure_walks_owner_error_chains() {
@@ -377,7 +412,9 @@ mod tests {
 
         assert_eq!(find_failure(&error), Some(RedbFailure::Corrupt));
         assert_eq!(
-            find_failure(&InsertRun(StorageError::Corrupted("bad page".into()))),
+            find_failure(&InsertRun(CursorError::Storage(StorageError::Corrupted(
+                "bad page".into()
+            )))),
             Some(RedbFailure::Corrupt)
         );
         assert_eq!(

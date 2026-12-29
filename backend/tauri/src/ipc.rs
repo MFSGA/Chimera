@@ -91,6 +91,12 @@ impl From<chimera_core::client::ClashReadError> for IpcError {
     }
 }
 
+impl From<chimera_core::client::ProfileSyncReadError> for IpcError {
+    fn from(error: chimera_core::client::ProfileSyncReadError) -> Self {
+        Self::Custom(error.to_string())
+    }
+}
+
 impl serde::Serialize for IpcError {
     fn serialize<S>(&self, serializer: S) -> StdResult<S::Ok, S::Error>
     where
@@ -171,11 +177,9 @@ pub async fn get_profile_sync_status_summary(
     client: State<'_, ChimeraClient>,
     uid: ProfileUid,
 ) -> Result<crate::client::jobs::ProfileSyncSummary> {
-    let status = client
-        .profile_sync_status(chimera_config::profile::ProfileId(uid))
-        .await
-        .map_err(|_| IpcError::Custom("profile sync summary unavailable".into()))?;
-    Ok((&status).into())
+    Ok(client
+        .profile_sync_status_summary(chimera_config::profile::ProfileId(uid))
+        .await?)
 }
 
 #[tauri::command]
@@ -198,11 +202,9 @@ pub async fn get_profile_sync_runs_summary(
     uid: ProfileUid,
     after: Option<chimera_jobs::dto::RunCursorDto>,
 ) -> Result<crate::client::jobs::SyncRunPageSummary> {
-    let page = client
-        .profile_sync_runs(chimera_config::profile::ProfileId(uid), after)
-        .await
-        .map_err(|_| IpcError::Custom("profile sync summary unavailable".into()))?;
-    Ok((&page).into())
+    Ok(client
+        .profile_sync_runs_summary(chimera_config::profile::ProfileId(uid), after)
+        .await?)
 }
 
 #[tauri::command]

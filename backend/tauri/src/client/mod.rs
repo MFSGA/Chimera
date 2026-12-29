@@ -16,7 +16,7 @@ pub(crate) mod effects;
 pub(crate) mod event_sink;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) mod hotkey;
-pub(crate) mod jobs;
+pub(crate) use chimera_core::client::jobs;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) mod network_automation;
 pub(crate) mod ports;

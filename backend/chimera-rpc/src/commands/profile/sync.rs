@@ -1,8 +1,10 @@
-//! Shared Profile sync queries.
-use crate::registry::RpcState;
-use anyhow::Result;
+//! Profile synchronization: its status and run history.
+
 use chimera_config::profile::ProfileId;
 use chimera_core::client::ChimeraClient;
+
+use crate::registry::RpcState;
+use anyhow::Result;
 
 #[chimera_rpc::rpc(query, sensitive, expose = [http])]
 pub async fn get_profile_sync_logs(
@@ -23,27 +25,32 @@ pub async fn get_profile_sync_runs(
     Ok(client.profile_sync_runs(uid, after).await?)
 }
 
-#[chimera_rpc::rpc(query, sensitive, expose = [http])]
-pub async fn get_profile_sync_status(
-    client: RpcState<'_, ChimeraClient>,
-    uid: ProfileId,
-) -> Result<chimera_core::client::profiles::ProfileSyncStatus> {
-    Ok(client.profile_sync_status(uid).await?)
-}
-
+/// One page of sync runs with each outcome reduced to its kind. The full page is
+/// [`get_profile_sync_runs`].
 #[chimera_rpc::rpc(query, expose = [http])]
 pub async fn get_profile_sync_runs_summary(
     client: RpcState<'_, ChimeraClient>,
     uid: ProfileId,
     after: Option<chimera_jobs::dto::RunCursorDto>,
-) -> Result<chimera_core::client::profile_sync_summary::SyncRunPageSummary> {
-    Ok((&client.profile_sync_runs(uid, after).await?).into())
+) -> Result<chimera_core::client::jobs::SyncRunPageSummary> {
+    Ok(client.profile_sync_runs_summary(uid, after).await?)
 }
 
+// Run logs and errors carry the failing request's URL, which can hold a subscription token.
+#[chimera_rpc::rpc(query, sensitive, expose = [http])]
+pub async fn get_profile_sync_status(
+    client: RpcState<'_, ChimeraClient>,
+    uid: ProfileId,
+) -> Result<chimera_core::client::jobs::ProfileSyncStatus> {
+    Ok(client.profile_sync_status(uid).await?)
+}
+
+/// The sync schedule and active runs without the registration error text. The full status is
+/// [`get_profile_sync_status`].
 #[chimera_rpc::rpc(query, expose = [http])]
 pub async fn get_profile_sync_status_summary(
     client: RpcState<'_, ChimeraClient>,
     uid: ProfileId,
-) -> Result<chimera_core::client::profile_sync_summary::ProfileSyncSummary> {
-    Ok((&client.profile_sync_status(uid).await?).into())
+) -> Result<chimera_core::client::jobs::ProfileSyncSummary> {
+    Ok(client.profile_sync_status_summary(uid).await?)
 }
