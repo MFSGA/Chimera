@@ -1368,6 +1368,7 @@ dependencies = [
  "axum",
  "backon",
  "base64 0.23.1",
+ "block2 0.6.2",
  "bolt-load",
  "bytes",
  "camino",

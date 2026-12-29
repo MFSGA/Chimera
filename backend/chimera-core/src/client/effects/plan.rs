@@ -7,7 +7,7 @@ use chimera_config::{
     application::{
         ChimeraAppConfig, ClashCore, CoreLogSettings, I18nLanguage, LoggingLevel,
         NetworkStatisticWidgetConfig, NetworkStatisticWidgetLogo, NetworkStatisticWidgetLogoSource,
-        ProxiesSelectorMode, TrayLeftClickAction, TrayMenuMode,
+        ProxiesSelectorMode, TrayLeftClickAction, TrayMenuMode, TrayNormalIconTone,
     },
     clash::config::{
         ClashConfig, ClashControlChannel, TransparentProxyConfig, TransparentProxyMode,
@@ -52,6 +52,7 @@ pub struct ApplicationEffectFields {
     pub tray_selector_mode: ProxiesSelectorMode,
     pub tray_menu_mode: TrayMenuMode,
     pub tray_left_click_action: TrayLeftClickAction,
+    pub tray_normal_icon_tone: TrayNormalIconTone,
     pub core: ClashCore,
     pub enable_tray_text: bool,
     pub enable_tray_traffic: bool,
@@ -99,6 +100,7 @@ impl From<&ChimeraAppConfig> for ApplicationEffectFields {
             tray_selector_mode: app.tray_selector_mode,
             tray_menu_mode: app.tray_menu_mode,
             tray_left_click_action: app.tray_left_click_action,
+            tray_normal_icon_tone: app.tray_normal_icon_tone,
             core: app.core,
             enable_tray_text: app.enable_tray_text,
             enable_tray_traffic: app.enable_tray_traffic,
@@ -214,6 +216,7 @@ impl ApplicationEffectInputs {
                 text: app.enable_tray_text,
                 traffic: app.enable_tray_traffic,
                 left_click_action: app.tray_left_click_action,
+                normal_icon_tone: app.tray_normal_icon_tone,
             },
         }
     }
@@ -301,6 +304,7 @@ pub struct TrayPartDesired {
     pub traffic: bool,
     /// Switched on the live icon, so a change needs no rebuild.
     pub left_click_action: TrayLeftClickAction,
+    pub normal_icon_tone: TrayNormalIconTone,
 }
 
 /// Everything the tray renders, whichever refresh was requested.
@@ -605,6 +609,7 @@ mod tests {
         application::{
             ChimeraAppConfig, ClashCore, CoreLogSettings, I18nLanguage, LoggingLevel,
             NetworkStatisticWidgetConfig, ProxiesSelectorMode, TrayLeftClickAction, TrayMenuMode,
+            TrayNormalIconTone,
         },
         clash::config::{
             ClashConfig, ClashControlChannel,
@@ -633,6 +638,7 @@ mod tests {
                 tray_selector_mode: ProxiesSelectorMode::Normal,
                 tray_menu_mode: TrayMenuMode::Native,
                 tray_left_click_action: TrayLeftClickAction::OpenApp,
+                tray_normal_icon_tone: TrayNormalIconTone::Auto,
                 core: ClashCore::default(),
                 enable_tray_text: false,
                 enable_tray_traffic: false,
@@ -1178,6 +1184,14 @@ mod tests {
             )],
         );
         assert_case(
+            "tray_normal_icon_tone",
+            |after| after.app.tray_normal_icon_tone = TrayNormalIconTone::Black,
+            &[ApplicationEffect::Tray(
+                TrayRefresh::Part,
+                inputs().tray_view(),
+            )],
+        );
+        assert_case(
             "enable_proxy_guard",
             |after| after.app.enable_proxy_guard = true,
             &[ApplicationEffect::ProxyGuard(ProxyGuardDesired {
@@ -1545,6 +1559,7 @@ pub fn requested_owners(
         || patch.enable_tray_text.is_some()
         || patch.enable_tray_traffic.is_some()
         || patch.tray_left_click_action.is_some()
+        || patch.tray_normal_icon_tone.is_some()
         || patch.enable_system_proxy.is_some()
         || patch.enable_service_mode.is_some()
     {

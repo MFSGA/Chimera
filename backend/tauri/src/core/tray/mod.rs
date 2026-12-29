@@ -13,7 +13,7 @@ use crate::{
 };
 use anyhow::Result;
 use chimera_config::{
-    application::{ClashCore, TrayLeftClickAction, TrayMenuMode},
+    application::{ClashCore, TrayLeftClickAction, TrayMenuMode, TrayNormalIconTone},
     clash::config::overrides::Mode,
 };
 use chimera_rpc_protocol::values::TrayIcon as TrayIconMode;
@@ -26,16 +26,19 @@ use tauri::{
 };
 use tracing_attributes::instrument;
 
+mod appearance;
 mod display;
 mod executor;
 pub mod icon;
 pub mod proxies;
 use self::{
+    appearance::BarAppearance,
     display::{Paint, ProxySection, Publication, Shown, TrayDisplay},
     executor::{Step, TrayQueue, TrayTarget},
+    icon::NormalLogo,
     proxies::SystemTrayMenuProxiesExt,
 };
-pub use self::{executor::TrayWork, icon::on_scale_factor_changed};
+pub use self::{appearance::BarAppearanceWatch, executor::TrayWork, icon::on_scale_factor_changed};
 
 /// Managed by the composition root before anything can build the tray.
 ///
@@ -180,6 +183,19 @@ fn icon_mode(part: &TrayPartDesired, transparent_proxy_shown: bool) -> TrayIconM
     }
 }
 
+/// The bundled normal logo for `tone`, the automatic one standing out from a
+/// bar with the `bar` appearance.
+fn normal_logo(tone: TrayNormalIconTone, bar: BarAppearance) -> NormalLogo {
+    match (tone, bar) {
+        (TrayNormalIconTone::White, _) | (TrayNormalIconTone::Auto, BarAppearance::Dark) => {
+            NormalLogo::White
+        }
+        (TrayNormalIconTone::Black, _) | (TrayNormalIconTone::Auto, BarAppearance::Light) => {
+            NormalLogo::Black
+        }
+    }
+}
+
 /// What a click on the tray icon does, besides a menu the system shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TrayClickEffect {
@@ -223,6 +239,18 @@ fn status_word(mode: TrayIconMode, text: bool) -> Option<&'static str> {
         TrayIconMode::SystemProxy => Some("SYS"),
         TrayIconMode::Normal | TrayIconMode::TransparentProxy => None,
     }
+}
+
+/// Repaints the tray whenever the bar behind it may have turned light or
+/// dark, until the returned watch is dropped.
+///
+/// # Errors
+///
+/// Fails when the OS refuses the subscription.
+pub fn watch_bar_appearance(
+    app_handle: AppHandle<tauri::Wry>,
+) -> std::io::Result<BarAppearanceWatch> {
+    appearance::watch(move || log_err!(Tray::request(&app_handle, TrayWork::PART)))
 }
 
 const TRAY_ID: &str = "main-tray";
@@ -403,9 +431,12 @@ impl Tray {
         let mut refill = Ok(());
         let tray = match tray {
             None => {
-                let icon = icon::get_icon(
+                // A part repaint follows every rebuild, with the normal logo
+                // for the bar this icon turns out to sit on.
+                let icon = icon::tray_icon(
                     &app_handle.state::<chimera_paths::PathResolver>(),
-                    &icon_mode(&view.part, has_transparent_proxy(view.menu.core)),
+                    icon_mode(&view.part, has_transparent_proxy(view.menu.core)),
+                    NormalLogo::White,
                 );
                 let mut builder =
                     TrayIconBuilder::with_id(tray_id).icon(tauri::image::Image::from_bytes(&icon)?);
@@ -519,9 +550,13 @@ impl Tray {
         state.display.lock().repainted(None, shown);
 
         let icon_state = icon_mode(&view.part, has_transparent_proxy(view.menu.core));
-        let icon = icon::get_icon(
+        let icon = icon::tray_icon(
             &app_handle.state::<chimera_paths::PathResolver>(),
-            &icon_state,
+            icon_state,
+            normal_logo(
+                view.part.normal_icon_tone,
+                appearance::bar_appearance(&tray),
+            ),
         );
         let _ = tray.set_icon(Some(tauri::image::Image::from_bytes(&icon)?));
         let _ = tray.set_show_menu_on_left_click(native_menu_on_left_click(&view));
@@ -818,6 +853,24 @@ mod tests {
             text: false,
             traffic: false,
             left_click_action: TrayLeftClickAction::OpenApp,
+            normal_icon_tone: TrayNormalIconTone::Auto,
+        }
+    }
+
+    #[test]
+    fn the_automatic_normal_logo_stands_out_from_the_bar() {
+        use BarAppearance::{Dark, Light};
+        use TrayNormalIconTone::{Auto, Black, White};
+        let cases = [
+            (Auto, Dark, NormalLogo::White),
+            (Auto, Light, NormalLogo::Black),
+            (White, Light, NormalLogo::White),
+            (White, Dark, NormalLogo::White),
+            (Black, Dark, NormalLogo::Black),
+            (Black, Light, NormalLogo::Black),
+        ];
+        for (tone, bar, expected) in cases {
+            assert_eq!(normal_logo(tone, bar), expected, "{tone:?} on {bar:?}");
         }
     }
 

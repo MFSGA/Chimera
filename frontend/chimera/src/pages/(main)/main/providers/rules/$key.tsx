@@ -10,11 +10,11 @@ import { createFileRoute } from '@tanstack/react-router';
 import RefreshRounded from '~icons/material-symbols/refresh-rounded';
 import { useRef } from 'react';
 import { useCapabilities } from '@/components/auth/capabilities';
+import { ProviderCapabilities } from '@/components/auth/provider-capabilities';
 import { BackButton, PageTitle } from '@/components/page-title';
 import PageToolbar from '@/components/page-toolbar';
 import * as m from '@/paraglide/messages';
 import { useProviderGroup } from '../_modules/provider-batch';
-import { ProviderCapabilities } from '../_modules/provider-capabilities';
 import { useRulesProviderUpdate } from '../_modules/use-rules-provider-update';
 import { InfoCard } from './_modules/info-card';
 import {

@@ -113,6 +113,22 @@ impl Default for TrayLeftClickAction {
     }
 }
 
+/// Which bundled logo the tray shows while no proxy is on. A normal icon the
+/// user stored replaces it whatever this says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum TrayNormalIconTone {
+    /// The black logo on a light taskbar or menu bar and the white logo on a
+    /// dark one. Linux has no reliable way to tell a panel's color, so it
+    /// shows the white logo.
+    #[default]
+    Auto,
+    /// Always the white logo, for a dark bar.
+    White,
+    /// Always the black logo, for a light bar.
+    Black,
+}
+
 /// What happens to the WebView tray menu window when it loses focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default, Type)]
 #[serde(rename_all = "snake_case")]
@@ -271,6 +287,11 @@ pub struct ChimeraAppConfig {
     #[patch(attribute(specta(optional)))]
     pub tray_left_click_action: TrayLeftClickAction,
 
+    /// Which bundled logo the tray shows while no proxy is on.
+    #[serde(default)]
+    #[patch(attribute(specta(optional)))]
+    pub tray_normal_icon_tone: TrayNormalIconTone,
+
     /// Ref-style window close policy. A missing field preserves Destroy.
     #[patch(nesting)]
     #[serde(default)]
@@ -370,6 +391,7 @@ impl Default for ChimeraAppConfig {
             always_on_top: false,
             tray_menu_mode: TrayMenuMode::default(),
             tray_left_click_action: TrayLeftClickAction::default(),
+            tray_normal_icon_tone: TrayNormalIconTone::default(),
             window_close: WindowCloseSettings::default(),
             tray_menu_close_behavior: TrayMenuCloseBehavior::default(),
             network_statistic_widget: NetworkStatisticWidgetConfig::default(),
@@ -397,6 +419,22 @@ mod tests {
         value.as_object_mut().unwrap().remove("profile_file_opener");
         let config: ChimeraAppConfig = serde_json::from_value(value).unwrap();
         assert_eq!(config.profile_file_opener, ProfileFileOpener::SystemDefault);
+    }
+
+    /// A file written before the tray click and icon tone settings existed
+    /// still loads, with their defaults.
+    #[test]
+    fn tray_click_and_icon_tone_default_when_missing() {
+        let mut value = serde_json::to_value(ChimeraAppConfig::default()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("tray_left_click_action");
+        object.remove("tray_normal_icon_tone");
+        let config: ChimeraAppConfig = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            config.tray_left_click_action,
+            TrayLeftClickAction::default()
+        );
+        assert_eq!(config.tray_normal_icon_tone, TrayNormalIconTone::Auto);
     }
 
     #[test]

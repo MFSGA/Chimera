@@ -553,6 +553,17 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     app.manage(crate::core::tray::TrayState::<tauri::Wry>::new(
         client.tray_view(),
     ));
+    // The normal logo follows the bar behind the tray until the shutdown.
+    match crate::core::tray::watch_bar_appearance(app_handle.clone()) {
+        // Held by a task that the shutdown drops, which ends the watch.
+        Ok(watch) => {
+            tauri::async_runtime::spawn(track_until_shutdown(&tasks, &shutdown, async move {
+                let _watch = watch;
+                std::future::pending::<()>().await;
+            }));
+        }
+        Err(error) => tracing::warn!(%error, "cannot watch the tray bar appearance"),
+    }
     app.manage(crate::window::WindowManager::new(app_handle.clone()));
     app.manage(crate::window::kinds::TrayMenuWindowController::default());
     // Construction takes the shared subscriptions before reconciliation, stream

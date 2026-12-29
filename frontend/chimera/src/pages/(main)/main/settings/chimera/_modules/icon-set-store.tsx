@@ -8,22 +8,20 @@ import type { LazyImageProps } from '@chimera/ui/lazy-image';
 import { createContext, useContext, type ComponentType } from 'react';
 import { TrayImage } from '@/components/ui/image';
 import { m } from '@/paraglide/messages';
-
-export type TrayIconStateMode = TrayIcon;
-
-export const ICON_SET_MODES: TrayIconStateMode[] = [
-  'normal',
-  'tun',
-  'system_proxy',
-];
+import {
+  ICON_SET_MODES,
+  TRAY_ICON_PRESETS,
+  type IconSetPreset,
+  type TrayIconStateMode,
+} from './icon-set-presets';
 
 /**
- * Where the icons for the enabled states are stored:
- * the tray's, or the statistic widget's own. The icon set editor reads and
- * writes through it, so one editor serves both.
+ * Where an icon set with an icon per proxy state is stored: the tray's, or the
+ * statistic widget's own. The icon set editor reads and writes through it, so
+ * one editor serves both.
  */
 export interface IconSetStore {
-  useIcon: (mode: TrayIcon, version?: number) => string;
+  useIcon: (mode: TrayIcon, version?: number) => string | undefined;
   Image: ComponentType<
     Omit<LazyImageProps, 'src'> & { mode: TrayIcon; version?: number }
   >;
@@ -32,10 +30,10 @@ export interface IconSetStore {
   setIconFromBytes: typeof mutations.setTrayIconFromBytes;
   /** Identifies the icon set in preset detection. */
   kind: 'tray' | 'widget';
-  modes: TrayIconStateMode[];
   isSetKey: string;
-  /** Whether the preset cards are offered; otherwise each state is edited on its own. */
-  presets: boolean;
+  /** The states the set has an icon for. */
+  modes: TrayIconStateMode[];
+  presets: IconSetPreset[];
   messages: {
     label: () => string;
     presetTitle: () => string;
@@ -51,9 +49,9 @@ export const TRAY_ICON_STORE: IconSetStore = {
   setIcon: mutations.setTrayIcon,
   setIconFromBytes: mutations.setTrayIconFromBytes,
   kind: 'tray',
-  modes: ICON_SET_MODES,
   isSetKey: 'isTrayIconSet',
-  presets: false,
+  modes: ICON_SET_MODES,
+  presets: TRAY_ICON_PRESETS,
   messages: {
     label: m.settings_chimera_tray_icon,
     presetTitle: m.settings_chimera_tray_icon_preset_title,

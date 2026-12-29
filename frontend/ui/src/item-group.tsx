@@ -1,7 +1,17 @@
 import { cn } from '@chimera/utils';
+import ChevronRightRounded from '~icons/material-symbols/chevron-right-rounded';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { Slot } from 'radix-ui';
-import { useId, type ComponentProps, type ReactNode } from 'react';
+import {
+  cloneElement,
+  isValidElement,
+  useId,
+  type ComponentProps,
+  type MouseEvent,
+  type PointerEvent,
+  type PropsWithChildren,
+  type ReactNode,
+} from 'react';
 import { Ripple, useRipple } from './ripple';
 import { Switch } from './switch';
 
@@ -255,6 +265,161 @@ export function ItemTrailing({ className, ...props }: ComponentProps<'div'>) {
       )}
       {...props}
     />
+  );
+}
+
+export interface ItemActionProps extends Omit<
+  ComponentProps<'button'>,
+  'title' | 'value'
+> {
+  leading?: ReactNode;
+  leadingVariant?: ItemLeadingVariantsProps['variant'];
+  title: ReactNode;
+  description?: ReactNode;
+  /** Current value summary shown before the trailing indicator. */
+  value?: ReactNode;
+  /** Custom trailing slot; defaults to a chevron when `showChevron` is true. */
+  trailing?: ReactNode;
+  showChevron?: boolean;
+  selected?: boolean;
+  destructive?: boolean;
+  asChild?: boolean;
+}
+
+export function ItemAction({
+  leading,
+  leadingVariant = 'plain',
+  title,
+  description,
+  value,
+  trailing,
+  showChevron = true,
+  selected,
+  destructive,
+  disabled,
+  asChild,
+  className,
+  children,
+  onClick,
+  onPointerDown,
+  ...props
+}: ItemActionProps) {
+  const ripple = useRipple();
+
+  const resolvedTrailing =
+    trailing !== undefined ? (
+      trailing
+    ) : showChevron ? (
+      <ChevronRightRounded
+        className="text-on-surface-variant size-5 shrink-0"
+        aria-hidden
+      />
+    ) : null;
+
+  const rowContent = (
+    <>
+      {leading != null && (
+        <ItemLeading variant={leadingVariant} className="relative z-1">
+          {leading}
+        </ItemLeading>
+      )}
+
+      <ItemContent className="relative z-1">
+        <ItemTitle>{title}</ItemTitle>
+
+        {description != null && (
+          <ItemDescription className={cn(destructive && 'text-error/80')}>
+            {description}
+          </ItemDescription>
+        )}
+      </ItemContent>
+
+      {value != null && <ItemValue className="relative z-1">{value}</ItemValue>}
+
+      {resolvedTrailing != null && (
+        <ItemTrailing className="relative z-1">{resolvedTrailing}</ItemTrailing>
+      )}
+
+      {!disabled && (
+        <Ripple
+          ripples={ripple.ripples}
+          onClear={(key) => ripple.onClear(key)}
+        />
+      )}
+    </>
+  );
+
+  const handleClick = (event: MouseEvent<HTMLElement>) => {
+    if (disabled) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    onClick?.(event as MouseEvent<HTMLButtonElement>);
+  };
+
+  const handlePointerDown = (event: PointerEvent<HTMLElement>) => {
+    if (!disabled) {
+      ripple.onClick(event);
+    }
+    onPointerDown?.(event as PointerEvent<HTMLButtonElement>);
+  };
+
+  if (
+    asChild &&
+    isValidElement<PropsWithChildren<{ className?: string }>>(children)
+  ) {
+    return (
+      <Slot.Root
+        data-slot="item-action"
+        data-selected={selected ? '' : undefined}
+        data-disabled={disabled ? '' : undefined}
+        aria-current={selected ? 'true' : undefined}
+        aria-disabled={disabled || undefined}
+        tabIndex={disabled ? -1 : props.tabIndex}
+        onClick={handleClick}
+        onPointerDown={handlePointerDown}
+        className={cn(
+          itemVariants({
+            interactive: !disabled,
+            selected,
+            destructive,
+            disabled,
+          }),
+          className,
+        )}
+        {...props}
+      >
+        {cloneElement(children, {}, rowContent)}
+      </Slot.Root>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      data-slot="item-action"
+      data-selected={selected ? '' : undefined}
+      data-disabled={disabled ? '' : undefined}
+      aria-current={selected ? 'true' : undefined}
+      disabled={disabled}
+      onClick={disabled ? undefined : handleClick}
+      onPointerDown={handlePointerDown}
+      className={cn(
+        itemVariants({
+          interactive: !disabled,
+          selected,
+          destructive,
+          disabled,
+        }),
+        className,
+      )}
+      {...props}
+    >
+      {rowContent}
+      {children}
+    </button>
   );
 }
 
