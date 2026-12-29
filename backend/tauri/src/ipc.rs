@@ -1,3 +1,4 @@
+pub mod system;
 pub mod traffic;
 
 use chimera_core::client::{
@@ -37,51 +38,6 @@ use crate::{
 };
 
 type Result<T = ()> = StdResult<T, IpcError>;
-
-#[derive(Clone, Debug, serde::Serialize, specta::Type, PartialEq, Eq)]
-pub struct PendingDeepLinkEntry {
-    pub id: u32,
-    pub url: String,
-}
-
-#[derive(Default)]
-struct PendingDeepLinkState {
-    next_id: u32,
-    entries: std::collections::VecDeque<PendingDeepLinkEntry>,
-}
-
-#[derive(Default)]
-pub struct PendingDeepLink(std::sync::Mutex<PendingDeepLinkState>);
-
-impl PendingDeepLink {
-    pub fn store(&self, url: String) -> PendingDeepLinkEntry {
-        let mut pending = self.0.lock().unwrap();
-        pending.next_id = pending.next_id.wrapping_add(1).max(1);
-        let entry = PendingDeepLinkEntry {
-            id: pending.next_id,
-            url,
-        };
-        pending.entries.push_back(entry.clone());
-        entry
-    }
-
-    pub(crate) fn has_pending(&self) -> bool {
-        !self.0.lock().unwrap().entries.is_empty()
-    }
-
-    fn list_all(&self) -> Vec<PendingDeepLinkEntry> {
-        self.0.lock().unwrap().entries.iter().cloned().collect()
-    }
-
-    fn claim(&self, id: u32) -> bool {
-        let mut pending = self.0.lock().unwrap();
-        let Some(index) = pending.entries.iter().position(|entry| entry.id == id) else {
-            return false;
-        };
-        pending.entries.remove(index);
-        true
-    }
-}
 
 pub use crate::window::kinds::EditorWindowType;
 
@@ -341,13 +297,6 @@ pub async fn inspect_runtime_node(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn flush_system_dns_cache(client: State<'_, ChimeraClient>) -> Result {
-    client.flush_system_dns_cache().await?;
-    Ok(())
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn probe_network(request: NetworkProbeRequest) -> StdResult<NetworkProbeResult, String> {
     crate::network_probe::execute_user_target(request)
         .await
@@ -380,21 +329,6 @@ pub fn is_portable() -> Result<bool> {
 #[specta::specta]
 pub fn is_portable() -> Result<bool> {
     Ok(false)
-}
-
-/// later: check in the frontend
-#[tauri::command]
-#[specta::specta]
-pub async fn get_pending_deep_links(
-    pending: State<'_, PendingDeepLink>,
-) -> Result<Vec<PendingDeepLinkEntry>> {
-    Ok(pending.list_all())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn claim_pending_deep_link(pending: State<'_, PendingDeepLink>, id: u32) -> Result<bool> {
-    Ok(pending.claim(id))
 }
 
 /// Download and classify a profile URL for confirmation; never write a profile.
@@ -1403,13 +1337,6 @@ pub async fn is_widget_icon_set(
 
 #[tauri::command]
 #[specta::specta]
-pub fn open_that(path: String) -> Result {
-    crate::utils::open::that(path)?;
-    Ok(())
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn cleanup_processes(app_handle: AppHandle) -> Result {
     // The updater invokes this after downloading and immediately before
     // installation, which may terminate the process without a Tauri exit event.
@@ -2187,8 +2114,18 @@ pub async fn restart_application(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn create_main_window(windows: State<'_, crate::window::WindowManager>) -> Result<()> {
-    windows.open(&crate::window::kinds::MainWindow, None)?;
+pub async fn create_main_window(
+    webview: Webview,
+    windows: State<'_, crate::window::WindowManager>,
+) -> Result<()> {
+    // The tray asks for the dashboard. The UI switch explicitly requests
+    // Main before committing the selection and must not be redirected.
+    if webview.label() == crate::consts::TRAY_MENU_WINDOW_LABEL {
+        use crate::desktop::first_run::{self, EntryTrigger};
+        first_run::open_app_entry(webview.app_handle(), EntryTrigger::User)?;
+    } else {
+        windows.open(&crate::window::kinds::MainWindow, None)?;
+    }
     Ok(())
 }
 
@@ -2247,31 +2184,10 @@ pub async fn get_runtime_yaml(
 
 #[tauri::command]
 #[specta::specta]
-pub fn open_app_config_dir() -> Result<()> {
-    crate::utils::open::that(dirs::app_config_dir()?)?;
-    Ok(())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn open_app_data_dir() -> Result<()> {
-    crate::utils::open::that(dirs::app_data_dir()?)?;
-    Ok(())
-}
-
-#[tauri::command]
-#[specta::specta]
 pub fn open_core_dir() -> Result<()> {
     let core_dir = tauri::utils::platform::current_exe()?;
     let core_dir = core_dir.parent().context("failed to get core dir")?;
     crate::utils::open::that(core_dir)?;
-    Ok(())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn open_logs_dir() -> Result<()> {
-    crate::utils::open::that(dirs::app_logs_dir()?)?;
     Ok(())
 }
 
@@ -2793,10 +2709,8 @@ pub async fn query_traffic_active_connection_ids(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Barrier};
-
     use super::{
-        IpcError, PendingDeepLink, clear_frontend_storage, ensure_general_settings_patch_scope,
+        IpcError, clear_frontend_storage, ensure_general_settings_patch_scope,
         ensure_viewable_profile_file, frontend_storage_entries, get_web_storage_item,
         remove_web_storage_item,
     };
@@ -3144,67 +3058,5 @@ mod tests {
 
         std::fs::write(&missing, "mode: rule\n").unwrap();
         ensure_viewable_profile_file(uid, &missing).unwrap();
-    }
-
-    #[test]
-    fn pending_deep_links_are_listed_without_claiming() {
-        let pending = PendingDeepLink::default();
-        let first = pending.store("chimera://install-config?url=https%3A%2F%2Fone.example".into());
-        let second = pending.store("chimera://install-config?url=https%3A%2F%2Ftwo.example".into());
-
-        assert_eq!(pending.list_all(), vec![first.clone(), second.clone()]);
-        assert_eq!(pending.list_all(), vec![first.clone(), second.clone()]);
-        assert!(pending.claim(first.id));
-        assert_eq!(pending.list_all(), vec![second]);
-    }
-
-    #[test]
-    fn pending_deep_link_can_only_be_claimed_once() {
-        let pending = PendingDeepLink::default();
-        assert!(!pending.has_pending());
-        let entry = pending.store("chimera://install-config?url=https%3A%2F%2Fexample.com".into());
-        assert!(pending.has_pending());
-        assert!(pending.claim(entry.id));
-        assert!(!pending.has_pending());
-        assert!(!pending.claim(entry.id));
-    }
-
-    #[test]
-    fn identical_deep_links_have_independent_claims() {
-        let pending = PendingDeepLink::default();
-        let url = "chimera://install-config?url=https%3A%2F%2Fexample.com";
-        let first = pending.store(url.into());
-        let second = pending.store(url.into());
-
-        assert_ne!(first.id, second.id);
-        assert!(pending.claim(first.id));
-        assert!(!pending.claim(first.id));
-        assert!(pending.claim(second.id));
-    }
-
-    #[test]
-    fn competing_webviews_only_claim_a_deep_link_once() {
-        let pending = Arc::new(PendingDeepLink::default());
-        let entry = pending.store("chimera://system-proxy?mode=on".into());
-        let barrier = Arc::new(Barrier::new(3));
-
-        let claims = (0..2)
-            .map(|_| {
-                let pending = Arc::clone(&pending);
-                let barrier = Arc::clone(&barrier);
-                std::thread::spawn(move || {
-                    barrier.wait();
-                    pending.claim(entry.id)
-                })
-            })
-            .collect::<Vec<_>>();
-
-        barrier.wait();
-        let successes = claims
-            .into_iter()
-            .map(|claim| claim.join().unwrap())
-            .filter(|claimed| *claimed)
-            .count();
-        assert_eq!(successes, 1);
     }
 }

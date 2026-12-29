@@ -8,7 +8,6 @@ use std::{
 };
 
 use anyhow::Result;
-use chimera_config::application::{ChimeraAppConfig, WindowType as AppWindowType};
 use tauri::{App, AppHandle, Emitter, Listener, Manager};
 use tracing::debug;
 
@@ -16,11 +15,12 @@ use crate::{
     client::application_workflow::startup::StartupOutcome,
     config::chimera::ClashCore,
     core::{handle, tray},
+    desktop::first_run::{self, EntryTrigger},
     log_err,
     utils::init,
     window::{
         WindowManager,
-        kinds::{EditorWindow, EditorWindowType, LegacyWindow, MainWindow},
+        kinds::{EditorWindow, EditorWindowType},
     },
 };
 
@@ -63,21 +63,6 @@ pub(crate) fn mark_frontend_mounted(label: &str) {
     }
 }
 
-/// Open either retained UI through the shared reference-style manager.
-#[tracing_attributes::instrument(skip(app_handle))]
-pub fn create_legacy_window(app_handle: &AppHandle) {
-    log_err!(
-        app_handle
-            .state::<WindowManager>()
-            .open(&LegacyWindow, None)
-    );
-}
-
-#[tracing_attributes::instrument(skip(app_handle))]
-pub fn create_main_window(app_handle: &AppHandle) {
-    log_err!(app_handle.state::<WindowManager>().open(&MainWindow, None));
-}
-
 pub fn create_profile_editor_window(app_handle: &AppHandle, uid: &str) -> Result<()> {
     let (window, params) = EditorWindow::for_type(EditorWindowType::Profile, Some(uid))?;
     app_handle.state::<WindowManager>().open(&window, params)?;
@@ -108,116 +93,8 @@ pub fn wait_for_frontend_ready(label: &str, timeout: Duration) -> bool {
     true
 }
 
-fn app_config_for_window(app_handle: &AppHandle) -> ChimeraAppConfig {
-    app_handle
-        .state::<crate::client::ChimeraClient>()
-        .get_app_config()
-        .unwrap_or_else(|error| {
-            log::error!(target: "app", "failed to read startup window settings: {error:#}");
-            ChimeraAppConfig::default()
-        })
-}
-
-fn window_label(window_type: AppWindowType) -> &'static str {
-    match window_type {
-        AppWindowType::Legacy => crate::consts::LEGACY_WINDOW_LABEL,
-        AppWindowType::Main => crate::consts::MAIN_WINDOW_LABEL,
-    }
-}
-
-fn initial_window_type(
-    config: &ChimeraAppConfig,
-    has_pending_deep_link: bool,
-) -> Option<AppWindowType> {
-    (has_pending_deep_link || !config.enable_silent_start).then_some(config.window_type)
-}
-
-pub fn configured_window_label(app_handle: &AppHandle) -> &'static str {
-    window_label(app_config_for_window(app_handle).window_type)
-}
-
-fn create_window_for_type(app_handle: &AppHandle, window_type: AppWindowType) {
-    match window_type {
-        AppWindowType::Legacy => create_legacy_window(app_handle),
-        AppWindowType::Main => create_main_window(app_handle),
-    }
-}
-
-#[cfg(test)]
-mod startup_window_config_tests {
-    use super::{initial_window_type, window_label};
-    use chimera_config::application::{ChimeraAppConfig, WindowType};
-
-    #[test]
-    fn startup_window_selection_uses_the_typed_window_type() {
-        let main_config = ChimeraAppConfig {
-            window_type: WindowType::Main,
-            ..ChimeraAppConfig::default()
-        };
-        assert_eq!(
-            initial_window_type(&main_config, false),
-            Some(WindowType::Main)
-        );
-        assert_eq!(
-            window_label(WindowType::Main),
-            crate::consts::MAIN_WINDOW_LABEL
-        );
-
-        let legacy_config = ChimeraAppConfig {
-            window_type: WindowType::Legacy,
-            ..ChimeraAppConfig::default()
-        };
-        assert_eq!(
-            initial_window_type(&legacy_config, false),
-            Some(WindowType::Legacy)
-        );
-        assert_eq!(
-            window_label(WindowType::Legacy),
-            crate::consts::LEGACY_WINDOW_LABEL
-        );
-    }
-
-    #[test]
-    fn silent_start_suppresses_initial_window_selection() {
-        let config = ChimeraAppConfig {
-            enable_silent_start: true,
-            ..ChimeraAppConfig::default()
-        };
-
-        assert_eq!(initial_window_type(&config, false), None);
-        assert_eq!(
-            window_label(config.window_type),
-            crate::consts::LEGACY_WINDOW_LABEL
-        );
-    }
-
-    #[test]
-    fn early_deep_link_opens_the_configured_window_even_on_silent_start() {
-        for window_type in [WindowType::Main, WindowType::Legacy] {
-            let config = ChimeraAppConfig {
-                enable_silent_start: true,
-                window_type,
-                ..ChimeraAppConfig::default()
-            };
-            let pending = crate::ipc::PendingDeepLink::default();
-            pending.store("chimera://install-config?url=https%3A%2F%2Fexample.invalid".into());
-            assert_eq!(
-                initial_window_type(&config, pending.has_pending()),
-                Some(window_type)
-            );
-            assert!(pending.has_pending(), "only the frontend claims this link");
-        }
-    }
-}
-
-/// Create window based on window_type config
-/// This is the primary function to use when opening window from tray, etc.
-#[tracing_attributes::instrument(skip(app_handle))]
-pub fn create_window(app_handle: &AppHandle) {
-    create_window_for_type(app_handle, app_config_for_window(app_handle).window_type);
-}
-
 /// handle something when start app
+#[tracing_attributes::instrument(skip_all)]
 pub fn resolve_setup(app: &mut App) {
     #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -299,14 +176,10 @@ pub fn resolve_setup(app: &mut App) {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     log_err!(app.emit("update_systray", ()));
 
-    // Keep Chimera's additional Legacy UI selection at the presentation
-    // boundary; the shared startup lifecycle above is ref-first.
-    let app_config = app_config_for_window(app.app_handle());
-    // macOS can deliver Opened before the window manager is registered.
-    let pending = app.state::<crate::ipc::PendingDeepLink>();
-    if let Some(window_type) = initial_window_type(&app_config, pending.has_pending()) {
-        create_window_for_type(app.app_handle(), window_type);
-    }
+    log_err!(first_run::open_app_entry(
+        app.handle(),
+        EntryTrigger::Startup
+    ));
 }
 
 /// Resolve a sidecar version through the same typed OS reader as ref.

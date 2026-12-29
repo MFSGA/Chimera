@@ -177,7 +177,6 @@ sysproxy = { git = "https://github.com/libnyanpasu/sysproxy-rs.git", version = "
 
 tauri-plugin-dialog = "2.7.1"
 tauri-plugin-fs = "2.5.1"
-tauri-plugin-deep-link = "2.4.9"
 
 oneshot = "0.2"
 
@@ -237,6 +236,7 @@ chimera-core-manager = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 deelevate = "0.2.0"
+windows-registry = "0.6.0"
 winreg = { version = "0.56", features = ["transactions"] }
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",

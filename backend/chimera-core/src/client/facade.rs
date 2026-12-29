@@ -714,7 +714,13 @@ impl ChimeraClient {
     }
 
     pub fn get_app_config(&self) -> anyhow::Result<ChimeraAppConfig> {
-        Ok(self.inner.application.get_typed())
+        Ok(self.app_config_snapshot())
+    }
+
+    /// The committed application config, for boundary code that runs
+    /// synchronously (window creation, window event handlers) and cannot await.
+    pub fn app_config_snapshot(&self) -> ChimeraAppConfig {
+        self.inner.application.snapshot().state
     }
 
     /// Which runtime keys the committed core selection actually supports.

@@ -32,11 +32,11 @@ use crate::{
         effects::plan::{ApplicationEffectInputs, TrayRefresh, TrayView},
         hotkey::ports::HotkeyAction,
     },
+    desktop::first_run::{self, EntryTrigger},
     feat, ipc,
     utils::{
         help,
         proxy_env::{self, CopyEnvOption},
-        resolve,
     },
 };
 
@@ -492,7 +492,7 @@ impl Tray {
             "open_window" => {
                 let app_handle = app_handle.clone();
                 tauri::async_runtime::spawn(async move {
-                    resolve::create_window(&app_handle);
+                    crate::log_err!(first_run::open_app_entry(&app_handle, EntryTrigger::User));
                 });
             }
             "rule_mode" => dispatch_action(app_handle, HotkeyAction::ClashModeRule),
@@ -504,10 +504,14 @@ impl Tray {
             "transparent_proxy" => {
                 dispatch_action(app_handle, HotkeyAction::ToggleTransparentProxy)
             }
-            "open_app_config_dir" => crate::log_err!(ipc::open_app_config_dir()),
-            "open_app_data_dir" => crate::log_err!(ipc::open_app_data_dir()),
+            "open_app_config_dir" => {
+                crate::log_err!(ipc::system::os::open_app_config_dir(app_handle.state()))
+            }
+            "open_app_data_dir" => {
+                crate::log_err!(ipc::system::os::open_app_data_dir(app_handle.state()))
+            }
             "open_core_dir" => crate::log_err!(ipc::open_core_dir()),
-            "open_logs_dir" => crate::log_err!(ipc::open_logs_dir()),
+            "open_logs_dir" => crate::log_err!(ipc::system::os::open_logs_dir(app_handle.state())),
             "copy_env_sh" => copy_clash_env(app_handle, CopyEnvOption::Shell),
             "copy_env_cmd" => copy_clash_env(app_handle, CopyEnvOption::Cmd),
             "copy_env_ps" => copy_clash_env(app_handle, CopyEnvOption::Pwsh),
@@ -529,7 +533,7 @@ impl Tray {
             } => {
                 let app_handle = tray_icon.app_handle().clone();
                 tauri::async_runtime::spawn(async move {
-                    resolve::create_window(&app_handle);
+                    crate::log_err!(first_run::open_app_entry(&app_handle, EntryTrigger::User));
                 });
             }
             TrayIconEvent::Click {

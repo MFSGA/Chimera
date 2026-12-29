@@ -14,7 +14,7 @@ use snafu::Snafu;
 use tauri::{AppHandle, Manager as _};
 use tokio::time::Instant;
 
-use super::deep_link;
+use super::{deep_link, first_run::EntryTrigger};
 use crate::utils::exit::ExitBoundary;
 
 /// How long a launch keeps trying to reach the primary. It covers a restart,
@@ -235,7 +235,7 @@ pub fn serve(app_handle: AppHandle, mut launches: Launches) {
                     }
                     match deep_link::from_args(&received.launch.args) {
                         Some(url) => deep_link::deliver(&app_handle, &url),
-                        None => deep_link::show_main_window(&app_handle),
+                        None => deep_link::show_app_entry(&app_handle, EntryTrigger::User),
                     }
                 }
                 changed = shutdown_rx.changed() => {
