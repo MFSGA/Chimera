@@ -3488,6 +3488,10 @@ export type DownloadStatus = {
 export type DownloaderState =
   'idle' | 'downloading' | { failed: string } | 'finished';
 
+/**
+ *  Type of content the editor window displays.
+ *  Used to derive the window label (for singleton logic) and URL path params.
+ */
 export type EditorWindowType = 'profile' | 'css-editor';
 
 export type EffectConvergence = {

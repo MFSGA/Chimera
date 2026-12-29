@@ -1,17 +1,5 @@
-use chimera_config::state::window::WindowState;
 pub(crate) use chimera_core::client::session_state::SessionStateClient;
 impl super::ChimeraClient {
-    /// Called by the window-kind dismissal hook; follows ref's queued save.
-    pub(crate) fn queue_main_window_geometry_save(
-        &self,
-        geometry: WindowState,
-    ) -> anyhow::Result<()> {
-        self.inner
-            .shared
-            .session_state()
-            .queue_window_save(crate::consts::MAIN_WINDOW_LABEL, geometry)
-    }
-
     /// Fence all previously queued geometry saves during graceful shutdown,
     /// then persist the legacy mirror for older consumers of verge.yaml.
     pub(crate) async fn flush_main_window_geometry_saves(&self) -> anyhow::Result<()> {
@@ -19,23 +7,6 @@ impl super::ChimeraClient {
             .shared
             .session_state()
             .wait_for_pending_writes()
-            .await?;
-        crate::config::core::Config::verge().data().save_file()?;
-        Ok(())
-    }
-
-    pub(crate) fn main_window_geometry(&self) -> Option<WindowState> {
-        self.inner
-            .shared
-            .session_state()
-            .window_geometry(crate::consts::MAIN_WINDOW_LABEL)
-    }
-
-    pub(crate) async fn save_main_window_state(&self, state: WindowState) -> anyhow::Result<()> {
-        self.inner
-            .shared
-            .session_state()
-            .save_window(crate::consts::MAIN_WINDOW_LABEL, state)
             .await?;
         crate::config::core::Config::verge().data().save_file()?;
         Ok(())

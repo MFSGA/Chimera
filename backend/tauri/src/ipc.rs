@@ -13,7 +13,7 @@ use specta_typescript::Any;
 
 use chimera_ipc::api::status::CoreState;
 use sysproxy::Sysproxy;
-use tauri::{AppHandle, Emitter, Manager, State, Webview};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
@@ -38,8 +38,6 @@ use crate::{
 };
 
 type Result<T = ()> = StdResult<T, IpcError>;
-
-pub use crate::window::kinds::EditorWindowType;
 
 #[derive(specta::Type, serde::Serialize)]
 pub struct GetSysProxyResponse {
@@ -406,18 +404,6 @@ pub async fn view_profile(
     let path = client.get_profile_materialized_path(uid.clone()).await?;
     ensure_viewable_profile_file(uid, &path)?;
     help::open_file(app_handle, path)?;
-    Ok(())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn create_editor_window(
-    windows: State<'_, crate::window::WindowManager>,
-    window_type: EditorWindowType,
-    uid: Option<String>,
-) -> Result {
-    let (kind, params) = crate::window::kinds::EditorWindow::for_type(window_type, uid.as_deref())?;
-    windows.open(&kind, params)?;
     Ok(())
 }
 
@@ -2027,17 +2013,6 @@ pub fn remove_storage_item(
     Ok(remove_web_storage_item(&storage, &key)?)
 }
 
-#[tauri::command]
-#[specta::specta]
-pub async fn save_window_size_state(
-    client: State<'_, ChimeraClient>,
-    app_handle: AppHandle,
-    label: String,
-) -> Result {
-    crate::window::persist_window_state(&app_handle, client.inner(), &label).await?;
-    Ok(())
-}
-
 // Shell-only actions use the same permission and audit boundary as icon setters.
 async fn native_shell_action(
     client: &ChimeraClient,
@@ -2084,76 +2059,12 @@ pub async fn copy_clash_env(
     .await
 }
 
-#[tauri::command]
-#[specta::specta]
-pub async fn quit_application(
-    app_handle: AppHandle,
-    client: State<'_, ChimeraClient>,
-    window: tauri::Window,
-) -> Result {
-    native_shell_action(&client, window.label(), "quit_application", move || {
-        crate::utils::help::quit_application(&app_handle);
-        Ok(())
-    })
-    .await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn restart_application(
-    app_handle: AppHandle,
-    client: State<'_, ChimeraClient>,
-    window: tauri::Window,
-) -> Result {
-    native_shell_action(&client, window.label(), "restart_application", move || {
-        crate::utils::help::restart_application(&app_handle);
-        Ok(())
-    })
-    .await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn create_main_window(
-    webview: Webview,
-    windows: State<'_, crate::window::WindowManager>,
-) -> Result<()> {
-    // The tray asks for the dashboard. The UI switch explicitly requests
-    // Main before committing the selection and must not be redirected.
-    if webview.label() == crate::consts::TRAY_MENU_WINDOW_LABEL {
-        use crate::desktop::first_run::{self, EntryTrigger};
-        first_run::open_app_entry(webview.app_handle(), EntryTrigger::User)?;
-    } else {
-        windows.open(&crate::window::kinds::MainWindow, None)?;
-    }
-    Ok(())
-}
-
 /// Status of this process's initial GUI startup task, independent of the
 /// ongoing core lifecycle and safe to query before core reconciliation ends.
 #[tauri::command]
 #[specta::specta]
 pub fn get_app_startup_status(status: State<'_, resolve::AppStartupStatus>) -> String {
     status.phase().to_owned()
-}
-
-/// The invoking webview can only report its own readiness.
-#[tauri::command]
-#[specta::specta]
-pub fn report_window_ready(
-    windows: State<'_, crate::window::WindowManager>,
-    webview: Webview,
-) -> Result<()> {
-    windows.report_ready(webview.label());
-    resolve::mark_frontend_mounted(webview.label());
-    Ok(())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn create_legacy_window(windows: State<'_, crate::window::WindowManager>) -> Result<()> {
-    windows.open(&crate::window::kinds::LegacyWindow, None)?;
-    Ok(())
 }
 
 #[tauri::command]

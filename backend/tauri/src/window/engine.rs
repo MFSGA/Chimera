@@ -1,22 +1,52 @@
-//! Code tied to the native webview engine. The window manager owns lifecycle
-//! decisions; this adapter owns WebView2-specific rendering behavior.
-//! Adapted from ref/backend/tauri/src/window/engine.rs at 59724e85c.
+//! Code bound to the webview engine (WebView2 on Windows). Windows reach the
+//! engine only through here, so a different engine is a rewrite of this file.
 
 use tauri::{Manager, Runtime, WebviewWindowBuilder};
 
 #[cfg(windows)]
 const WEBVIEW2_BROWSER_ARGS: &str = "--enable-features=msWebView2EnableDraggableRegions --disable-features=OverscrollHistoryNavigation,msExperimentalScrolling";
 
+/// Gives a window builder the engine's browser arguments.
 pub fn configure_builder<'a, R: Runtime, M: Manager<R>>(
     builder: WebviewWindowBuilder<'a, R, M>,
 ) -> WebviewWindowBuilder<'a, R, M> {
     #[cfg(windows)]
     let builder = builder.additional_browser_args(WEBVIEW2_BROWSER_ARGS);
+
     builder
 }
 
-/// Wait until the webview is actually mounted before accessing its settings.
-#[cfg(windows)]
+use chimera_diagnose::report::WebviewInfo;
+
+/// The engine, its runtime version and the application's fixed browser arguments.
+/// Keep environment overrides out of support archives.
+pub fn collect_webview_info() -> WebviewInfo {
+    #[cfg(windows)]
+    let (engine, browser_args) = ("WebView2", Some(WEBVIEW2_BROWSER_ARGS));
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let (engine, browser_args) = ("WebKitGTK", None);
+    #[cfg(target_os = "macos")]
+    let (engine, browser_args) = ("WKWebView", None);
+
+    let (version, version_error) = match tauri::webview_version() {
+        Ok(version) => (Some(version), None),
+        Err(error) => (None, Some(error.to_string())),
+    };
+
+    WebviewInfo {
+        engine: engine.into(),
+        version,
+        version_error,
+        browser_args: browser_args.map(str::to_owned),
+        env: Default::default(),
+        tauri_version: tauri::VERSION.into(),
+        wry_version: env!("WRY_VERSION").into(),
+    }
+}
+
+/// Configures the webview of a window the first time its frontend reports
+/// ready, when the webview certainly exists.
+#[cfg(target_os = "windows")]
 pub fn on_first_ready(window: &tauri::WebviewWindow) {
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings6;
     use windows_core::Interface;
@@ -31,11 +61,15 @@ pub fn on_first_ready(window: &tauri::WebviewWindow) {
     });
 }
 
-#[cfg(not(windows))]
+#[cfg(not(target_os = "windows"))]
 pub fn on_first_ready(_window: &tauri::WebviewWindow) {}
 
-/// WebView2's native controller visibility is separate from the Tauri window.
-#[cfg(windows)]
+/// Tells the webview whether anyone can see it. Out of sight, the page is
+/// hidden, so it throttles its animations and timers, and its memory is kept
+/// low; scripts keep running. WebView2 cannot tell by itself: its controller
+/// stays visible while its window is hidden or minimized, and it never
+/// restores the normal memory level on its own.
+#[cfg(target_os = "windows")]
 pub fn set_in_sight(window: &tauri::WebviewWindow, in_sight: bool) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
@@ -51,6 +85,7 @@ pub fn set_in_sight(window: &tauri::WebviewWindow, in_sight: bool) {
     let _ = window.with_webview(move |webview| unsafe {
         let controller = webview.controller();
         let mut visible = BOOL::default();
+        // A resize of a window in sight asks again; nothing changes then.
         if controller.IsVisible(&mut visible).is_ok() && visible.as_bool() == in_sight {
             return;
         }
@@ -63,5 +98,5 @@ pub fn set_in_sight(window: &tauri::WebviewWindow, in_sight: bool) {
     });
 }
 
-#[cfg(not(windows))]
+#[cfg(not(target_os = "windows"))]
 pub fn set_in_sight(_window: &tauri::WebviewWindow, _in_sight: bool) {}

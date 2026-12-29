@@ -21,6 +21,7 @@ serde_json = { version = "1.0", features = ["preserve_order"] }
 semver = "1.0"
 chrono = "0.4"
 rustc_version = "0.4"
+toml = "1"
 
 [dependencies]
 chimera-owner-support = { path = "../chimera-owner-support" }

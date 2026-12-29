@@ -2,3 +2,4 @@
 //! `chimera_rpc::commands::system`.
 
 pub mod os;
+pub mod window;
