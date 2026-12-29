@@ -433,6 +433,27 @@ pub(crate) fn report_message(report: &Report) -> String {
     )
 }
 
+/// Resolve the process roots before constructing Tauri. Chimera has no
+/// relocatable storage yet, so none of its discovery errors are retryable.
+pub(crate) fn discover_paths(
+    mut discover: impl FnMut() -> Result<chimera_paths::PathResolver, chimera_paths::DiscoverError>,
+) -> Option<chimera_paths::PathResolver> {
+    use chimera_paths::{DiscoverError, InstallDirError};
+    let error = match discover() {
+        Ok(paths) => return Some(paths),
+        Err(error) => error,
+    };
+    let path = match &error {
+        DiscoverError::NotUtf8 { path, .. } => Some(path.clone()),
+        DiscoverError::PortableInstallDir {
+            source: InstallDirError::NotUtf8 { path },
+        } => Some(path.clone()),
+        _ => None,
+    };
+    show_one_shot(FailureKind::Directories, path, &error, None);
+    None
+}
+
 /// Presents pre-Tauri failures without starting a reporter or event loop.
 pub(crate) fn show_one_shot(
     kind: FailureKind,

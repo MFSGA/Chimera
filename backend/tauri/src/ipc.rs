@@ -63,6 +63,10 @@ impl PendingDeepLink {
         entry
     }
 
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.0.lock().unwrap().entries.is_empty()
+    }
+
     fn list_all(&self) -> Vec<PendingDeepLinkEntry> {
         self.0.lock().unwrap().entries.iter().cloned().collect()
     }
@@ -2885,9 +2889,11 @@ mod tests {
     #[test]
     fn pending_deep_link_can_only_be_claimed_once() {
         let pending = PendingDeepLink::default();
+        assert!(!pending.has_pending());
         let entry = pending.store("chimera://install-config?url=https%3A%2F%2Fexample.com".into());
-
+        assert!(pending.has_pending());
         assert!(pending.claim(entry.id));
+        assert!(!pending.has_pending());
         assert!(!pending.claim(entry.id));
     }
 

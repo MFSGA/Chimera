@@ -22,7 +22,7 @@ pub struct PanicDetails {
     pub backtrace: String,
 }
 
-/// The CLI must dispatch before `chimera_lib::run()`. Reporter processes
+/// The CLI must dispatch before path discovery. Reporter processes
 /// never install the panic hook or recursively launch another reporter.
 pub fn maybe_run_from_command_line() -> Option<ExitCode> {
     let mut args = std::env::args_os().skip(1);

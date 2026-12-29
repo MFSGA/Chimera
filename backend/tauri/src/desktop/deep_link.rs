@@ -2,6 +2,8 @@
 //! reaches the frontend. Follows ref desktop/deep_link.rs, retaining the
 //! Chimera scheme, pending-entry IPC and configured main/legacy window.
 
+use std::ffi::OsStr;
+
 use tauri::{AppHandle, Emitter, Manager as _};
 use url::Url;
 
@@ -9,6 +11,21 @@ use crate::{utils::resolve, window};
 
 /// The scheme this app handles. The installers register the same list.
 pub const SCHEMES: [&str; 1] = ["chimera"];
+
+/// The deep link a launch carries: exactly one argument after the executable,
+/// a URL with one of [`SCHEMES`]. Anything else is an ordinary launch.
+pub fn from_args<I, S>(args: I) -> Option<Url>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let mut args = args.into_iter().skip(1);
+    let candidate = args.next()?;
+    if args.next().is_some() {
+        return None;
+    }
+    accepted(Url::parse(candidate.as_ref().to_str()?).ok()?)
+}
 
 /// `url` when its scheme is one of [`SCHEMES`].
 pub fn accepted(url: Url) -> Option<Url> {
@@ -49,7 +66,27 @@ pub fn show_main_window(app_handle: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::accepted;
+    use super::{accepted, from_args};
+
+    #[test]
+    fn only_a_single_url_with_our_scheme_is_a_deep_link() {
+        let link = "chimera://install-config?url=https%3A%2F%2Fexample.com";
+        assert_eq!(
+            from_args(["app", link]).map(String::from),
+            Some(link.to_owned())
+        );
+        for args in [
+            &["app"][..],
+            &["app", link, "--extra"],
+            &["app", "launch", "--", link],
+            &["app", "https://example.com"],
+            &["app", r"C:\Users\profile.yaml"],
+            &["app", "migrate"],
+            &["app", "not a url"],
+        ] {
+            assert_eq!(from_args(args), None, "{args:?}");
+        }
+    }
 
     #[test]
     fn other_schemes_are_not_accepted() {

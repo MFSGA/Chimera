@@ -4,6 +4,8 @@
 
 use std::future::Future;
 
+#[cfg(desktop)]
+use chimera_single_instance::instance::Primary;
 use tauri::{AppHandle, ExitRequestApi, Manager, RESTART_EXIT_CODE, process::current_binary};
 
 use crate::client::ChimeraClient;
@@ -79,6 +81,12 @@ impl ExitGate {
         self.restart = true;
     }
 
+    /// Clears any pending relaunch, for example when an elevated launch replaces this
+    /// instance while a restart is already stopping owners.
+    pub fn cancel_restart(&mut self) {
+        self.restart = false;
+    }
+
     pub fn finish(&mut self) -> ExitIntent {
         self.phase = ExitPhase::Finished;
         match std::mem::take(&mut self.restart) {
@@ -91,28 +99,73 @@ impl ExitGate {
         self.phase = ExitPhase::Finished;
     }
 
-    /// The updater may install only after a successful cleanup. A failed core
-    /// shutdown must not unlock exit/restart or report a completed shutdown.
-    fn finish_external_cleanup(&mut self, cleanup: anyhow::Result<()>) -> anyhow::Result<()> {
-        cleanup?;
-        self.cleaned_up();
-        Ok(())
-    }
-
     pub fn has_shut_down(&self) -> bool {
         self.phase == ExitPhase::Finished
     }
 }
 
-/// Tauri-managed state for coordinated application shutdown.
-#[derive(Debug, Default)]
+/// The exit boundary's state, managed by Tauri.
+#[derive(Debug)]
 pub struct ExitBoundary {
+    /// Outlive listener tasks so a failed accept loop cannot release a live writer.
+    #[cfg(desktop)]
+    primary: Option<std::sync::Arc<Primary>>,
     gate: parking_lot::Mutex<ExitGate>,
+    /// Signals once shutdown begins so the instance listener stops delivering launches.
+    shutdown: tokio::sync::watch::Sender<bool>,
+}
+
+impl Default for ExitBoundary {
+    fn default() -> Self {
+        let (shutdown, _) = tokio::sync::watch::channel(false);
+        Self {
+            #[cfg(desktop)]
+            primary: None,
+            gate: parking_lot::Mutex::new(ExitGate::default()),
+            shutdown,
+        }
+    }
 }
 
 impl ExitBoundary {
+    #[cfg(desktop)]
+    pub(crate) fn with_primary(primary: std::sync::Arc<Primary>) -> Self {
+        Self {
+            primary: Some(primary),
+            ..Self::default()
+        }
+    }
+
     pub fn request_restart(&self) {
         self.gate.lock().request_restart();
+    }
+
+    pub fn cancel_restart(&self) {
+        self.gate.lock().cancel_restart();
+    }
+
+    /// Subscribes to the one-shot transition into shutdown.
+    pub fn subscribe_shutdown(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.shutdown.subscribe()
+    }
+
+    pub(crate) fn notify_shutdown(&self) {
+        // The watch task might not be polled before the next peer connects.
+        // Make the wire acknowledgement truthful before notifying that task.
+        #[cfg(desktop)]
+        if let Some(primary) = &self.primary {
+            primary.begin_shutdown();
+        }
+        self.shutdown.send_replace(true);
+    }
+
+    /// A failed updater cleanup leaves the app running. Only a successful
+    /// cleanup can unlock installation and permanently stop accepting launches.
+    fn finish_external_cleanup(&self, cleanup: anyhow::Result<()>) -> anyhow::Result<()> {
+        cleanup?;
+        self.notify_shutdown();
+        self.gate.lock().cleaned_up();
+        Ok(())
     }
 }
 
@@ -143,6 +196,7 @@ pub fn on_exit_requested(app_handle: &AppHandle, code: Option<i32>, api: &ExitRe
 }
 
 fn start_shutdown(app_handle: &AppHandle) {
+    app_handle.state::<ExitBoundary>().notify_shutdown();
     let (client, partial) = prepare_shutdown(app_handle);
     let drain = drain_shutdown_owners(client, partial);
     let app_handle = app_handle.clone();
@@ -178,8 +232,6 @@ pub async fn shutdown_before_exit(app_handle: &AppHandle) -> anyhow::Result<()> 
     let result = crate::utils::help::cleanup_processes_async(app_handle).await;
     app_handle
         .state::<ExitBoundary>()
-        .gate
-        .lock()
         .finish_external_cleanup(result)?;
     #[cfg(windows)]
     crate::shutdown_hook::set_ready_for_shutdown();
@@ -256,17 +308,26 @@ enum ShutdownOwner {
     Partial(crate::setup::StartupOwners),
 }
 
+pub(crate) fn relaunch_args(
+    args: impl Iterator<Item = std::ffi::OsString>,
+) -> impl Iterator<Item = std::ffi::OsString> {
+    ["launch", "--"]
+        .into_iter()
+        .map(std::ffi::OsString::from)
+        .chain(args.skip(1))
+}
+
+/// The relay must outlive this process. Keep arguments in their native
+/// representation and never log a URL or a subscription token.
 fn spawn_relauncher(app_handle: &AppHandle) {
-    let path = current_binary(&app_handle.env()).unwrap();
-    let args = std::env::args().skip(1);
-    let mut relaunch_args = vec!["launch".to_string(), "--".to_string()];
-    relaunch_args.extend(args);
-    tracing::info!("restart app: {:#?} with args: {:#?}", path, relaunch_args);
-    #[allow(clippy::zombie_processes)]
-    std::process::Command::new(path)
-        .args(relaunch_args)
-        .spawn()
-        .expect("application failed to start");
+    let spawned = current_binary(&app_handle.env()).and_then(|path| {
+        std::process::Command::new(path)
+            .args(relaunch_args(std::env::args_os()))
+            .spawn()
+    });
+    if let Err(error) = spawned {
+        tracing::error!(%error, "failed to start application relauncher");
+    }
 }
 
 #[cfg(test)]
@@ -367,20 +428,29 @@ mod tests {
 
     #[test]
     fn failed_external_cleanup_does_not_unlock_exit_or_install() {
-        let mut gate = ExitGate::default();
-        let failure = gate
+        let boundary = ExitBoundary::default();
+        let listener = boundary.subscribe_shutdown();
+        let failure = boundary
             .finish_external_cleanup(Err(anyhow::anyhow!("core shutdown failed")))
             .unwrap_err();
         assert_eq!(failure.to_string(), "core shutdown failed");
+        assert!(
+            !*listener.borrow(),
+            "the running app must still accept launches"
+        );
+        let mut gate = boundary.gate.lock();
         assert!(!gate.has_shut_down());
         assert_eq!(gate.on_exit_requested(Some(0)), ExitDecision::Shutdown);
     }
 
     #[test]
     fn a_restart_after_external_cleanup_relaunches_on_the_next_exit() {
-        let mut gate = ExitGate::default();
-        assert!(!gate.has_shut_down());
-        gate.finish_external_cleanup(Ok(())).unwrap();
+        let boundary = ExitBoundary::default();
+        let listener = boundary.subscribe_shutdown();
+        assert!(!boundary.gate.lock().has_shut_down());
+        boundary.finish_external_cleanup(Ok(())).unwrap();
+        assert!(*listener.borrow());
+        let mut gate = boundary.gate.lock();
         assert!(gate.has_shut_down());
         assert_eq!(gate.on_exit_requested(None), ExitDecision::Prevent);
         gate.request_restart();
@@ -392,5 +462,24 @@ mod tests {
             gate.on_exit_requested(Some(0)),
             ExitDecision::Allow { relaunch: false }
         );
+    }
+
+    #[test]
+    fn cancelling_restart_during_shutdown_exits_without_relaunching() {
+        let mut gate = ExitGate::default();
+        gate.request_restart();
+        assert_eq!(gate.on_exit_requested(Some(0)), ExitDecision::Shutdown);
+        gate.cancel_restart();
+        assert_eq!(gate.finish(), ExitIntent::Exit(0));
+    }
+
+    #[test]
+    fn startup_and_running_listeners_both_observe_shutdown() {
+        let boundary = ExitBoundary::default();
+        let listener = boundary.subscribe_shutdown();
+        assert!(!*listener.borrow());
+        boundary.notify_shutdown();
+        assert!(*listener.borrow());
+        assert!(*boundary.subscribe_shutdown().borrow());
     }
 }

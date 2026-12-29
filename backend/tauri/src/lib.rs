@@ -1,5 +1,5 @@
 use tauri::Manager;
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
 use tauri_plugin_deep_link::DeepLinkExt;
 
 use crate::utils::{init, path::PathResolver, resolve};
@@ -17,6 +17,8 @@ mod network_probe;
 mod adapters;
 mod bridge;
 mod client;
+#[cfg(desktop)]
+mod cmds;
 mod config;
 /// 5
 mod consts;
@@ -34,11 +36,6 @@ mod setup;
 /// 8
 #[cfg(windows)]
 mod shutdown_hook;
-#[cfg(all(
-    any(target_os = "macos", target_os = "linux", windows),
-    any(not(feature = "e2e"), test)
-))]
-mod single_instance_activation;
 mod specta_export;
 mod startup_failure;
 // Standalone desktop panic dialog, dispatched before Tauri and storage setup.
@@ -95,43 +92,79 @@ fn greet(name: &str) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() -> std::process::ExitCode {
-    // Install after internal child-command dispatch in main(): reporter and
-    // migration subprocesses never recursively register this panic hook.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    panic_reporter::install_main_thread_hook();
-
     // Nothing before the logger reaches a trace, so its share is logged.
     let started = std::time::Instant::now();
+    #[cfg(desktop)]
+    if let Some(code) = cmds::run_if_asked() {
+        return code;
+    }
+    #[cfg(desktop)]
+    panic_reporter::install_main_thread_hook();
+
     rust_i18n::set_locale(utils::help::detect_system_i18n_key());
 
     // The one resolver: every later stage is given it, none looks the directories up again.
     // Every stage needs both roots, so a host that has none ends the process here.
-    let paths = match host_paths::discover() {
-        Ok(paths) => paths,
-        Err(error) => {
-            let path = match &error {
-                chimera_paths::DiscoverError::NotUtf8 { path, .. } => Some(path.clone()),
-                chimera_paths::DiscoverError::PortableInstallDir {
-                    source: chimera_paths::InstallDirError::NotUtf8 { path },
-                } => Some(path.clone()),
-                _ => None,
-            };
+    let Some(paths) = startup_failure::discover_paths(host_paths::discover) else {
+        return std::process::ExitCode::FAILURE;
+    };
+    let mut profilers = utils::profiling::Profilers::default();
+    #[cfg(feature = "dhat-heap")]
+    profilers.start_heap(&paths);
+    #[cfg(feature = "deadlock-detection")]
+    deadlock_detection();
+
+    #[cfg(desktop)]
+    let custom_scheme = desktop::deep_link::from_args(std::env::args_os());
+    #[cfg(desktop)]
+    if custom_scheme.is_none() {
+        match cmds::parse(&paths) {
+            Ok(true) => return std::process::ExitCode::SUCCESS,
+            Ok(false) => {}
+            Err(error) => {
+                eprintln!("{}", snafu::Report::from_error(&error));
+                return std::process::ExitCode::FAILURE;
+            }
+        }
+    }
+
+    #[cfg(all(desktop, not(feature = "e2e")))]
+    let launches = {
+        let runtime = chimera_utils::runtime::get_runtime_handle();
+        tauri::async_runtime::set(runtime.clone());
+        let root = paths.app_config_dir().as_std_path();
+        // Unlike the reference directory helper, never remove a blocking file.
+        if let Err(error) = std::fs::create_dir_all(root) {
             startup_failure::show_one_shot(
                 startup_failure::FailureKind::Directories,
-                path,
+                Some(root.to_owned()),
                 &error,
                 None,
             );
             return std::process::ExitCode::FAILURE;
         }
+        match runtime.block_on(desktop::instance::acquire(
+            host_paths::INSTANCE_NAMESPACE,
+            root,
+        )) {
+            Ok(desktop::instance::Acquired::Primary(launches)) => launches,
+            Ok(desktop::instance::Acquired::HandedOff) => return std::process::ExitCode::SUCCESS,
+            // Chimera still runs migrations in setup. Never write without ownership.
+            Ok(desktop::instance::Acquired::Unchecked(error)) => {
+                startup_failure::show_one_shot(
+                    startup_failure::FailureKind::Internal,
+                    Some(root.to_owned()),
+                    &error,
+                    None,
+                );
+                return std::process::ExitCode::FAILURE;
+            }
+            Err(error) => {
+                eprintln!("{}", snafu::Report::from_error(&error));
+                return std::process::ExitCode::FAILURE;
+            }
+        }
     };
-    let mut profilers = utils::profiling::Profilers::default();
-    #[cfg(feature = "dhat-heap")]
-    profilers.start_heap(&paths);
-    // Defer filesystem initialization until Tauri has initialized the
-    // single-instance plugin. A losing secondary process must not write config.
-    #[cfg(feature = "deadlock-detection")]
-    deadlock_detection();
 
     let mut context = tauri::generate_context!();
     let executable_dir = match paths.app_install_dir() {
@@ -176,18 +209,12 @@ pub fn run() -> std::process::ExitCode {
 
     let specta_builder = specta_export::build_specta_builder();
 
-    // Secondary invocations may arrive before primary application setup finishes.
-    #[cfg(all(
-        any(target_os = "macos", target_os = "linux", windows),
-        not(feature = "e2e")
-    ))]
-    let secondary_activation =
-        std::sync::Arc::new(single_instance_activation::PendingWindowActivation::default());
-
-    #[allow(unused_mut)]
-    let mut builder = tauri::Builder::default();
-    builder = builder
-        .manage(utils::exit::ExitBoundary::default())
+    #[cfg(all(desktop, not(feature = "e2e")))]
+    let exit_boundary = utils::exit::ExitBoundary::with_primary(launches.primary());
+    #[cfg(any(not(desktop), feature = "e2e"))]
+    let exit_boundary = utils::exit::ExitBoundary::default();
+    let mut builder = tauri::Builder::default()
+        .manage(exit_boundary)
         // Deep links wait here until a frontend takes them; macOS can deliver
         // one before setup runs.
         .manage(crate::ipc::PendingDeepLink::default());
@@ -197,30 +224,10 @@ pub fn run() -> std::process::ExitCode {
         builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
     }
 
-    #[cfg(all(
-        any(target_os = "macos", target_os = "linux", windows),
-        not(feature = "e2e")
-    ))]
+    #[cfg(desktop)]
     {
-        // The deep-link plugin must exist before a secondary invocation reaches
-        // the single-instance callback.
-        builder = builder.plugin(tauri_plugin_deep_link::init());
-        let activation = secondary_activation.clone();
-        builder = builder.plugin(tauri_plugin_single_instance::init(
-            move |app, _args, _cwd| {
-                // Before readiness, enqueue one activation instead of opening a window.
-                if activation.request() {
-                    resolve::create_window(app);
-                }
-            },
-        ));
-    }
-
-    #[cfg(all(
-        any(target_os = "macos", target_os = "linux", windows),
-        feature = "e2e"
-    ))]
-    {
+        // Keep the existing package registration. Delivery happens through
+        // from_args, instance::serve and the macOS Opened event only.
         builder = builder.plugin(tauri_plugin_deep_link::init());
     }
 
@@ -282,7 +289,7 @@ pub fn run() -> std::process::ExitCode {
                 handle: app.handle().clone(),
             };
 
-            setup::run_setup(
+            let result = setup::run_setup(
                 setup::StartupOwners::default(),
                 |owners| {
                     // Do not use the reference directory helper here: it can remove a
@@ -291,6 +298,10 @@ pub fn run() -> std::process::ExitCode {
                     // Before Migration, initialize only the logger. Default
                     // YAML files would alter baselines and snapshot contents.
                     init::init_logging(&setup_paths)?;
+                    tracing::info!(
+                        pre_logging_ms = started.elapsed().as_millis(),
+                        "logging initialized"
+                    );
 
                     #[cfg(all(debug_assertions, not(feature = "e2e")))]
                     {
@@ -392,29 +403,9 @@ pub fn run() -> std::process::ExitCode {
                     #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
                     app.deep_link().register_all()?;
 
-                    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-                    {
-                        let app_handle = app.handle().clone();
-                        let on_open_url_handle = app_handle.clone();
-
-                        app.deep_link().on_open_url(move |event| {
-                            for url in event.urls().into_iter().filter_map(desktop::deep_link::accepted) {
-                                desktop::deep_link::deliver(&on_open_url_handle, &url);
-                            }
-                        });
-
-                        // The Client, window state and deep-link listener now exist.
-                        // Deliver any activation coalesced during the primary startup.
-                        #[cfg(not(feature = "e2e"))]
-                        if secondary_activation.mark_ready() {
-                            desktop::deep_link::show_main_window(app.handle());
-                        }
-
-                        if let Some(urls) = app.deep_link().get_current()? {
-                            for url in urls.into_iter().filter_map(desktop::deep_link::accepted) {
-                                desktop::deep_link::deliver(&app_handle, &url);
-                            }
-                        }
+                    #[cfg(desktop)]
+                    if let Some(url) = &custom_scheme {
+                        desktop::deep_link::deliver(app.handle(), url);
                     }
 
                     Ok(())
@@ -429,7 +420,10 @@ pub fn run() -> std::process::ExitCode {
                     })
                 },
                 &failure_host,
-            )
+            );
+            #[cfg(all(desktop, not(feature = "e2e")))]
+            desktop::instance::serve(app.handle().clone(), launches);
+            result
         });
 
     let app = match builder.build(context) {
@@ -493,6 +487,12 @@ pub fn run() -> std::process::ExitCode {
                     registry.cancel_for_webview(&label);
                 }
                 resolve::mark_frontend_unmounted(&label);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Opened { urls } => {
+            for url in urls.into_iter().filter_map(desktop::deep_link::accepted) {
+                desktop::deep_link::deliver(app_handle, &url);
             }
         }
         #[cfg(target_os = "macos")]
