@@ -29,7 +29,6 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     audit::{AuditInvocation, AuditPhase, DeliveryOutcome, RpcTransport, SubscriptionOutcome},
     error::application_error_for,
-    events::EventBus,
     http::HttpSessionRevocation,
     registry::{
         CommandHandlers, RpcCaller, RpcDependencies, RpcFuture, SetupError, UnifiedRpc,
@@ -122,57 +121,56 @@ fn http_owner(auth: Option<&AuthContext>, nonce: &chimera_rpc_protocol::ClientNo
 
 /// Filled once by the composition root after the application facade exists.
 /// A weak dependency graph avoids an idle HTTP actor retaining its own client.
+struct InstalledHttpRoutes {
+    dependencies: std::sync::Weak<RpcDependencies>,
+    server: ServerInfo,
+    provided: Vec<ShellCapability>,
+    commands: CommandHandlers,
+}
+
 #[derive(Default)]
-pub struct RpcHttpRoutes(
-    std::sync::OnceLock<(
-        std::sync::Weak<RpcDependencies>,
-        ServerInfo,
-        Vec<ShellCapability>,
-        CommandHandlers,
-        EventBus,
-    )>,
-);
+pub struct RpcHttpRoutes(std::sync::OnceLock<InstalledHttpRoutes>);
 
 impl RpcHttpRoutes {
-    pub fn install(&self, rpc: &UnifiedRpc, events: EventBus) -> Result<(), SetupError> {
+    pub fn install(&self, rpc: &UnifiedRpc) -> Result<(), SetupError> {
         self.0
-            .set((
-                Arc::downgrade(&rpc.dependencies),
-                rpc.server.clone(),
-                rpc.provided.clone(),
-                rpc.commands.clone(),
-                events,
-            ))
+            .set(InstalledHttpRoutes {
+                dependencies: Arc::downgrade(&rpc.dependencies),
+                server: rpc.server.clone(),
+                provided: rpc.provided.clone(),
+                commands: rpc.commands.clone(),
+            })
             .map_err(|_| SetupError::InstallRoutes)
     }
 }
 impl super::HttpRoutes for RpcHttpRoutes {
     fn build(&self) -> anyhow::Result<Router> {
-        let (dependencies, server, provided, commands, events) = self
+        let installed = self
             .0
             .get()
             .ok_or_else(|| anyhow::anyhow!("HTTP routes not installed"))?;
         Ok(UnifiedRpc {
-            dependencies: dependencies
+            dependencies: installed
+                .dependencies
                 .upgrade()
                 .ok_or_else(|| anyhow::anyhow!("application has shut down"))?,
-            server: server.clone(),
-            provided: provided.clone(),
-            commands: commands.clone(),
+            server: installed.server.clone(),
+            provided: installed.provided.clone(),
+            commands: installed.commands.clone(),
         }
-        .router(events.clone()))
+        .router())
     }
 }
 
 impl UnifiedRpc {
-    pub fn router(self, events: EventBus) -> Router {
+    pub fn router(self) -> Router {
         Router::new()
             .route("/bridge/rpc", post(http_call))
             .route("/bridge/logs/archive", get(http_logs_archive))
             .route("/bridge/icons/{*path}", get(http_icon))
             .route("/bridge/events", get(http_events))
             .route("/bridge/connection-details", get(http_connection_details))
-            .with_state((self, events))
+            .with_state(self)
     }
 }
 
@@ -199,7 +197,7 @@ where
 }
 
 async fn http_icon(
-    State((rpc, _events)): State<(UnifiedRpc, EventBus)>,
+    State(rpc): State<UnifiedRpc>,
     auth: Option<Extension<AuthContext>>,
     headers: HeaderMap,
     uri: axum::http::Uri,
@@ -268,7 +266,7 @@ async fn http_icon(
 /// its resource row (`commands/logs/app.rs`) is marked sensitive until a token-safe archive view
 /// exists.
 async fn http_logs_archive(
-    State((rpc, _events)): State<(UnifiedRpc, EventBus)>,
+    State(rpc): State<UnifiedRpc>,
     auth: Option<Extension<AuthContext>>,
     headers: HeaderMap,
 ) -> Response {
@@ -330,7 +328,7 @@ struct ConnectionDetailsQuery {
 // Subscribe only while a page consumes full connection details. Dropping the
 // SSE body releases the watch receiver, just like a native channel teardown.
 async fn http_connection_details(
-    State((rpc, _events)): State<(UnifiedRpc, EventBus)>,
+    State(rpc): State<UnifiedRpc>,
     auth: Option<Extension<AuthContext>>,
     revocation: Option<Extension<HttpSessionRevocation>>,
     headers: HeaderMap,
@@ -444,7 +442,7 @@ struct EventRequest {
 }
 
 async fn http_events(
-    State((rpc, events)): State<(UnifiedRpc, EventBus)>,
+    State(rpc): State<UnifiedRpc>,
     auth: Option<Extension<AuthContext>>,
     revocation: Option<Extension<HttpSessionRevocation>>,
     headers: HeaderMap,
@@ -508,7 +506,7 @@ async fn http_events(
             crate::redaction::admit_sensitive(event.resource(), &caller.permissions)?;
         }
         Ok(unreported(async move {
-            let receiver = events.subscribe();
+            let receiver = rpc.dependencies.events.subscribe();
             let name = request.name;
             let provided = rpc.provided.clone();
             let events = stream::unfold(
@@ -575,7 +573,7 @@ async fn http_events(
 }
 
 async fn http_call(
-    State((rpc, _events)): State<(UnifiedRpc, EventBus)>,
+    State(rpc): State<UnifiedRpc>,
     auth: Option<Extension<AuthContext>>,
     headers: HeaderMap,
     request: Result<Json<Request>, JsonRejection>,

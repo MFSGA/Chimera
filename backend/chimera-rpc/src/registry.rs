@@ -1,28 +1,36 @@
-//! Shared command registry and audited execution kernel.
+//! Shared command registry, audit kernel and experimental HTTP routes.
 
-use crate::audit::{
-    AuditInvocation, AuditPhase, CompletionSummary, RpcAudit, RpcAuditGuard, RpcAuditOutcome,
-    RpcTransport,
-};
-use crate::permission::Authority;
-use chimera_core::client::ChimeraClient;
+use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
+
 use chimera_rpc_protocol::{
     AuthContext, CommandKind, Principal, ResponseVisibility, RpcDescribeResponse, RpcError,
     RpcOwner, RpcTarget, ServerInfo, ShellCapability,
     permission::{RESOURCES, ResourceMetadata},
 };
 use serde_json::Value;
-use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
 
-/// Only already-composed, real host dependencies are installed.
+use chimera_core::{client::ChimeraClient, storage::Storage};
+
+use crate::{
+    audit::{
+        AuditInvocation, AuditPhase, CompletionSummary, RpcAudit, RpcAuditGuard, RpcAuditOutcome,
+        RpcTransport,
+    },
+    events::EventBus,
+    permission::Authority,
+};
+
+/// Explicit inputs for shared handlers. Declarations use `RpcState` and `RpcCaller`
+/// for injected values that must not appear in request JSON or exported schemas.
 pub struct RpcDependencies {
     pub icon_files: Option<Arc<dyn crate::ports::HostIconFiles>>,
     pub core_directory: Option<Arc<dyn crate::ports::CoreDirectoryResolver>>,
     pub service_prompt: Option<Arc<dyn crate::ports::ServiceInstallPrompt>>,
     pub host_environment: crate::ports::HostEnvironment,
-    pub paths: chimera_paths::PathResolver,
-    pub storage: chimera_core::storage::Storage,
     pub client: ChimeraClient,
+    pub storage: Storage,
+    pub paths: chimera_paths::PathResolver,
+    pub events: EventBus,
     pub audit: RpcAudit,
 }
 

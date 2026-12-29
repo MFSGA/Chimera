@@ -224,44 +224,48 @@ impl chimera_core::client::configuration_mutations::ConfigurationMutations
 
 impl ChimeraClient {
     pub(crate) fn rpc(&self) -> anyhow::Result<&chimera_rpc::registry::UnifiedRpc> {
+        // On desktop the shared registry is installed by setup_unified_rpc. An
+        // early icon request must never initialize a smaller second registry.
+        #[cfg(any(test, target_os = "android", target_os = "ios"))]
+        self.inner.rpc.get_or_init(|| {
+            self.build_rpc(
+                if cfg!(any(windows, target_os = "linux", target_os = "macos")) {
+                    &[
+                        chimera_rpc_protocol::ShellCapability::Presentation,
+                        chimera_rpc_protocol::ShellCapability::Clipboard,
+                        chimera_rpc_protocol::ShellCapability::OsIntegration,
+                        chimera_rpc_protocol::ShellCapability::Lifecycle,
+                    ]
+                } else {
+                    &[]
+                },
+            )
+        });
         self.inner
             .rpc
-            .get_or_init(|| {
-                self.build_rpc(
-                    if cfg!(any(windows, target_os = "linux", target_os = "macos")) {
-                        &[
-                            chimera_rpc_protocol::ShellCapability::Presentation,
-                            chimera_rpc_protocol::ShellCapability::Clipboard,
-                            chimera_rpc_protocol::ShellCapability::OsIntegration,
-                            chimera_rpc_protocol::ShellCapability::Lifecycle,
-                        ]
-                    } else {
-                        &[]
-                    },
-                )
-            })
+            .get()
+            .ok_or_else(|| anyhow::anyhow!("RPC registry is not installed"))?
             .as_ref()
             .map_err(|error| anyhow::anyhow!(error.to_string()))
     }
 
-    /// Advertise HTTP only when the composition root has installed its real owner.
-    pub(crate) fn initialize_remote_rpc(&self) -> anyhow::Result<()> {
-        use chimera_rpc_protocol::ShellCapability;
-        let rpc = self.build_rpc(&[
-            ShellCapability::Presentation,
-            ShellCapability::Clipboard,
-            ShellCapability::OsIntegration,
-            ShellCapability::Lifecycle,
-            ShellCapability::HttpServer,
-        ])?;
-        self.inner.rpc.set(Ok(rpc)).map_err(|_| {
-            anyhow::anyhow!("RPC registry was initialized before remote-access owners")
-        })
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(crate) fn install_rpc(&self, rpc: chimera_rpc::registry::UnifiedRpc) -> bool {
+        self.inner.rpc.set(Ok(rpc)).is_ok()
     }
 
+    #[cfg(any(test, target_os = "android", target_os = "ios"))]
     fn build_rpc(
         &self,
         provided: &[chimera_rpc_protocol::ShellCapability],
+    ) -> Result<chimera_rpc::registry::UnifiedRpc, chimera_rpc::registry::SetupError> {
+        self.build_rpc_with_events(provided, chimera_rpc::events::EventBus::new())
+    }
+
+    pub(crate) fn build_rpc_with_events(
+        &self,
+        provided: &[chimera_rpc_protocol::ShellCapability],
+        events: chimera_rpc::events::EventBus,
     ) -> Result<chimera_rpc::registry::UnifiedRpc, chimera_rpc::registry::SetupError> {
         use chimera_rpc::{
             audit::{RpcAudit, TracingRpcAuditSink},
@@ -272,12 +276,13 @@ impl ChimeraClient {
                 icon_files: Some(Arc::new(crate::adapters::rpc_host::DesktopIconFiles)),
                 core_directory: Some(Arc::new(crate::adapters::rpc_host::DesktopCoreDirectory)),
                 service_prompt: Some(Arc::new(crate::adapters::rpc_host::OsServiceInstallPrompt)),
-                paths: self.inner.resolved_paths.clone(),
                 host_environment: chimera_rpc::ports::HostEnvironment {
                     is_appimage: *crate::consts::IS_APPIMAGE,
                 },
-                storage: self.inner.storage.clone(),
                 client: self.inner.shared.clone(),
+                storage: self.inner.storage.clone(),
+                paths: self.inner.resolved_paths.clone(),
+                events,
                 audit: RpcAudit::new(Arc::new(TracingRpcAuditSink)),
             },
             chimera_rpc_protocol::ServerInfo::desktop(env!("CHIMERA_VERSION")),
@@ -1314,12 +1319,44 @@ pub(crate) mod tests {
         client.tasks().wait().await;
     }
 
-    #[tokio::test]
-    async fn http_rpc_desktop_registry_authenticates_filters_and_revokes() {
+    pub(crate) async fn install_rpc_profiles(
+        client: &mut ChimeraClient,
+        directory: &tempfile::TempDir,
+    ) {
         use crate::state::profiles::ports::{
             MaterializationReconcileReport, MockProfileFsPort, MockProfileMaterializationPort,
             MockSubscriptionFetcher,
         };
+        let mut materialization = MockProfileMaterializationPort::new();
+        materialization
+            .expect_reconcile()
+            .returning(|_| Ok(MaterializationReconcileReport::default()));
+        let shutdown = client.shutdown_child_token();
+        let jobs = super::jobs::start(
+            directory.path().join("jobs.redb"),
+            super::jobs::capture(),
+            shutdown.clone(),
+            client.tasks(),
+        )
+        .await
+        .unwrap();
+        let profiles = super::profiles::ProfilesClient::new_with_jobs(
+            Arc::new(crate::state::mutation::MutationCoordinator::isolated()),
+            camino::Utf8PathBuf::from_path_buf(directory.path().join("profiles.yaml")).unwrap(),
+            jobs,
+            Arc::new(MockProfileFsPort::new()),
+            Arc::new(MockSubscriptionFetcher::new()),
+            Arc::new(materialization),
+            shutdown,
+            client.tasks(),
+        )
+        .await
+        .unwrap();
+        client.configure_test_inner(|inner| inner.shared.test_set_typed_profiles(profiles));
+    }
+
+    #[tokio::test]
+    async fn http_rpc_desktop_registry_authenticates_filters_and_revokes() {
         use chimera_config::application::HttpAccessConfig;
         use chimera_contracts::auth::{CreateAccessTokenRequest, Grant, Role, TokenName};
         use chimera_core::client::remote_access::{
@@ -1328,9 +1365,8 @@ pub(crate) mod tests {
         use chimera_os::remote_auth::{
             FsSecretStore, OsAuthClock, OsEntropySource, RcgenCertificateGenerator,
         };
-        use chimera_rpc::{
-            events::EventBus,
-            http::{HttpServerClient, auth::ChimeraClientHttpAuthenticator, routes::RpcHttpRoutes},
+        use chimera_rpc::http::{
+            HttpServerClient, auth::ChimeraClientHttpAuthenticator, routes::RpcHttpRoutes,
         };
         use chimera_rpc_protocol::{EventName, RpcDescribeResponse, RpcTarget};
         use reqwest::StatusCode;
@@ -1360,20 +1396,7 @@ pub(crate) mod tests {
         .await
         .unwrap();
         logs.flush().await.unwrap();
-        let mut materialization = MockProfileMaterializationPort::new();
-        materialization
-            .expect_reconcile()
-            .returning(|_| Ok(MaterializationReconcileReport::default()));
-        let profiles = super::profiles::test_client_new(
-            crate::state::mutation::MutationCoordinator::isolated(),
-            camino::Utf8PathBuf::from_path_buf(directory.path().join("profiles.yaml")).unwrap(),
-            Arc::new(MockProfileFsPort::new()),
-            Arc::new(MockSubscriptionFetcher::new()),
-            Arc::new(materialization),
-        )
-        .await
-        .unwrap();
-        client.configure_test_inner(|inner| inner.shared.test_set_typed_profiles(profiles));
+        install_rpc_profiles(&mut client, &directory).await;
         let auth = RemoteAccessAuthClient::spawn(
             RemoteAccessAuthPorts::new(
                 OsAuthClock::new(),
@@ -1398,11 +1421,9 @@ pub(crate) mod tests {
             })
             .await
             .unwrap();
-        let events = EventBus::new();
+        let events = client.rpc().unwrap().dependencies().events.clone();
         let routes = Arc::new(RpcHttpRoutes::default());
-        routes
-            .install(client.rpc().unwrap(), events.clone())
-            .unwrap();
+        routes.install(client.rpc().unwrap()).unwrap();
         let server = HttpServerClient::spawn(
             None,
             routes,
@@ -1657,10 +1678,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn local_rpc_desktop_registry_negotiates_and_shuts_down() {
         use chimera_config::application::RemoteAccessConfig;
-        use chimera_rpc::{
-            events::EventBus,
-            local::control::{LocalSocketClient, RpcLocalRoutes},
-        };
+        use chimera_rpc::local::control::{LocalSocketClient, RpcLocalRoutes};
         use chimera_rpc_protocol::{RpcTarget, frame::Reply};
         use chimera_single_instance::endpoint::Endpoint;
         use std::time::Duration;
@@ -1668,10 +1686,9 @@ pub(crate) mod tests {
         let directory = tempfile::tempdir().unwrap();
         let routes = Arc::new(RpcLocalRoutes::default());
         routes.install(client.rpc().unwrap()).unwrap();
-        let socket =
-            LocalSocketClient::spawn(directory.path().to_owned(), None, routes, EventBus::new())
-                .await
-                .unwrap();
+        let socket = LocalSocketClient::spawn(directory.path().to_owned(), None, routes)
+            .await
+            .unwrap();
         assert!(!socket.status().await.unwrap().enabled);
         let remote = chimera_core::client::remote_access::RemoteAccessClient::spawn(
             chimera_core::client::remote_access::RemoteAccessArgs {

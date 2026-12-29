@@ -2,77 +2,47 @@
 use crate::{adapters::events::ServiceStatusSummaryChangedEvent, client::ChimeraClient};
 use chimera_rpc::{
     events::EventBus,
-    http::{
-        Frontend, FrontendAssets, HttpServerClient, auth::ChimeraClientHttpAuthenticator,
-        routes::RpcHttpRoutes, tls::ChimeraClientHttpTls,
-    },
-    local::control::{LocalSocketClient, RpcLocalRoutes},
+    http::{Frontend, HttpServerClient},
+    local::control::LocalSocketClient,
 };
 use chimera_rpc_protocol::EventName;
 use chimera_runtime_values::observation::ServiceStatusSummary;
 use std::{path::PathBuf, sync::Arc};
+use tauri::Manager as _;
 use tauri_specta::Event as _;
 
-fn endpoint_override_from_environment() -> Option<PathBuf> {
+pub(super) fn endpoint_override_from_environment() -> Option<PathBuf> {
     std::env::var_os("CHIMERA_LOCAL_RPC_ENDPOINT")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
 }
 
-/// Resolve the same build artifacts used by the desktop webview. Tauri's resolver
-/// itself falls back to index.html, so only admit exact keys from the bundle.
-struct TauriFrontendAssets<R: tauri::Runtime>(tauri::AssetResolver<R>);
-
-impl<R: tauri::Runtime> FrontendAssets for TauriFrontendAssets<R> {
-    fn get(&self, path: &str) -> Option<(String, Vec<u8>)> {
-        if !self
-            .0
-            .iter()
-            .any(|(key, _)| key.as_ref().trim_start_matches('/') == path)
-        {
-            return None;
-        }
-        self.0
-            .get(path.to_owned())
-            .map(|asset| (asset.mime_type, asset.bytes))
-    }
-}
-
-pub(super) fn http_server_frontend<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Frontend {
-    // Unlike the reference crate, Chimera does not expose a custom-protocol feature
-    // of its own. Use Tauri's actual compile-time development flag.
-    if tauri::is_dev() {
-        if let Some(url) = &app.config().build.dev_url {
-            return Frontend::Dev(url.clone());
-        }
-    }
-    Frontend::Embedded(Arc::new(TauriFrontendAssets(app.asset_resolver())))
-}
-
-pub(super) async fn start(
+pub(super) async fn start<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
     client: &ChimeraClient,
     paths: &chimera_paths::PathResolver,
-    events: EventBus,
+    endpoint_override: Option<PathBuf>,
     frontend: Option<Frontend>,
 ) -> anyhow::Result<LocalSocketClient> {
     // Load the owner-only record before either transport can accept requests.
     let auth = spawn_remote_auth(paths, client.shutdown_child_token(), client.tasks()).await?;
     client.install_remote_auth(auth)?;
     client.install_local_networks(Arc::new(chimera_os::local_networks::IfAddrsLocalNetworks))?;
-    let routes = Arc::new(RpcLocalRoutes::default());
-    let http_routes = Arc::new(RpcHttpRoutes::default());
-    let http = HttpServerClient::spawn_with_tls(
-        frontend,
-        http_routes.clone(),
-        Arc::new(ChimeraClientHttpAuthenticator::new(client)),
-        Some(Arc::new(ChimeraClientHttpTls::new(client))),
-    )
-    .await?;
+    let http_routes = Arc::new(chimera_rpc::http::routes::RpcHttpRoutes::default());
+    app.manage(http_routes.clone());
+    let local_routes = Arc::new(chimera_rpc::local::control::RpcLocalRoutes::default());
+    app.manage(local_routes.clone());
+    let http_authenticator = Arc::new(chimera_rpc::http::auth::RpcHttpAuthenticator::default());
+    app.manage(http_authenticator.clone());
+    let http_tls = Arc::new(chimera_rpc::http::tls::RpcHttpTls::default());
+    app.manage(http_tls.clone());
+    let http =
+        HttpServerClient::spawn_with_tls(frontend, http_routes, http_authenticator, Some(http_tls))
+            .await?;
     let socket = LocalSocketClient::spawn(
         paths.app_data_dir().as_std_path().to_owned(),
-        endpoint_override_from_environment(),
-        routes.clone(),
-        events.clone(),
+        endpoint_override,
+        local_routes,
     )
     .await?;
     let owner = chimera_core::client::remote_access::RemoteAccessClient::spawn(
@@ -85,13 +55,7 @@ pub(super) async fn start(
         client.tasks(),
     )
     .await?;
-    client.install_remote_access(owner.clone())?;
-    client.initialize_remote_rpc()?;
-    routes.install(client.rpc()?)?;
-    http_routes.install(client.rpc()?, events)?;
-    if let Err(error) = owner.reconcile().await {
-        tracing::warn!(%error, "local RPC initial configuration failed");
-    }
+    client.install_remote_access(owner)?;
     Ok(socket)
 }
 
@@ -152,13 +116,367 @@ pub(super) async fn observe_service(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desktop::test_process;
+    use crate::setup::{
+        DESKTOP_RPC_CAPABILITIES, UnifiedRpcError, http_server_frontend, setup_unified_rpc,
+        tests::test_paths,
+    };
     use chimera_contracts::auth::{CreateAccessTokenRequest, Grant, Role, TokenName};
+    use chimera_rpc::http::{HttpRoutes, routes::RpcHttpRoutes};
+    use chimera_rpc::local::control::{LocalRoutes, RpcLocalRoutes};
+    use std::time::Duration;
+    use tauri::Manager;
     use tokio_util::{sync::CancellationToken, task::TaskTracker};
+
+    // The desktop setup callback is synchronous. Leave the actor runtime
+    // free to handle the initial reconciliation while it waits.
+    async fn install(app: &tauri::App<tauri::test::MockRuntime>) -> Result<(), UnifiedRpcError> {
+        let handle = app.handle().clone();
+        tokio::task::spawn_blocking(move || setup_unified_rpc(&handle))
+            .await
+            .unwrap()
+    }
+
+    // MockRuntime can retain managed state after App drops, even without
+    // windows. Run managed clients in test_process so the parent owns the DB.
+    async fn start_desktop(
+        app: &tauri::App<tauri::test::MockRuntime>,
+        client: &ChimeraClient,
+        paths: &chimera_paths::PathResolver,
+        frontend: Option<Frontend>,
+    ) -> LocalSocketClient {
+        assert!(app.manage(EventBus::new()));
+        let socket = start(app.handle(), client, paths, None, frontend)
+            .await
+            .unwrap();
+        assert!(app.manage(client.clone()));
+        assert!(!socket.status().await.unwrap().enabled);
+        assert!(!client.http_server_status().await.unwrap().enabled);
+        socket
+    }
+
+    async fn drain(client: &ChimeraClient) {
+        client.request_shutdown();
+        tokio::time::timeout(Duration::from_secs(5), client.wait_shutdown())
+            .await
+            .expect("desktop RPC owners must drain")
+            .expect("the recording core must stop");
+        assert!(client.tasks().is_closed());
+        assert!(client.tasks().is_empty());
+    }
+
+    async fn enable_on_start(client: &ChimeraClient) {
+        use chimera_config::application::{ChimeraAppConfig, RemoteAccessConfig};
+        use struct_patch::Patch as _;
+
+        // Seed only the recording client's in-memory application document.
+        let mut settings = RemoteAccessConfig::default();
+        settings.local_socket.enabled = true;
+        let mut patch = ChimeraAppConfig::new_empty_patch();
+        patch.remote_access = Some(settings);
+        let snapshot = client.application().patch_typed(patch).await.unwrap();
+        assert!(snapshot.state.remote_access.local_socket.enabled);
+    }
+
+    async fn assert_live_subscription(
+        events: &EventBus,
+        conn: &chimera_rpc_protocol::client::LocalClient,
+    ) {
+        use chimera_core::clash::ws::{ClashWsKind, ClashWsPacket, ClashWsUpdate};
+        use chimera_rpc_protocol::client::SubscriptionState;
+
+        let mut stream = conn.subscribe(EventName::ClashWs).await.unwrap();
+        let SubscriptionState::Value(initial) =
+            tokio::time::timeout(Duration::from_secs(5), stream.changed())
+                .await
+                .expect("local subscription did not send its initial reset")
+        else {
+            panic!("expected a ClashWs snapshot");
+        };
+        assert_eq!(initial["update"]["kind"], "reset");
+        let sequence = initial["sequence"].as_u64().unwrap() + 1;
+        events
+            .publish_serialized(
+                EventName::ClashWs,
+                &ClashWsPacket {
+                    sequence,
+                    update: ClashWsUpdate::HistoryCleared(ClashWsKind::Traffic),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), stream.changed())
+                .await
+                .unwrap(),
+            SubscriptionState::Value(serde_json::json!({
+                "sequence": sequence,
+                "update": {"kind": "history_cleared", "data": "traffic"}
+            })),
+        );
+        conn.unsubscribe(stream.id()).await.unwrap();
+        assert_eq!(stream.current(), SubscriptionState::Closed);
+    }
+
+    #[tokio::test]
+    async fn desktop_local_socket_actor_reconciles_enabled_state_and_drains_on_shutdown() {
+        use chimera_rpc_protocol::{client::LocalClient, frame::Reply};
+        use serde_json::json;
+        const CASE: &str = "setup::local_rpc::tests::desktop_local_socket_actor_reconciles_enabled_state_and_drains_on_shutdown";
+        const MARKER: &str = "local RPC events delivered and socket closed";
+        let Some(mode) = test_process::mode(CASE) else {
+            test_process::run(CASE, "rpc-local", 0, MARKER).await;
+            return;
+        };
+        assert_eq!(mode, "rpc-local");
+        let (mut client, _) = crate::client::tests::recording_client(false).await;
+        let app = tauri::test::mock_app();
+        let directory = tempfile::tempdir().unwrap();
+        crate::client::tests::install_rpc_profiles(&mut client, &directory).await;
+        let paths = test_paths(&directory);
+        enable_on_start(&client).await;
+        let version = client.application().snapshot().version;
+        let control = start_desktop(&app, &client, &paths, None).await;
+        install(&app).await.unwrap();
+        assert_eq!(client.application().snapshot().version, version);
+
+        let enabled = control.status().await.unwrap();
+        assert!(enabled.enabled, "{enabled:?}");
+        let endpoint = enabled.endpoint.unwrap();
+        let conn = LocalClient::connect(std::path::Path::new(&endpoint), Duration::from_secs(5))
+            .await
+            .unwrap();
+        let Reply::Result(summary) = conn
+            .call("get_configuration_status_summary", json!(null))
+            .await
+            .unwrap()
+        else {
+            panic!("missing configuration status summary");
+        };
+        assert!(summary["source_versions"].is_object());
+        assert!(summary["event_seq"].is_u64());
+        assert_live_subscription(&app.state::<EventBus>(), &conn).await;
+        conn.close().await;
+
+        drain(&client).await;
+        assert!(
+            LocalClient::connect(std::path::Path::new(&endpoint), Duration::from_millis(200))
+                .await
+                .is_err()
+        );
+        println!("{MARKER}");
+    }
+
+    #[tokio::test]
+    async fn local_bind_failure_degrades_startup_and_reconcile_retries_the_same_settings() {
+        use chimera_contracts::runtime::DegradationReason;
+        use chimera_core::client::local_socket::LocalSocketFault;
+        use chimera_single_instance::endpoint::{Endpoint, EndpointListener};
+        const CASE: &str = "setup::local_rpc::tests::local_bind_failure_degrades_startup_and_reconcile_retries_the_same_settings";
+        const MARKER: &str = "degraded listener recovered";
+        let Some(mode) = test_process::mode(CASE) else {
+            test_process::run(CASE, "rpc-occupied", 0, MARKER).await;
+            return;
+        };
+        assert_eq!(mode, "rpc-occupied");
+        let (client, _) = crate::client::tests::recording_client(false).await;
+        let app = tauri::test::mock_app();
+        let directory = tempfile::tempdir().unwrap();
+        let paths = test_paths(&directory);
+        enable_on_start(&client).await;
+        let version = client.application().snapshot().version;
+        let endpoint = Endpoint::discover(
+            chimera_rpc::local::ENDPOINT_NAMESPACE,
+            paths.app_data_dir().as_std_path(),
+            None,
+        )
+        .unwrap();
+        let occupied = EndpointListener::bind(&endpoint).await.unwrap();
+        let control = start_desktop(&app, &client, &paths, None).await;
+        install(&app).await.unwrap();
+        let failed = control.status().await.unwrap();
+        assert!(!failed.enabled);
+        assert_eq!(failed.fault, Some(LocalSocketFault::BindFailed));
+        let outcome = client.reconcile_remote_access().await.unwrap();
+        assert_eq!(outcome.degradations().len(), 1);
+        assert!(matches!(
+            outcome.degradations()[0].reason,
+            DegradationReason::LocalSocketUnavailable
+        ));
+        assert!(
+            client
+                .application()
+                .snapshot()
+                .state
+                .remote_access
+                .local_socket
+                .enabled
+        );
+        assert_eq!(client.application().snapshot().version, version);
+
+        drop(occupied);
+        let outcome = client.reconcile_remote_access().await.unwrap();
+        assert!(outcome.degradations().is_empty());
+        let running = control.status().await.unwrap();
+        assert!(running.enabled);
+        assert_eq!(running.fault, None);
+        assert_eq!(client.application().snapshot().version, version);
+        let connection = chimera_rpc_protocol::client::LocalClient::connect(
+            endpoint.path(),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+        connection.close().await;
+        drain(&client).await;
+        assert!(endpoint.connect().await.is_err());
+        println!("{MARKER}");
+    }
+
+    #[tokio::test]
+    async fn idle_routes_share_dependencies_without_retaining_the_owner() {
+        use chimera_rpc::registry::SetupError;
+        let (client, _) = crate::client::tests::recording_client(false).await;
+        let http = RpcHttpRoutes::default();
+        let local = RpcLocalRoutes::default();
+        assert!(http.build().is_err());
+        assert!(local.build().is_err());
+        let rpc = client
+            .build_rpc_with_events(DESKTOP_RPC_CAPABILITIES, EventBus::new())
+            .unwrap();
+        let dependencies = Arc::downgrade(&rpc.dependencies());
+        http.install(&rpc).unwrap();
+        local.install(&rpc).unwrap();
+        assert!(matches!(http.install(&rpc), Err(SetupError::InstallRoutes)));
+        assert!(matches!(
+            local.install(&rpc),
+            Err(SetupError::InstallRoutes)
+        ));
+        drop(http.build().unwrap());
+        assert!(Arc::ptr_eq(
+            &local.build().unwrap().dependencies(),
+            &rpc.dependencies()
+        ));
+
+        drop(rpc);
+        assert!(dependencies.upgrade().is_none());
+        assert!(http.build().is_err());
+        assert!(local.build().is_err());
+        drain(&client).await;
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    enum Occupied {
+        Auth,
+        Tls,
+        Http,
+        Local,
+        Client,
+    }
+
+    async fn reject_duplicate(occupied: Occupied) {
+        use crate::startup_failure::{FailureKind, StartupFailure, StartupStage};
+        use Occupied::*;
+        use chimera_rpc::{
+            http::{
+                auth::{ChimeraClientHttpAuthenticator, RpcHttpAuthenticator},
+                tls::{ChimeraClientHttpTls, RpcHttpTls},
+            },
+            registry::SetupError,
+        };
+
+        let (client, _) = crate::client::tests::recording_client(false).await;
+        let app = tauri::test::mock_app();
+        let directory = tempfile::tempdir().unwrap();
+        let paths = test_paths(&directory);
+        enable_on_start(&client).await;
+        let control = start_desktop(&app, &client, &paths, None).await;
+        let prior = client
+            .build_rpc_with_events(DESKTOP_RPC_CAPABILITIES, EventBus::new())
+            .unwrap();
+
+        match occupied {
+            Auth => app
+                .state::<Arc<RpcHttpAuthenticator>>()
+                .install(Arc::new(ChimeraClientHttpAuthenticator::new(&client)))
+                .unwrap(),
+            Tls => app
+                .state::<Arc<RpcHttpTls>>()
+                .install(Arc::new(ChimeraClientHttpTls::new(&client)))
+                .unwrap(),
+            Http => app.state::<Arc<RpcHttpRoutes>>().install(&prior).unwrap(),
+            Local => app.state::<Arc<RpcLocalRoutes>>().install(&prior).unwrap(),
+            Client => assert!(client.install_rpc(prior.clone())),
+        }
+        let error = install(&app)
+            .await
+            .expect_err("the duplicate must stop setup");
+        assert!(
+            matches!(
+                (occupied, &error),
+                (
+                    Auth,
+                    UnifiedRpcError::InstallHttpAuthenticator {
+                        source: SetupError::InstallAuthenticator
+                    }
+                ) | (
+                    Tls,
+                    UnifiedRpcError::InstallHttpTls {
+                        source: SetupError::InstallTlsIdentity
+                    }
+                ) | (
+                    Http,
+                    UnifiedRpcError::InstallHttpRoutes {
+                        source: SetupError::InstallRoutes
+                    }
+                ) | (
+                    Local,
+                    UnifiedRpcError::InstallLocalRoutes {
+                        source: SetupError::InstallRoutes
+                    }
+                ) | (Client, UnifiedRpcError::RegisterState)
+            ),
+            "{occupied:?}: {error:?}"
+        );
+        let failure = StartupFailure::from_rpc(&error);
+        assert_eq!(failure.stage, StartupStage::Setup);
+        assert_eq!(failure.kind, FailureKind::Internal);
+        assert!(failure.detail.contains(&error.to_string()));
+        assert!(failure.path.is_none());
+        assert!(failure.revision.is_none());
+        assert!(!client.http_server_status().await.unwrap().enabled);
+        let status = control.status().await.unwrap();
+        assert!(!status.enabled);
+        assert!(status.fault.is_none());
+        if matches!(occupied, Client) {
+            assert!(Arc::ptr_eq(
+                &client.rpc().unwrap().dependencies(),
+                &prior.dependencies()
+            ));
+        }
+        drain(&client).await;
+    }
+
+    #[tokio::test]
+    async fn duplicate_installation_never_starts_a_listener() {
+        use Occupied::*;
+        const CASE: &str =
+            "setup::local_rpc::tests::duplicate_installation_never_starts_a_listener";
+        const MARKER: &str = "all five failed installations drained";
+        let Some(mode) = test_process::mode(CASE) else {
+            test_process::run(CASE, "rpc-duplicates", 0, MARKER).await;
+            return;
+        };
+        assert_eq!(mode, "rpc-duplicates");
+        for occupied in [Auth, Tls, Http, Local, Client] {
+            reject_duplicate(occupied).await;
+        }
+        println!("{MARKER}");
+    }
 
     async fn stop(shutdown: CancellationToken, tasks: TaskTracker) {
         shutdown.cancel();
         tasks.close();
-        tokio::time::timeout(std::time::Duration::from_secs(5), tasks.wait())
+        tokio::time::timeout(Duration::from_secs(5), tasks.wait())
             .await
             .unwrap();
     }
@@ -189,11 +507,17 @@ mod tests {
 
     #[tokio::test]
     async fn production_webui_serves_only_exact_assets_with_browser_session() {
+        const CASE: &str = "setup::local_rpc::tests::production_webui_serves_only_exact_assets_with_browser_session";
+        const MARKER: &str = "rpc-webui owners drained";
+        let Some(mode) = test_process::mode(CASE) else {
+            test_process::run(CASE, "rpc-webui", 0, MARKER).await;
+            return;
+        };
+        assert_eq!(mode, "rpc-webui");
         use chimera_config::application::{HttpTls, RemoteAccessConfig};
         use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
         use reqwest::{StatusCode, header};
         use serde_json::json;
-        use tauri::Manager;
         let (client, _) = crate::client::tests::recording_client(false).await;
         let dir = tempfile::tempdir().unwrap();
         let root = camino::Utf8PathBuf::from_path_buf(dir.path().to_owned()).unwrap();
@@ -245,9 +569,8 @@ mod tests {
         };
         assert!(adapter.get("index.html").is_some());
         assert!(adapter.get("assets/missing.js").is_none());
-        start(&client, &paths, EventBus::new(), Some(frontend))
-            .await
-            .unwrap();
+        start_desktop(&app, &client, &paths, Some(frontend)).await;
+        install(&app).await.unwrap();
         let rpc = client.rpc().unwrap();
         let call = |method: &'static str, params: serde_json::Value| async move {
             rpc.call(
@@ -448,14 +771,19 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
-        client.request_shutdown();
-        tokio::time::timeout(std::time::Duration::from_secs(5), client.tasks().wait())
-            .await
-            .unwrap();
+        drain(&client).await;
+        println!("{MARKER}");
     }
 
     #[tokio::test]
     async fn production_remote_rpc_composition_enables_https_and_administration() {
+        const CASE: &str = "setup::local_rpc::tests::production_remote_rpc_composition_enables_https_and_administration";
+        const MARKER: &str = "rpc-https owners drained";
+        let Some(mode) = test_process::mode(CASE) else {
+            test_process::run(CASE, "rpc-https", 0, MARKER).await;
+            return;
+        };
+        assert_eq!(mode, "rpc-https");
         use chimera_config::application::{HttpTls, RemoteAccessConfig};
         use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
         use serde_json::json;
@@ -464,7 +792,9 @@ mod tests {
         let root = camino::Utf8PathBuf::from_path_buf(dir.path().to_owned()).unwrap();
         let paths =
             chimera_paths::PathResolver::with_base_dirs(root.join("config"), root.join("data"));
-        let socket = start(&client, &paths, EventBus::new(), None).await.unwrap();
+        let app = tauri::test::mock_app();
+        let socket = start_desktop(&app, &client, &paths, None).await;
+        install(&app).await.unwrap();
         assert!(!socket.status().await.unwrap().enabled);
         assert!(!client.http_server_status().await.unwrap().enabled);
         let rpc = client.rpc().unwrap();
@@ -555,10 +885,8 @@ mod tests {
         )
         .await;
         assert!(!client.http_server_status().await.unwrap().enabled);
-        client.request_shutdown();
-        tokio::time::timeout(std::time::Duration::from_secs(5), client.tasks().wait())
-            .await
-            .unwrap();
+        drain(&client).await;
+        println!("{MARKER}");
     }
 
     #[tokio::test]

@@ -33,42 +33,43 @@ impl<F: Fn() -> Result<UnifiedRpc> + Send + Sync + 'static> LocalRoutes for F {
 
 /// Filled once by the composition root after the application facade exists.
 /// A weak dependency graph avoids an idle local-socket actor retaining its own client.
+struct InstalledLocalRoutes {
+    dependencies: std::sync::Weak<RpcDependencies>,
+    server: ServerInfo,
+    provided: Vec<ShellCapability>,
+    commands: CommandHandlers,
+}
+
 #[derive(Default)]
-pub struct RpcLocalRoutes(
-    std::sync::OnceLock<(
-        std::sync::Weak<RpcDependencies>,
-        ServerInfo,
-        Vec<ShellCapability>,
-        CommandHandlers,
-    )>,
-);
+pub struct RpcLocalRoutes(std::sync::OnceLock<InstalledLocalRoutes>);
 
 impl RpcLocalRoutes {
     pub fn install(&self, rpc: &UnifiedRpc) -> Result<(), SetupError> {
         self.0
-            .set((
-                Arc::downgrade(&rpc.dependencies),
-                rpc.server.clone(),
-                rpc.provided.clone(),
-                rpc.commands.clone(),
-            ))
+            .set(InstalledLocalRoutes {
+                dependencies: Arc::downgrade(&rpc.dependencies),
+                server: rpc.server.clone(),
+                provided: rpc.provided.clone(),
+                commands: rpc.commands.clone(),
+            })
             .map_err(|_| SetupError::InstallRoutes)
     }
 }
 
 impl LocalRoutes for RpcLocalRoutes {
     fn build(&self) -> Result<UnifiedRpc> {
-        let (dependencies, server, provided, commands) = self
+        let installed = self
             .0
             .get()
             .ok_or_else(|| anyhow::anyhow!("local RPC routes not installed"))?;
         Ok(UnifiedRpc {
-            dependencies: dependencies
+            dependencies: installed
+                .dependencies
                 .upgrade()
                 .ok_or_else(|| anyhow::anyhow!("application has shut down"))?,
-            server: server.clone(),
-            provided: provided.clone(),
-            commands: commands.clone(),
+            server: installed.server.clone(),
+            provided: installed.provided.clone(),
+            commands: installed.commands.clone(),
         })
     }
 }
@@ -77,7 +78,6 @@ pub struct LocalSocketArgs {
     pub data_directory: PathBuf,
     pub endpoint_override: Option<PathBuf>,
     pub routes: Arc<dyn LocalRoutes>,
-    pub events: crate::events::EventBus,
 }
 
 pub enum Message {
@@ -116,7 +116,6 @@ pub struct LocalSocketState {
     data_directory: PathBuf,
     endpoint_override: Option<PathBuf>,
     routes: Arc<dyn LocalRoutes>,
-    events: crate::events::EventBus,
     running: Option<Running>,
     /// Listeners that no longer admit connections but still flush their in-flight replies.
     draining: Vec<tokio::task::JoinHandle<()>>,
@@ -170,9 +169,8 @@ impl LocalSocketState {
         let endpoint_path = endpoint.path().to_string_lossy().into_owned();
         let cancellation = CancellationToken::new();
         let shutdown = cancellation.clone();
-        let events = self.events.clone();
         let task = tokio::spawn(async move {
-            if let Err(error) = LocalServer::new(rpc, events, ConnectionLimits::default())
+            if let Err(error) = LocalServer::new(rpc, ConnectionLimits::default())
                 .serve_with_drain(listener, shutdown, DRAIN_TIMEOUT)
                 .await
             {
@@ -241,7 +239,6 @@ impl Actor for LocalSocketActor {
             data_directory: args.data_directory,
             endpoint_override: args.endpoint_override,
             routes: args.routes,
-            events: args.events,
             running: None,
             draining: Vec::new(),
             fault: None,
@@ -307,7 +304,6 @@ impl LocalSocketClient {
         data_directory: PathBuf,
         endpoint_override: Option<PathBuf>,
         routes: Arc<dyn LocalRoutes>,
-        events: crate::events::EventBus,
     ) -> std::result::Result<Self, Error> {
         let (actor, task) = Actor::spawn(
             None,
@@ -316,7 +312,6 @@ impl LocalSocketClient {
                 data_directory,
                 endpoint_override,
                 routes,
-                events,
             },
         )
         .await

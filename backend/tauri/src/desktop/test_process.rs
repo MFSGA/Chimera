@@ -25,6 +25,13 @@ pub(crate) async fn run(case: &str, mode: &str, status: i32, marker: &str) {
     command
         .args(["--exact", case, "--nocapture"])
         .env(CHILD, mode);
+    // The child changes its working directory. Keep a caller-supplied
+    // WebUI fixture relative to the directory where the test was started.
+    if mode == "rpc-webui" {
+        if let Some(dist) = std::env::var_os("CHIMERA_HTTP_UI_DIST") {
+            command.env("CHIMERA_HTTP_UI_DIST", std::path::absolute(dist).unwrap());
+        }
+    }
     support::run(
         command,
         &[],
