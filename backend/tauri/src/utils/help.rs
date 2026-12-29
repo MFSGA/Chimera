@@ -1,12 +1,17 @@
 use std::{
-    io::Write,
+    io::{BufWriter, Cursor, Write},
     path::{Path, PathBuf},
     str::FromStr,
 };
 
 use anyhow::{Context, Result, anyhow, bail};
 use atomicwrites::{AtomicFile, OverwriteBehavior};
+use fast_image_resize::{
+    FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
+    images::{Image, ImageRef},
+};
 use fs_err as fs;
+use image::{ColorType, ImageEncoder, ImageReader, codecs::png::PngEncoder};
 use nanoid::nanoid;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_yaml::{Mapping, Value};
@@ -17,13 +22,105 @@ use tracing::{debug, instrument};
 
 use crate::client::ChimeraClient;
 
-pub fn resize_tray_image(img: &[u8], scale_factor: f64) -> Result<Vec<u8>> {
-    use fast_image_resize::{
-        FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
-        images::{Image, ImageRef},
+/// The pixel square a tray icon is drawn on, and the centered part of it the
+/// image fills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrayIconSize {
+    pub canvas: u32,
+    pub content: u32,
+}
+
+impl TrayIconSize {
+    /// The size this platform's tray shows an icon at, on a display with
+    /// `scale_factor`.
+    ///
+    /// Windows asks the taskbar for its icon slot instead, whatever display
+    /// reported the scale; `scale_factor` is only its fallback.
+    pub fn current(scale_factor: f64) -> Self {
+        if cfg!(target_os = "macos") {
+            Self::macos(scale_factor)
+        } else if cfg!(windows) {
+            Self::windows(windows_tray_slot(), scale_factor)
+        } else {
+            Self::linux(scale_factor)
+        }
+    }
+
+    /// The notification area shows a small icon (`SM_CXSMICON`, 16 px per
+    /// unit of scale), which the image fills. A larger image would be scaled
+    /// down a second time by the shell and blur.
+    fn windows(slot: Option<u32>, scale_factor: f64) -> Self {
+        Self::filled(slot.unwrap_or_else(|| pixels(16.0 * scale_factor)))
+    }
+
+    /// A Linux panel gets 32 px per unit of scale and fits it to its height.
+    fn linux(scale_factor: f64) -> Self {
+        Self::filled(pixels(32.0 * scale_factor))
+    }
+
+    /// A macOS menu bar item is 22 pt high and its icon 18 pt, so the icon is
+    /// centered in a transparent 22 pt square, at least at 2x so it stays
+    /// sharp on Retina displays; the status item scales the square down to the
+    /// bar height.
+    fn macos(scale_factor: f64) -> Self {
+        let scale = scale_factor.max(2.0);
+        Self {
+            canvas: pixels(22.0 * scale),
+            content: pixels(18.0 * scale),
+        }
+    }
+
+    fn filled(side: u32) -> Self {
+        Self {
+            canvas: side,
+            content: side,
+        }
+    }
+}
+
+fn pixels(length: f64) -> u32 {
+    length.round() as u32
+}
+
+/// The taskbar's small-icon size at the taskbar's own DPI, so a new scale on
+/// its display counts without signing out, or `None` if Windows gives none.
+#[cfg(windows)]
+fn windows_tray_slot() -> Option<u32> {
+    use windows_core::w;
+    use windows_sys::Win32::UI::{
+        HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
+        WindowsAndMessaging::{FindWindowW, GetSystemMetrics, SM_CXSMICON},
     };
-    use image::{ColorType, ImageEncoder, ImageReader, codecs::png::PngEncoder};
-    use std::io::{BufWriter, Cursor};
+
+    // SAFETY: a valid class name and no window name; a missing taskbar is a
+    // null handle, checked before use.
+    let taskbar = unsafe { FindWindowW(w!("Shell_TrayWnd").as_ptr(), std::ptr::null()) };
+    // SAFETY: `taskbar` is a window handle; a stale one makes this return 0.
+    let dpi = if taskbar.is_null() {
+        0
+    } else {
+        unsafe { GetDpiForWindow(taskbar) }
+    };
+    // SAFETY: plain metric queries without pointers.
+    let side = unsafe {
+        if dpi == 0 {
+            GetSystemMetrics(SM_CXSMICON)
+        } else {
+            GetSystemMetricsForDpi(SM_CXSMICON, dpi)
+        }
+    };
+    u32::try_from(side).ok().filter(|side| *side > 0)
+}
+
+#[cfg(not(windows))]
+fn windows_tray_slot() -> Option<u32> {
+    None
+}
+
+/// Resizes `img` to `size.content` px centered on a transparent `size.canvas`
+/// px square, as a PNG.
+pub fn resize_tray_image(img: &[u8], size: TrayIconSize) -> Result<Vec<u8>> {
+    let TrayIconSize { canvas, content } = size;
     let img = ImageReader::new(Cursor::new(img))
         .with_guessed_format()?
         .decode()?;
@@ -33,35 +130,46 @@ pub fn resize_tray_image(img: &[u8], scale_factor: f64) -> Result<Vec<u8>> {
     let src_image = ImageRef::new(width, height, &src_pixels, PixelType::U8x4)
         .context("failed to parse image")?;
 
-    // Create container for data of destination image
-    let size = (32_f64 * scale_factor.max(1.0)).round() as u32; // 32px is the base tray size as the dpi is 96
-    let dst_width = size;
-    let dst_height = size;
-    let mut dst_image = Image::new(dst_width, dst_height, src_image.pixel_type());
-
-    // Create Resizer instance and resize source image
-    // into buffer of destination image
+    let mut resized = Image::new(content, content, src_image.pixel_type());
     let mut resizer = Resizer::new();
-    let resizer_options = ResizeOptions {
-        algorithm: ResizeAlg::Convolution(FilterType::Lanczos3),
-        ..Default::default()
-    };
+    // Alpha stays premultiplied while resizing (the default), so the edges
+    // keep their color.
+    let resizer_options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(
+        tray_resize_filter(width, height, content),
+    ));
     resizer
-        .resize(&src_image, &mut dst_image, &resizer_options)
+        .resize(&src_image, &mut resized, &resizer_options)
         .context("failed to resize image")?;
 
-    // Extract raw pixel data from the destination image
-    let dst_image_data = dst_image.buffer().to_vec();
+    let mut pixels = vec![0_u8; (canvas * canvas * 4) as usize];
+    let margin = (canvas - content) / 2;
+    let row = (content * 4) as usize;
+    for (y, line) in resized.buffer().chunks_exact(row).enumerate() {
+        let start = (((margin + y as u32) * canvas + margin) * 4) as usize;
+        pixels[start..start + row].copy_from_slice(line);
+    }
 
-    // Write destination image as PNG-file
     let mut result_buf = BufWriter::new(Vec::new());
     PngEncoder::new(&mut result_buf).write_image(
-        &dst_image_data,
-        dst_width,
-        dst_height,
+        &pixels,
+        canvas,
+        canvas,
         ColorType::Rgba8.into(),
     )?;
     Ok(result_buf.into_inner()?)
+}
+
+/// The filter that shrinks a `width` × `height` image to a `content` px
+/// square. Box averages whole blocks of pixels when the image shrinks by a
+/// whole factor, which is sharp and cannot ring; CatmullRom serves any other
+/// factor. Lanczos3 rings on the hard alpha edges of a small icon.
+fn tray_resize_filter(width: u32, height: u32, content: u32) -> FilterType {
+    let whole = |side: u32| side.checked_rem(content) == Some(0);
+    if whole(width) && whole(height) {
+        FilterType::Box
+    } else {
+        FilterType::CatmullRom
+    }
 }
 
 const ALPHABET: [char; 62] = [
@@ -300,4 +408,31 @@ pub fn restart_application(app_handle: &AppHandle) {
 /// locale in the frontend; both use the same lowercase spelling.
 pub fn detect_system_i18n_key() -> &'static str {
     chimera_config::application::default_i18n_language().as_str()
+}
+
+#[cfg(test)]
+mod tray_image_tests {
+    use super::TrayIconSize;
+
+    #[test]
+    fn each_platform_sizes_the_tray_icon_for_its_slot() {
+        let filled = |side| TrayIconSize {
+            canvas: side,
+            content: side,
+        };
+        // Windows uses the taskbar's slot whatever the scale says, and 16 px
+        // per unit of scale only without one.
+        assert_eq!(TrayIconSize::windows(Some(32), 1.0), filled(32));
+        assert_eq!(TrayIconSize::windows(Some(16), 2.0), filled(16));
+        for (scale, side) in [(1.0, 16), (1.25, 20), (1.5, 24), (2.0, 32), (2.5, 40)] {
+            assert_eq!(TrayIconSize::windows(None, scale), filled(side), "{scale}x");
+        }
+        assert_eq!(TrayIconSize::linux(1.0), filled(32));
+        assert_eq!(TrayIconSize::linux(1.5), filled(48));
+        // macOS draws at 2x at least.
+        let macos = |canvas, content| TrayIconSize { canvas, content };
+        assert_eq!(TrayIconSize::macos(1.0), macos(44, 36));
+        assert_eq!(TrayIconSize::macos(2.0), macos(44, 36));
+        assert_eq!(TrayIconSize::macos(3.0), macos(66, 54));
+    }
 }

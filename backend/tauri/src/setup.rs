@@ -518,7 +518,16 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         window,
     })
     .context(BuildClientSnafu)?;
+    // The tray menu and the first window render with the process locale, so
+    // the configured language replaces the system default before either exists.
     rust_i18n::set_locale(client.app_config_snapshot().language.as_str());
+    // Seeded before anything can build the tray, so the first menu is rendered
+    // from the committed configuration rather than from defaults.
+    app.manage(crate::core::tray::TrayState::<tauri::Wry>::new(
+        client.tray_view(),
+    ));
+    app.manage(crate::window::WindowManager::new(app_handle.clone()));
+    app.manage(crate::window::kinds::TrayMenuWindowController::default());
     // Construction takes the shared subscriptions before reconciliation, stream
     // activation or listener admission. The root owns every forwarding task.
     for forwarder in chimera_rpc::forward::forwarders(&client, &rpc_events, ui_sink) {

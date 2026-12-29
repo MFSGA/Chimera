@@ -1396,6 +1396,7 @@ export type ApplicationPreferencesPatch_Deserialize = {
   tray_selector_mode?: ProxiesSelectorMode | null;
   always_on_top?: boolean | null;
   tray_menu_mode?: TrayMenuMode | null;
+  tray_left_click_action?: TrayLeftClickAction | null;
   window_close?: WindowCloseSettingsPatch_Deserialize;
   network_statistic_widget?: NetworkStatisticWidgetConfig | null;
   network_statistic_widget_logo?: NetworkStatisticWidgetLogo | null;
@@ -1443,6 +1444,7 @@ export type ApplicationPreferencesPatch_Serialize = {
   tray_selector_mode?: ProxiesSelectorMode | null;
   always_on_top?: boolean | null;
   tray_menu_mode?: TrayMenuMode | null;
+  tray_left_click_action?: TrayLeftClickAction | null;
   window_close: WindowCloseSettingsPatch_Serialize;
   network_statistic_widget?: NetworkStatisticWidgetConfig | null;
   network_statistic_widget_logo?: NetworkStatisticWidgetLogo | null;
@@ -1506,6 +1508,7 @@ export type ApplicationSettings_Deserialize = {
   tray_selector_mode: ProxiesSelectorMode;
   always_on_top: boolean;
   tray_menu_mode: TrayMenuMode;
+  tray_left_click_action: TrayLeftClickAction;
   window_close: WindowCloseSettings;
   network_statistic_widget: NetworkStatisticWidgetConfig;
   network_statistic_widget_logo: NetworkStatisticWidgetLogo;
@@ -1568,6 +1571,7 @@ export type ApplicationSettings_Serialize = {
   tray_selector_mode: ProxiesSelectorMode;
   always_on_top: boolean;
   tray_menu_mode: TrayMenuMode;
+  tray_left_click_action: TrayLeftClickAction;
   window_close: WindowCloseSettings;
   network_statistic_widget: NetworkStatisticWidgetConfig;
   network_statistic_widget_logo: NetworkStatisticWidgetLogo;
@@ -1706,6 +1710,7 @@ export type ChimeraAppConfigPatch_Deserialize = {
   tray_selector_mode?: ProxiesSelectorMode | null;
   always_on_top?: boolean | null;
   tray_menu_mode?: TrayMenuMode | null;
+  tray_left_click_action?: TrayLeftClickAction | null;
   window_close?: WindowCloseSettingsPatch_Deserialize;
   tray_menu_close_behavior?: TrayMenuCloseBehavior | null;
   network_statistic_widget?: NetworkStatisticWidgetConfig | null;
@@ -1753,6 +1758,7 @@ export type ChimeraAppConfigPatch_Serialize = {
   tray_selector_mode?: ProxiesSelectorMode | null;
   always_on_top?: boolean | null;
   tray_menu_mode?: TrayMenuMode | null;
+  tray_left_click_action?: TrayLeftClickAction | null;
   window_close?: WindowCloseSettingsPatch_Serialize;
   tray_menu_close_behavior?: TrayMenuCloseBehavior | null;
   network_statistic_widget?: NetworkStatisticWidgetConfig | null;
@@ -1817,6 +1823,8 @@ export type ChimeraAppConfig_Deserialize = {
   tray_selector_mode?: ProxiesSelectorMode;
   always_on_top?: boolean;
   tray_menu_mode?: TrayMenuMode;
+  /**  What a left click on the tray icon does. */
+  tray_left_click_action?: TrayLeftClickAction;
   /**  Ref-style window close policy. A missing field preserves Destroy. */
   window_close?: WindowCloseSettings;
   tray_menu_close_behavior?: TrayMenuCloseBehavior;
@@ -1891,6 +1899,8 @@ export type ChimeraAppConfig_Serialize = {
   tray_selector_mode: ProxiesSelectorMode;
   always_on_top: boolean;
   tray_menu_mode: TrayMenuMode;
+  /**  What a left click on the tray icon does. */
+  tray_left_click_action: TrayLeftClickAction;
   /**  Ref-style window close policy. A missing field preserves Destroy. */
   window_close: WindowCloseSettings;
   tray_menu_close_behavior: TrayMenuCloseBehavior;
@@ -6550,7 +6560,21 @@ export type TransparentProxyConfigPatch = {
 
 export type TransparentProxyMode = 'disabled' | 'redir' | 'tproxy';
 
-export type TrayIcon = 'normal' | 'tun' | 'system_proxy';
+export type TrayIcon =
+  | 'normal'
+  | 'tun'
+  | 'system_proxy'
+  /**  The transparent proxy, which only Linux offers. */
+  | 'transparent_proxy';
+
+/**
+ *  What a left click on the tray icon does. A right click always opens the
+ *  tray menu.
+ *
+ *  Platform-dependent default: `OpenMenu` on macOS, where a menu bar item opens
+ *  its menu on click, and `OpenApp` elsewhere.
+ */
+export type TrayLeftClickAction = 'open_app' | 'open_menu';
 
 /**  What happens to the WebView tray menu window when it loses focus. */
 export type TrayMenuCloseBehavior = 'hide' | 'close';

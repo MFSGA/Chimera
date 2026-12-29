@@ -17,8 +17,8 @@ use specta::Type;
 use super::{
     ChimeraAppConfig, ClashCore, CoreLogSettings, I18nLanguage, IpLookupProvider, LoggingLevel,
     NetworkStatisticWidgetConfig, NetworkStatisticWidgetLogo, ProxiesSelectorMode, ReleaseChannel,
-    StunServer, ThemeMode, TrafficRetention, TrayMenuCloseBehavior, TrayMenuMode, UpdateSource,
-    WindowCloseSettings, WindowType,
+    StunServer, ThemeMode, TrafficRetention, TrayLeftClickAction, TrayMenuCloseBehavior,
+    TrayMenuMode, UpdateSource, WindowCloseSettings, WindowType,
 };
 
 /// The secret-free view of [`ChimeraAppConfig`].
@@ -59,6 +59,7 @@ pub struct ApplicationSettings {
     pub tray_selector_mode: ProxiesSelectorMode,
     pub always_on_top: bool,
     pub tray_menu_mode: TrayMenuMode,
+    pub tray_left_click_action: TrayLeftClickAction,
     pub window_close: WindowCloseSettings,
     pub network_statistic_widget: NetworkStatisticWidgetConfig,
     pub network_statistic_widget_logo: NetworkStatisticWidgetLogo,
@@ -111,6 +112,7 @@ impl From<&ChimeraAppConfig> for ApplicationSettings {
             tray_selector_mode,
             always_on_top,
             tray_menu_mode,
+            tray_left_click_action,
             window_close,
             network_statistic_widget,
             network_statistic_widget_logo,
@@ -158,6 +160,7 @@ impl From<&ChimeraAppConfig> for ApplicationSettings {
             tray_selector_mode: *tray_selector_mode,
             always_on_top: *always_on_top,
             tray_menu_mode: *tray_menu_mode,
+            tray_left_click_action: *tray_left_click_action,
             window_close: window_close.clone(),
             network_statistic_widget: *network_statistic_widget,
             network_statistic_widget_logo: *network_statistic_widget_logo,

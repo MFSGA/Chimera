@@ -2,6 +2,7 @@ import { mutations, queries, widgetIconUrl } from '@chimera/interface';
 import { WidgetImage } from '@/components/ui/image';
 import { m } from '@/paraglide/messages';
 import {
+  ICON_SET_MODES,
   IconSetStoreProvider,
   type IconSetStore,
 } from '../../_modules/icon-set-store';
@@ -16,6 +17,7 @@ const WIDGET_ICON_STORE: IconSetStore = {
   setIcon: mutations.setWidgetIcon,
   setIconFromBytes: mutations.setWidgetIconFromBytes,
   kind: 'widget',
+  modes: ICON_SET_MODES,
   isSetKey: 'isWidgetIconSet',
   presets: true,
   messages: {

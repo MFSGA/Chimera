@@ -7,7 +7,7 @@ use chimera_config::{
     application::{
         ChimeraAppConfig, ClashCore, CoreLogSettings, I18nLanguage, LoggingLevel,
         NetworkStatisticWidgetConfig, NetworkStatisticWidgetLogo, NetworkStatisticWidgetLogoSource,
-        ProxiesSelectorMode, TrayMenuMode,
+        ProxiesSelectorMode, TrayLeftClickAction, TrayMenuMode,
     },
     clash::config::{
         ClashConfig, ClashControlChannel, TransparentProxyConfig, TransparentProxyMode,
@@ -50,6 +50,7 @@ pub struct ApplicationEffectFields {
     pub core_logs: CoreLogSettings,
     pub tray_selector_mode: ProxiesSelectorMode,
     pub tray_menu_mode: TrayMenuMode,
+    pub tray_left_click_action: TrayLeftClickAction,
     pub core: ClashCore,
     pub enable_tray_text: bool,
     pub enable_tray_traffic: bool,
@@ -94,6 +95,7 @@ impl From<&ChimeraAppConfig> for ApplicationEffectFields {
             core_logs: app.core_logs,
             tray_selector_mode: app.tray_selector_mode,
             tray_menu_mode: app.tray_menu_mode,
+            tray_left_click_action: app.tray_left_click_action,
             core: app.core,
             enable_tray_text: app.enable_tray_text,
             enable_tray_traffic: app.enable_tray_traffic,
@@ -205,6 +207,7 @@ impl ApplicationEffectInputs {
                 service_mode: app.enable_service_mode,
                 text: app.enable_tray_text,
                 traffic: app.enable_tray_traffic,
+                left_click_action: app.tray_left_click_action,
             },
         }
     }
@@ -289,6 +292,8 @@ pub struct TrayPartDesired {
     pub service_mode: bool,
     pub text: bool,
     pub traffic: bool,
+    /// Switched on the live icon, so a change needs no rebuild.
+    pub left_click_action: TrayLeftClickAction,
 }
 
 /// Everything the tray renders, whichever refresh was requested.
@@ -587,7 +592,7 @@ mod tests {
     use chimera_config::{
         application::{
             ChimeraAppConfig, ClashCore, CoreLogSettings, I18nLanguage, LoggingLevel,
-            NetworkStatisticWidgetConfig, ProxiesSelectorMode, TrayMenuMode,
+            NetworkStatisticWidgetConfig, ProxiesSelectorMode, TrayLeftClickAction, TrayMenuMode,
         },
         clash::config::{
             ClashConfig, ClashControlChannel,
@@ -614,6 +619,7 @@ mod tests {
                 core_logs: CoreLogSettings::default(),
                 tray_selector_mode: ProxiesSelectorMode::Normal,
                 tray_menu_mode: TrayMenuMode::Native,
+                tray_left_click_action: TrayLeftClickAction::OpenApp,
                 core: ClashCore::default(),
                 enable_tray_text: false,
                 enable_tray_traffic: false,
@@ -1124,6 +1130,14 @@ mod tests {
             )],
         );
         assert_case(
+            "tray_left_click_action",
+            |after| after.app.tray_left_click_action = TrayLeftClickAction::OpenMenu,
+            &[ApplicationEffect::Tray(
+                TrayRefresh::Part,
+                inputs().tray_view(),
+            )],
+        );
+        assert_case(
             "enable_proxy_guard",
             |after| after.app.enable_proxy_guard = true,
             &[ApplicationEffect::ProxyGuard(ProxyGuardDesired {
@@ -1487,6 +1501,7 @@ pub fn requested_owners(
         || patch.tray_selector_mode.is_some()
         || patch.enable_tray_text.is_some()
         || patch.enable_tray_traffic.is_some()
+        || patch.tray_left_click_action.is_some()
         || patch.enable_system_proxy.is_some()
         || patch.enable_service_mode.is_some()
     {

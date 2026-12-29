@@ -1880,7 +1880,7 @@ pub async fn change_clash_core(
 #[tauri::command]
 #[specta::specta]
 pub async fn restart_sidecar(client: State<'_, ChimeraClient>) -> Result {
-    client.rebuild_running_config().await?;
+    client.reconcile_core().await?;
     Ok(())
 }
 

@@ -109,7 +109,7 @@ async fn converge_core_to_service_host_locked(
     );
 
     if !actor_service_core_running(&before)
-        && let Err(error) = client.rebuild_running_config().await
+        && let Err(error) = client.reconcile_core().await
     {
         ipc::request_reconcile(client);
         return Err(error).context("failed to hand off the core to Chimera Service");
