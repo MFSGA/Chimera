@@ -194,7 +194,7 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         .filter(|c| c.handler.is_some())
         .map(|c| c.metadata.name)
         .collect();
-    assert_eq!(linked.len(), 123);
+    assert_eq!(linked.len(), 124);
     for name in [
         "activate_profile",
         "clash_api_delete_connections",
@@ -294,6 +294,7 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         "reorder_profile",
         "reorder_profiles_by_list",
         "replace_profile_definition",
+        "report_frontend_events",
         "retry_configuration_runtime",
         "rpc_describe",
         "save_profile_file",

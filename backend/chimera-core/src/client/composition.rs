@@ -12,20 +12,21 @@ use super::{
         self, AppUpdateArgs, AppUpdateBackend, AppUpdateClient, AppUpdateEventSink,
         AppUpdateSettings,
     },
-    logs::FileLogsClient,
+    logs::LoggingSetup,
 };
 use crate::{
-    actor_v2::CoreClient,
-    clash::ws::StreamsClient,
-    logs::{CoreLogStore, CoreLogsClient, RedbCoreLogStore, UnavailableCoreLogStore},
-    proxies::ProxiesClient,
+    actor_v2::CoreClient, clash::ws::StreamsClient, logs::CoreLogsClient, proxies::ProxiesClient,
 };
+use anyhow::Context as _;
 use chimera_config::{application::ChimeraAppConfig, clash::config::ClashConfig};
 use chimera_contracts::bundle_metadata::BundleMetadata;
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 pub struct RuntimeObservers {
+    pub app_logs: chimera_logging::LogsClient,
+    pub service_logs: Arc<dyn super::logs::ServiceLogsPort>,
+    pub frontend_log: Arc<dyn super::frontend_events::FrontendLogSink>,
     pub streams: StreamsClient,
     pub streams_shutdown: CancellationToken,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -34,7 +35,7 @@ pub struct RuntimeObservers {
 
 /// The capture stream exists before the effects owner can set its level.
 pub async fn spawn_runtime_observers(
-    core_log_dir: PathBuf,
+    logging: LoggingSetup,
     app: &ChimeraAppConfig,
     clash: &ClashConfig,
     core: CoreClient,
@@ -45,15 +46,8 @@ pub async fn spawn_runtime_observers(
     >,
 ) -> anyhow::Result<RuntimeObservers> {
     let streams_shutdown = shutdown.child_token();
-    // Optional log storage must not prevent Core startup.
-    let store: Box<dyn CoreLogStore> =
-        match tokio::task::spawn_blocking(move || RedbCoreLogStore::open(core_log_dir)).await {
-            Ok(Ok(store)) => Box::new(store),
-            Ok(Err(error)) => Box::new(UnavailableCoreLogStore(error.to_string())),
-            Err(error) => Box::new(UnavailableCoreLogStore(error.to_string())),
-        };
     let core_logs =
-        CoreLogsClient::spawn(store, app.core_logs, shutdown.child_token(), tasks).await?;
+        CoreLogsClient::spawn(logging.core, app.core_logs, shutdown.child_token(), tasks).await?;
     let streams = StreamsClient::spawn(
         core.clone(),
         core_logs,
@@ -62,6 +56,21 @@ pub async fn spawn_runtime_observers(
         tasks,
     )
     .await?;
+    let app_logs = chimera_logging::LogsClient::start(logging.files, logging.clock)
+        .await
+        .context("failed to start app logs")?;
+    // The log client exposes no actor cell, so a tracked task stops it.
+    tasks.spawn({
+        let (logs, token) = (app_logs.clone(), shutdown.child_token());
+        async move {
+            token.cancelled().await;
+            if let Err(error) = logs.shutdown().await {
+                tracing::warn!("the application log did not shut down cleanly: {error}");
+            }
+        }
+    });
+    let service_logs = logging.service;
+    let frontend_log = logging.frontend;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let effects = EffectsClient::spawn_tracked(
         EffectsArgs {
@@ -73,6 +82,9 @@ pub async fn spawn_runtime_observers(
     )
     .await?;
     Ok(RuntimeObservers {
+        app_logs,
+        service_logs,
+        frontend_log,
         streams,
         streams_shutdown,
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -83,7 +95,6 @@ pub async fn spawn_runtime_observers(
 pub struct ApplicationObservers {
     pub proxies: ProxiesClient,
     pub app_updater: AppUpdateClient,
-    pub file_logs: Option<FileLogsClient>,
 }
 
 /// Start after the source mutation gate is installed, as in the existing graph.
@@ -93,7 +104,6 @@ pub async fn spawn_application_observers(
     bundle_metadata: BundleMetadata,
     backend: Arc<dyn AppUpdateBackend>,
     events: Arc<dyn AppUpdateEventSink>,
-    logs_dir: PathBuf,
     shutdown: CancellationToken,
     tasks: &TaskTracker,
 ) -> anyhow::Result<ApplicationObservers> {
@@ -123,21 +133,9 @@ pub async fn spawn_application_observers(
         tasks,
     )
     .await?;
-    let file_logs = FileLogsClient::start(logs_dir).await.ok();
-    if let Some(logs) = file_logs.clone() {
-        // Ref's log client exposes no actor cell: a tracked task drains it.
-        let token = shutdown.child_token();
-        tasks.spawn(async move {
-            token.cancelled().await;
-            if let Err(error) = logs.shutdown().await {
-                tracing::warn!(%error, "the application log did not shut down cleanly");
-            }
-        });
-    }
     Ok(ApplicationObservers {
         proxies,
         app_updater,
-        file_logs,
     })
 }
 

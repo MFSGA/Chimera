@@ -2046,7 +2046,7 @@ pub async fn list_log_files(
     client: State<'_, ChimeraClient>,
     source: chimera_contracts::logs::LogSource,
 ) -> chimera_logging::LogResult<Vec<chimera_logging::LogFileInfo>> {
-    client.file_logs()?.list_log_files(source).await
+    client.list_log_files(source).await
 }
 #[tauri::command]
 #[specta::specta]
@@ -2057,7 +2057,6 @@ pub async fn open_log_session(
     request: chimera_logging::OpenLogs,
 ) -> chimera_logging::LogResult<chimera_logging::LogSession> {
     client
-        .file_logs()?
         .open_log_session(source, window.label().to_owned(), request)
         .await
 }
@@ -2070,7 +2069,6 @@ pub async fn query_logs(
     request: chimera_logging::QueryLogs,
 ) -> chimera_logging::LogResult<chimera_logging::LogPage> {
     client
-        .file_logs()?
         .query_logs(source, window.label().to_owned(), request)
         .await
 }
@@ -2083,7 +2081,6 @@ pub async fn query_logs_summary(
     request: chimera_core::client::logs::QueryLogSummary,
 ) -> chimera_logging::LogResult<chimera_core::client::logs::LogPageSummary> {
     client
-        .file_logs()?
         .query_logs_summary(source, window.label().to_owned(), request)
         .await
 }
@@ -2096,7 +2093,6 @@ pub async fn close_log_session(
     session: String,
 ) -> chimera_logging::LogResult<()> {
     client
-        .file_logs()?
         .close_log_session(source, window.label().to_owned(), session)
         .await
 }
@@ -2105,10 +2101,10 @@ pub async fn close_log_session(
 #[specta::specta]
 pub fn report_frontend_events(
     window: tauri::WebviewWindow,
+    client: State<'_, ChimeraClient>,
     batch: chimera_core::client::frontend_events::FrontendEventBatch,
 ) {
-    use chimera_core::client::frontend_events::{TracingFrontendLogSink, report};
-    report(&TracingFrontendLogSink, window.label(), batch);
+    client.report_frontend_events(window.label(), batch);
 }
 
 #[tauri::command]

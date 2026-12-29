@@ -76,6 +76,7 @@ pub use runtime::RuntimePaths;
 pub(crate) use chimera_core::client::composition::LegacyBridgeSet;
 
 pub(crate) struct ClientSetupArgs {
+    pub(crate) logging: chimera_core::client::logs::LoggingSetup,
     pub(crate) storage: chimera_core::storage::Storage,
     pub(crate) paths: chimera_paths::PathResolver,
     pub runtime_paths: RuntimePaths,
@@ -349,6 +350,7 @@ impl chimera_contracts::net::SelfProxyPortSource for NoSelfProxyPort {
 impl ChimeraClient {
     pub(crate) fn try_new_with_args(args: ClientSetupArgs) -> anyhow::Result<Self> {
         let ClientSetupArgs {
+            logging,
             storage,
             paths,
             runtime_paths,
@@ -398,7 +400,7 @@ impl ChimeraClient {
         )?;
         let observers = tauri::async_runtime::block_on(
             chimera_core::client::composition::spawn_runtime_observers(
-                paths.app_logs_dir().join("core").into_std_path_buf(),
+                logging,
                 &typed.application.get_typed(),
                 &typed.clash_config.get()?,
                 core_v2.clone(),
@@ -475,14 +477,12 @@ impl ChimeraClient {
                 bundle_metadata.clone(),
                 app_update_backend,
                 app_update_events,
-                paths.app_logs_dir().into_std_path_buf(),
                 shutdown.clone(),
                 &tasks,
             ),
         )?;
         let proxies = owners.proxies;
         let app_updater = owners.app_updater;
-        let file_logs = owners.file_logs;
         let changelog_http = (host_adapters.changelog_http)(self_proxy_port);
         let icons = chimera_core::service::icon::IconService::new(
             paths.clone(),
@@ -497,7 +497,9 @@ impl ChimeraClient {
             core,
             Some(core_v2),
             Some(service_v2),
-            file_logs,
+            observers.app_logs,
+            observers.service_logs,
+            observers.frontend_log,
             streams,
             streams_shutdown,
             proxies,
@@ -622,6 +624,16 @@ impl ChimeraClient {
             .expect("test effects actor should start")
         };
 
+        let resolved_paths = chimera_paths::PathResolver::with_base_dirs(
+            utf8_path(paths.app_config_dir().to_path_buf()).unwrap(),
+            utf8_path(paths.app_data_dir().to_path_buf()).unwrap(),
+        );
+        let logging = chimera_core::client::logs::test_setup(
+            resolved_paths.app_logs_dir().into_std_path_buf(),
+            log_store.unwrap_or_else(|| {
+                Box::new(chimera_core::logs::UnavailableCoreLogStore("test".into()))
+            }),
+        );
         let streams_shutdown = tokio_util::sync::CancellationToken::new();
         let streams_tasks = tokio_util::task::TaskTracker::new();
         let streams = chimera_core::clash::ws::StreamsClient::spawn(
@@ -631,9 +643,7 @@ impl ChimeraClient {
             .await
             .unwrap(),
             chimera_core::logs::CoreLogsClient::spawn(
-                log_store.unwrap_or_else(|| {
-                    Box::new(chimera_core::logs::UnavailableCoreLogStore("test".into()))
-                }),
+                logging.core,
                 Default::default(),
                 streams_shutdown.clone(),
                 &streams_tasks,
@@ -659,16 +669,17 @@ impl ChimeraClient {
                 &test_profile_dir.path().join("rpc-test-storage.redb"),
             )
             .unwrap(),
-            chimera_paths::PathResolver::with_base_dirs(
-                utf8_path(paths.app_config_dir().to_path_buf()).unwrap(),
-                utf8_path(paths.app_data_dir().to_path_buf()).unwrap(),
-            ),
+            resolved_paths,
             typed,
             core_lifecycle,
             core,
             None,
             None,
-            None,
+            chimera_logging::LogsClient::start(logging.files, logging.clock)
+                .await
+                .unwrap(),
+            logging.service,
+            logging.frontend,
             streams,
             streams_shutdown,
             proxies,
@@ -722,7 +733,9 @@ impl ChimeraClient {
         core: Arc<dyn CoreLifecyclePort>,
         core_api: Option<CoreClientV2>,
         service_actor: Option<ServiceClient>,
-        file_logs: Option<chimera_core::client::logs::FileLogsClient>,
+        app_logs: chimera_logging::LogsClient,
+        service_logs: Arc<dyn chimera_core::client::logs::ServiceLogsPort>,
+        frontend_log: Arc<dyn chimera_core::client::frontend_events::FrontendLogSink>,
         streams: chimera_core::clash::ws::StreamsClient,
         streams_shutdown: tokio_util::sync::CancellationToken,
         proxies: chimera_core::proxies::ProxiesClient,
@@ -790,7 +803,9 @@ impl ChimeraClient {
                     core,
                     shutdown,
                     tasks,
-                    file_logs,
+                    app_logs,
+                    service_logs,
+                    frontend_log,
                     streams,
                     streams_shutdown,
                     proxies,
@@ -2213,21 +2228,66 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn frontend_reports_require_log_write_and_a_valid_batch() {
+        use chimera_contracts::auth::{Grant, Principal, Role};
+        use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
+        use chimera_rpc_protocol::{AuthContext, RpcOwner};
+
+        let (client, _) = recording_client(false).await;
+        let rpc = client.rpc().unwrap();
+        let report = |role, params| {
+            let caller = RpcCaller::new(
+                AuthContext::new(
+                    Principal::Token {
+                        id: "test-id".into(),
+                        name: "fixture".into(),
+                    },
+                    Grant::Role(role),
+                ),
+                RpcOwner::new("fixture".into()),
+            );
+            rpc.call(RpcTransport::Http, "report_frontend_events", caller, params)
+        };
+        let batch = serde_json::json!({"batch":{"events":[{
+            "kind":"unhandled_rejection", "level":"error", "message":"boom",
+            "error_name":null, "stack":null, "causes":[], "component_stack":null,
+            "fingerprint":"x", "count":1, "first_seen_ms":0, "last_seen_ms":0,
+            "route":"/main/dashboard"
+        }],"dropped":0}});
+        assert_eq!(
+            report(Role::Operator, batch.clone())
+                .await
+                .unwrap_err()
+                .kind,
+            "forbidden"
+        );
+        assert!(report(Role::Admin, batch).await.unwrap().is_null());
+        let malformed = serde_json::json!({"batch":{"events":[{"kind":"unknown"}], "dropped":0}});
+        assert_eq!(
+            report(Role::Admin, malformed).await.unwrap_err().kind,
+            "invalid_params"
+        );
+        client.request_shutdown();
+        client.tasks().wait().await;
+    }
+
+    #[tokio::test]
     async fn shared_rpc_log_sessions_keep_transport_owner_and_summary_privacy() {
         use chimera_contracts::auth::{Grant, Principal, Role};
         use chimera_rpc::{audit::RpcTransport, registry::RpcCaller};
         use chimera_rpc_protocol::{AuthContext, RpcOwner};
-        let (mut client, _) = recording_client(false).await;
-        let dir = tempfile::tempdir().unwrap();
+        let (client, _) = recording_client(false).await;
+        let dir = client.rpc().unwrap().dependencies().paths.app_logs_dir();
+        assert!(
+            dir.as_std_path()
+                .starts_with(client.inner._test_profile_dir.as_ref().unwrap().path())
+        );
+        std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
-            dir.path().join("clash-chimera.2026-11-26.app.log"),
+            dir.join("clash-chimera.2026-11-26.app.log"),
             "{\"level\":\"INFO\",\"fields\":{\"message\":\"private-log-sentinel\"}}\n",
         )
         .unwrap();
-        let logs = chimera_core::client::logs::FileLogsClient::start(dir.path().to_path_buf())
-            .await
-            .unwrap();
-        client.configure_test_inner(|inner| inner.shared.test_set_file_logs(logs.clone()));
         let rpc = client.rpc().unwrap();
         let owner = RpcCaller::desktop("owner");
         let other = RpcCaller::desktop("other");
@@ -2322,7 +2382,9 @@ pub(crate) mod tests {
         )
         .await
         .unwrap();
-        logs.shutdown().await.unwrap();
+        client.inner.shared.test_shutdown_app_logs().await.unwrap();
+        client.request_shutdown();
+        client.tasks().wait().await;
     }
 
     #[tokio::test]

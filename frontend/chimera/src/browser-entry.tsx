@@ -29,6 +29,7 @@ import {
   useBrowserLogout,
 } from './components/auth/browser-rpc-provider';
 import { useCapabilities } from './components/auth/capabilities';
+import { reactRootErrorOptions } from './services/error-reporting';
 
 const titles: Record<BrowserPath, () => string> = {
   '/main/dashboard': m.webui_dashboard,
@@ -276,7 +277,7 @@ export function mountBrowser() {
       logs,
     ]),
   });
-  createRoot(document.getElementById('root')!).render(
+  createRoot(document.getElementById('root')!, reactRootErrorOptions).render(
     <StrictMode>
       <RouterProvider router={router} />
     </StrictMode>,

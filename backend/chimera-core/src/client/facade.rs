@@ -66,7 +66,9 @@ pub struct ClientParts {
     pub core: Arc<dyn CoreLifecyclePort>,
     pub shutdown: tokio_util::sync::CancellationToken,
     pub tasks: tokio_util::task::TaskTracker,
-    pub file_logs: Option<crate::client::logs::FileLogsClient>,
+    pub app_logs: chimera_logging::LogsClient,
+    pub service_logs: Arc<dyn super::logs::ServiceLogsPort>,
+    pub frontend_log: Arc<dyn super::frontend_events::FrontendLogSink>,
     pub streams: crate::clash::ws::StreamsClient,
     pub streams_shutdown: tokio_util::sync::CancellationToken,
     pub proxies: crate::proxies::ProxiesClient,
@@ -121,7 +123,9 @@ pub(super) struct ChimeraClientInner {
     core: Arc<dyn CoreLifecyclePort>,
     pub(super) shutdown: tokio_util::sync::CancellationToken,
     pub(super) tasks: tokio_util::task::TaskTracker,
-    file_logs: Option<crate::client::logs::FileLogsClient>,
+    pub(super) app_logs: chimera_logging::LogsClient,
+    pub(super) service_logs: Arc<dyn super::logs::ServiceLogsPort>,
+    pub(super) frontend_log: Arc<dyn super::frontend_events::FrontendLogSink>,
     pub(super) core_logs: crate::logs::query::CoreLogReader,
     pub(super) streams: crate::clash::ws::StreamsClient,
     streams_shutdown: tokio_util::sync::CancellationToken,
@@ -222,7 +226,9 @@ impl ChimeraClient {
                 activity: parts.activity,
                 shutdown: parts.shutdown,
                 tasks: parts.tasks,
-                file_logs: parts.file_logs,
+                app_logs: parts.app_logs,
+                service_logs: parts.service_logs,
+                frontend_log: parts.frontend_log,
                 core_logs: crate::logs::query::CoreLogReader::new(parts.streams.core_logs()),
                 streams: parts.streams,
                 streams_shutdown: parts.streams_shutdown,
@@ -390,10 +396,8 @@ impl ChimeraClient {
         &self.inner.typed_profiles
     }
     #[cfg(feature = "test-support")]
-    pub fn test_set_file_logs(&mut self, value: crate::client::logs::FileLogsClient) {
-        Arc::get_mut(&mut self.inner)
-            .expect("one shared fixture owner")
-            .file_logs = Some(value);
+    pub async fn test_shutdown_app_logs(&self) -> chimera_logging::LogResult<()> {
+        self.inner.app_logs.shutdown().await
     }
 
     #[cfg(feature = "test-support")]
@@ -704,13 +708,6 @@ impl ChimeraClient {
         task: impl std::future::Future<Output = ()> + Send + 'static,
     ) -> bool {
         crate::client::app_lifecycle::spawn_tracked(&self.inner.shutdown, &self.inner.tasks, task)
-    }
-
-    pub fn file_logs(&self) -> chimera_logging::LogResult<&crate::client::logs::FileLogsClient> {
-        self.inner
-            .file_logs
-            .as_ref()
-            .ok_or(chimera_logging::LogError::Unavailable)
     }
 
     pub fn streams(&self) -> &crate::clash::ws::StreamsClient {
@@ -1189,8 +1186,15 @@ mod tests {
         ))
         .await
         .unwrap();
-        let logs = crate::logs::CoreLogsClient::spawn(
+        let logging = crate::client::logs::test_setup(
+            paths.app_logs_dir().into_std_path_buf(),
             Box::new(crate::logs::UnavailableCoreLogStore("test".into())),
+        );
+        let app_logs = chimera_logging::LogsClient::start(logging.files, logging.clock)
+            .await
+            .unwrap();
+        let logs = crate::logs::CoreLogsClient::spawn(
+            logging.core,
             Default::default(),
             streams_shutdown.clone(),
             &tasks,
@@ -1256,7 +1260,9 @@ mod tests {
             core: Arc::new(Port),
             shutdown: shutdown.clone(),
             tasks: tasks.clone(),
-            file_logs: None,
+            app_logs,
+            service_logs: logging.service,
+            frontend_log: logging.frontend,
             streams,
             streams_shutdown: streams_shutdown.clone(),
             proxies,

@@ -4,6 +4,8 @@
 //! single request and keeps no state between requests. Log rotation bounds
 //! the disk use of everything that passes.
 
+use super::ChimeraClient;
+
 /// The target every frontend event is logged under. It shares the app's
 /// configured log level through the `clash_chimera` prefix.
 pub const FRONTEND_LOG_TARGET: &str = "clash_chimera::frontend";
@@ -257,13 +259,19 @@ fn fallback_fingerprint(event: &FrontendEvent) -> String {
 }
 
 /// Sanitizes `batch` and writes it to `sink` on behalf of `owner`.
-pub fn report(sink: &dyn FrontendLogSink, owner: &str, batch: FrontendEventBatch) {
+pub(crate) fn report(sink: &dyn FrontendLogSink, owner: &str, batch: FrontendEventBatch) {
     let (events, dropped) = sanitize(batch);
     for event in &events {
         sink.write(owner, event);
     }
     if dropped > 0 {
         sink.dropped(owner, dropped);
+    }
+}
+
+impl ChimeraClient {
+    pub fn report_frontend_events(&self, owner: &str, batch: FrontendEventBatch) {
+        report(self.inner.frontend_log.as_ref(), owner, batch);
     }
 }
 

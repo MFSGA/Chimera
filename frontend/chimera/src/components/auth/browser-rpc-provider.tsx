@@ -44,6 +44,9 @@ export function BrowserRpcProvider({
     <QueryClientProvider client={session.queryClient}>
       <AuthBootstrapGate
         describe={session.describe}
+        reportFrontendEvents={async (batch) => {
+          if (session.isActive()) await session.rpc.reportFrontendEvents(batch);
+        }}
         queryClient={session.queryClient}
         navigateToLogin={session.revoke}
         reload={session.reload}

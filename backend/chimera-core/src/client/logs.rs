@@ -1,13 +1,12 @@
+use super::ChimeraClient;
 use async_trait::async_trait;
 use chimera_contracts::logs::LogSource;
-use chimera_ipc::{api::log::OwnedLogRequest, client::shortcuts::Client as IpcClient};
+use chimera_ipc::{api::log::OwnedLogRequest, client::Client as IpcClient};
 use chimera_logging::*;
-use chimera_observers::logs::{CoreLogExport, CoreLogResult};
+use chimera_observers::logs::{CoreLogExport, CoreLogResult, CoreLogStore};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::{sync::Arc, time::Duration};
-
-use super::ChimeraClient;
 
 /// Public filter for app/service log summaries without text or target substring search.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type, PartialEq, Eq)]
@@ -18,7 +17,7 @@ pub struct LogFilterSummary {
     pub to_ms: Option<i64>,
 }
 
-/// Public query parameters for [`NyanpasuClient::query_logs_summary`].
+/// Public query parameters for [`ChimeraClient::query_logs_summary`].
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(deny_unknown_fields)]
 pub struct QueryLogSummary {
@@ -152,6 +151,13 @@ impl From<LogPage> for LogPageSummary {
     }
 }
 
+pub struct LoggingSetup {
+    pub core: Box<dyn CoreLogStore>,
+    pub files: Arc<dyn LogFiles>,
+    pub clock: Arc<dyn Clock>,
+    pub service: Arc<dyn ServiceLogsPort>,
+    pub frontend: Arc<dyn super::frontend_events::FrontendLogSink>,
+}
 #[async_trait]
 pub trait ServiceLogsPort: Send + Sync + 'static {
     async fn catalog(&self) -> LogResult<Vec<LogFileInfo>>;
@@ -160,11 +166,11 @@ pub trait ServiceLogsPort: Send + Sync + 'static {
     async fn close(&self, owner: String, session: String) -> LogResult<()>;
 }
 pub struct IpcServiceLogs {
-    client: &'static IpcClient,
+    client: IpcClient,
     instance: String,
 }
 impl IpcServiceLogs {
-    pub fn new(client: &'static IpcClient) -> Self {
+    pub fn new(client: IpcClient) -> Self {
         Self {
             client,
             instance: uuid::Uuid::new_v4().to_string(),
@@ -175,7 +181,7 @@ impl IpcServiceLogs {
     }
     async fn bounded<T>(
         &self,
-        future: impl std::future::Future<Output = Result<T, chimera_ipc::client::ClientError>>,
+        future: impl std::future::Future<Output = chimera_ipc::client::Result<T>>,
     ) -> LogResult<T> {
         tokio::time::timeout(Duration::from_secs(5), future)
             .await
@@ -193,10 +199,6 @@ impl ServiceLogsPort for IpcServiceLogs {
         self.bounded(self.client.log_files()).await?
     }
     async fn open(&self, owner: String, request: OpenLogs) -> LogResult<LogSession> {
-        let status = self.bounded(self.client.status()).await?;
-        if status.log_query_version != Some(chimera_ipc::api::log::LOG_QUERY_VERSION) {
-            return Err(LogError::Unsupported);
-        }
         self.bounded(self.client.open_logs(&OwnedLogRequest {
             owner: self.owner(owner),
             request,
@@ -222,34 +224,11 @@ impl ChimeraClient {
     pub async fn export_core_logs(&self, home: Option<String>) -> CoreLogResult<CoreLogExport> {
         self.inner.core_logs.export(home).await
     }
-}
-
-#[derive(Clone)]
-pub struct FileLogsClient {
-    app_logs: LogsClient,
-    service_logs: Arc<dyn ServiceLogsPort>,
-}
-impl FileLogsClient {
-    pub async fn start(directory: std::path::PathBuf) -> LogResult<Self> {
-        let app_logs = LogsClient::start(
-            Arc::new(FsLogFiles::new(directory, "clash-chimera".into())),
-            Arc::new(MonotonicClock::default()),
-        )
-        .await?;
-        Ok(Self {
-            app_logs,
-            service_logs: Arc::new(IpcServiceLogs::new(IpcClient::service_default())),
-        })
-    }
-
-    pub async fn shutdown(&self) -> LogResult<()> {
-        self.app_logs.shutdown().await
-    }
 
     pub async fn list_log_files(&self, source: LogSource) -> LogResult<Vec<LogFileInfo>> {
         match source {
-            LogSource::App => self.app_logs.catalog().await,
-            LogSource::Service => self.service_logs.catalog().await,
+            LogSource::App => self.inner.app_logs.catalog().await,
+            LogSource::Service => self.inner.service_logs.catalog().await,
         }
     }
     pub async fn open_log_session(
@@ -259,8 +238,8 @@ impl FileLogsClient {
         request: OpenLogs,
     ) -> LogResult<LogSession> {
         match source {
-            LogSource::App => self.app_logs.open(owner, request).await,
-            LogSource::Service => self.service_logs.open(owner, request).await,
+            LogSource::App => self.inner.app_logs.open(owner, request).await,
+            LogSource::Service => self.inner.service_logs.open(owner, request).await,
         }
     }
     pub async fn query_logs(
@@ -270,8 +249,8 @@ impl FileLogsClient {
         request: QueryLogs,
     ) -> LogResult<LogPage> {
         match source {
-            LogSource::App => self.app_logs.query(owner, request).await,
-            LogSource::Service => self.service_logs.query(owner, request).await,
+            LogSource::App => self.inner.app_logs.query(owner, request).await,
+            LogSource::Service => self.inner.service_logs.query(owner, request).await,
         }
     }
     pub async fn query_logs_summary(
@@ -291,9 +270,36 @@ impl FileLogsClient {
         session: String,
     ) -> LogResult<()> {
         match source {
-            LogSource::App => self.app_logs.close(owner, session).await,
-            LogSource::Service => self.service_logs.close(owner, session).await,
+            LogSource::App => self.inner.app_logs.close(owner, session).await,
+            LogSource::Service => self.inner.service_logs.close(owner, session).await,
         }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_setup(directory: std::path::PathBuf, core: Box<dyn CoreLogStore>) -> LoggingSetup {
+    struct Unavailable;
+    #[async_trait]
+    impl ServiceLogsPort for Unavailable {
+        async fn catalog(&self) -> LogResult<Vec<LogFileInfo>> {
+            Err(LogError::Unsupported)
+        }
+        async fn open(&self, _: String, _: OpenLogs) -> LogResult<LogSession> {
+            Err(LogError::Unsupported)
+        }
+        async fn query(&self, _: String, _: QueryLogs) -> LogResult<LogPage> {
+            Err(LogError::Unsupported)
+        }
+        async fn close(&self, _: String, _: String) -> LogResult<()> {
+            Ok(())
+        }
+    }
+    LoggingSetup {
+        core,
+        files: Arc::new(FsLogFiles::new(directory, "clash-chimera".into())),
+        clock: Arc::new(MonotonicClock::default()),
+        service: Arc::new(Unavailable),
+        frontend: Arc::new(super::frontend_events::TracingFrontendLogSink),
     }
 }
 
