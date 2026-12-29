@@ -1,9 +1,8 @@
 import {
-  commands,
   invokeMutation,
   isTauri,
   mutations,
-  unwrapResult,
+  nativeCommands as rpc,
   type ProfileItem_Serialize,
 } from '@chimera/interface';
 import EditDocumentOutlineRounded from '~icons/material-symbols/edit-document-outline-rounded';
@@ -26,7 +25,7 @@ export default function FileSection({
 }) {
   const task = useBlockTask(`open-profile-editor-${profile.uid}`, async () => {
     try {
-      unwrapResult(await commands.createEditorWindow('profile', profile.uid));
+      await rpc.createEditorWindow('profile', profile.uid);
     } catch (error) {
       await message(formatError(error), {
         title: m.common_error(),

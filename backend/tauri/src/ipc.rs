@@ -35,7 +35,7 @@ use crate::{
     utils::{dirs, resolve},
 };
 
-type Result<T = ()> = StdResult<T, IpcError>;
+pub(crate) type Result<T = ()> = StdResult<T, IpcError>;
 
 #[derive(specta::Type, serde::Serialize)]
 pub struct GetSysProxyResponse {
@@ -489,29 +489,6 @@ pub struct RemoteAccessDegradation {
 pub enum RemoteAccessDegradationReason {
     HttpServerUnavailable,
     LocalSocketUnavailable,
-}
-
-// Keep the existing typed command for older desktop views until all of
-// their generated mutations use the unified command transport.
-#[tauri::command]
-#[specta::specta]
-pub async fn open_native_file_dialog(
-    app_handle: AppHandle,
-    window: tauri::Window,
-    webview: tauri::Webview,
-    title: Option<String>,
-    filters: Vec<system::os::FileDialogFilter>,
-) -> Result<Option<String>> {
-    let answer = crate::unified_rpc::native::call_rpc(
-        app_handle,
-        window,
-        webview,
-        "open_native_file_dialog".into(),
-        chimera_rpc_protocol::RpcValue(serde_json::json!({ "title": title, "filters": filters })),
-    )
-    .await
-    .map_err(|error| IpcError::Custom(error.message))?;
-    Ok(serde_json::from_value(answer.0).context("invalid file dialog reply")?)
 }
 
 #[tauri::command]

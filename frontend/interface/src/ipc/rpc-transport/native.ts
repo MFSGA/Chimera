@@ -1,4 +1,5 @@
 import type {
+  EditorWindowType,
   FileDialogFilter,
   NativeDialogButtons,
   NativeDialogKind,
@@ -20,6 +21,17 @@ async function invoke<T>(method: string, params?: Record<string, unknown>) {
 }
 
 export const nativeCommands = {
+  saveWindowSizeState: (label: string) =>
+    invoke<null>('save_window_size_state', { label }),
+  createMainWindow: () => invoke<null>('create_main_window'),
+  createDebugTrayMenuWindow: () =>
+    invoke<null>('create_debug_tray_menu_window'),
+  createEditorWindow: (windowType: EditorWindowType, uid: string | null) =>
+    invoke<null>('create_editor_window', { windowType, uid }),
+  createLegacyWindow: () => invoke<null>('create_legacy_window'),
+  reportWindowReady: () => invoke<null>('report_window_ready'),
+  restartApplication: () => invoke<null>('restart_application'),
+  quitApplication: () => invoke<void>('quit_application'),
   readClipboardText: () => invoke<string>('read_clipboard_text'),
   writeClipboardText: (text: string) =>
     invoke<null>('write_clipboard_text', { text }),

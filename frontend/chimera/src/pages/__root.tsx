@@ -2,8 +2,8 @@ import {
   commands,
   isTauri,
   RootProvider,
+  nativeCommands as rpc,
   setMutationDegradationHandler,
-  unwrapResult,
   useSettings,
   type Degradation,
   type DegradationPhase,
@@ -46,12 +46,9 @@ const appWindow = getCurrentWebviewWindow();
 // The backend owns window visibility and reveals it only after this handshake.
 function reportWindowReady() {
   if (!isTauri()) return;
-  void commands
-    .reportWindowReady()
-    .then(unwrapResult)
-    .catch((error) => {
-      console.error('failed to report the window ready', error);
-    });
+  void rpc.reportWindowReady().catch((error) => {
+    console.error('failed to report the window ready', error);
+  });
 }
 
 export const Catch = ({ error }: ErrorComponentProps) => {

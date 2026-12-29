@@ -1,6 +1,5 @@
 import {
-  commands,
-  unwrapResult,
+  nativeCommands as rpc,
   useSetting,
   type WindowType,
 } from '@chimera/interface';
@@ -38,9 +37,9 @@ export const useUiSwitch = () => {
 
       await saveCurrentWindowState();
       if (target === 'main') {
-        unwrapResult(await commands.createMainWindow());
+        await rpc.createMainWindow();
       } else {
-        unwrapResult(await commands.createLegacyWindow());
+        await rpc.createLegacyWindow();
       }
 
       const targetWindow = await waitForWindow(targetLabel);
