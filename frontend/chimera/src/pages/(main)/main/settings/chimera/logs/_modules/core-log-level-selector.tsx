@@ -1,25 +1,21 @@
-import { useClashConfig } from '@chimera/interface';
-import { Button } from '@chimera/ui/button';
+import { useClashConfig, type LogLevel } from '@chimera/interface';
 import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from '@chimera/ui/dropdown-menu';
-import ArrowForwardIosRounded from '~icons/material-symbols/arrow-forward-ios-rounded';
-import { useMemo } from 'react';
-import { useLockFn } from '@/hooks/use-lock-fn';
-import * as m from '@/paraglide/messages';
+  Item,
+  ItemContent,
+  ItemTitle,
+  ItemTrailing,
+} from '@chimera/ui/item-group';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@chimera/ui/select';
+import { useCallback, useMemo } from 'react';
+import { m } from '@/paraglide/messages';
 import { formatError } from '@/utils';
 import { message } from '@/utils/notification';
-import {
-  ItemContainer,
-  ItemLabel,
-  ItemLabelDescription,
-  ItemLabelText,
-  SettingsCard,
-  SettingsCardContent,
-} from '../../../_modules/settings-card';
 
 const LOG_LEVEL_OPTIONS = {
   debug: 'Debug',
@@ -38,55 +34,48 @@ export default function CoreLogLevelSelector() {
   );
 
   const disabled = !value || upsert.isPending || query.isError;
-  const handleLogLevelChange = useLockFn(async (level: string) => {
-    if (disabled || value === level) return;
-    try {
-      await upsert.mutateAsync({ 'log-level': level });
-      await query.refetch();
-    } catch (error) {
-      await message(formatError(error), { kind: 'error' });
-    }
-  });
+  const handleLogLevelChange = useCallback(
+    async (value: string) => {
+      if (disabled) return;
+      try {
+        await upsert.mutateAsync({
+          'log-level': value as LogLevel,
+        });
+      } catch (error) {
+        await message(formatError(error), { kind: 'error' });
+      }
+    },
+    [disabled, upsert],
+  );
 
   return (
-    <SettingsCard data-slot="log-level-selector-card">
-      <DropdownMenu align="end">
-        <DropdownMenuTrigger asChild>
-          <SettingsCardContent data-slot="log-level-selector-trigger" asChild>
-            <Button
-              disabled={disabled}
-              className="text-on-surface! h-auto w-full rounded-none px-5 text-left text-base"
-            >
-              <ItemContainer>
-                <ItemLabel>
-                  <ItemLabelText>
-                    {m.settings_clash_settings_log_level_label()}
-                  </ItemLabelText>
+    <Item data-slot="core-log-level-selector">
+      <ItemContent>
+        <ItemTitle>{m.settings_clash_settings_log_level_label()}</ItemTitle>
+      </ItemContent>
 
-                  <ItemLabelDescription>
-                    {value ? LOG_LEVEL_OPTIONS[value] : null}
-                  </ItemLabelDescription>
-                </ItemLabel>
+      <ItemTrailing>
+        <Select
+          variant="chip"
+          disabled={disabled}
+          value={value}
+          onValueChange={(level) => handleLogLevelChange(level)}
+        >
+          <SelectTrigger
+            aria-label={m.settings_clash_settings_log_level_label()}
+          >
+            <SelectValue />
+          </SelectTrigger>
 
-                <ArrowForwardIosRounded />
-              </ItemContainer>
-            </Button>
-          </SettingsCardContent>
-        </DropdownMenuTrigger>
-
-        <DropdownMenuContent sideOffset={-16} alignOffset={16}>
-          {Object.entries(LOG_LEVEL_OPTIONS).map(([key, label]) => (
-            <DropdownMenuCheckboxItem
-              disabled={disabled}
-              checked={value === key}
-              key={key}
-              onSelect={() => void handleLogLevelChange(key)}
-            >
-              {label}
-            </DropdownMenuCheckboxItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </SettingsCard>
+          <SelectContent>
+            {Object.entries(LOG_LEVEL_OPTIONS).map(([key, message]) => (
+              <SelectItem key={key} value={key}>
+                {message}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </ItemTrailing>
+    </Item>
   );
 }

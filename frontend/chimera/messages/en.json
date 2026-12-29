@@ -199,6 +199,7 @@
   "settings_debug_utils_open_log_directory": "Open Log Directory",
   "settings_chimera_logs": "Log Settings",
   "settings_chimera_max_log_files_label": "Max Log Files",
+  "settings_logs_min_budget": "At least twice the rotation size (currently {min}).",
   "settings_logs_presets": "Presets for {label}",
   "settings_logs_use_value": "Use {value}",
   "settings_logs_default": "Default",

@@ -84,7 +84,7 @@ describe('main clash settings reference layout', () => {
         ),
         logLevelDirect: Boolean(
           patchGroup?.querySelector(
-            ':scope > [data-slot="log-level-selector-card"]',
+            ':scope > [data-slot="core-log-level-selector"]',
           ),
         ),
         portDirectCards: directCards(portGroup),
@@ -132,6 +132,9 @@ describe('main clash settings reference layout', () => {
       JSON.stringify(state, null, 2),
     );
     assert.equal(state.tunStackDirect, true, JSON.stringify(state, null, 2));
+    await displayedElement(
+      '[data-slot="core-log-level-selector"] [role="combobox"]',
+    );
     assert.equal(state.logLevelDirect, true, JSON.stringify(state, null, 2));
     assert.equal(state.portDirectCards, 1, JSON.stringify(state, null, 2));
     assert.equal(state.fieldDirectCards, 1, JSON.stringify(state, null, 2));

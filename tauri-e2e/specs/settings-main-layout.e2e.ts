@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { displayedElement } from './interaction.js';
+import { Key } from 'webdriverio';
+import { clickElement, displayedElement } from './interaction.js';
 import { ensureMainWindow, openMainRoute } from './main-window.js';
 
 // See docs/testing/contracts/settings-navigation.md.
@@ -379,7 +380,7 @@ describe('main settings reference layout', () => {
     );
   });
 
-  it('opens the reference log settings and exposes labeled storage sliders', async () => {
+  it('opens the reference log settings and exposes labeled storage inputs and presets', async () => {
     const section = await openSettingsSection('/main/settings/chimera/logs');
     for (const slot of [
       'app-log-settings-container',
@@ -390,12 +391,31 @@ describe('main settings reference layout', () => {
     ]) {
       await section(slot);
     }
-    const storage = await section('core-log-storage-config-card');
-    const sliders = await storage.$$('input[type="range"]');
-    assert.equal(await sliders.length, 2);
-    for (const slider of sliders) {
-      assert.ok(await slider.getAttribute('aria-label'));
+    const storage = await section('core-log-settings-container');
+    const inputs = await storage.$$('input[role="combobox"]');
+    assert.equal(await inputs.length, 2);
+    const labels = ['内核日志轮转大小', '内核日志存储上限'];
+    const values: number[] = [];
+    for (const [index, label] of labels.entries()) {
+      const input = inputs[index];
+      await input.waitForDisplayed();
+      await input.waitForEnabled();
+      assert.equal(await input.getAttribute('aria-label'), label);
+      const value = await input.getValue();
+      assert.match(value, /^\d+$/);
+      values.push(Number(value));
     }
+    assert.ok(values[0] >= 4);
+    assert.ok(values[1] >= 2 * values[0]);
+
+    const toggle = await storage.$('[data-slot="input-select-toggle"]');
+    await clickElement(toggle);
+    const presets = await displayedElement(
+      '[data-slot="input-select-content"]',
+    );
+    assert.match(await presets.getText(), /\b16\b/);
+    await browser.keys(Key.Escape);
+    await presets.waitForDisplayed({ reverse: true });
   });
 
   for (const [route, title, slot] of [

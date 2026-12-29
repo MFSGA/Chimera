@@ -199,6 +199,7 @@
   "settings_debug_utils_open_log_directory": "開啟日誌路徑",
   "settings_chimera_logs": "日誌設置",
   "settings_chimera_max_log_files_label": "最大日誌文件數量",
+  "settings_logs_min_budget": "至少為輪替大小的兩倍（目前下限為 {min}）",
   "settings_logs_presets": "{label}的預設選項",
   "settings_logs_use_value": "使用 {value}",
   "settings_logs_default": "預設",
