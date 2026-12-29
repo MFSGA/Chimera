@@ -9,6 +9,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  type ReactNode,
 } from 'react';
 
 export const inputContainerVariants = cva(
@@ -283,9 +284,12 @@ export const InputLine = ({ className, ...props }: ComponentProps<'input'>) => {
 
 export type InputProps = ComponentProps<'input'> & {
   label?: string;
+  /** Optional trailing icon, suffix, or action rendered inside the field container. */
+  endAdornment?: ReactNode;
 } & InputContainerVariants;
 
 export const Input = ({
+  endAdornment,
   variant,
   className,
   label,
@@ -293,6 +297,7 @@ export const Input = ({
   onChange,
   ...props
 }: InputProps) => {
+  const hasEndAdornment = endAdornment != null;
   const [haveValue, setHaveValue] = useState(false);
 
   const haveLabel = useMemo(() => {
@@ -355,6 +360,15 @@ export const Input = ({
           onChange={handleChange}
           {...props}
         />
+
+        {hasEndAdornment && (
+          <span
+            data-slot="input-end-adornment"
+            className="text-on-surface-variant flex shrink-0 items-center"
+          >
+            {endAdornment}
+          </span>
+        )}
 
         {label && (
           <>

@@ -70,6 +70,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             enable_builtin_enhanced,
             proxy_layout_column,
             max_log_files,
+            max_log_file_size,
             enable_auto_check_update,
             enable_auto_download_update,
             release_channel,
@@ -115,6 +116,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             enable_builtin_enhanced,
             proxy_layout_column,
             max_log_files,
+            max_log_file_size,
             enable_auto_check_update,
             enable_auto_download_update,
             release_channel,
@@ -233,7 +235,7 @@ mod tests {
         fields
     }
 
-    const REFUSED: [&str; 35] = [
+    const REFUSED: [&str; 36] = [
         "hotkeys",
         "enable_service_mode",
         "core",
@@ -251,6 +253,7 @@ mod tests {
         "enable_builtin_enhanced",
         "proxy_layout_column",
         "max_log_files",
+        "max_log_file_size",
         "enable_auto_check_update",
         "enable_auto_download_update",
         "release_channel",

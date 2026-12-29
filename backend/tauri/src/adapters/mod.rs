@@ -12,3 +12,5 @@ pub(crate) mod icons;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) mod main_thread;
 pub(crate) mod rpc_host;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) mod ui_effects;

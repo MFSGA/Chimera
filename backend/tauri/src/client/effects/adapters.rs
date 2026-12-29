@@ -4,7 +4,9 @@
 //! Chimera locale, logger, widget and tray boundaries. System proxy, PAC and
 //! auto-launch are owned by the reference-aligned `SystemProxyClient`.
 
+use crate::adapters::ui_effects::adapters::TracingLoggerRefresher;
 use chimera_config::application::{I18nLanguage, NetworkStatisticWidgetConfig};
+use chimera_core::client::effects::ports::{LogRotation, LoggerRefresher};
 
 use super::plan::{TrayRefresh, TrayView, WidgetLogoDesired};
 use super::widget::{TauriWidgetController, WidgetController};
@@ -55,14 +57,20 @@ pub(crate) trait ApplicationEffectAdapters: Send + Sync + 'static {
 pub(crate) struct TauriApplicationEffectAdapters {
     app_handle: tauri::AppHandle<tauri::Wry>,
     widget: Arc<TauriWidgetController>,
+    logger: TracingLoggerRefresher,
 }
 
 impl TauriApplicationEffectAdapters {
     pub(crate) fn new(
         app_handle: tauri::AppHandle<tauri::Wry>,
         widget: Arc<TauriWidgetController>,
+        logger: TracingLoggerRefresher,
     ) -> Self {
-        Self { app_handle, widget }
+        Self {
+            app_handle,
+            widget,
+            logger,
+        }
     }
 }
 
@@ -77,7 +85,14 @@ impl ApplicationEffectAdapters for TauriApplicationEffectAdapters {
         &self,
         desired: &super::plan::LoggerDesired,
     ) -> Result<(), EffectAdapterError> {
-        crate::utils::init::refresh_logger((Some(desired.level.clone()), Some(desired.max_files)))
+        self.logger
+            .refresh(
+                Some(desired.level.clone()),
+                Some(LogRotation {
+                    max_files: desired.max_files,
+                    max_file_size: desired.max_file_size,
+                }),
+            )
             .map_err(|error| EffectAdapterError::failed("logger_refresh_failed", error))
     }
 

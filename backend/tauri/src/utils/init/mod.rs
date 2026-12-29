@@ -11,7 +11,6 @@ use crate::{
 };
 
 pub(crate) mod logging;
-pub use logging::refresh_logger;
 
 /// The migration-only child must finish before logging reads preferences,
 /// defaults change the baseline, or any runtime owner opens the databases.

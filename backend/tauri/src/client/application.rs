@@ -18,7 +18,7 @@ use struct_patch::Patch;
 
 use super::ChimeraClient;
 use crate::{
-    bridge::{split_legacy_verge_patch, verge::application_from_legacy},
+    bridge::{split_legacy_verge_patch, verge::apply_legacy_application_patch},
     config::{chimera::IVerge, core::Config},
     core::handle,
     state::{ConditionalReplaceResult, mirror::PreparedTypedReplace},
@@ -596,9 +596,8 @@ async fn patch_legacy_uncoordinated(client: &ChimeraClient, patch: IVerge) -> Re
 
     let application_pair = if let Some(app_patch) = split.application.as_ref() {
         let snapshot = client.inner.shared.application().get().await?;
-        let mut projected = base.clone();
-        projected.patch_config(app_patch.clone());
-        let next = application_from_legacy(&projected)?;
+        let mut next = snapshot.state.clone();
+        apply_legacy_application_patch(&mut next, app_patch);
         Some((snapshot, next))
     } else {
         None

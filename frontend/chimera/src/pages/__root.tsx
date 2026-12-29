@@ -9,6 +9,8 @@ import {
   type DegradationPhase,
 } from '@chimera/interface';
 import { cn } from '@chimera/ui';
+import { FloatingInsetProvider } from '@chimera/ui/floating-inset';
+import { ToastProvider } from '@chimera/ui/toast';
 import { TooltipProvider } from '@chimera/ui/tooltip';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -265,10 +267,14 @@ export default function App() {
           <ExperimentalThemeProvider>
             <CustomCssProvider>
               <TooltipProvider>
-                <ImportUrlProvider>
-                  <SchemeProvider />
-                  <Outlet />
-                </ImportUrlProvider>
+                <FloatingInsetProvider>
+                  <ToastProvider>
+                    <ImportUrlProvider>
+                      <SchemeProvider />
+                      <Outlet />
+                    </ImportUrlProvider>
+                  </ToastProvider>
+                </FloatingInsetProvider>
               </TooltipProvider>
             </CustomCssProvider>
           </ExperimentalThemeProvider>
