@@ -8,12 +8,15 @@ import {
 } from './bindings';
 import {
   CHIMERA_SETTING_QUERY_KEY,
-  CLASH_CORE_QUERY_KEY,
   CLASH_CORE_STATUS_QUERY_KEY,
   CLASH_VERSION_QUERY_KEY,
   CORE_ACTOR_STATUS_QUERY_KEY,
 } from './consts';
 import { restartCoreSidecar } from './core-mutation';
+import { queries } from './query-bindings';
+import { invokeQuery } from './query-options';
+import { RpcFailure } from './rpc-transport/rpc-failure';
+import { detectRuntime } from './rpc-transport/runtime';
 
 export const ClashCores = {
   // clash: 'Clash Premium',
@@ -33,10 +36,14 @@ export type ClashCoresDetail = {
   name: string;
   currentVersion: string;
   latestVersion?: string;
+  versionReadError?: boolean;
 };
 
 export const useClashCores = () => {
   const queryClient = useQueryClient();
+  const coreQueryKey = queries.getCoreVersion('mihomo').queryKey.slice(0, 1);
+  const agentSkillsQueryKey = ['getCoreAgentSkills'];
+  const agentSkillsSummaryQueryKey = ['rpc', 'getCoreAgentSkillsSummary'];
 
   // Both old two-state consumers and ref CoreActor readers need to observe
   // a completed (or uncertain) lifecycle mutation. Never fabricate Running
@@ -51,26 +58,48 @@ export const useClashCores = () => {
   };
 
   const query = useQuery({
-    queryKey: [CLASH_CORE_QUERY_KEY],
+    queryKey: coreQueryKey,
+    // Reading a version runs that core's binary; versions change only through
+    // the update and switch mutations, which refetch them.
+    staleTime: Infinity,
     queryFn: async () => {
+      // A host that offers no version reads (LuCI, headless) refuses every core.
+      let versionsUnsupported = detectRuntime().bridge !== 'tauri';
+
       return await Object.keys(ClashCores).reduce(
         async (acc, key) => {
           const result = await acc;
+          if (versionsUnsupported) {
+            result[key as ClashCore_Serialize] = {
+              name: ClashCores[key as SupportedClashCore],
+              currentVersion: 'N/A',
+            };
+            return result;
+          }
           try {
             const currentVersion =
-              unwrapResult(
-                await commands.getCoreVersion(key as ClashCore_Deserialize),
-              ) ?? 'N/A';
+              (await invokeQuery(
+                queries.getCoreVersion(key as ClashCore_Deserialize),
+              )) ?? 'N/A';
 
             result[key as ClashCore_Serialize] = {
               name: ClashCores[key as SupportedClashCore],
               currentVersion,
             };
           } catch (e) {
+            if (e instanceof RpcFailure && e.envelope.kind === 'unsupported') {
+              versionsUnsupported = true;
+              result[key as ClashCore_Serialize] = {
+                name: ClashCores[key as SupportedClashCore],
+                currentVersion: 'N/A',
+              };
+              return result;
+            }
             console.error('failed to fetch core version', e);
             result[key as ClashCore_Serialize] = {
               name: ClashCores[key as SupportedClashCore],
               currentVersion: 'N/A',
+              versionReadError: true,
             };
           }
           return result;
@@ -88,9 +117,9 @@ export const useClashCores = () => {
         return;
       }
 
-      const currentData = queryClient.getQueryData([
-        CLASH_CORE_QUERY_KEY,
-      ]) as ClashCoresInfo;
+      const currentData = queryClient.getQueryData(
+        coreQueryKey,
+      ) as ClashCoresInfo;
 
       if (currentData && results) {
         const updatedData = { ...currentData };
@@ -106,7 +135,7 @@ export const useClashCores = () => {
           }
         });
 
-        queryClient.setQueryData([CLASH_CORE_QUERY_KEY], updatedData);
+        queryClient.setQueryData(coreQueryKey, updatedData);
       }
       return results;
     },
@@ -117,7 +146,7 @@ export const useClashCores = () => {
       return unwrapResult(await commands.updateCore(core));
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: [CLASH_CORE_QUERY_KEY] });
+      queryClient.invalidateQueries({ queryKey: coreQueryKey });
     },
   });
 
@@ -126,7 +155,7 @@ export const useClashCores = () => {
       return unwrapResult(await commands.changeClashCore(core));
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: [CLASH_CORE_QUERY_KEY] });
+      void queryClient.invalidateQueries({ queryKey: coreQueryKey });
       void queryClient.invalidateQueries({
         queryKey: [CHIMERA_SETTING_QUERY_KEY],
       });
@@ -148,11 +177,33 @@ export const useClashCores = () => {
     await restartCoreSidecar(commands, refreshCoreStatus);
   };
 
+  // An update replaces the binary and the agent skills its archive ships after
+  // `updateCore` resolves, so its caller refetches once the updater is done.
+  const refetchVersions = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: coreQueryKey }),
+      queryClient.invalidateQueries({ queryKey: agentSkillsQueryKey }),
+      queryClient.invalidateQueries({ queryKey: agentSkillsSummaryQueryKey }),
+    ]);
+
   return {
     query,
     updateCore,
     upsert,
     restartSidecar,
     fetchRemote,
+    refetchVersions,
   };
+};
+
+/** The installed version of one core, for views that show only that core. */
+export const useClashCoreVersion = (core?: ClashCore_Serialize | null) => {
+  const options = queries.getCoreVersion(core as ClashCore_Deserialize);
+  return useQuery({
+    queryKey: options.queryKey,
+    queryFn: async () => (await invokeQuery(options)) ?? 'N/A',
+    enabled: !!core && detectRuntime().bridge === 'tauri',
+    // Shares the invalidation of `useClashCores`, whose key prefixes this one.
+    staleTime: Infinity,
+  });
 };

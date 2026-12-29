@@ -93,6 +93,12 @@ impl From<String> for IpcError {
     }
 }
 
+impl From<chimera_runtime_values::runtime_error::RuntimeError> for IpcError {
+    fn from(error: chimera_runtime_values::runtime_error::RuntimeError) -> Self {
+        Self::Anyhow(error.into())
+    }
+}
+
 impl From<chimera_core::client::ClashReadError> for IpcError {
     fn from(error: chimera_core::client::ClashReadError) -> Self {
         Self::Anyhow(error.into())
@@ -1536,18 +1542,6 @@ pub async fn url_delay_test(
 pub async fn get_ipsb_asn(client: State<'_, ChimeraClient>) -> Result<IpsbResponse> {
     let value = client.get_ipsb_asn().await?;
     Ok(serde_json::from_value(value).map_err(anyhow::Error::from)?)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn get_core_version(
-    app_handle: AppHandle,
-    core_type: chimera::ClashCore,
-) -> Result<String> {
-    match resolve::resolve_core_version(&app_handle, &core_type).await {
-        Ok(version) => Ok(version),
-        Err(err) => Err(IpcError::from(err)),
-    }
 }
 
 #[tauri::command]

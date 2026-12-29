@@ -112,6 +112,7 @@ fn is_application_command(method: &str) -> bool {
             | "install_agent_skill"
             | "open_app_config_dir"
             | "open_app_data_dir"
+            | "get_core_version"
             | "open_core_dir"
             | "open_logs_dir"
             | "open_that"

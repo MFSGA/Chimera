@@ -189,6 +189,8 @@
   "settings_clash_core_manager_card_restart_sidecar_success": "重启核心成功",
   "settings_clash_core_manager_card_fetch_remote": "检查更新",
   "settings_clash_core_manager_card_click_to_update": "点击更新",
+  "settings_clash_core_manager_card_version_read_error": "无法读取内核版本",
+  "settings_clash_core_manager_card_reinstall_core": "重新安装内核",
   "settings_clash_core_manager_card_decompressing": "解压中...",
   "settings_clash_core_manager_card_replacing": "替换中...",
   "settings_clash_core_manager_card_restarting": "重启中...",

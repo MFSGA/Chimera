@@ -241,7 +241,7 @@ macro_rules! build_builder {
                 crate::ipc::system::os::open_app_data_dir,
                 crate::ipc::system::core::open_core_dir,
                 crate::ipc::system::os::open_logs_dir,
-                crate::ipc::get_core_version,
+                crate::ipc::system::core::get_core_version,
                 crate::ipc::update_core,
                 crate::ipc::restart_sidecar,
                 crate::ipc::stop_core,

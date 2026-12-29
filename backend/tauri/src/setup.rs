@@ -448,6 +448,9 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         ),
         icon_fetcher: network.clone(),
         network_diagnostics: network,
+        core_versions: Arc::new(chimera_os::core_version::SidecarCoreVersionReader::new(
+            Arc::new(crate::adapters::core_version::TauriCoreVersionExecutableSource),
+        )),
         core_specs: crate::client::reconciler::composition::host_core_spec_resolver(),
         scripts: crate::client::reconciler::composition::host_script_runner_factory(),
         profile_files: {

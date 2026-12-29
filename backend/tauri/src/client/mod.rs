@@ -516,6 +516,7 @@ impl ChimeraClient {
             Some(app_updater),
             Some(changelog_http),
             host_adapters.network_diagnostics,
+            host_adapters.core_versions,
             host_adapters.rule_provider_files,
             icons,
             Some(bundle_metadata),
@@ -696,6 +697,7 @@ impl ChimeraClient {
             None,
             None,
             Arc::new(chimera_contracts::net::MockNetworkDiagnostics::new()),
+            Arc::new(chimera_contracts::core_version::MockCoreVersionReader::new()),
             Arc::new(
                 chimera_profile_io::rule_provider_fs::FsRuleProviderFileReader::new(
                     chimera_paths::PathResolver::with_base_dirs(
@@ -750,6 +752,7 @@ impl ChimeraClient {
         app_updater: Option<AppUpdateClient>,
         changelog_http: Option<Arc<dyn ChangelogHttp>>,
         network_diagnostics: Arc<dyn NetworkDiagnostics>,
+        core_versions: Arc<dyn chimera_contracts::core_version::CoreVersionReader>,
         rule_provider_files: Arc<dyn chimera_contracts::rule_providers::RuleProviderFilePort>,
         icons: chimera_core::service::icon::IconService,
         bundle_metadata: Option<BundleMetadata>,
@@ -797,6 +800,7 @@ impl ChimeraClient {
                     app_updater,
                     changelog_http,
                     network_diagnostics,
+                    core_versions,
                     rule_provider_files,
                     icons,
                     bundle_metadata,
@@ -2788,6 +2792,7 @@ pub(crate) mod tests {
             "install_agent_skill",
             "open_app_config_dir",
             "open_app_data_dir",
+            "get_core_version",
             "open_core_dir",
             "open_logs_dir",
             "open_that",

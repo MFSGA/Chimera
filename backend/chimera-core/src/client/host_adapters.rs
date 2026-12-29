@@ -31,6 +31,7 @@ pub struct ClientHostAdapters {
     pub rule_provider_files: Arc<dyn chimera_contracts::rule_providers::RuleProviderFilePort>,
     pub icon_fetcher: Arc<dyn IconFetcher>,
     pub network_diagnostics: Arc<dyn NetworkDiagnostics>,
+    pub core_versions: Arc<dyn chimera_contracts::core_version::CoreVersionReader>,
     pub core_specs: Arc<CoreSpecResolver>,
     pub scripts: Arc<ScriptRunnerFactory>,
     pub profile_files: Arc<ProfileFileFactory>,

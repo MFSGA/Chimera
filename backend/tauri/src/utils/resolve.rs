@@ -12,7 +12,6 @@ use chimera_core::client::reconciler::startup::StartupOutcome;
 use tauri::{App, AppHandle, Listener, Manager};
 
 use crate::{
-    config::chimera::ClashCore,
     core::{
         handle,
         tray::{self, proxies},
@@ -197,48 +196,6 @@ pub fn resolve_setup(app: &mut App) {
         app.app_handle(),
         tray::TrayWork::REBUILD
     ));
-}
-
-/// Resolve a sidecar version through the same typed OS reader as ref.
-/// The legacy UI's historical `v` prefix remains only at this presentation boundary.
-pub async fn resolve_core_version(
-    _app_handle: &AppHandle,
-    core_type: &ClashCore,
-) -> Result<String> {
-    use chimera_contracts::core_version::CoreVersionReader as _;
-
-    let reader = chimera_os::core_version::SidecarCoreVersionReader::new(std::sync::Arc::new(
-        crate::adapters::core_version::TauriCoreVersionExecutableSource,
-    ));
-    let version = reader.read(*core_type).await?;
-    Ok(format_core_version(core_type, &version))
-}
-
-fn format_core_version(core_type: &ClashCore, version: &str) -> String {
-    match core_type {
-        ClashCore::ClashRs | ClashCore::ChimeraClient => format!("v{version}"),
-        _ => version.to_owned(),
-    }
-}
-
-#[cfg(test)]
-mod core_version_tests {
-    use super::format_core_version;
-    use crate::config::chimera::ClashCore;
-
-    #[test]
-    fn alpha_version_matches_its_manifest_without_a_false_update_badge() {
-        let version = "0.26.3-alpha+sha.229218a";
-
-        assert_eq!(
-            format_core_version(&ClashCore::ChimeraClientAlpha, version),
-            version
-        );
-        assert_eq!(
-            format_core_version(&ClashCore::ChimeraClient, "0.26.3"),
-            "v0.26.3"
-        );
-    }
 }
 
 #[cfg(test)]
