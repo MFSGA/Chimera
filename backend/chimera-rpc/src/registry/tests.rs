@@ -194,7 +194,7 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         .filter(|c| c.handler.is_some())
         .map(|c| c.metadata.name)
         .collect();
-    assert_eq!(linked.len(), 124);
+    assert_eq!(linked.len(), 126);
     for name in [
         "activate_profile",
         "clash_api_delete_connections",
@@ -295,6 +295,7 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         "reorder_profiles_by_list",
         "replace_profile_definition",
         "report_frontend_events",
+        "restart_sidecar",
         "retry_configuration_runtime",
         "rpc_describe",
         "save_profile_file",
@@ -308,6 +309,7 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         "set_proxy_group_layout",
         "set_storage_item",
         "status_service",
+        "stop_core",
         "update_profile",
         "update_proxy_provider",
         "get_http_server_status",
@@ -351,6 +353,17 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
             chimera_contracts::auth::Access::Write
         );
     }
+    let stop = &commands["stop_core"];
+    assert!(stop.neutral_handler(RpcTarget::Local).is_ok());
+    assert!(stop.neutral_handler(RpcTarget::Desktop).is_ok());
+    assert_eq!(
+        stop.neutral_handler(RpcTarget::Http).unwrap_err().kind,
+        "unsupported"
+    );
+    assert_eq!(
+        stop.metadata().permission.access,
+        chimera_contracts::auth::Access::Write
+    );
     assert!(!commands["change_clash_core"].linked(RpcTarget::Desktop));
     assert_eq!(
         commands["change_clash_core"]

@@ -77,8 +77,9 @@ pub async fn replace_binary(
     };
     host.installer().install(&request).await?;
     if restart == RestartIntent::Owed {
+        host.progress().lock().binary_restart = true;
         artifact.progress.restarting();
-        host.reconcile_with_trigger(operation_id, Trigger::ServiceOperation)
+        host.reconcile_with_trigger(operation_id, Trigger::BinaryReplaced { restart: true })
             .await?;
     }
     Ok(())

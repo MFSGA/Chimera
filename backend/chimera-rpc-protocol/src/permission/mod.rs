@@ -374,7 +374,7 @@ mod tests {
             .map(|command| command.name)
             .collect();
         local.sort_unstable();
-        assert_eq!(local.len(), 48);
+        assert_eq!(local.len(), 49);
         assert_eq!(
             local,
             [
@@ -425,6 +425,7 @@ mod tests {
                 "set_proxy_mode",
                 "set_remote_access",
                 "set_storage_item",
+                "stop_core",
                 "update_profile",
             ]
         );

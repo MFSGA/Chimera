@@ -142,7 +142,7 @@ pub fn runtime_trigger<P>(command: &Command<P>) -> Trigger {
         Command::InterruptConnections { .. } => Trigger::InterruptConnections,
         Command::ReconcileSource | Command::ApplyChecked { .. } => Trigger::SourceCommitted,
         Command::MaintainServiceRelease => Trigger::ServiceRelease,
-        Command::StartupReconcile { .. } => Trigger::Startup,
+        Command::StartupReconcile { .. } | Command::RecoverStartup { .. } => Trigger::Startup,
         Command::RetryStartup { .. } => Trigger::Retry,
         Command::FollowService { .. } => Trigger::ServiceReadiness,
         Command::ReplaceCoreBinary(_) => Trigger::BinaryReplaced { restart: false },

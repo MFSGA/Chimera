@@ -307,9 +307,13 @@ impl ChimeraClient {
         Ok(())
     }
 
-    pub async fn start_core(&self) -> Result<()> {
+    pub async fn reconcile_core(&self) -> Result<()> {
         self.runtime_reconciler()?.start_core().await
     }
+    pub async fn start_core(&self) -> Result<()> {
+        self.reconcile_core().await
+    }
+    /// Explicitly stops the proxy core and persists the stopped intent in `application.yaml`.
     pub async fn stop_core(&self) -> Result<()> {
         self.runtime_reconciler()?.stop_core().await
     }

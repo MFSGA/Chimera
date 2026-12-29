@@ -154,6 +154,14 @@ impl SourceTransaction<'_> {
             allow_legacy_fixture,
             "Application runtime commit requires the canonical Reconciler"
         );
+        // The normal source notice is already gated by RunIntent. This
+        // compatibility path has an inline apply and must honor it too.
+        if self.state.progress.lock().stopped(&candidate) {
+            return Ok(ApplicationPatchCommit::Settled(ApplicationPatchResult {
+                degradations: Vec::new(),
+                notified_version: None,
+            }));
+        }
         Ok(ApplicationPatchCommit::LegacyFixture {
             committed_version,
             expected_sources: expected_sources.expect("legacy fixture source fence was captured"),

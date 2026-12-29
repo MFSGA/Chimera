@@ -67,3 +67,18 @@ pub fn get_core_dir(
 ) -> anyhow::Result<String> {
     resolver.core_directory()
 }
+
+/// restart the sidecar
+#[chimera_rpc::rpc(optional_capabilities(elevation, os_integration, presentation))]
+pub async fn restart_sidecar(client: RpcState<'_, ChimeraClient>) -> anyhow::Result<()> {
+    client.reconcile_core().await?;
+    Ok(())
+}
+
+/// Explicitly stops the proxy core and persists the stopped intent across restarts.
+/// Local administration only; never exposed over HTTP.
+#[chimera_rpc::rpc(expose = [local])]
+pub async fn stop_core(client: RpcState<'_, ChimeraClient>) -> anyhow::Result<()> {
+    client.stop_core().await?;
+    Ok(())
+}

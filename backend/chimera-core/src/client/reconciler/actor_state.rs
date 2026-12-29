@@ -5,6 +5,7 @@ use super::{
     dispatch::{RoundAdmission, request_kind},
     mailbox::{AdmissionFailure, DIRTY_WINDOW, Mailbox, MailboxTimers, Request},
     source_dispatch::{SourceAction, SourceDispatch, SourceDispatchFacts},
+    startup_executor::StartupHost,
     startup_transaction::StartupTransactionHost,
     status::ReconcilerStatus,
     worker::{WorkerWorkflow, schedule_startup_recovery},
@@ -72,6 +73,7 @@ pub trait MailboxWorkflow<P: Send + 'static>:
 }
 
 pub struct RuntimeReconcilerMailbox<W: Send + 'static, P: Send + 'static> {
+    pub(in crate::client) intent_store: Arc<dyn super::ports::CoreRunIntentStore>,
     pub mailbox: Mailbox<Command<P>>,
     pub host: HostHooks,
     pub timers: MailboxTimers<Message<W, P>>,
@@ -449,6 +451,11 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
             return;
         }
 
+        {
+            let mut progress = workflow.lifecycle().progress().lock();
+            progress.run = Some(self.runtime.run_intent);
+            progress.binary_restart = false;
+        }
         let publish_legacy_service = self.publishes_legacy_service_status();
         let service_status = &self.service_status;
         self.mailbox.launch_round(

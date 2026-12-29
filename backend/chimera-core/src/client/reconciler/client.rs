@@ -192,6 +192,7 @@ pub struct ActorClient<W, P> {
 /// workflow and ownership evidence; the shared actor creates its own handle,
 /// watches and recovery tasks.
 pub struct SpawnArgs<'a, W> {
+    pub application: crate::client::application::ApplicationClient,
     pub workflow: W,
     pub host: super::actor_state::HostHooks,
     pub core: Arc<dyn CoreLifecyclePort>,
@@ -216,6 +217,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
     ) -> anyhow::Result<Self> {
         use ractor::Actor;
         let SpawnArgs {
+            application,
             workflow,
             host,
             core,
@@ -241,6 +243,9 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
             None,
             super::actor::RuntimeReconcilerActor::<W, P>::new(),
             super::actor::RuntimeReconcilerArgs {
+                intent_store: Arc::new(
+                    crate::client::core_run_intent::ApplicationCoreRunIntentStore::new(application),
+                ),
                 reconciler: reconciler_tx,
                 workflow,
                 host,
@@ -355,8 +360,6 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         command: Command<P>,
         timeout: Duration,
     ) -> anyhow::Result<()> {
-        let Self { actor_ref, .. } = self;
-
         let id = match &command {
             Command::StartupReconcile { operation_id, .. }
             | Command::RecoverStartup { operation_id, .. }
@@ -364,6 +367,42 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
             | Command::FollowService { operation_id, .. } => *operation_id,
             _ => chimera_core_manager::OperationId::generate(),
         };
+        self.call_as(id, command, timeout).await
+    }
+
+    // The compatibility mailbox replies once the operation finishes. An
+    // explicit RPC also needs the observed outcome for that very operation.
+    pub(super) async fn execute_core_intent(
+        &self,
+        intent: super::plan::RunIntent,
+    ) -> anyhow::Result<()> {
+        let (command, expected) = match intent {
+            super::plan::RunIntent::Running => (Command::StartCore, "Converged"),
+            super::plan::RunIntent::Stopped => (Command::StopCore, "Inactive"),
+        };
+        let id = chimera_core_manager::OperationId::generate();
+        self.call_as(id, command, CALL_WAIT).await?;
+        let status = self.reconciler_status();
+        let Some(record) = status.recent.iter().find(|round| round.operation_id == id) else {
+            anyhow::bail!("core lifecycle operation {id} has no terminal observation")
+        };
+        if let Some(cause) = &record.cause {
+            return Err(anyhow::Error::new(cause.clone()));
+        }
+        anyhow::ensure!(
+            record.conclusion == expected,
+            "core lifecycle operation {id} did not reach {expected}"
+        );
+        Ok(())
+    }
+
+    async fn call_as(
+        &self,
+        id: chimera_core_manager::OperationId,
+        command: Command<P>,
+        timeout: Duration,
+    ) -> anyhow::Result<()> {
+        let Self { actor_ref, .. } = self;
         match actor_ref
             .call(
                 |reply| {

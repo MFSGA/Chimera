@@ -75,6 +75,10 @@ impl super::ChimeraClient {
         patch: ChimeraAppConfigPatch,
     ) -> anyhow::Result<MutationOutcome<()>> {
         anyhow::ensure!(
+            patch.core_run_intent.is_none(),
+            "core run intent requires the dedicated lifecycle command"
+        );
+        anyhow::ensure!(
             patch.remote_access.is_none(),
             "remote access edits require the dedicated command"
         );

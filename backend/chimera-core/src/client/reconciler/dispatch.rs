@@ -118,6 +118,11 @@ impl<P> Mailbox<Command<P>> {
         request: Request<Command<P>>,
     ) -> RoundAdmission<P> {
         use crate::client::core_lifecycle::command::admission_command;
+        // An unresolved startup owner also blocks explicit Start. Re-establish
+        // ownership with the current intent, even when no Core should run.
+        if self.owner_unproven() && matches!(&request.command, Command::RecoverStartup { .. }) {
+            return RoundAdmission::Run(request);
+        }
         match runtime.admit(admission_command(&request.command)) {
             RuntimeAdmission::Run => RoundAdmission::Run(request),
             RuntimeAdmission::SkipInactive => {
