@@ -88,19 +88,24 @@ pub fn setup(
         .0
         .get_mut("updater")
         .context(LocateUpdaterConfigurationSnafu)?["endpoints"] =
-        serde_json::to_value(endpoints::update_endpoints_for_target(
-            metadata.release_channel,
-            metadata.sourceforge_project,
-            metadata.is_fixed_webview,
-        ))?;
+        serde_json::to_value(update_endpoints(metadata.release_channel, metadata))?;
     let mut updater = tauri_plugin_updater::Builder::new();
-    if metadata.is_fixed_webview {
-        let target = tauri_plugin_updater::target().context(ResolveUpdaterTargetSnafu)?;
-        // Fixed WebView builds have a separate feed, but manifests keep the
-        // standard platform keys and differ by the asset selected for that feed.
+    if let Some(target) = updater_target(metadata)? {
         updater = updater.target(target);
     }
     Ok(updater)
+}
+
+// Chimera publishes separate fixed-runtime manifests with standard platform
+// keys. Pin that key even when the installed app falls back to system WebView2.
+fn updater_target(metadata: &BundleMetadata) -> std::result::Result<Option<String>, Error> {
+    use snafu::OptionExt as _;
+    if metadata.is_fixed_webview {
+        return tauri_plugin_updater::target()
+            .context(ResolveUpdaterTargetSnafu)
+            .map(Some);
+    }
+    Ok(None)
 }
 
 pub(super) fn is_portable(executable_dir: &Path) -> bool {
@@ -125,12 +130,11 @@ fn compiled_channel(nightly: bool, version: &str) -> std::result::Result<Release
     }
 }
 
-pub fn update_endpoints(channel: ReleaseChannel, fixed_webview: bool) -> Vec<String> {
-    endpoints::update_endpoints_for_target(
-        channel,
-        option_env!("CHIMERA_SOURCEFORGE_PROJECT"),
-        fixed_webview,
-    )
+pub fn update_endpoints(channel: ReleaseChannel, metadata: &BundleMetadata) -> Vec<String> {
+    if metadata.is_fixed_webview {
+        return endpoints::update_endpoints_for_target(channel, metadata.sourceforge_project, true);
+    }
+    endpoints::update_endpoints(channel, metadata.sourceforge_project)
 }
 
 pub fn update_download_urls(

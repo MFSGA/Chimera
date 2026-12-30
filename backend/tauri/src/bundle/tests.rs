@@ -93,10 +93,12 @@ fn setup_injects_runtime_and_channel_feeds() {
                 ReleaseChannel::Stable
             };
             setup(&metadata, &mut config).unwrap();
-            expected["plugins"]["updater"]["endpoints"] = json!(update_endpoints(
-                metadata.release_channel,
-                metadata.is_fixed_webview,
-            ));
+            expected["plugins"]["updater"]["endpoints"] =
+                json!(endpoints::update_endpoints_for_target(
+                    metadata.release_channel,
+                    metadata.sourceforge_project,
+                    metadata.is_fixed_webview,
+                ));
             if fixed {
                 expected["bundle"]["windows"]["webviewInstallMode"] = json!({
                     "type": "fixedRuntime", "path": directory.path().join("WebView2"),
@@ -409,12 +411,6 @@ fn release_channel_selects_feeds_without_changing_fixed_target() {
         };
         for fixed in [false, true] {
             let fixed_suffix = if fixed { "-fixed-webview" } else { "" };
-            let endpoints = update_endpoints(channel, fixed);
-            assert!(endpoints[2].ends_with(&format!("/update{suffix}{fixed_suffix}.json")));
-            assert_eq!(endpoints[3], format!("https://ghfast.top/{}", endpoints[2]));
-            if channel == ReleaseChannel::Beta {
-                assert!(endpoints[6].ends_with(&format!("/update{fixed_suffix}.json")));
-            }
             let metadata = BundleMetadata {
                 is_portable: false,
                 is_fixed_webview: fixed,
@@ -422,6 +418,12 @@ fn release_channel_selects_feeds_without_changing_fixed_target() {
                 sourceforge_project: option_env!("CHIMERA_SOURCEFORGE_PROJECT"),
                 ..chimera_contracts::bundle_metadata::TEST_BUNDLE_METADATA
             };
+            let endpoints = update_endpoints(channel, &metadata);
+            assert!(endpoints[2].ends_with(&format!("/update{suffix}{fixed_suffix}.json")));
+            assert_eq!(endpoints[3], format!("https://ghfast.top/{}", endpoints[2]));
+            if channel == ReleaseChannel::Beta {
+                assert!(endpoints[6].ends_with(&format!("/update{fixed_suffix}.json")));
+            }
             let mut config = config(false);
             setup(&metadata, &mut config).unwrap();
             assert_eq!(config.plugins.0["updater"]["endpoints"], json!(endpoints));

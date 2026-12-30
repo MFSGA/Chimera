@@ -359,17 +359,17 @@ pub fn run() -> std::process::ExitCode {
     #[cfg(feature = "e2e")]
     let invoke_handler = e2e_test::invoke_handler(invoke_handler);
 
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "e2e")]
+    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+    let builder = builder
         .register_asynchronous_uri_scheme_protocol("chimera-icons", unified_rpc::icons::handle)
         .manage(exit_boundary)
         .manage(init::logging::LoggingShutdown(logger_reload.clone()))
         // Deep links wait here until a frontend takes them; macOS can deliver
         // one before setup runs.
         .manage(crate::ipc::system::os::PendingDeepLinks::default())
-        .invoke_handler(invoke_handler);
-    #[cfg(feature = "e2e")]
-    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
-    let builder = builder
+        .invoke_handler(invoke_handler)
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_process::init())
@@ -379,7 +379,6 @@ pub fn run() -> std::process::ExitCode {
         .plugin(tauri_plugin_notification::init())
         .plugin(updater.build())
         .plugin(tauri_plugin_global_shortcut::Builder::default().build())
-        .plugin(tauri_plugin_opener::init())
         .on_page_load(|webview, payload| {
             // A reloaded page keeps the same webview, so `Channel::send`
             // cannot tell its old connection-detail subscriptions are gone.
@@ -388,6 +387,8 @@ pub fn run() -> std::process::ExitCode {
             }
         })
         .setup(move |app| {
+            #[cfg(all(desktop, not(feature = "e2e")))]
+            let mut launches = Some(launches);
             let failure_host = setup::TauriStartupFailureHost {
                 handle: app.handle().clone(),
                 paths: paths.clone(),
@@ -449,6 +450,10 @@ pub fn run() -> std::process::ExitCode {
                     if let Some(url) = &custom_scheme {
                         desktop::deep_link::deliver(app.handle(), url);
                     }
+                    #[cfg(all(desktop, not(feature = "e2e")))]
+                    if let Some(launches) = launches.take() {
+                        desktop::instance::serve(app.handle().clone(), launches);
+                    }
                     // The Windows installer owns release registration. E2E
                     // binaries must never become the desktop's scheme handler.
                     #[cfg(all(desktop, not(feature = "e2e"), any(not(windows), debug_assertions)))]
@@ -473,10 +478,17 @@ pub fn run() -> std::process::ExitCode {
                 },
                 &failure_host,
             );
+            // Failed setup has signalled shutdown. Keep the primary endpoint
+            // draining until the partially initialized owners finish exiting.
             #[cfg(all(desktop, not(feature = "e2e")))]
-            desktop::instance::serve(app.handle().clone(), launches);
+            if let Some(launches) = launches {
+                desktop::instance::serve(app.handle().clone(), launches);
+            }
             result
         });
+
+    // Desktop WebUI launch still uses OpenerExt. Plugins initialize before setup.
+    let builder = builder.plugin(tauri_plugin_opener::init());
 
     let app = match builder.build(context) {
         Ok(app) => app,
