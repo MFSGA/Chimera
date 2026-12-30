@@ -237,6 +237,10 @@ pub(crate) enum Error {
     OpenStorage {
         source: chimera_core::storage::StorageOperationError,
     },
+    #[snafu(display("failed to open script storage"))]
+    OpenScriptStorage {
+        source: chimera_core::script_storage::ScriptStorageOpenError,
+    },
     #[snafu(display("failed to build client"))]
     BuildClient {
         #[snafu(source(from(
@@ -439,6 +443,12 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     );
     let storage = chimera_core::storage::Storage::try_new(paths.storage_path().as_std_path())
         .context(OpenStorageSnafu)?;
+    let script_storage = Arc::new(
+        chimera_core::script_storage::ScriptStorage::try_new(
+            paths.script_storage_path().as_std_path(),
+        )
+        .context(OpenScriptStorageSnafu)?,
+    );
     app.manage(storage.clone());
 
     let network = Arc::new(chimera_net::net_adapters::ReqwestNetworkAdapter::new(
@@ -508,6 +518,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
             frontend: Arc::new(chimera_core::client::frontend_events::TracingFrontendLogSink),
         },
         storage,
+        script_storage: Some(script_storage),
         paths: paths.clone(),
         runtime_paths,
         bundle_metadata,

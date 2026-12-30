@@ -403,6 +403,36 @@ fn occupied_application_storage_reports_the_exact_file_and_preserves_it() {
 }
 
 #[test]
+fn occupied_script_storage_reports_the_exact_file_and_preserves_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = test_paths(&dir);
+    let file = paths.script_storage_path();
+    let held = redb::Database::create(&file).unwrap();
+    let source = chimera_core::script_storage::ScriptStorage::try_new(file.as_std_path())
+        .err()
+        .expect("database is held");
+    let failure = StartupFailure::from_setup(&super::Error::OpenScriptStorage { source }, &paths);
+    let report = crate::startup_failure::Report::for_setup(failure, &paths, None);
+    assert_eq!(report.failure.stage, StartupStage::Storage);
+    assert_eq!(report.failure.kind, FailureKind::Busy);
+    assert_eq!(report.failure.path, Some(file.clone().into_std_path_buf()));
+    assert_eq!(report.logs_dir, paths.app_logs_dir().into_std_path_buf());
+    assert!(report.backups_dir.is_none());
+    assert!(
+        !std::fs::read_dir(paths.app_data_dir())
+            .unwrap()
+            .any(|entry| entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".corrupt-"))
+    );
+    drop(held);
+    let _reopened =
+        chimera_core::script_storage::ScriptStorage::try_new(file.as_std_path()).unwrap();
+}
+
+#[test]
 fn setup_errors_preserve_the_typed_install_runtime_and_permission_sources() {
     use chimera_core::actor_v2::local_host::Error as HostError;
     let dir = tempfile::tempdir().unwrap();

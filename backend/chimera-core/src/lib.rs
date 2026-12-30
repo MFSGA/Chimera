@@ -8,6 +8,7 @@ pub mod geo;
 pub mod profile_import;
 pub mod proxies;
 pub mod redb_ext;
+pub mod script_storage;
 pub mod service;
 pub mod state;
 pub mod storage;

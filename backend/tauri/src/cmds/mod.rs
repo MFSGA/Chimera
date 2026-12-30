@@ -11,6 +11,7 @@ use clap::{Parser, Subcommand};
 use serde::Deserialize as _;
 use snafu::ResultExt as _;
 
+pub(crate) mod migrate;
 pub(crate) mod panic_dialog;
 pub(crate) mod relocate;
 pub(crate) mod startup_failed;
@@ -32,6 +33,7 @@ pub(crate) fn run_if_asked() -> Option<ExitCode> {
     crate::widget::maybe_run_from_command_line()
         .or_else(crate::panic_reporter::maybe_run_from_command_line)
         .or_else(crate::startup_reporter::maybe_run_from_command_line)
+        .or_else(migrate::maybe_run_from_command_line)
         .or_else(crate::migration_child::maybe_run_from_command_line)
 }
 

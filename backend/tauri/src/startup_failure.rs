@@ -3,7 +3,7 @@
 //! Converts the shared migration child failure diagnostics into Chimera's
 //! existing startup report, while retaining platform-owned Core/Jobs, backup
 //! and user-config classifications. This module is deliberately read-only:
-//! it does not create backups, reset configuration or spawn a reporter.
+//! it does not create backups or reset configuration.
 
 use std::{error::Error as StdError, path::PathBuf};
 
@@ -87,7 +87,7 @@ impl StartupFailure {
             | Error::SpawnCoreActor { .. }
             | Error::SpawnServiceActor { .. } => StartupStage::CoreHost,
             Error::StartJobs { .. } => StartupStage::Jobs,
-            Error::OpenStorage { .. } => StartupStage::Storage,
+            Error::OpenStorage { .. } | Error::OpenScriptStorage { .. } => StartupStage::Storage,
             Error::BuildClient { .. } => StartupStage::TypedClient,
             _ => StartupStage::Setup,
         };
@@ -124,6 +124,9 @@ impl StartupFailure {
                 failure.path = Some(path.into_std_path_buf());
             }
             Error::StartJobs { .. } => failure.path = Some(paths.jobs_path().into_std_path_buf()),
+            Error::OpenScriptStorage { .. } => {
+                failure.path = Some(paths.script_storage_path().into_std_path_buf())
+            }
             Error::OpenStorage { .. } => {
                 failure.path = Some(paths.storage_path().into_std_path_buf())
             }
@@ -472,6 +475,108 @@ pub(crate) fn report_boundary_with_backup_and_capture<T>(
     })
 }
 
+#[cfg(desktop)]
+impl Report {
+    pub(crate) fn input(&self) -> chimera_crash_reporter::StartupFailureInput {
+        let containing_dir = match self.failure.kind {
+            FailureKind::Internal | FailureKind::Logging | FailureKind::WebView2 => None,
+            _ => self
+                .failure
+                .path
+                .as_ref()
+                .and_then(|path| path.parent().map(ToOwned::to_owned)),
+        };
+        chimera_crash_reporter::StartupFailureInput {
+            version: self.version.clone(),
+            path: self.failure.path.clone(),
+            details: format!(
+                "{}\n{}\n{}\n\n{}",
+                self.version,
+                self.failure
+                    .path
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+                self.logs_dir.display(),
+                self.failure.detail
+            ),
+            containing_dir,
+            backups_dir: self.backups_dir.clone(),
+            logs_dir: Some(self.logs_dir.clone()),
+        }
+    }
+}
+
+#[cfg(desktop)]
+use snafu::ResultExt as _;
+#[cfg(desktop)]
+use std::{
+    io::{self, Write as _},
+    process::{Command, Stdio},
+};
+#[cfg(desktop)]
+#[derive(Debug, snafu::Snafu)]
+enum Error {
+    #[snafu(display("failed to encode startup failure"))]
+    Encode { source: serde_json::Error },
+    #[snafu(display("startup failure report exceeds the maximum permitted size"))]
+    InputTooLarge,
+    #[snafu(display("failed to locate reporter executable"))]
+    LocateExecutable { source: io::Error },
+    #[snafu(display("failed to spawn startup reporter"))]
+    Spawn { source: io::Error },
+    #[snafu(display("failed to send startup failure"))]
+    Write { source: io::Error },
+    #[snafu(display("failed to wait for startup reporter"))]
+    Wait { source: io::Error },
+    #[snafu(display("startup reporter exited with {status}"))]
+    ChildExited { status: std::process::ExitStatus },
+}
+
+/// Waits only for the dialog. Owner cleanup begins after setup returns to Tauri.
+#[cfg(desktop)]
+pub(crate) fn show(report: &Report) {
+    show_with(
+        report,
+        || {
+            let exe = tauri::utils::platform::current_exe().context(LocateExecutableSnafu)?;
+            let mut command = Command::new(exe);
+            command.args(["startup-failed", "--language", rust_i18n::locale().as_ref()]);
+            run_child(command, report)
+        },
+        crate::utils::dialog::error_dialog,
+    );
+}
+
+#[cfg(desktop)]
+fn show_with(
+    report: &Report,
+    child: impl FnOnce() -> Result<(), Error>,
+    fallback: impl FnOnce(String),
+) {
+    if let Err(error) = child() {
+        tracing::error!(error = %snafu::Report::from_error(&error), "startup reporter unavailable");
+        fallback(report_message(report));
+    }
+}
+
+#[cfg(desktop)]
+fn run_child(mut command: Command, report: &Report) -> Result<(), Error> {
+    let json = serde_json::to_vec(report).context(EncodeSnafu)?;
+    snafu::ensure!(
+        json.len() as u64 <= crate::cmds::startup_failed::MAX_INPUT_BYTES,
+        InputTooLargeSnafu
+    );
+    let mut child = command.stdin(Stdio::piped()).spawn().context(SpawnSnafu)?;
+    let mut stdin = child.stdin.take().expect("the reporter stdin is piped");
+    let written = stdin.write_all(&json).context(WriteSnafu);
+    drop(stdin); // The child reads until EOF; waiting with this open deadlocks.
+    let status = child.wait().context(WaitSnafu)?;
+    written?;
+    snafu::ensure!(status.success(), ChildExitedSnafu { status });
+    Ok(())
+}
+
 /// Presents a structured setup failure after Tauri has returned its setup error.
 /// The builder error does not retain the stage/path classification in a form
 /// the entry point can use, so callers retain this report across that boundary.
@@ -491,12 +596,7 @@ pub(crate) fn show_report(report: &Report) {
     // Tauri Core/Service/Jobs remain out of the error UI lifecycle. Preserve
     // the existing dialog as a last-resort fallback on spawn/protocol errors.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    {
-        if let Err(error) = crate::startup_reporter::show_in_subprocess(report) {
-            eprintln!("standalone startup reporter unavailable: {error:#}");
-            crate::utils::dialog::error_dialog(message);
-        }
-    }
+    show(report);
     #[cfg(any(target_os = "android", target_os = "ios"))]
     crate::utils::dialog::error_dialog(message);
 }
@@ -647,7 +747,7 @@ pub(crate) fn show_one_shot(
 }
 
 fn one_shot_message(failure: &StartupFailure, locale: &str, recovery_key: Option<&str>) -> String {
-    let text = crate::cmds::startup_failed::text(failure.kind, locale);
+    let text = crate::cmds::startup_failed::native_text(failure.kind, locale);
     let recovery = recovery_key.map_or(text.recovery, |key| {
         let key = format!("dialog.startup_failure.{key}");
         rust_i18n::t!(&key, locale = locale).into_owned()

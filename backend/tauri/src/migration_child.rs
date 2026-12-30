@@ -56,7 +56,9 @@ pub fn maybe_run_from_command_line() -> Option<ExitCode> {
     })
 }
 
-fn parse_child_arguments(args: Vec<OsString>) -> anyhow::Result<(PathResolver, PathBuf)> {
+pub(crate) fn parse_child_arguments(
+    args: Vec<OsString>,
+) -> anyhow::Result<(PathResolver, PathBuf)> {
     let [config, data, result] = <[OsString; 3]>::try_from(args)
         .map_err(|_| anyhow!("expected config root, data root and private result path"))?;
     let config = PathBuf::from(config);
@@ -158,7 +160,7 @@ fn execute(paths: &PathResolver) -> ChildOutcome {
     }
 }
 
-fn execute_to_file(paths: &PathResolver, result: &Path) -> ExitCode {
+pub(crate) fn execute_to_file(paths: &PathResolver, result: &Path) -> ExitCode {
     // Fail *before* running an irreversible migration if the expected new
     // result path is already occupied. Otherwise a write refusal after a
     // successful migration would leave no trustworthy child result.
@@ -442,11 +444,8 @@ mod process_tests {
             eprintln!("fixture crashed before result");
             std::process::exit(73);
         }
-        let config = PathBuf::from(std::env::var_os("CHIMERA_CHILD_TEST_CONFIG").unwrap());
-        let data = PathBuf::from(std::env::var_os("CHIMERA_CHILD_TEST_DATA").unwrap());
-        let result = PathBuf::from(std::env::var_os("CHIMERA_CHILD_TEST_RESULT").unwrap());
-        let paths = PathResolver::with_base_dirs(config, data);
-        let exit = execute_to_file(&paths, &result);
+        let result = std::env::var_os("CHIMERA_MIGRATION_RESULT").unwrap();
+        let exit = crate::cmds::migrate::parse(["--result-file".into(), result]).unwrap();
         std::process::exit(if exit == ExitCode::SUCCESS { 0 } else { 1 });
     }
 
@@ -460,9 +459,9 @@ mod process_tests {
         command
             .args(["--exact", CHILD_TEST, "--nocapture"])
             .env(FIXTURE_MARKER, mode)
-            .env("CHIMERA_CHILD_TEST_CONFIG", paths.app_config_dir())
-            .env("CHIMERA_CHILD_TEST_DATA", paths.app_data_dir())
-            .env("CHIMERA_CHILD_TEST_RESULT", result);
+            .env("CHIMERA_MIGRATION_CONFIG", paths.app_config_dir())
+            .env("CHIMERA_MIGRATION_DATA", paths.app_data_dir())
+            .env("CHIMERA_MIGRATION_RESULT", result);
         crate::utils::init::run_migration_command(command, log.try_clone()?)
     }
 
