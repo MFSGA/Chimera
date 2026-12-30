@@ -1,10 +1,53 @@
+//! Shared application facade over the already-composed actor owners.
+//! Legacy desktop mutation orchestration is still supplied by the shell.
+use self::{
+    app_update::{AppUpdateClient, AppUpdateSnapshot},
+    application::ApplicationClient,
+    clash_config::ClashConfigClient,
+    clash_info::ClashInfo,
+    core_lifecycle::ports::CoreLifecyclePort,
+    geo_mode::ActiveCoreGeodataMode,
+    session_state::SessionStateClient,
+    traffic::{SelectedProfile, SettingsRetention, SystemClock},
+};
+use crate::{
+    actor_v2::{
+        CoreClient as CoreClientV2, router::CoreStatusProjection, service_actor::ServiceClient,
+        service_router::ServiceHostStatus,
+    },
+    clash::ws::ClashConnectionsFrame,
+    geo::{CoreGeodataModeSource, CountryIndexSnapshot, GeoIndexClient},
+    traffic::{TrafficArgs, TrafficClient},
+};
+use anyhow::{Context as _, Result, anyhow};
+use chimera_config::{
+    application::{ApplicationSettings, ChimeraAppConfig, ReleaseChannel},
+    clash::{
+        config::{ClashConfig, ClashSettings},
+        features::ConfigFeatures,
+    },
+    profile::{Profiles, ProxyGroupLayout},
+};
+use chimera_contracts::{
+    bundle_metadata::BundleMetadata,
+    net::{ChangelogHttp, DirectEgress, DirectEgressProbe, NetworkDiagnostics},
+    system_dns::SystemDnsCache,
+};
+use chimera_runtime_values::runtime_error::RuntimeError;
+use chimera_traffic::{
+    ClosedCursor, ClosedPage, Dimension, Metric, ReportRequest, TrafficFilter, TrafficQuery,
+    TrafficRange, TrafficReport, TrafficSummary, UsageCursor, UsageGroup, UsagePage,
+};
+use std::sync::Arc;
+use tokio::sync::watch;
+
 pub mod activity;
 pub mod agent_skills;
 pub mod clash_api;
 pub mod clash_info;
 mod clash_streams;
 mod error;
-use anyhow::Result;
+
 pub use error::{ClashReadError, CoreLogReadError, ProfileSyncReadError};
 pub mod convergence;
 pub mod rule_provider_content;
@@ -72,11 +115,6 @@ pub mod traffic;
 
 pub mod host_adapters;
 
-mod facade;
-pub use facade::{
-    ChimeraClient, ClientParts, WeakChimeraClient, auto_activation_failure_degradation,
-};
-
 pub mod application_operations;
 
 pub mod clash_operations;
@@ -97,3 +135,1310 @@ pub mod local_socket;
 
 pub mod http_server;
 pub mod remote_access;
+
+mod profile_operations;
+pub use profile_operations::auto_activation_failure_degradation;
+
+pub struct ClientParts {
+    pub paths: chimera_paths::PathResolver,
+    pub activity: activity::ActivityLogClient,
+    pub configuration_mutations: Option<Arc<dyn configuration_mutations::ConfigurationMutations>>,
+    pub window: Option<Arc<dyn hotkey::ports::WindowControl>>,
+    pub effects: Option<effects::actor::EffectsClient>,
+    pub reconciler: Option<Arc<dyn reconciler::facade::RuntimeReconciler>>,
+    pub profile_fs: Arc<dyn crate::state::profiles::ports::ProfileFsPort>,
+    pub profile_paths: chimera_profile_io::fs_service::ProfileFileService,
+    pub ui_sink: Arc<dyn event_sink::UiEventSink>,
+    pub application: ApplicationClient,
+    pub session_state: SessionStateClient,
+    pub app_updater: Option<AppUpdateClient>,
+    pub changelog_http: Option<Arc<dyn ChangelogHttp>>,
+    pub network_diagnostics: Arc<dyn NetworkDiagnostics>,
+    pub core_versions: Arc<dyn chimera_contracts::core_version::CoreVersionReader>,
+    pub rule_provider_files: Arc<dyn chimera_contracts::rule_providers::RuleProviderFilePort>,
+    pub icons: crate::service::icon::IconService,
+    pub bundle_metadata: Option<BundleMetadata>,
+    pub core_api: Option<CoreClientV2>,
+    pub service_actor: Option<ServiceClient>,
+    pub core: Arc<dyn CoreLifecyclePort>,
+    pub shutdown: tokio_util::sync::CancellationToken,
+    pub tasks: tokio_util::task::TaskTracker,
+    pub app_logs: chimera_logging::LogsClient,
+    pub service_logs: Arc<dyn logs::ServiceLogsPort>,
+    pub frontend_log: Arc<dyn frontend_events::FrontendLogSink>,
+    pub streams: crate::clash::ws::StreamsClient,
+    pub streams_shutdown: tokio_util::sync::CancellationToken,
+    pub proxies: crate::proxies::ProxiesClient,
+    pub typed_profiles: Option<profiles::ProfilesClient>,
+    pub system_dns: Arc<dyn SystemDnsCache>,
+    pub clash_config: ClashConfigClient,
+    pub direct_egress: Arc<dyn DirectEgressProbe>,
+}
+
+#[derive(Clone)]
+pub struct ChimeraClient {
+    inner: Arc<ChimeraClientInner>,
+}
+
+#[derive(Clone)]
+pub struct WeakChimeraClient(std::sync::Weak<ChimeraClientInner>);
+
+impl WeakChimeraClient {
+    #[must_use]
+    pub fn upgrade(&self) -> Option<ChimeraClient> {
+        self.0.upgrade().map(|inner| ChimeraClient { inner })
+    }
+}
+
+struct ChimeraClientInner {
+    paths: chimera_paths::PathResolver,
+    activity: activity::ActivityLogClient,
+    remote_access: std::sync::OnceLock<remote_access::RemoteAccessClient>,
+    remote_auth: std::sync::OnceLock<remote_access::RemoteAccessAuthClient>,
+    local_networks:
+        std::sync::OnceLock<Arc<dyn chimera_contracts::local_networks::LocalNetworkSource>>,
+    configuration_mutations: Option<Arc<dyn configuration_mutations::ConfigurationMutations>>,
+    window: Option<Arc<dyn hotkey::ports::WindowControl>>,
+    effects: Option<effects::actor::EffectsClient>,
+    reconciler: Option<Arc<dyn reconciler::facade::RuntimeReconciler>>,
+    profile_fs: Arc<dyn crate::state::profiles::ports::ProfileFsPort>,
+    profile_paths: chimera_profile_io::fs_service::ProfileFileService,
+    ui_sink: Arc<dyn event_sink::UiEventSink>,
+    application: ApplicationClient,
+    session_state: SessionStateClient,
+    app_updater: Option<AppUpdateClient>,
+    changelog_http: Option<Arc<dyn ChangelogHttp>>,
+    network_diagnostics: Arc<dyn NetworkDiagnostics>,
+    core_versions: Arc<dyn chimera_contracts::core_version::CoreVersionReader>,
+    rule_provider_files: Arc<dyn chimera_contracts::rule_providers::RuleProviderFilePort>,
+    rule_provider_cache: Arc<rule_provider_content::RuleProviderContentCache>,
+    icons: crate::service::icon::IconService,
+    bundle_metadata: Option<BundleMetadata>,
+    core_api: Option<CoreClientV2>,
+    service_actor: Option<ServiceClient>,
+    ref_facade: Option<crate::actor_v2::facade::CoreFacade>,
+    core: Arc<dyn CoreLifecyclePort>,
+    shutdown: tokio_util::sync::CancellationToken,
+    tasks: tokio_util::task::TaskTracker,
+    app_logs: chimera_logging::LogsClient,
+    service_logs: Arc<dyn logs::ServiceLogsPort>,
+    frontend_log: Arc<dyn frontend_events::FrontendLogSink>,
+    core_logs: crate::logs::query::CoreLogReader,
+    streams: crate::clash::ws::StreamsClient,
+    streams_shutdown: tokio_util::sync::CancellationToken,
+    proxies: crate::proxies::ProxiesClient,
+    typed_profiles: Option<profiles::ProfilesClient>,
+    system_dns: Arc<dyn SystemDnsCache>,
+    traffic_store: parking_lot::Mutex<Option<Arc<dyn crate::traffic::TrafficOwnerFactory>>>,
+    traffic: parking_lot::RwLock<Option<crate::traffic::TrafficClient>>,
+    local_source: Arc<traffic::LocalSourceCache>,
+    geo_index: parking_lot::RwLock<Option<crate::geo::GeoIndexClient>>,
+    clash_config: ClashConfigClient,
+    direct_egress: Arc<dyn DirectEgressProbe>,
+}
+
+impl Drop for ChimeraClientInner {
+    fn drop(&mut self) {
+        self.streams_shutdown.cancel();
+    }
+}
+
+impl ChimeraClient {
+    /// The agent skills `core`'s release archive ships, which the core updater keeps
+    /// in the core's data directory for agents to link.
+    pub async fn core_agent_skills(
+        &self,
+        core: chimera_config::application::ClashCore,
+    ) -> Vec<agent_skills::CoreAgentSkill> {
+        agent_skills::core_agent_skills(&self.inner.paths, core).await
+    }
+
+    /// Safe agent skill availability summary without exposing host directories.
+    pub async fn core_agent_skills_summary(
+        &self,
+        core: chimera_config::application::ClashCore,
+    ) -> Vec<agent_skills::CoreAgentSkillSummary> {
+        self.core_agent_skills(core)
+            .await
+            .iter()
+            .map(agent_skills::CoreAgentSkillSummary::from)
+            .collect()
+    }
+
+    fn rule_provider_files(
+        &self,
+    ) -> &Arc<dyn chimera_contracts::rule_providers::RuleProviderFilePort> {
+        &self.inner.rule_provider_files
+    }
+
+    fn rule_provider_cache(&self) -> &Arc<rule_provider_content::RuleProviderContentCache> {
+        &self.inner.rule_provider_cache
+    }
+
+    fn activity_log(&self) -> &activity::ActivityLogClient {
+        &self.inner.activity
+    }
+
+    pub fn with_parts(parts: ClientParts) -> Self {
+        let ref_facade = parts
+            .core_api
+            .as_ref()
+            .zip(parts.service_actor.as_ref())
+            .map(|(core, service)| {
+                crate::actor_v2::facade::CoreFacade::new(core.clone(), service.clone())
+            });
+        let local_source = Arc::new(traffic::LocalSourceCache::new(
+            parts.application.clone(),
+            parts.clash_config.clone(),
+        ));
+        Self {
+            inner: Arc::new(ChimeraClientInner {
+                paths: parts.paths,
+                remote_access: std::sync::OnceLock::new(),
+                remote_auth: std::sync::OnceLock::new(),
+                local_networks: std::sync::OnceLock::new(),
+                configuration_mutations: parts.configuration_mutations,
+                window: parts.window,
+                effects: parts.effects,
+                reconciler: parts.reconciler,
+                profile_fs: parts.profile_fs,
+                profile_paths: parts.profile_paths,
+                ui_sink: parts.ui_sink,
+                application: parts.application,
+                session_state: parts.session_state,
+                app_updater: parts.app_updater,
+                changelog_http: parts.changelog_http,
+                network_diagnostics: parts.network_diagnostics,
+                core_versions: parts.core_versions,
+                rule_provider_files: parts.rule_provider_files,
+                rule_provider_cache: Arc::new(
+                    rule_provider_content::RuleProviderContentCache::default(),
+                ),
+                icons: parts.icons,
+                bundle_metadata: parts.bundle_metadata,
+                core_api: parts.core_api,
+                service_actor: parts.service_actor,
+                core: parts.core,
+                activity: parts.activity,
+                shutdown: parts.shutdown,
+                tasks: parts.tasks,
+                app_logs: parts.app_logs,
+                service_logs: parts.service_logs,
+                frontend_log: parts.frontend_log,
+                core_logs: crate::logs::query::CoreLogReader::new(parts.streams.core_logs()),
+                streams: parts.streams,
+                streams_shutdown: parts.streams_shutdown,
+                proxies: parts.proxies,
+                typed_profiles: parts.typed_profiles,
+                system_dns: parts.system_dns,
+                clash_config: parts.clash_config,
+                direct_egress: parts.direct_egress,
+                ref_facade,
+                local_source,
+                traffic_store: parking_lot::Mutex::new(None),
+                traffic: parking_lot::RwLock::new(None),
+                geo_index: parking_lot::RwLock::new(None),
+            }),
+        }
+    }
+
+    fn configuration_mutations(
+        &self,
+    ) -> Result<&dyn configuration_mutations::ConfigurationMutations> {
+        anyhow::ensure!(!self.shutdown().is_cancelled(), "client is shutting down");
+        self.inner
+            .configuration_mutations
+            .as_deref()
+            .context("configuration mutations are unavailable on this host")
+    }
+
+    fn window_control(&self) -> Option<&dyn hotkey::ports::WindowControl> {
+        self.inner.window.as_deref()
+    }
+
+    /// Real actor handle supplied by the composition root. Only isolated
+    /// read-only facade fixtures may omit it.
+    pub fn reconciler(&self) -> Option<&Arc<dyn reconciler::facade::RuntimeReconciler>> {
+        self.inner.reconciler.as_ref()
+    }
+
+    fn runtime_reconciler(&self) -> Result<&dyn reconciler::facade::RuntimeReconciler> {
+        self.reconciler()
+            .map(Arc::as_ref)
+            .context("runtime reconciler is not connected")
+    }
+
+    /// Saves geometry for a window kind and waits for the commit.
+    pub async fn save_window_geometry(
+        &self,
+        label: &str,
+        geometry: chimera_config::state::window::WindowState,
+    ) -> Result<()> {
+        self.inner
+            .session_state
+            .save_window(label, geometry)
+            .await?;
+        Ok(())
+    }
+
+    /// Returns the last saved geometry for a window kind.
+    pub fn window_geometry(
+        &self,
+        label: &str,
+    ) -> Option<chimera_config::state::window::WindowState> {
+        self.inner.session_state.window_geometry(label)
+    }
+
+    /// Queues a geometry save for a window kind.
+    pub fn queue_window_geometry_save(
+        &self,
+        label: &str,
+        geometry: chimera_config::state::window::WindowState,
+    ) -> Result<()> {
+        self.inner
+            .session_state
+            .queue_window_save(label, geometry)?;
+        Ok(())
+    }
+
+    pub async fn get_core_version(
+        &self,
+        core: chimera_config::application::ClashCore,
+    ) -> std::result::Result<String, RuntimeError> {
+        snafu::ResultExt::context(
+            self.inner.core_versions.read(core).await,
+            chimera_runtime_values::runtime_error::ReadCoreVersionSnafu,
+        )
+    }
+
+    pub async fn reconcile_core(&self) -> Result<()> {
+        self.runtime_reconciler()?.start_core().await
+    }
+    pub async fn start_core(&self) -> Result<()> {
+        self.reconcile_core().await
+    }
+    /// Explicitly stops the proxy core and persists the stopped intent in `application.yaml`.
+    pub async fn stop_core(&self) -> Result<()> {
+        self.runtime_reconciler()?.stop_core().await
+    }
+    pub async fn shutdown_core(&self) -> Result<()> {
+        self.runtime_reconciler()?.shutdown().await
+    }
+    /// Notify the existing presentation owner after a tray icon write.
+    pub fn request_tray_refresh(&self) -> Result<()> {
+        anyhow::ensure!(!self.shutdown().is_cancelled(), "client is shutting down");
+        self.inner
+            .effects
+            .as_ref()
+            .context("effects owner is not connected")?
+            .request_tray_refresh()
+    }
+
+    /// Notify the presentation owner after a widget icon write.
+    pub fn request_widget_logo_refresh(&self) -> Result<()> {
+        anyhow::ensure!(!self.shutdown().is_cancelled(), "client is shutting down");
+        self.inner
+            .effects
+            .as_ref()
+            .context("effects owner is not connected")?
+            .request_widget_logo_refresh()
+    }
+
+    pub async fn retry_configuration_runtime(&self) -> Result<()> {
+        anyhow::ensure!(!self.shutdown().is_cancelled(), "client is shutting down");
+        self.runtime_reconciler()?.reconcile().await
+    }
+    pub async fn replace_core_binary(
+        &self,
+        artifact: core_lifecycle::ports::PreparedCoreBinary,
+    ) -> Result<()> {
+        self.runtime_reconciler()?
+            .replace_core_binary(artifact)
+            .await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn test_set_reconciler(
+        &mut self,
+        reconciler: Arc<dyn reconciler::facade::RuntimeReconciler>,
+    ) {
+        Arc::get_mut(&mut self.inner)
+            .expect("one shared fixture owner")
+            .reconciler = Some(reconciler);
+    }
+
+    pub fn downgrade(&self) -> WeakChimeraClient {
+        WeakChimeraClient(Arc::downgrade(&self.inner))
+    }
+    pub(crate) fn clash_config_owner(&self) -> &ClashConfigClient {
+        &self.inner.clash_config
+    }
+    pub fn application(&self) -> &ApplicationClient {
+        &self.inner.application
+    }
+    pub fn session_state(&self) -> &SessionStateClient {
+        &self.inner.session_state
+    }
+    pub fn core_api(&self) -> &Option<CoreClientV2> {
+        &self.inner.core_api
+    }
+    pub fn service_actor(&self) -> &Option<ServiceClient> {
+        &self.inner.service_actor
+    }
+    pub fn ref_facade(&self) -> &Option<crate::actor_v2::facade::CoreFacade> {
+        &self.inner.ref_facade
+    }
+    pub fn core(&self) -> &Arc<dyn CoreLifecyclePort> {
+        &self.inner.core
+    }
+    pub fn shutdown(&self) -> &tokio_util::sync::CancellationToken {
+        &self.inner.shutdown
+    }
+    pub fn tasks(&self) -> &tokio_util::task::TaskTracker {
+        &self.inner.tasks
+    }
+    pub fn proxies(&self) -> &crate::proxies::ProxiesClient {
+        &self.inner.proxies
+    }
+    pub fn typed_profiles(&self) -> &Option<profiles::ProfilesClient> {
+        &self.inner.typed_profiles
+    }
+    #[cfg(feature = "test-support")]
+    pub async fn test_shutdown_app_logs(&self) -> chimera_logging::LogResult<()> {
+        self.inner.app_logs.shutdown().await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn test_set_core_api(&mut self, value: Option<CoreClientV2>) {
+        Arc::get_mut(&mut self.inner)
+            .expect("one shared fixture owner")
+            .core_api = value;
+    }
+    #[cfg(feature = "test-support")]
+    pub fn test_set_service_actor(&mut self, value: Option<ServiceClient>) {
+        Arc::get_mut(&mut self.inner)
+            .expect("one shared fixture owner")
+            .service_actor = value;
+    }
+    #[cfg(feature = "test-support")]
+    pub fn test_set_ref_facade(&mut self, value: Option<crate::actor_v2::facade::CoreFacade>) {
+        Arc::get_mut(&mut self.inner)
+            .expect("one shared fixture owner")
+            .ref_facade = value;
+    }
+    #[cfg(feature = "test-support")]
+    pub fn test_set_typed_profiles(&mut self, value: profiles::ProfilesClient) {
+        Arc::get_mut(&mut self.inner)
+            .expect("one shared fixture owner")
+            .typed_profiles = Some(value);
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn test_set_application(&mut self, value: ApplicationClient) {
+        let inner = Arc::get_mut(&mut self.inner).expect("one shared fixture owner");
+        inner.local_source = Arc::new(traffic::LocalSourceCache::new(
+            value.clone(),
+            inner.clash_config.clone(),
+        ));
+        inner.application = value;
+    }
+
+    /// Optional geography owner is started before the traffic observer; failure
+    /// leaves geography unknown instead of preventing the client from starting.
+    pub async fn initialize_traffic(
+        &self,
+        store: Option<Arc<dyn crate::traffic::TrafficOwnerFactory>>,
+        data_dir: std::path::PathBuf,
+        cache_dir: std::path::PathBuf,
+    ) -> Result<()> {
+        let enabled = store.is_some();
+        *self.inner.traffic_store.lock() = store;
+        if enabled {
+            let core = self
+                .inner
+                .core_api
+                .as_ref()
+                .context("production geodata needs the ref CoreActor")?
+                .clone();
+            let geo = GeoIndexClient::spawn(
+                crate::geo::GeoIndexArgs {
+                    source: Arc::new(crate::geo::FsCountryIndexSource::new(
+                        data_dir,
+                        cache_dir.join("geodata-index"),
+                    )),
+                    mode_source: Arc::new(ActiveCoreGeodataMode(core)),
+                },
+                self.inner.shutdown.clone(),
+                &self.inner.tasks,
+            )
+            .await;
+            match geo {
+                Ok(index) => *self.inner.geo_index.write() = Some(index),
+                Err(error) => tracing::warn!(%error, "traffic geography index is unavailable"),
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn url_delay_test(&self, url: &str, expected_status: u16) -> Option<u64> {
+        self.inner
+            .network_diagnostics
+            .url_delay_test(url, expected_status, self.clash_info().port)
+            .await
+    }
+
+    pub async fn get_ipsb_asn(&self) -> anyhow::Result<serde_json::Value> {
+        self.inner
+            .network_diagnostics
+            .get_ipsb_asn(self.clash_info().port)
+            .await
+    }
+
+    pub async fn get_cached_icon(&self, url: &str) -> anyhow::Result<(String, bytes::Bytes)> {
+        self.inner
+            .icons
+            .get_cached_icon(url, self.clash_info().port)
+            .await
+    }
+
+    /// Snapshot of the existing configuration owners for local RPC recovery.
+    pub fn configuration_status_snapshot(&self) -> Result<configuration::ConfigurationStatus> {
+        let status = self.runtime_reconciler()?.reconciler_status();
+        let effects = self
+            .inner
+            .effects
+            .as_ref()
+            .context("effects owner is not connected")?
+            .snapshot();
+        let profiles = self.profiles_client()?;
+        let versions = configuration::SourceVersions {
+            application: self.application().snapshot().version,
+            clash: self.inner.clash_config.snapshot().version,
+            session: self.session_state().snapshot().version,
+            profiles: profiles.snapshot().revision(),
+        };
+        Ok(configuration_status::configuration_status(
+            &status,
+            &effects,
+            profiles.sources(),
+            versions,
+        ))
+    }
+
+    /// Install the authentication owner assembled from real host infrastructure.
+    pub fn install_remote_auth(&self, owner: remote_access::RemoteAccessAuthClient) -> Result<()> {
+        self.inner
+            .remote_auth
+            .set(owner)
+            .map_err(|_| anyhow!("remote authentication owner already installed"))
+    }
+
+    /// Only the trusted host adapters use this client; no credential operation is exposed here over RPC.
+    pub fn remote_auth(
+        &self,
+    ) -> Result<&remote_access::RemoteAccessAuthClient, remote_access::RemoteAuthError> {
+        self.inner
+            .remote_auth
+            .get()
+            .ok_or(remote_access::RemoteAuthError::OwnerStopped)
+    }
+
+    /// Install the sole remote-access writer after the composition root creates its listeners.
+    pub fn install_remote_access(&self, owner: remote_access::RemoteAccessClient) -> Result<()> {
+        self.inner
+            .remote_access
+            .set(owner)
+            .map_err(|_| anyhow!("remote access owner already installed"))
+    }
+
+    pub fn install_local_networks(
+        &self,
+        source: Arc<dyn chimera_contracts::local_networks::LocalNetworkSource>,
+    ) -> Result<()> {
+        self.inner
+            .local_networks
+            .set(source)
+            .map_err(|_| anyhow!("local network source already installed"))
+    }
+
+    pub async fn local_networks(&self) -> Result<Vec<chimera_config::application::LocalNetwork>> {
+        let source = self
+            .inner
+            .local_networks
+            .get()
+            .ok_or_else(|| anyhow!("local network source unavailable"))?
+            .clone();
+        Ok(chimera_owner_support::blocking::join(
+            tokio::task::spawn_blocking(move || source.networks()).await,
+        ))
+    }
+
+    pub async fn http_server_status(
+        &self,
+    ) -> Result<http_server::HttpServerStatus, http_server::HttpServerControlError> {
+        self.inner
+            .remote_access
+            .get()
+            .ok_or(http_server::HttpServerControlError::ReadStatusUnsupported)?
+            .status()
+            .await
+    }
+
+    pub async fn http_launch_url(&self) -> anyhow::Result<Option<String>> {
+        let Some(origin) = self.http_server_status().await?.url else {
+            return Ok(None);
+        };
+        let issued = self.remote_auth()?.issue_launch_code().await?;
+        Ok(Some(format!(
+            "{}/?code={}",
+            origin.trim_end_matches('/'),
+            issued.code.expose_secret()
+        )))
+    }
+
+    pub async fn remote_access_certificates(
+        &self,
+    ) -> anyhow::Result<Option<chimera_contracts::auth::RemoteAccessCertificates>> {
+        use chimera_contracts::auth::{RemoteAccessCertificates, TlsCertificateDetails};
+        let ders = self.remote_auth()?.tls_certificates().await?;
+        let Some(authority) = ders.authority else {
+            return Ok(None);
+        };
+        Ok(Some(RemoteAccessCertificates {
+            authority: TlsCertificateDetails::parse(&authority)?,
+            leaf: ders
+                .leaf
+                .as_deref()
+                .map(TlsCertificateDetails::parse)
+                .transpose()?,
+        }))
+    }
+
+    pub async fn reset_remote_access_tls(
+        &self,
+    ) -> anyhow::Result<chimera_contracts::runtime::MutationOutcome<()>> {
+        let owner = self
+            .inner
+            .remote_access
+            .get()
+            .ok_or(remote_access::SetRemoteAccessError::OwnerStopped)?;
+        self.remote_auth()?.reset_tls().await?;
+        Ok(owner.reconcile().await?)
+    }
+
+    pub async fn local_socket_status(
+        &self,
+    ) -> Result<local_socket::LocalSocketStatus, local_socket::LocalSocketControlError> {
+        self.inner
+            .remote_access
+            .get()
+            .ok_or(local_socket::LocalSocketControlError::ReadStatusUnsupported)?
+            .local_socket_status()
+            .await
+    }
+
+    /// Makes all configured listeners follow the committed settings, as at startup.
+    pub async fn reconcile_remote_access(
+        &self,
+    ) -> std::result::Result<
+        chimera_contracts::runtime::MutationOutcome<()>,
+        remote_access::SetRemoteAccessError,
+    > {
+        self.inner
+            .remote_access
+            .get()
+            .ok_or(remote_access::SetRemoteAccessError::OwnerStopped)?
+            .reconcile()
+            .await
+    }
+
+    pub async fn set_remote_access(
+        &self,
+        config: chimera_config::application::RemoteAccessConfig,
+    ) -> Result<chimera_contracts::runtime::MutationOutcome<()>, remote_access::SetRemoteAccessError>
+    {
+        self.inner
+            .remote_access
+            .get()
+            .ok_or(remote_access::SetRemoteAccessError::OwnerStopped)?
+            .set(config)
+            .await
+    }
+
+    /// Read the ref Core Actor's authoritative host and generation projection.
+    /// The legacy CoreLifecyclePort remains a Chimera runtime-config adapter,
+    /// not the owner of Core routing state.
+    pub fn routed_core_status(&self) -> Option<CoreStatusProjection> {
+        if let Some(facade) = &self.inner.ref_facade {
+            return Some(facade.core_status());
+        }
+        self.inner.core_api.as_ref().map(CoreClientV2::status)
+    }
+
+    pub fn subscribe_core_events(
+        &self,
+    ) -> Option<tokio::sync::broadcast::Receiver<CoreStatusProjection>> {
+        self.core_api().as_ref().map(|core| core.subscribe_events())
+    }
+
+    pub fn subscribe_service_events(
+        &self,
+    ) -> Option<tokio::sync::watch::Receiver<ServiceHostStatus>> {
+        self.service_actor()
+            .as_ref()
+            .map(|service| service.subscribe())
+    }
+
+    /// Read the ref Service Actor directly, without asking the old Facade to
+    /// reconstruct its own Service phase from a separate IPC status cache.
+    pub fn service_actor_status(&self) -> Option<ServiceHostStatus> {
+        if let Some(facade) = &self.inner.ref_facade {
+            return Some(facade.service_status());
+        }
+        self.inner.service_actor.as_ref().map(ServiceClient::status)
+    }
+
+    pub fn spawn_tracked(
+        &self,
+        task: impl std::future::Future<Output = ()> + Send + 'static,
+    ) -> bool {
+        crate::client::app_lifecycle::spawn_tracked(&self.inner.shutdown, &self.inner.tasks, task)
+    }
+
+    pub fn streams(&self) -> &crate::clash::ws::StreamsClient {
+        &self.inner.streams
+    }
+
+    pub fn profiles_client(&self) -> anyhow::Result<&profiles::ProfilesClient> {
+        self.inner
+            .typed_profiles
+            .as_ref()
+            .ok_or_else(|| anyhow!("typed ProfilesClient is not configured"))
+    }
+
+    pub fn get_profiles(&self) -> anyhow::Result<Arc<Profiles>> {
+        Ok(self.profiles_client()?.snapshot())
+    }
+
+    /// How the proxy groups of the running profile are arranged, if the user
+    /// arranged them.
+    pub fn current_proxy_group_layout(&self) -> Option<ProxyGroupLayout> {
+        let profiles = self.inner.typed_profiles.as_ref()?.snapshot();
+        profiles
+            .current
+            .as_ref()
+            .and_then(|current| profiles.proxy_group_layouts.get(current))
+            .cloned()
+    }
+
+    /// The secret-free profile listing for read-only consumers. The full
+    /// source document remains available through `get_profiles` for editors.
+    pub fn get_profiles_listing(&self) -> anyhow::Result<chimera_config::profile::ProfilesListing> {
+        Ok((&*self.profiles_client()?.snapshot()).into())
+    }
+
+    pub async fn get_transparent_proxy_status(
+        &self,
+    ) -> anyhow::Result<chimera_ipc::api::network::transparent_proxy::NetworkTransparentProxyStatus>
+    {
+        if let Some(core) = &self.inner.core_api {
+            return Ok(core.transparent_proxy_status().await?);
+        }
+        // Test-only legacy lifecycle injection.
+        self.inner.core.transparent_proxy_status().await
+    }
+
+    pub fn get_app_config(&self) -> Result<ChimeraAppConfig> {
+        Ok(self.inner.application.snapshot().state)
+    }
+
+    /// The committed application settings without PAC and latency URLs that may carry a
+    /// credential.
+    pub async fn get_app_settings(&self) -> Result<ApplicationSettings> {
+        Ok((&self.inner.application.snapshot().state).into())
+    }
+
+    /// The committed application config, for boundary code that runs
+    /// synchronously (window creation, window event handlers) and cannot await.
+    pub fn app_config_snapshot(&self) -> ChimeraAppConfig {
+        self.inner.application.snapshot().state
+    }
+
+    /// Which runtime keys the committed core selection actually supports.
+    /// The same matrix is used by the config builder and the settings UI.
+    pub fn config_features(&self) -> ConfigFeatures {
+        self.inner
+            .application
+            .snapshot()
+            .state
+            .core
+            .config_features()
+    }
+
+    fn app_updater(&self) -> anyhow::Result<&crate::client::app_update::AppUpdateClient> {
+        self.inner
+            .app_updater
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("application updater is unavailable"))
+    }
+
+    pub async fn get_app_update_state(&self) -> Result<AppUpdateSnapshot> {
+        Ok(self.app_updater()?.state().await?)
+    }
+
+    pub async fn check_app_update(&self) -> Result<AppUpdateSnapshot> {
+        Ok(self.app_updater()?.check().await?)
+    }
+
+    pub async fn download_app_update(&self) -> Result<AppUpdateSnapshot> {
+        Ok(self.app_updater()?.download().await?)
+    }
+
+    pub async fn cancel_app_update_download(&self) -> Result<AppUpdateSnapshot> {
+        Ok(self.app_updater()?.cancel_download().await?)
+    }
+
+    pub async fn install_app_update(&self) -> Result<AppUpdateSnapshot> {
+        Ok(self.app_updater()?.install().await?)
+    }
+
+    pub async fn discard_app_update_package(&self) -> Result<AppUpdateSnapshot> {
+        Ok(self.app_updater()?.discard().await?)
+    }
+
+    /// Release notes of the versions in `(from, to]`, newest first; `from == to`
+    /// gives that version's own notes.
+    pub async fn get_app_update_changelog(
+        &self,
+        from: &str,
+        to: &str,
+    ) -> Result<app_update::changelog::AppUpdateChangelog> {
+        let sources = self
+            .inner
+            .application
+            .snapshot()
+            .state
+            .update_sources
+            .clone();
+        Ok(app_update::changelog::resolve_changelog(
+            self.inner
+                .changelog_http
+                .as_ref()
+                .ok_or_else(|| anyhow!("application update changelog is unavailable"))?
+                .as_ref(),
+            &sources,
+            from,
+            to,
+        )
+        .await?)
+    }
+
+    pub fn installed_release_channel(&self) -> Option<chimera_config::application::ReleaseChannel> {
+        self.inner
+            .bundle_metadata
+            .map(|metadata| metadata.release_channel)
+    }
+
+    pub fn release_channel(&self) -> Result<ReleaseChannel> {
+        let metadata = self
+            .inner
+            .bundle_metadata
+            .ok_or_else(|| anyhow!("application bundle metadata is unavailable"))?;
+        Ok(metadata
+            .release_channel
+            .resolve(self.inner.application.snapshot().state.release_channel))
+    }
+
+    pub fn configure_app_update(&self, config: &ChimeraAppConfig) {
+        let (Some(updater), Some(metadata)) = (&self.inner.app_updater, self.inner.bundle_metadata)
+        else {
+            return;
+        };
+        updater.configure(crate::client::app_update::AppUpdateSettings {
+            channel: config.release_channel.unwrap_or(metadata.release_channel),
+            sources: config.update_sources.clone(),
+            auto_check: config.enable_auto_check_update,
+            auto_download: config.enable_auto_download_update,
+        });
+    }
+
+    pub fn get_clash_config(&self) -> Result<ClashConfig> {
+        Ok(self.inner.clash_config.snapshot().state)
+    }
+
+    /// The committed Clash settings without the controller secret and the web UI templates.
+    pub async fn get_clash_settings(&self) -> Result<ClashSettings> {
+        Ok((&self.inner.clash_config.snapshot().state).into())
+    }
+
+    pub fn clash_info(&self) -> ClashInfo {
+        self.inner.core.effective_clash_info()
+    }
+
+    /// A fresh ref CoreActor projection for diagnostics that must not trust
+    /// the legacy Facade's controller cache. The caller is responsible for
+    /// checking host/generation before and after using a leased API client.
+    pub async fn refreshed_routed_core_status(
+        &self,
+    ) -> Result<crate::actor_v2::router::CoreStatusProjection> {
+        if let Some(facade) = &self.inner.ref_facade {
+            return Ok(facade.refresh_status().await?);
+        }
+        let core = self
+            .inner
+            .core_api
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("the ref Core Actor is unavailable"))?;
+        Ok(core.refresh_status().await?)
+    }
+
+    pub async fn flush_system_dns_cache(&self) -> anyhow::Result<()> {
+        let system_dns = self.inner.system_dns.clone();
+        tokio::task::spawn_blocking(move || system_dns.flush())
+            .await
+            .context("system DNS cache flush task failed")??;
+        Ok(())
+    }
+    pub async fn probe_direct_egress(&self) -> anyhow::Result<DirectEgress> {
+        let geo = self.inner.geo_index.read().clone();
+        Ok(crate::client::direct_egress::probe(
+            &self.inner.local_source,
+            self.inner.direct_egress.as_ref(),
+            geo.as_ref(),
+        )
+        .await)
+    }
+
+    pub async fn start_traffic(
+        &self,
+        frames: tokio::sync::watch::Receiver<Option<Arc<ClashConnectionsFrame>>>,
+    ) -> Result<()> {
+        let Some(store) = self.inner.traffic_store.lock().take() else {
+            return Ok(());
+        };
+        let profiles = self
+            .profiles_client()
+            .context("traffic recording needs committed profiles")?
+            .clone();
+        let geo_index = self.inner.geo_index.read().clone();
+        let geo = geo_index
+            .as_ref()
+            .map(GeoIndexClient::subscribe)
+            .unwrap_or_else(|| {
+                let (_, receiver) = watch::channel(None::<Arc<CountryIndexSnapshot>>);
+                receiver
+            });
+        let geo_mode_source = geo_index
+            .as_ref()
+            .and_then(|_| self.inner.core_api.as_ref())
+            .map(|core| {
+                Arc::new(ActiveCoreGeodataMode(core.clone())) as Arc<dyn CoreGeodataModeSource>
+            });
+        let args = TrafficArgs {
+            store,
+            profiles: Arc::new(SelectedProfile::new(profiles.snapshot_handle())),
+            retention: Arc::new(SettingsRetention::new(self.inner.application.clone())),
+            clock: Arc::new(SystemClock),
+            frames,
+            geo,
+            geo_mode_source,
+            geo_mode_refresh: geo_index,
+            local_source: self.inner.local_source.clone(),
+        };
+        let traffic =
+            crate::traffic::spawn(args, self.inner.shutdown.child_token(), &self.inner.tasks)
+                .await
+                .context("failed to start traffic recording actor")?;
+        *self.inner.traffic.write() = Some(traffic);
+        Ok(())
+    }
+
+    fn traffic(&self) -> Result<TrafficClient> {
+        self.inner
+            .traffic
+            .read()
+            .clone()
+            .ok_or_else(|| anyhow!("traffic recording is unavailable"))
+    }
+
+    pub async fn traffic_summary(&self) -> Result<TrafficSummary> {
+        self.traffic()?.summary().await
+    }
+
+    pub async fn query_traffic_report(&self, request: ReportRequest) -> Result<TrafficReport> {
+        self.traffic()?.report(request).await
+    }
+
+    pub async fn query_traffic_usage(
+        &self,
+        query: TrafficQuery,
+        group_by: Dimension,
+        metric: Metric,
+        after: Option<UsageCursor>,
+        limit: usize,
+    ) -> Result<UsagePage> {
+        self.traffic()?
+            .usage(query, group_by, metric, after, limit)
+            .await
+    }
+
+    pub async fn query_traffic_usage_by_keys(
+        &self,
+        query: TrafficQuery,
+        group_by: Dimension,
+        keys: Vec<String>,
+    ) -> Result<Vec<UsageGroup>> {
+        self.traffic()?.usage_by_keys(query, group_by, keys).await
+    }
+
+    pub async fn query_traffic_closed_connections(
+        &self,
+        range: TrafficRange,
+        filters: Vec<TrafficFilter>,
+        before: Option<ClosedCursor>,
+        limit: usize,
+    ) -> Result<ClosedPage> {
+        self.traffic()?
+            .closed_connections(range, filters, before, limit)
+            .await
+    }
+
+    pub async fn query_traffic_active_connection_ids(
+        &self,
+        filters: Vec<TrafficFilter>,
+    ) -> Result<Vec<String>> {
+        self.traffic()?.active_connection_ids(filters).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::core_lifecycle::status::{CoreStatusSnapshot, RunType};
+    use chimera_config::application::ClashCore;
+    use chimera_contracts::{
+        net::{MockDirectEgressProbe, MockIconFetcher, MockNetworkDiagnostics},
+        system_dns::MockSystemDnsCache,
+    };
+    use tokio_util::{sync::CancellationToken, task::TaskTracker};
+
+    // The facade must not use the legacy lifecycle for status while the actual
+    // ref CoreActor is present. No production owner is substituted.
+    struct Port;
+    #[async_trait::async_trait]
+    impl CoreLifecyclePort for Port {
+        fn effective_clash_info(&self) -> ClashInfo {
+            ClashInfo {
+                port: 17321,
+                ..Default::default()
+            }
+        }
+        async fn reconcile(&self, _: ClashConfig, _: ClashCore, _: RunType) -> Result<()> {
+            panic!("read-only facade test must not reconcile")
+        }
+        async fn stop(&self) -> Result<()> {
+            panic!("unexpected legacy stop")
+        }
+        async fn change_core(&self, _: ClashCore) -> Result<()> {
+            panic!("unexpected legacy mutation")
+        }
+        async fn status(&self) -> Result<CoreStatusSnapshot> {
+            panic!("legacy status must not be used")
+        }
+        fn recovery_notify(&self) -> Option<Arc<tokio::sync::Notify>> {
+            None
+        }
+        async fn on_profile_change(&self, _: bool) {
+            panic!("unexpected legacy mutation")
+        }
+    }
+
+    mod recording_hotkeys {
+        use super::*;
+        use crate::client::configuration_mutations::ConfigurationMutations;
+        use chimera_config::{
+            application::ChimeraAppConfigPatch,
+            clash::config::{ClashConfigPatch, overrides::ClashGuardOverridesPatch},
+        };
+        use chimera_contracts::runtime::{
+            Degradation, DegradationPhase, DegradationReason, MutationOutcome,
+        };
+
+        #[derive(Default)]
+        pub(super) struct RecordingMutations {
+            pub(super) app: parking_lot::Mutex<Vec<ChimeraAppConfigPatch>>,
+            pub(super) clash: parking_lot::Mutex<Vec<ClashConfigPatch>>,
+            pub(super) overrides: parking_lot::Mutex<Vec<ClashGuardOverridesPatch>>,
+        }
+        #[async_trait::async_trait]
+        impl ConfigurationMutations for RecordingMutations {
+            async fn patch_application(
+                &self,
+                patch: ChimeraAppConfigPatch,
+            ) -> Result<MutationOutcome<()>> {
+                self.app.lock().push(patch);
+                // A source commit with a deferred side effect must not cause a retry.
+                Ok(MutationOutcome::from_parts(
+                    (),
+                    vec![Degradation {
+                        phase: DegradationPhase::SystemEffect,
+                        reason: DegradationReason::LegacyConfigurationFailure {
+                            legacy_code: "test_degraded".into(),
+                        },
+                        message: "recorded degradation".into(),
+                        retryable: true,
+                    }],
+                ))
+            }
+            async fn patch_clash(&self, patch: ClashConfigPatch) -> Result<MutationOutcome<()>> {
+                self.clash.lock().push(patch);
+                Ok(MutationOutcome::from_parts((), vec![]))
+            }
+            async fn patch_overrides(
+                &self,
+                patch: ClashGuardOverridesPatch,
+            ) -> Result<MutationOutcome<()>> {
+                self.overrides.lock().push(patch);
+                Ok(MutationOutcome::from_parts((), vec![]))
+            }
+        }
+    }
+
+    async fn assert_hotkey_dispatch_uses_composed_ports(
+        client: &ChimeraClient,
+        mutations: &recording_hotkeys::RecordingMutations,
+    ) {
+        use crate::client::hotkey::ports::HotkeyAction;
+        use chimera_config::clash::config::overrides::Mode;
+        client
+            .dispatch_hotkey_action(HotkeyAction::OpenOrCloseDashboard)
+            .await
+            .unwrap();
+
+        let system_proxy = client.get_app_config().unwrap().enable_system_proxy;
+        let tun = client.get_clash_config().unwrap().enable_tun_mode;
+        for action in [
+            HotkeyAction::ToggleSystemProxy,
+            HotkeyAction::EnableSystemProxy,
+            HotkeyAction::DisableSystemProxy,
+            HotkeyAction::ToggleTunMode,
+            HotkeyAction::EnableTunMode,
+            HotkeyAction::DisableTunMode,
+            HotkeyAction::ClashModeGlobal,
+            HotkeyAction::ClashModeDirect,
+            HotkeyAction::ClashModeScript,
+        ] {
+            client.dispatch_hotkey_action(action).await.unwrap();
+        }
+        assert!(
+            client
+                .dispatch_hotkey_action(HotkeyAction::ClashModeRule)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            mutations
+                .app
+                .lock()
+                .iter()
+                .map(|patch| patch.enable_system_proxy)
+                .collect::<Vec<_>>(),
+            [Some(!system_proxy), Some(true), Some(false)]
+        );
+        assert_eq!(
+            mutations
+                .clash
+                .lock()
+                .iter()
+                .map(|patch| patch.enable_tun_mode)
+                .collect::<Vec<_>>(),
+            [Some(!tun), Some(true), Some(false)]
+        );
+        assert_eq!(
+            mutations
+                .overrides
+                .lock()
+                .iter()
+                .map(|patch| patch.mode)
+                .collect::<Vec<_>>(),
+            [Some(Mode::Global), Some(Mode::Direct), Some(Mode::Script)]
+        );
+        #[cfg(not(target_os = "linux"))]
+        {
+            assert!(
+                client
+                    .dispatch_hotkey_action(HotkeyAction::EnableTransparentProxy)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(mutations.clash.lock().len(), 3);
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_facade_owns_real_handles_and_weak_reference_does_not_extend_lifetime() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = camino::Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+        let paths =
+            chimera_paths::PathResolver::with_base_dirs(root.join("config"), root.join("data"));
+        let shutdown = CancellationToken::new();
+        let streams_shutdown = shutdown.child_token();
+        let tasks = TaskTracker::new();
+        let core = CoreClientV2::spawn(crate::actor_v2::test_support::endpoint(
+            "http://127.0.0.1:1/".into(),
+        ))
+        .await
+        .unwrap();
+        let logging = crate::client::logs::test_setup(
+            paths.app_logs_dir().into_std_path_buf(),
+            Box::new(crate::logs::UnavailableCoreLogStore("test".into())),
+        );
+        let app_logs = chimera_logging::LogsClient::start(logging.files, logging.clock)
+            .await
+            .unwrap();
+        let logs = crate::logs::CoreLogsClient::spawn(
+            logging.core,
+            Default::default(),
+            streams_shutdown.clone(),
+            &tasks,
+        )
+        .await
+        .unwrap();
+        let streams = crate::clash::ws::StreamsClient::spawn(
+            core.clone(),
+            logs,
+            chimera_config::clash::config::overrides::LogLevel::Info,
+            streams_shutdown.clone(),
+            &tasks,
+        )
+        .await
+        .unwrap();
+        let proxies = crate::proxies::ProxiesClient::spawn(core.clone(), shutdown.clone(), &tasks)
+            .await
+            .unwrap();
+        let mut network = MockNetworkDiagnostics::new();
+        network
+            .expect_url_delay_test()
+            .with(
+                mockall::predicate::eq("https://example.test/"),
+                mockall::predicate::eq(204),
+                mockall::predicate::eq(17321),
+            )
+            .once()
+            .returning(|_, _, _| Some(13));
+        let mut dns = MockSystemDnsCache::new();
+        dns.expect_flush().once().returning(|| Ok(()));
+        struct TestEvents;
+        impl crate::client::event_sink::UiEventSink for TestEvents {
+            fn state_changed(&self, _: crate::client::event_sink::StateChanged) {}
+        }
+        let mutations = Arc::new(recording_hotkeys::RecordingMutations::default());
+        let mut window = crate::client::hotkey::ports::MockWindowControl::new();
+        window.expect_toggle_dashboard().once().returning(|| Ok(()));
+        use chimera_contracts::core_version::CoreVersionError;
+        let mut reader = chimera_contracts::core_version::MockCoreVersionReader::new();
+        reader
+            .expect_read()
+            .withf(|core| *core == chimera_config::application::ClashCore::ChimeraClient)
+            .times(1)
+            .returning(|_| Ok("0.22.0".to_owned()));
+        reader
+            .expect_read()
+            .withf(|core| *core == chimera_config::application::ClashCore::ClashRs)
+            .times(1)
+            .returning(|core| Err(CoreVersionError::CoreVersionNotReported { core }));
+        let client = ChimeraClient::with_parts(ClientParts {
+            paths: paths.clone(),
+            activity: crate::client::activity::ActivityLogClient::spawn_local(&shutdown, &tasks)
+                .await
+                .unwrap(),
+            configuration_mutations: Some(mutations.clone()),
+            window: Some(Arc::new(window)),
+            effects: None,
+            reconciler: None,
+            ui_sink: Arc::new(TestEvents),
+            profile_fs: Arc::new(crate::state::profiles::ports::MockProfileFsPort::new()),
+            profile_paths: chimera_profile_io::fs_service::ProfileFileService::new(paths.clone()),
+            application: ApplicationClient::legacy().unwrap(),
+            session_state: SessionStateClient::legacy().unwrap(),
+            clash_config: ClashConfigClient::legacy().unwrap(),
+            app_updater: None,
+            changelog_http: None,
+            network_diagnostics: Arc::new(network),
+            core_versions: Arc::new(reader),
+            rule_provider_files: Arc::new(
+                chimera_profile_io::rule_provider_fs::FsRuleProviderFileReader::new(paths.clone()),
+            ),
+            icons: crate::service::icon::IconService::new(paths, Arc::new(MockIconFetcher::new())),
+            bundle_metadata: None,
+            core_api: Some(core.clone()),
+            service_actor: None,
+            core: Arc::new(Port),
+            shutdown: shutdown.clone(),
+            tasks: tasks.clone(),
+            app_logs,
+            service_logs: logging.service,
+            frontend_log: logging.frontend,
+            streams,
+            streams_shutdown: streams_shutdown.clone(),
+            proxies,
+            typed_profiles: None,
+            system_dns: Arc::new(dns),
+            direct_egress: Arc::new(MockDirectEgressProbe::new()),
+        });
+        assert_eq!(
+            client
+                .get_core_version(chimera_config::application::ClashCore::ChimeraClient)
+                .await
+                .unwrap(),
+            "0.22.0"
+        );
+        assert!(matches!(
+            client
+                .get_core_version(chimera_config::application::ClashCore::ClashRs)
+                .await,
+            Err(RuntimeError::ReadCoreVersion {
+                source: CoreVersionError::CoreVersionNotReported { .. }
+            })
+        ));
+        assert_eq!(
+            client.url_delay_test("https://example.test/", 204).await,
+            Some(13)
+        );
+        client.flush_system_dns_cache().await.unwrap();
+        assert_eq!(
+            client.probe_direct_egress().await.unwrap(),
+            DirectEgress::Disabled
+        );
+        assert_eq!(
+            client.routed_core_status().unwrap().host,
+            core.status().host
+        );
+        assert!(client.traffic_summary().await.is_err());
+        assert_hotkey_dispatch_uses_composed_ports(&client, &mutations).await;
+        assert_eq!(
+            serde_json::to_value(client.get_app_settings().await.unwrap()).unwrap(),
+            serde_json::to_value(ApplicationSettings::from(&client.get_app_config().unwrap()))
+                .unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(client.get_clash_settings().await.unwrap()).unwrap(),
+            serde_json::to_value(ClashSettings::from(&client.get_clash_config().unwrap())).unwrap()
+        );
+        assert!(client.get_app_update_state().await.is_err());
+        let weak = client.downgrade();
+        let clone = weak.upgrade().unwrap();
+        drop(client);
+        assert!(!streams_shutdown.is_cancelled());
+        assert!(weak.upgrade().is_some());
+        drop(clone);
+        assert!(weak.upgrade().is_none());
+        assert!(streams_shutdown.is_cancelled());
+        shutdown.cancel();
+        tasks.close();
+        tokio::time::timeout(std::time::Duration::from_secs(5), tasks.wait())
+            .await
+            .unwrap();
+        core.finish_shutdown().await;
+    }
+}

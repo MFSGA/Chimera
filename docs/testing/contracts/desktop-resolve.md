@@ -17,7 +17,7 @@ Map `nyanpasu-{core,rpc}` to `chimera-{core,rpc}` and keep Tauri paths.
   effects and the E2E startup phase. Retire those adapters as their
   owners converge. Keep the initial tray rebuild and tracked shutdown.
 - Copy `core/tray/proxies.rs` with root cancellation in `setup_proxies`.
-  Move `current_proxy_group_layout` to `client/facade.rs`. Move selection
+  Move `current_proxy_group_layout` to `client/mod.rs`. Move selection
   strategy lookup to `client/clash_api.rs` for the tray, Main and Legacy
   IPC, and `commands/proxy/groups.rs`. The two internal calls lose the
   policy parameter. Keep the current synchronous settings reader, typed
