@@ -41,7 +41,7 @@ network settings or persisted config schemas.
   store or handoff window in this slice. A new persisted notice gate would
   require a separate product decision and approval.
 - `backend/nyanpasu-core/src/client/mod.rs::app_config_snapshot` maps to
-  `backend/chimera-core/src/client/facade.rs`. The synchronous snapshot
+  `backend/chimera-core/src/client/mod.rs`. The synchronous snapshot
   reads the same application owner. `ipc/system/os.rs` routes directory
   requests from the frontend and tray through the managed path resolver.
   It also contains `open_that`, `flush_system_dns_cache` and the queue.

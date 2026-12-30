@@ -1,6 +1,7 @@
 //! Shared declarations from the pinned ref settings.clash.
 use crate::registry::RpcState;
 use anyhow::Result;
+use chimera_config::clash::config::ClashSettings;
 use chimera_core::client::ChimeraClient;
 
 #[chimera_rpc::rpc(query, expose = [http])]
@@ -32,10 +33,8 @@ pub fn get_clash_info(
 }
 
 #[chimera_rpc::rpc(query, expose = [http, local])]
-pub async fn get_clash_settings(
-    client: RpcState<'_, ChimeraClient>,
-) -> Result<chimera_config::clash::config::ClashSettings> {
-    Ok((&client.get_clash_config()?).into())
+pub async fn get_clash_settings(client: RpcState<'_, ChimeraClient>) -> Result<ClashSettings> {
+    Ok(client.get_clash_settings().await?)
 }
 
 use chimera_config::clash::config::ClashSettingsPatch;

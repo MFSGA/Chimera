@@ -22,7 +22,7 @@ settings or user data migration is required.
   constructors. The earlier production calls also passed clones of the
   same bus. No earlier delivery loss was established.
 - Map `nyanpasu-core/src/client/mod.rs::reconcile_remote_access` to
-  `chimera-core/src/client/facade.rs`. Acquire the existing optional
+  `chimera-core/src/client/mod.rs`. Acquire the existing optional
   owner and preserve its stopped error. `setup/local_rpc.rs` still
   composes the desktop owners and broadcasts the Service summary.
   Keep `CHIMERA_LOCAL_RPC_ENDPOINT`, `x-chimera-client-id` and the

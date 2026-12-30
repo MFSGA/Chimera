@@ -13,7 +13,7 @@ Use the same Tauri paths and map `nyanpasu-core` to `chimera-core`.
   still opens the configured interface. Keep caller-derived readiness,
   native quit and restart authorization, E2E DevTools exclusions, the
   guarded geometry command and existing labels. No new IPC registration.
-- `client/facade.rs` forwards the three geometry operations to SessionState.
+- `client/mod.rs` forwards the three geometry operations to SessionState.
   Main and Legacy retain the same main key, the old mirror and last
   normal bounds. If both are visible during a switch, queue only the
   selected one. The session actor inherits the previous normal bounds

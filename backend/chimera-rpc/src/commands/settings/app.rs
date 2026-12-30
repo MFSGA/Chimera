@@ -11,7 +11,7 @@ pub async fn get_app_config(client: RpcState<'_, ChimeraClient>) -> Result<Chime
 
 #[chimera_rpc::rpc(query, expose = [http, local])]
 pub async fn get_app_settings(client: RpcState<'_, ChimeraClient>) -> Result<ApplicationSettings> {
-    Ok((&client.get_app_config()?).into())
+    Ok(client.get_app_settings().await?)
 }
 
 use chimera_config::application::ApplicationPreferencesPatch;
