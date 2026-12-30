@@ -78,6 +78,7 @@ pub mod logs;
 
 pub mod frontend_events;
 pub mod session_state;
+pub mod storage;
 
 pub mod core_events;
 pub mod event_sink;
@@ -1426,6 +1427,24 @@ mod tests {
             serde_json::to_value(ClashSettings::from(&client.get_clash_config().unwrap())).unwrap()
         );
         assert!(client.get_app_update_state().await.is_err());
+        let locations = client.storage_locations();
+        assert_eq!(locations.data, root.join("data"));
+        assert_eq!(locations.backups, root.join("data/backups"));
+        assert!(client.list_config_backups().await.unwrap().is_empty());
+        std::fs::create_dir_all(&locations.data).unwrap();
+        let executable = if cfg!(windows) {
+            "chimera-client.exe"
+        } else {
+            "chimera-client"
+        };
+        std::fs::write(locations.data.join(executable), [0; 4096]).unwrap();
+        let (progress, receiver) = watch::channel(Default::default());
+        let usage = client.measure_storage_usage(progress).await.unwrap();
+        assert!(usage.done);
+        assert_eq!(*receiver.borrow(), usage);
+        assert!(usage.categories.iter().any(|entry| {
+            entry.category == chimera_paths::usage::UsageCategory::Binary && entry.bytes == 4096
+        }));
         let weak = client.downgrade();
         let clone = weak.upgrade().unwrap();
         drop(client);

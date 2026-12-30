@@ -11,6 +11,8 @@ default = []
 test-support = []
 
 [dependencies]
+jiff = "1"
+specta = { version = "^2.0.0-rc.25", features = ["derive"], optional = true }
 snafu = { workspace = true }
 anyhow = "1"
 chimera-persistence = { path = "../chimera-persistence" }
