@@ -344,6 +344,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
             .context(LocateInstallDirectorySnafu)?
             .as_std_path(),
     );
+    let service_ipc = chimera_ipc::client::Client::service_default();
     let span = tracing::info_span!("spawn_core_actors").entered();
     let (control, core_v2, service, jobs) = tauri::async_runtime::block_on(async {
         owners.ensure_available()?;
@@ -366,7 +367,9 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
             local,
             Arc::new(crate::core::service::control::HealthMonitorStopAdapter::new(adapter)),
             Arc::new(
-                crate::core::actor_v2::service_endpoint_factory::default_service_endpoint_factory(),
+                crate::core::actor_v2::service_endpoint_factory::ipc_service_endpoint_factory(
+                    service_ipc,
+                ),
             ),
             &paths,
             jobs_capture,
@@ -483,7 +486,6 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     };
     let ui_sink: Arc<dyn chimera_core::client::UiEventSink> =
         Arc::new(chimera_rpc::events::BusUiEventSink::new(rpc_events.clone()));
-    let service_ipc = chimera_ipc::client::Client::service_default().clone();
     let client = ChimeraClient::try_new_with_args(ClientSetupArgs {
         logging: chimera_core::client::logs::LoggingSetup {
             core: match chimera_core::logs::RedbCoreLogStore::open(
@@ -500,7 +502,9 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
                 "clash-chimera".into(),
             )),
             clock: Arc::new(chimera_logging::MonotonicClock::default()),
-            service: Arc::new(chimera_core::client::logs::IpcServiceLogs::new(service_ipc)),
+            service: Arc::new(chimera_core::client::logs::IpcServiceLogs::new(
+                service_ipc.clone(),
+            )),
             frontend: Arc::new(chimera_core::client::frontend_events::TracingFrontendLogSink),
         },
         storage,

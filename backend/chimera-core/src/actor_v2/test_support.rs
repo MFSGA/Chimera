@@ -98,3 +98,158 @@ pub async fn server(router: Router) -> (String, tokio::task::JoinHandle<()>) {
     });
     (url, task)
 }
+
+use super::{
+    CoreClient as CoreClientV2,
+    endpoint::{CheckSubmission, CheckSupport},
+    service_actor::ServiceClient,
+};
+struct IdleEndpoint;
+
+#[async_trait::async_trait]
+impl crate::actor_v2::endpoint::ControlEndpoint for IdleEndpoint {
+    fn host(&self) -> ExecutionHost {
+        ExecutionHost::Local
+    }
+
+    async fn check_config(&self, _submission: CheckSubmission) -> CheckSupport {
+        CheckSupport::Ran(Ok(()))
+    }
+
+    async fn submit(
+        &self,
+        submission: crate::actor_v2::endpoint::CoreSubmission,
+    ) -> std::result::Result<
+        chimera_ipc::api::core::v2::OperationInfo,
+        chimera_core_manager::CoreError,
+    > {
+        Ok(successful_reconcile(submission.envelope.operation_id))
+    }
+
+    async fn wait_operation(
+        &self,
+        id: chimera_core_manager::OperationId,
+        _timeout: std::time::Duration,
+    ) -> Option<chimera_ipc::api::core::v2::OperationInfo> {
+        Some(successful_reconcile(id))
+    }
+
+    async fn status(
+        &self,
+    ) -> std::result::Result<
+        crate::actor_v2::endpoint::CoreStatusSnapshot,
+        chimera_core_manager::CoreError,
+    > {
+        Ok(crate::actor_v2::endpoint::CoreStatusSnapshot {
+            instance_id: None,
+            controller: None,
+            state: Some(chimera_ipc::api::status::CoreStateDetail::Stopped { reason: None }),
+            state_changed_at: 0,
+            revision: None,
+            source_hash: None,
+            healthy: Some(true),
+            applied_kind: None,
+        })
+    }
+}
+pub fn successful_reconcile(
+    id: chimera_core_manager::OperationId,
+) -> chimera_ipc::api::core::v2::OperationInfo {
+    chimera_ipc::api::core::v2::OperationInfo {
+        id: id.to_string(),
+        phase: chimera_ipc::api::core::v2::OperationPhase::Succeeded,
+        output: Some(chimera_ipc::api::core::v2::OperationOutputInfo::Reconciled(
+            chimera_ipc::api::core::v2::ReconcileOutcomeInfo {
+                outcome: chimera_ipc::api::core::v2::ReconcileOutcomeKind::Started,
+                revision: chimera_ipc::api::status::ConfigRevisionInfo {
+                    epoch: 1,
+                    generation: 1,
+                    source_hash: "source".into(),
+                    effective_hash: "effective".into(),
+                },
+                warning: None,
+                failed_apply: None,
+            },
+        )),
+        error: None,
+    }
+}
+
+pub struct IdleServiceAdapter;
+
+#[async_trait::async_trait]
+impl chimera_contracts::service::ServiceProcessControl for IdleServiceAdapter {
+    async fn probe(
+        &self,
+    ) -> std::result::Result<String, chimera_contracts::service::ServiceCommandError> {
+        Ok(serde_json::to_string(&chimera_ipc::types::StatusInfo {
+            name: std::borrow::Cow::Borrowed("test-service"),
+            version: std::borrow::Cow::Borrowed("test"),
+            status: chimera_ipc::types::ServiceStatus::NotInstalled,
+            server: None,
+        })
+        .expect("test service status serializes"))
+    }
+
+    async fn install(
+        &self,
+    ) -> std::result::Result<(), chimera_contracts::service::ServiceCommandError> {
+        Ok(())
+    }
+
+    async fn uninstall(
+        &self,
+    ) -> std::result::Result<(), chimera_contracts::service::ServiceCommandError> {
+        Ok(())
+    }
+
+    async fn start_daemon(
+        &self,
+    ) -> std::result::Result<(), chimera_contracts::service::ServiceCommandError> {
+        Ok(())
+    }
+
+    async fn stop_daemon(
+        &self,
+    ) -> std::result::Result<(), chimera_contracts::service::ServiceCommandError> {
+        Ok(())
+    }
+
+    async fn update(
+        &self,
+    ) -> std::result::Result<(), chimera_contracts::service::ServiceCommandError> {
+        Ok(())
+    }
+    async fn restart_daemon(&self) -> Result<(), chimera_contracts::service::ServiceCommandError> {
+        Ok(())
+    }
+}
+
+impl crate::actor_v2::service_actor::ServiceEndpointFactory for IdleServiceAdapter {
+    fn endpoint(&self) -> crate::actor_v2::endpoint::EndpointHandle {
+        Arc::new(IdleEndpoint)
+    }
+}
+
+pub async fn test_v2_clients() -> (CoreClientV2, ServiceClient) {
+    test_v2_clients_with_endpoint(test_idle_endpoint()).await
+}
+
+/// A core that answers nothing, for tests whose subject is the facade
+/// rather than the running core.
+pub fn test_idle_endpoint() -> crate::actor_v2::endpoint::EndpointHandle {
+    Arc::new(IdleEndpoint)
+}
+
+pub async fn test_v2_clients_with_endpoint(
+    endpoint: crate::actor_v2::endpoint::EndpointHandle,
+) -> (CoreClientV2, ServiceClient) {
+    let core = CoreClientV2::spawn(endpoint).await.unwrap();
+    let service = {
+        let process_control = Arc::new(IdleServiceAdapter);
+        ServiceClient::spawn(process_control.clone(), process_control, 0)
+    }
+    .await
+    .unwrap();
+    (core, service)
+}

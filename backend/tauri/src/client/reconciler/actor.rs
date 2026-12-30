@@ -120,12 +120,9 @@ impl ChimeraClient {
     }
 
     pub(crate) fn service_status(&self) -> ServiceHostStatus {
-        if let Some(service) = self.inner.shared.service_actor() {
-            return crate::client::service_status::project_actor_service_status(&service.status());
-        }
-        // Injected legacy lifecycle fixtures deliberately omit ServiceActor.
-        // Production always owns the ref ServiceClient from Tauri setup().
-        self.inner.reconciler().service_status()
+        crate::client::service_status::project_actor_service_status(
+            &self.inner.shared.service_status(),
+        )
     }
 
     pub(crate) fn observe_service_status(&self, info: chimera_ipc::types::StatusInfo<'static>) {
@@ -201,26 +198,26 @@ impl ChimeraClient {
     }
 
     pub(crate) async fn stop_service(&self) -> anyhow::Result<()> {
-        self.inner.reconciler().stop_service().await
+        self.inner.shared.stop_service().await
     }
 
     pub(crate) async fn install_service(&self) -> anyhow::Result<()> {
-        self.inner.reconciler().install_service().await
+        self.inner.shared.install_service().await
     }
 
     pub(crate) async fn uninstall_service(&self) -> anyhow::Result<()> {
-        self.inner.reconciler().uninstall_service().await
+        self.inner.shared.uninstall_service().await
     }
 
     pub(crate) async fn update_service(&self) -> anyhow::Result<()> {
-        self.inner.reconciler().update_service().await
+        self.inner.shared.update_service().await
     }
 
     pub(crate) async fn start_service(&self, ready_timeout: Duration) -> anyhow::Result<()> {
-        self.inner.reconciler().start_service(ready_timeout).await
+        self.inner.shared.start_service(ready_timeout).await
     }
 
     pub(crate) async fn restart_service(&self, ready_timeout: Duration) -> anyhow::Result<()> {
-        self.inner.reconciler().restart_service(ready_timeout).await
+        self.inner.shared.restart_service(ready_timeout).await
     }
 }

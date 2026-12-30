@@ -12,7 +12,7 @@ the same paths in `backend/tauri`. Keep runtime `9267c866`.
   Core, proxies, Service, logs and Clash packets before startup
   reconciliation. The root tracks and cancels the loops. A lagging
   packet receiver gets the snapshot reset from upstream.
-- `client/mod.rs` adapts optional Core and Service actors. The Service
+- `client/mod.rs` requires Service and accepts optional Core fixtures. The Service
   watch also publishes its initial value. The desktop keeps log errors
   sanitized and projects the existing flat log event. Full Service and
   configuration observations stay off native broadcasts. Keep the

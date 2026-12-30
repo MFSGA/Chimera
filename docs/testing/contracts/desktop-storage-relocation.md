@@ -12,8 +12,9 @@ Keep the desktop setup resolver as the source for client/storage.rs.
   copy, verification, location commit, retry and cleanup. Map the temporary
   write probe, fixture app name and derived environment variable to Chimera.
 - core/src/client/storage.rs adds eight functions. Only check_storage_relocation
-  differs after branding. Missing service state fails before probes or scheduling.
-  Use the reference call once every composition supplies service status.
+  differs after branding. The required service actor can publish Unknown
+  while its raw fallback still says NotInstalled. Require the matching
+  NotInstalled phase before accepting that value for relocation.
 
 This is a library port. No UI, RPC, agent or startup activation. Do not rely
 on the desktop to consume scheduled moves yet. The upstream child handoff in

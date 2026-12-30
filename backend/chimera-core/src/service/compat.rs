@@ -17,51 +17,53 @@ pub const REQUIRED_SERVICE_MIN: &str = "1.13.0";
 
 pub use chimera_runtime_values::core_status::ServiceCompat;
 
-/// The Core owner keeps the version policy; the shared value is only a DTO.
-pub trait ServiceCompatibilityPolicy {
-    fn classify(info: &StatusInfo<'_>) -> Self;
-    fn allows_service_backend(&self) -> bool;
-}
-
-impl ServiceCompatibilityPolicy for ServiceCompat {
-    fn classify(info: &StatusInfo<'_>) -> Self {
-        if info.status != ServiceStatus::Running {
-            return Self::Unknown;
-        }
-
-        let Some(server) = info.server.as_ref() else {
-            return Self::Unknown;
-        };
-        let server_version = server.version.to_string();
-        let Some(version) = parse_service_version(&server_version) else {
-            return Self::Unparsable { server_version };
-        };
-
-        if version.major != REQUIRED_SERVICE_MAJOR || version < required_service_min() {
-            return Self::Incompatible {
-                server_version,
-                required_major: REQUIRED_SERVICE_MAJOR,
-                required_min: REQUIRED_SERVICE_MIN.to_owned(),
-            };
-        }
-
-        Self::Compatible { server_version }
+pub fn classify(info: &StatusInfo<'_>) -> ServiceCompat {
+    if info.status != ServiceStatus::Running {
+        return ServiceCompat::Unknown;
     }
 
-    fn allows_service_backend(&self) -> bool {
-        matches!(self, Self::Compatible { .. })
+    let Some(server) = info.server.as_ref() else {
+        return ServiceCompat::Unknown;
+    };
+    let server_version = server.version.to_string();
+    let Some(version) = parse_service_version(&server_version) else {
+        return ServiceCompat::Unparsable { server_version };
+    };
+
+    // 两条判据都要：最低版本挡住同主版本的旧 rc，主版本挡住比它更高的
+    // 大版本（`3.0.0` 满足最低版本，却不该被这一代承载）。
+    if version.major != REQUIRED_SERVICE_MAJOR || version < required_service_min() {
+        return ServiceCompat::Incompatible {
+            server_version,
+            required_major: REQUIRED_SERVICE_MAJOR,
+            required_min: REQUIRED_SERVICE_MIN.to_owned(),
+        };
     }
+
+    ServiceCompat::Compatible { server_version }
 }
 
+/// 唯一的放行判据。
+pub fn allows_service_backend(compat: &ServiceCompat) -> bool {
+    matches!(compat, ServiceCompat::Compatible { .. })
+}
+
+/// 供 `ServiceCompat` 与启动时自动升级检查复用的唯一版本解析入口。
 pub fn parse_service_version(raw: &str) -> Option<semver::Version> {
     semver::Version::parse(raw).ok()
 }
 
+/// [`REQUIRED_SERVICE_MIN`] 的解析结果。常量是编译期写死的字面量，解析不到
+/// 说明常量本身写错了，属于构建时就该发现的错误而非运行时输入问题。
 fn required_service_min() -> semver::Version {
     semver::Version::parse(REQUIRED_SERVICE_MIN)
-        .expect("REQUIRED_SERVICE_MIN must be a valid semver")
+        .expect("REQUIRED_SERVICE_MIN must be a valid semver version")
 }
 
+/// Source: nyanpasu-runtime @ tag v1.4.5 —
+/// `chimera_ipc/src/{types,api}/status.rs`.
+/// 用途：证明 v1 daemon 的 `/status` 会静默解码成 v2 结构，因此兼容门必须做显式
+/// semver 比较。
 #[cfg(test)]
 mod tests {
     use std::{borrow::Cow, path::PathBuf};
@@ -72,8 +74,8 @@ mod tests {
     };
 
     use super::{
-        REQUIRED_SERVICE_MAJOR, REQUIRED_SERVICE_MIN, ServiceCompat, ServiceCompatibilityPolicy,
-        parse_service_version, required_service_min,
+        REQUIRED_SERVICE_MAJOR, REQUIRED_SERVICE_MIN, ServiceCompat, allows_service_backend,
+        classify, parse_service_version, required_service_min,
     };
 
     fn status(status: ServiceStatus, server_version: Option<&str>) -> StatusInfo<'static> {
@@ -110,20 +112,19 @@ mod tests {
 
     #[test]
     fn daemon_at_minimum_is_compatible() {
-        let compat =
-            ServiceCompat::classify(&status(ServiceStatus::Running, Some(REQUIRED_SERVICE_MIN)));
+        let compat = classify(&status(ServiceStatus::Running, Some(REQUIRED_SERVICE_MIN)));
         assert_eq!(
             compat,
             ServiceCompat::Compatible {
                 server_version: REQUIRED_SERVICE_MIN.to_owned(),
             }
         );
-        assert!(compat.allows_service_backend());
+        assert!(allows_service_backend(&compat));
     }
 
     #[test]
     fn service_1100_is_incompatible_with_the_current_endpoint_contract() {
-        let compat = ServiceCompat::classify(&status(ServiceStatus::Running, Some("1.10.0")));
+        let compat = classify(&status(ServiceStatus::Running, Some("1.10.0")));
         assert_eq!(
             compat,
             ServiceCompat::Incompatible {
@@ -132,12 +133,12 @@ mod tests {
                 required_min: REQUIRED_SERVICE_MIN.to_owned(),
             }
         );
-        assert!(!compat.allows_service_backend());
+        assert!(!allows_service_backend(&compat));
     }
 
     #[test]
     fn future_major_is_fail_closed() {
-        let compat = ServiceCompat::classify(&status(ServiceStatus::Running, Some("2.0.0")));
+        let compat = classify(&status(ServiceStatus::Running, Some("2.0.0")));
         assert_eq!(
             compat,
             ServiceCompat::Incompatible {
@@ -146,29 +147,29 @@ mod tests {
                 required_min: REQUIRED_SERVICE_MIN.to_owned(),
             }
         );
-        assert!(!compat.allows_service_backend());
+        assert!(!allows_service_backend(&compat));
     }
 
     #[test]
     fn unparsable_version_is_fail_closed() {
-        let compat = ServiceCompat::classify(&status(ServiceStatus::Running, Some("nightly")));
+        let compat = classify(&status(ServiceStatus::Running, Some("nightly")));
         assert_eq!(
             compat,
             ServiceCompat::Unparsable {
                 server_version: "nightly".to_owned(),
             }
         );
-        assert!(!compat.allows_service_backend());
+        assert!(!allows_service_backend(&compat));
     }
 
     #[test]
     fn stopped_or_missing_server_is_unknown() {
         assert_eq!(
-            ServiceCompat::classify(&status(ServiceStatus::Stopped, Some("1.9.0"))),
+            classify(&status(ServiceStatus::Stopped, Some("1.9.0"))),
             ServiceCompat::Unknown
         );
         assert_eq!(
-            ServiceCompat::classify(&status(ServiceStatus::Running, None)),
+            classify(&status(ServiceStatus::Running, None)),
             ServiceCompat::Unknown
         );
     }

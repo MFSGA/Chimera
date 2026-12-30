@@ -1,4 +1,4 @@
-use chimera_core::service::compat::ServiceCompatibilityPolicy;
+use chimera_core::service::compat;
 use chimera_core::{
     actor_v2::{
         endpoint::ExecutionHost,
@@ -305,7 +305,7 @@ fn summarize_service(
         },
         ipc_connected,
         runtime_compatible: matches!(status.status, ServiceStatus::Running)
-            .then(|| status.compat.allows_service_backend() && status.runtime_owned),
+            .then(|| compat::allows_service_backend(&status.compat) && status.runtime_owned),
     }
 }
 

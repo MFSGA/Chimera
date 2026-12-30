@@ -20,7 +20,8 @@ impl ChimeraClient {
                 "ref Core Actor startup projection"
             );
         }
-        if let Some(status) = self.service_actor_status() {
+        {
+            let status = self.inner.shared.service_status();
             tracing::debug!(phase = ?status.phase, "ref Service Actor startup projection");
         }
 

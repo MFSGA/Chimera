@@ -10,12 +10,20 @@ use super::ports::{
     RuntimeTransformFailureDiagnostics, ServiceLifecyclePort, ServiceTransitionLease,
 };
 
+/// Only manager fixtures can omit the actor. Desktop builds have one source.
+#[derive(Clone)]
+enum ServiceSource {
+    Actor(chimera_core::actor_v2::service_actor::ServiceClient),
+    #[cfg(test)]
+    ManagerFixture,
+}
+
 pub(crate) struct LegacyServiceBridge {
     facade: Arc<CoreFacade>,
     /// The ref ServiceActor owns production probe and unsettled-command
     /// evidence. The Facade remains only for Chimera's host transition lease
     /// and restart policy while those adapter boundaries are being retired.
-    service_actor: Option<chimera_core::actor_v2::service_actor::ServiceClient>,
+    source: ServiceSource,
 }
 
 impl LegacyServiceBridge {
@@ -27,7 +35,7 @@ impl LegacyServiceBridge {
     ) -> Self {
         Self {
             facade,
-            service_actor: Some(service_actor),
+            source: ServiceSource::Actor(service_actor),
         }
     }
 
@@ -35,7 +43,7 @@ impl LegacyServiceBridge {
     pub(crate) fn new(facade: Arc<CoreFacade>) -> Self {
         Self {
             facade,
-            service_actor: None,
+            source: ServiceSource::ManagerFixture,
         }
     }
 }
@@ -45,7 +53,7 @@ struct LegacyServiceTransition {
     /// Compatibility fallback for lifecycle fixtures without the shared Core
     /// recovery facade. Production re-adopts the returned endpoint in
     /// `CoreLifecyclePort::recover_service_endpoint` instead.
-    service_actor: Option<chimera_core::actor_v2::service_actor::ServiceClient>,
+    source: ServiceSource,
 }
 
 #[async_trait]
@@ -55,9 +63,13 @@ impl ServiceLifecyclePort for LegacyServiceBridge {
     }
 
     fn actor_status(&self) -> Option<chimera_core::actor_v2::service_status::ServiceHostStatus> {
-        self.service_actor.as_ref().map(|actor| {
-            crate::client::service_status::project_actor_service_status(&actor.status())
-        })
+        match &self.source {
+            ServiceSource::Actor(actor) => Some(
+                crate::client::service_status::project_actor_service_status(&actor.status()),
+            ),
+            #[cfg(test)]
+            ServiceSource::ManagerFixture => None,
+        }
     }
 
     fn actor_status_updates(
@@ -65,80 +77,68 @@ impl ServiceLifecyclePort for LegacyServiceBridge {
     ) -> Option<
         tokio::sync::watch::Receiver<chimera_core::actor_v2::service_router::ServiceHostStatus>,
     > {
-        self.service_actor.as_ref().map(|actor| actor.subscribe())
+        match &self.source {
+            ServiceSource::Actor(actor) => Some(actor.subscribe()),
+            #[cfg(test)]
+            ServiceSource::ManagerFixture => None,
+        }
     }
 
     async fn probe(&self) -> anyhow::Result<chimera_ipc::types::StatusInfo<'static>> {
-        if let Some(service) = &self.service_actor {
-            let status = service.probe().await?;
-            return Ok(chimera_ipc::types::StatusInfo {
-                name: status.name,
-                version: status.version,
-                status: status.status,
-                server: status.server,
-            });
-        }
-        // Only manager-only tests have no ServiceActor. Production must
-        // fail closed instead of quietly querying the legacy Facade.
-        #[cfg(test)]
-        {
-            self.facade.probe_service().await
-        }
-        #[cfg(not(test))]
-        {
-            anyhow::bail!("Service probe requires ref ServiceActor")
+        match &self.source {
+            ServiceSource::Actor(service) => {
+                let status = service.probe().await?;
+                Ok(chimera_ipc::types::StatusInfo {
+                    name: status.name,
+                    version: status.version,
+                    status: status.status,
+                    server: status.server,
+                })
+            }
+            #[cfg(test)]
+            ServiceSource::ManagerFixture => self.facade.probe_service().await,
         }
     }
 
     async fn command_settled(&self) -> bool {
-        if let Some(service) = &self.service_actor {
-            // A failed Actor query cannot prove the last OS helper settled.
-            return service.command_settled().await.unwrap_or(false);
-        }
-        #[cfg(test)]
-        {
-            self.facade.service_command_settled().await
-        }
-        #[cfg(not(test))]
-        {
-            false
+        match &self.source {
+            ServiceSource::Actor(service) => {
+                // A failed Actor query cannot prove the last OS helper settled.
+                service.command_settled().await.unwrap_or(false)
+            }
+            #[cfg(test)]
+            ServiceSource::ManagerFixture => self.facade.service_command_settled().await,
         }
     }
 
     fn restart_policy(
         &self,
     ) -> chimera_core::actor_v2::service_policy::ServiceRestartPolicySnapshot {
-        if let Some(service) = &self.service_actor {
-            let status = service.status();
-            return chimera_core::actor_v2::service_policy::ServiceRestartPolicySnapshot {
-                attempts: status.restart_attempts,
-                exhausted: status.phase
-                    == chimera_core::actor_v2::service_router::ServicePhase::Exhausted,
-            };
-        }
-        // Facade's historic policy is only compiled for legacy test ports.
-        // Production must never silently substitute a second retry budget.
-        #[cfg(test)]
-        {
-            self.facade.service_restart_policy()
-        }
-        #[cfg(not(test))]
-        {
-            panic!("production ServiceLifecyclePort requires ref ServiceActor")
+        match &self.source {
+            ServiceSource::Actor(service) => {
+                let status = service.status();
+                chimera_core::actor_v2::service_policy::ServiceRestartPolicySnapshot {
+                    attempts: status.restart_attempts,
+                    exhausted: status.phase
+                        == chimera_core::actor_v2::service_router::ServicePhase::Exhausted,
+                }
+            }
+            #[cfg(test)]
+            ServiceSource::ManagerFixture => self.facade.service_restart_policy(),
         }
     }
 
     async fn begin_transition(&self) -> anyhow::Result<Box<dyn ServiceTransitionLease>> {
         Ok(Box::new(LegacyServiceTransition {
             inner: self.facade.begin_service_transition().await?,
-            service_actor: self.service_actor.clone(),
+            source: self.source.clone(),
         }))
     }
 
     async fn try_begin_transition(&self) -> anyhow::Result<Box<dyn ServiceTransitionLease>> {
         Ok(Box::new(LegacyServiceTransition {
             inner: self.facade.try_begin_service_transition().await?,
-            service_actor: self.service_actor.clone(),
+            source: self.source.clone(),
         }))
     }
 }
@@ -146,21 +146,17 @@ impl ServiceLifecyclePort for LegacyServiceBridge {
 #[async_trait]
 impl ServiceTransitionLease for LegacyServiceTransition {
     async fn report_endpoint_down(&mut self) -> anyhow::Result<()> {
-        if let Some(service) = &self.service_actor {
-            // Test-only compatibility path. Production uses the lifecycle
-            // Core facade so the returned endpoint is re-adopted by its router.
-            if let Err(error) = service.recover_endpoint().await {
-                tracing::warn!(%error, "ref ServiceActor could not recover the down endpoint");
+        match &self.source {
+            ServiceSource::Actor(service) => {
+                // Test-only compatibility path. Production uses the lifecycle
+                // Core facade so the returned endpoint is re-adopted by its router.
+                if let Err(error) = service.recover_endpoint().await {
+                    tracing::warn!(%error, "ref ServiceActor could not recover the down endpoint");
+                }
+                Ok(())
             }
-            return Ok(());
-        }
-        #[cfg(test)]
-        {
-            self.inner.report_endpoint_down().await
-        }
-        #[cfg(not(test))]
-        {
-            anyhow::bail!("Service endpoint recovery requires ref ServiceActor")
+            #[cfg(test)]
+            ServiceSource::ManagerFixture => self.inner.report_endpoint_down().await,
         }
     }
 

@@ -5,8 +5,8 @@
 use super::service_policy::{
     ServicePhase, ServiceRestartPolicySnapshot, phase_for_probe, settled_readiness,
 };
+use crate::service::compat;
 use crate::service::compat::ServiceCompat;
-use crate::service::compat::ServiceCompatibilityPolicy;
 use tokio::sync::watch;
 
 /// Single publisher for the ServiceActor status projection.
@@ -104,8 +104,12 @@ impl ServiceHostStatus {
     }
 
     pub fn from_probe(info: chimera_ipc::types::StatusInfo<'static>, runtime_owned: bool) -> Self {
-        let compat = ServiceCompat::classify(&info);
-        let phase = phase_for_probe(info.status, compat.allows_service_backend(), runtime_owned);
+        let compat = compat::classify(&info);
+        let phase = phase_for_probe(
+            info.status,
+            compat::allows_service_backend(&compat),
+            runtime_owned,
+        );
         let (settled_ready, ready_generation) = settled_readiness(false, 0, phase);
         Self {
             name: info.name,

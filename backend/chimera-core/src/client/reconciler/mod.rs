@@ -82,3 +82,73 @@ pub mod source_transaction;
 pub mod facade;
 
 pub mod legacy_check;
+
+use crate::actor_v2::service_actor::ServiceClient;
+use chimera_runtime_values::core_status::ServiceHostStatus;
+use std::sync::Arc;
+use tokio::sync::watch;
+
+/// The actor's own watch is the only source for shared service reads.
+/// Existing lifecycle commands still cross the desktop transition port.
+pub struct RuntimeReconcilerClient(Arc<ClientInner>);
+struct ClientInner {
+    service_status: watch::Receiver<ServiceHostStatus>,
+    _service: ServiceClient,
+    lifecycle: Option<Arc<dyn facade::RuntimeReconciler>>,
+}
+impl RuntimeReconcilerClient {
+    pub(super) fn new(
+        service: ServiceClient,
+        lifecycle: Option<Arc<dyn facade::RuntimeReconciler>>,
+    ) -> Self {
+        Self(Arc::new(ClientInner {
+            service_status: service.subscribe(),
+            _service: service,
+            lifecycle,
+        }))
+    }
+    pub(super) fn lifecycle(&self) -> Option<&Arc<dyn facade::RuntimeReconciler>> {
+        self.0.lifecycle.as_ref()
+    }
+    #[cfg(feature = "test-support")]
+    pub(super) fn replace_lifecycle(&mut self, lifecycle: Arc<dyn facade::RuntimeReconciler>) {
+        Arc::get_mut(&mut self.0)
+            .expect("one fixture owner")
+            .lifecycle = Some(lifecycle);
+    }
+    #[cfg(feature = "test-support")]
+    pub(super) fn replace_service(&mut self, service: ServiceClient) {
+        *self = Self::new(service, self.0.lifecycle.clone());
+    }
+
+    pub fn service_status(&self) -> ServiceHostStatus {
+        self.0.service_status.borrow().clone()
+    }
+    pub fn service_events(&self) -> watch::Receiver<ServiceHostStatus> {
+        self.0.service_status.clone()
+    }
+    fn commands(&self) -> anyhow::Result<&dyn facade::RuntimeReconciler> {
+        self.0
+            .lifecycle
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("runtime reconciler is not connected"))
+    }
+    pub async fn install_service(&self) -> anyhow::Result<()> {
+        self.commands()?.install_service().await
+    }
+    pub async fn start_service(&self, ready_timeout: std::time::Duration) -> anyhow::Result<()> {
+        self.commands()?.start_service(ready_timeout).await
+    }
+    pub async fn stop_service(&self) -> anyhow::Result<()> {
+        self.commands()?.stop_service().await
+    }
+    pub async fn restart_service(&self, ready_timeout: std::time::Duration) -> anyhow::Result<()> {
+        self.commands()?.restart_service(ready_timeout).await
+    }
+    pub async fn update_service(&self) -> anyhow::Result<()> {
+        self.commands()?.update_service().await
+    }
+    pub async fn uninstall_service(&self) -> anyhow::Result<()> {
+        self.commands()?.uninstall_service().await
+    }
+}

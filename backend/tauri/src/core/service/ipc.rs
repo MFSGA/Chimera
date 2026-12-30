@@ -1,4 +1,4 @@
-use chimera_core::service::compat::ServiceCompatibilityPolicy;
+use chimera_core::service::compat;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use atomic_enum::atomic_enum;
@@ -162,7 +162,7 @@ pub(crate) struct ServiceBackendObservation {
 impl ServiceBackendObservation {
     pub fn is_ready(&self) -> bool {
         self.status == ServiceStatus::Running
-            && self.compat.allows_service_backend()
+            && compat::allows_service_backend(&self.compat)
             && self.runtime_owned
     }
 }
@@ -210,7 +210,7 @@ pub(crate) async fn wait_until_ready(
                     anyhow::bail!("service daemon is incompatible: {:?}", observation.compat);
                 }
                 if observation.status == ServiceStatus::Running
-                    && observation.compat.allows_service_backend()
+                    && compat::allows_service_backend(&observation.compat)
                     && !observation.runtime_owned
                 {
                     anyhow::bail!("service daemon belongs to another runtime");
@@ -530,9 +530,9 @@ fn target_ipc_state(
     info: &chimera_ipc::types::StatusInfo<'_>,
     runtime_owned: bool,
 ) -> (IpcState, ServiceCompat) {
-    let compat = ServiceCompat::classify(info);
+    let compat = compat::classify(info);
     let state = match info.status {
-        ServiceStatus::Running if compat.allows_service_backend() && runtime_owned => {
+        ServiceStatus::Running if compat::allows_service_backend(&compat) && runtime_owned => {
             IpcState::Connected
         }
         _ => IpcState::Disconnected,
@@ -595,7 +595,7 @@ async fn health_check(warned: bool, client: &ChimeraClient, round: u64) -> (bool
 
 #[cfg(test)]
 mod tests {
-    use chimera_core::service::compat::ServiceCompatibilityPolicy;
+    use chimera_core::service::compat;
     use std::{
         borrow::Cow,
         path::PathBuf,
@@ -1016,7 +1016,7 @@ mod tests {
         let info = running_status(REQUIRED_SERVICE_MIN);
         let (state, compat) = target_ipc_state(&info, false);
         assert_eq!(state, IpcState::Disconnected);
-        assert!(compat.allows_service_backend());
+        assert!(compat::allows_service_backend(&compat));
     }
 
     #[test]

@@ -1295,3 +1295,107 @@ async fn daemon_not_running_answers_from_the_os_state() {
     *daemon.state.lock().unwrap() = (false, false, String::new());
     assert!(client.daemon_not_running().await.unwrap());
 }
+
+#[tokio::test]
+async fn absent_host_never_probes_os_and_refuses_all_mutations() {
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
+    let client = ServiceClient::spawn_with_management(
+        daemon.clone(),
+        daemon.clone(),
+        2,
+        ServiceHostManagement::Absent,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(client.status().phase, ServicePhase::NotInstalled);
+    assert_eq!(
+        client.probe().await.unwrap().phase,
+        ServicePhase::NotInstalled
+    );
+    assert!(client.daemon_not_running().await.unwrap());
+    assert!(!client.ensure_ready().await.err().expect("absent").retryable);
+    assert!(client.adopt_if_ready().await.is_err());
+    assert!(
+        !client
+            .recover_endpoint()
+            .await
+            .err()
+            .expect("absent")
+            .retryable
+    );
+    assert!(!client.install().await.unwrap_err().retryable);
+    assert!(!client.update().await.unwrap_err().retryable);
+    assert!(!client.uninstall().await.unwrap_err().retryable);
+    assert!(!client.start_daemon().await.unwrap_err().retryable);
+    assert!(!client.stop_daemon().await.unwrap_err().retryable);
+    assert!(!client.restart_daemon().await.unwrap_err().retryable);
+
+    assert!(
+        daemon.calls.lock().unwrap().is_empty(),
+        "absent service host must not invoke process_control"
+    );
+    assert_eq!(daemon.installs.load(Ordering::SeqCst), 0);
+    assert_eq!(daemon.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(daemon.updates.load(Ordering::SeqCst), 0);
+    assert_eq!(daemon.uninstalls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn externally_managed_host_adopts_ready_daemon_without_mutating() {
+    // An incompatible daemon at startup is observed, never auto-updated.
+    let daemon = FakeDaemon::new(true, true, "1.0.0");
+    let client = ServiceClient::spawn_with_management(
+        daemon.clone(),
+        daemon.clone(),
+        2,
+        ServiceHostManagement::ExternallyManaged,
+    )
+    .await
+    .unwrap();
+    assert_eq!(client.status().phase, ServicePhase::Incompatible);
+    assert_eq!(daemon.updates.load(Ordering::SeqCst), 0);
+    assert!(
+        !client
+            .ensure_ready()
+            .await
+            .err()
+            .expect("incompatible")
+            .retryable
+    );
+
+    // Once the external supervisor upgrades the daemon, ensure_ready and
+    // adopt_if_ready both return its endpoint, while all mutations remain refused.
+    daemon.state.lock().unwrap().2 = REQUIRED_SERVICE_MIN.into();
+    assert!(client.ensure_ready().await.is_ok());
+    assert!(client.adopt_if_ready().await.is_ok());
+    assert!(!client.install().await.unwrap_err().retryable);
+    assert!(!client.update().await.unwrap_err().retryable);
+    assert!(!client.uninstall().await.unwrap_err().retryable);
+    assert!(!client.start_daemon().await.unwrap_err().retryable);
+    assert!(!client.stop_daemon().await.unwrap_err().retryable);
+    assert!(!client.restart_daemon().await.unwrap_err().retryable);
+
+    // If the external daemon stops, neither ensure_ready nor recover_endpoint starts it.
+    daemon.state.lock().unwrap().1 = false;
+    assert!(
+        !client
+            .ensure_ready()
+            .await
+            .err()
+            .expect("externally managed")
+            .retryable
+    );
+    assert!(
+        !client
+            .recover_endpoint()
+            .await
+            .err()
+            .expect("externally managed")
+            .retryable
+    );
+    assert_eq!(daemon.installs.load(Ordering::SeqCst), 0);
+    assert_eq!(daemon.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(daemon.updates.load(Ordering::SeqCst), 0);
+    assert_eq!(daemon.uninstalls.load(Ordering::SeqCst), 0);
+}
