@@ -71,7 +71,7 @@ The runtime submodule remains at `9267c866`.
   absolute roots and its private result file. Retain it until all consumers
   of the versioned outcome protocol can switch together. Mobile uses its
   in-process runner.
-- `migration_child.rs::run_migration_command` redirects both output streams
+- `utils/init/mod.rs::run_migration_command` drains two pipes concurrently
   to one private, atomically replaced `migration.log` under the data root.
   A crash without a valid outcome includes at most 4096 bytes of diagnostics.
   The parent checks the process status and outcome, roots and backup manifest.
@@ -159,3 +159,28 @@ Rollback by reverting the startup change together with its path and CLI
 adapters. Retain both original directories, location settings, logs and
 backups. Before launching an older build, confirm that it resolves the
 same roots. Older builds do not understand the new location sources.
+
+### Startup follow-up on `57e52507`
+
+L2 on clean `ref@beddab47874580f81b70664d37dd92d0a626d428` and runtime
+`9267c866`. The executable lookup, command and reader joins now live in
+`utils/init/mod.rs` as in ref. Keep raw bytes for both readers and the
+bounded fallback above in place of a second unchecked UTF-8 stderr buffer.
+The parent closes its pipe writers before waiting. Both readers finish
+before result validation. Keep Chimera's verified backup and failure
+adapter until the child protocol converges. In `init_config` use typed
+serialization and save errors for stamped profiles while keeping atomic
+no-overwrite creation and existing-node checks. Keep `init_legacy_config`
+until the two projections no longer need the original defaults.
+No frontend, agent, data format or permission changes.
+
+Eight selected checks passed on macOS from `backend` with isolated roots.
+The pipe fixture checks both unterminated tails and 16,384 lines per
+stream. The other cases cover verified recovery, startup gates and
+explicit logging shutdown. No live user migration, mobile, Windows,
+Linux or desktop E2E run. Revert the startup changes together to roll
+back the code. Do not undo user migrations.
+
+```sh
+cargo test --offline --locked -p chimera --lib -- utils::init::tests::migration_output::migration_drains utils::init::tests::blocked_migration_log utils::init::tests::default_config_initialization utils::init::tests::a_dangling_profiles_link utils::init::logging::tests::startup_reload_and_shutdown_flush_the_live_writer migration_child::process_tests::real_child
+```

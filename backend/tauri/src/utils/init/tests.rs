@@ -194,3 +194,55 @@ fn a_dangling_profiles_link_blocks_default_creation() {
     assert_eq!(fs::read_link(paths.profiles_path()).unwrap(), target);
     assert_eq!(fs::read(target).unwrap(), b"existing document");
 }
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod migration_output {
+    use super::*;
+    const FIXTURE_ENV: &str = "CHIMERA_MIGRATION_PROCESS_TEST";
+    const FIXTURE_TEST: &str = "utils::init::tests::migration_output::migration_process_fixture";
+    const STDOUT_TAIL: &str = "stdout tail 完整";
+    const STDERR_TAIL: &str = "stderr tail 完整";
+    const STDOUT_LINE: &str = "stdout block 完整\n";
+    const STDERR_LINE: &str = "stderr block 完整\n";
+    const OUTPUT_LINES: usize = 16_384;
+
+    fn fixture_command(case: &str) -> Command {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", FIXTURE_TEST, "--nocapture", "--test-threads=1"])
+            .env(FIXTURE_ENV, case);
+        command
+    }
+
+    #[test]
+    fn migration_drains_both_streams_beyond_pipe_capacity() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("migration.log");
+        let status =
+            run_migration_command(fixture_command("large"), open_migration_log(&path).unwrap())
+                .unwrap();
+        assert!(status.success());
+        let log = fs::read_to_string(path).unwrap();
+        assert_eq!(log.matches(STDOUT_LINE).count(), OUTPUT_LINES);
+        assert_eq!(log.matches(STDERR_LINE).count(), OUTPUT_LINES);
+        assert!(log.contains(STDOUT_TAIL));
+        assert!(log.contains(STDERR_TAIL));
+    }
+
+    #[test]
+    fn migration_process_fixture() {
+        let Ok(case) = std::env::var(FIXTURE_ENV) else {
+            return;
+        };
+        assert_eq!(case, "large");
+        std::io::stdout()
+            .write_all(STDOUT_LINE.repeat(OUTPUT_LINES).as_bytes())
+            .unwrap();
+        std::io::stderr()
+            .write_all(STDERR_LINE.repeat(OUTPUT_LINES).as_bytes())
+            .unwrap();
+        std::io::stdout().write_all(STDOUT_TAIL.as_bytes()).unwrap();
+        std::io::stderr().write_all(STDERR_TAIL.as_bytes()).unwrap();
+        std::process::exit(0);
+    }
+}

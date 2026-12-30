@@ -6,7 +6,7 @@ use std::{
     fs,
     io::{Read as _, Seek as _},
     path::{Path, PathBuf},
-    process::{Command, ExitCode, ExitStatus, Stdio},
+    process::{ExitCode, ExitStatus},
 };
 
 use anyhow::{Context as _, anyhow, bail};
@@ -27,7 +27,7 @@ use chimera_migration::{
     runner::ExecutionError,
 };
 
-const CHILD_FLAG: &str = "--chimera-internal-migrate";
+pub(crate) const CHILD_FLAG: &str = "--chimera-internal-migrate";
 type ChildOutcome = child_result::ChildOutcome<Failure>;
 
 // The shell uses the ref-aligned shared Failure on the wire. It reconstructs
@@ -196,42 +196,9 @@ fn verified_backup(
     .transpose()
 }
 
-/// Called only after the desktop instance claim in production.
-/// The subprocess never holds the main AppHandle and exits before Core/Jobs
-/// open the user's redb databases.
-pub(crate) fn run_subprocess(
-    paths: &PathResolver,
-    file: fs::File,
-    capture: &parking_lot::Mutex<Option<Report>>,
-) -> anyhow::Result<Option<BackupInfo>> {
-    let executable = std::env::current_exe().context("failed to locate migration executable")?;
-    let executable =
-        dunce::canonicalize(executable).context("failed to resolve migration executable")?;
-    let mut command = Command::new(executable);
-    command
-        .arg(CHILD_FLAG)
-        .arg(paths.app_config_dir())
-        .arg(paths.app_data_dir());
-    run_with_spawn(paths, capture, file, |result, log| {
-        command.arg(result);
-        run_migration_command(command, log)
-    })
-}
-
-/// Send both streams directly to the same private file. The structured
-/// outcome is authoritative, so the parent needs no pipe reader threads.
-fn run_migration_command(mut command: Command, file: &fs::File) -> anyhow::Result<ExitStatus> {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(file.try_clone()?))
-        .stderr(Stdio::from(file.try_clone()?))
-        .status()
-        .context("failed to spawn or wait for migration child")
-}
-
 /// A failed child must never be converted into a successful startup merely
 /// because it wrote an apparently valid JSON file.
-fn run_with_spawn(
+pub(crate) fn run_with_spawn(
     paths: &PathResolver,
     capture: &parking_lot::Mutex<Option<Report>>,
     mut file: fs::File,
@@ -489,14 +456,14 @@ mod process_tests {
         log: &fs::File,
         mode: &str,
     ) -> anyhow::Result<ExitStatus> {
-        let mut command = Command::new(std::env::current_exe()?);
+        let mut command = std::process::Command::new(std::env::current_exe()?);
         command
             .args(["--exact", CHILD_TEST, "--nocapture"])
             .env(FIXTURE_MARKER, mode)
             .env("CHIMERA_CHILD_TEST_CONFIG", paths.app_config_dir())
             .env("CHIMERA_CHILD_TEST_DATA", paths.app_data_dir())
             .env("CHIMERA_CHILD_TEST_RESULT", result);
-        run_migration_command(command, log)
+        crate::utils::init::run_migration_command(command, log.try_clone()?)
     }
 
     fn migration_log(paths: &PathResolver) -> fs::File {

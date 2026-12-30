@@ -6,8 +6,9 @@ Map nyanpasu package names, target names, translation keys and log prefix
 to Chimera. Keep `chimera_lib` as a logging target.
 
 - Copy `utils/init/logging.rs` with `flexi_logger` 0.32.1 as locked by
-  ref. Keep startup errors synchronous and flush on explicit shutdown or
-  when the last sender disconnects. Keep the early migrated level while
+  ref. Keep startup errors synchronous and flush on explicit shutdown.
+  As in ref, if all senders disappear without Finish, keep the worker
+  guard alive on the parked reload thread for late process logs. Keep the early migrated level while
   the typed preferences load. Pass the reload sender through `run`, `setup`
   and `build_application_effects` into `TracingLoggerRefresher`. The
   existing effect adapter forwards the shared plan's `LogRotation` until
