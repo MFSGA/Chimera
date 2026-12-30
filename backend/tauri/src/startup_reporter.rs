@@ -1,20 +1,8 @@
 //! Standalone startup-failure reporter entry, modelled on ref's
 //! `cmds/startup_failed.rs`. A reporter process reads a structured JSON
 //! report until EOF and displays it without constructing Tauri owners.
-use std::{
-    io::Write as _,
-    process::{Command, ExitCode, Stdio},
-};
-
-use anyhow::{Context as _, bail};
-
-use crate::{
-    cmds::{
-        reporter_language,
-        startup_failed::{self, MAX_INPUT_BYTES},
-    },
-    startup_failure::Report,
-};
+use crate::cmds::{reporter_language, startup_failed};
+use std::process::ExitCode;
 
 const REPORTER_FLAG: &str = "--chimera-internal-startup-failed";
 const STARTUP_FAILED: &str = "startup-failed";
@@ -37,40 +25,6 @@ pub fn maybe_run_from_command_line() -> Option<ExitCode> {
             ExitCode::FAILURE
         }
     })
-}
-
-/// Wait until the independent reporter dialog is dismissed, as upstream does.
-/// Close stdin before waiting or the child will wait forever for EOF. This
-/// process never relaunches migration or opens application databases.
-pub(crate) fn show_in_subprocess(report: &Report) -> anyhow::Result<()> {
-    let payload = serde_json::to_vec(report).context("failed to encode startup failure")?;
-    if payload.len() as u64 > MAX_INPUT_BYTES {
-        bail!("startup failure report exceeds the maximum permitted size");
-    }
-    let exe = std::env::current_exe().context("failed to locate reporter executable")?;
-    let mut child = Command::new(exe)
-        .args([STARTUP_FAILED, "--language", rust_i18n::locale().as_ref()])
-        .stdin(Stdio::piped())
-        .spawn()
-        .context("failed to spawn startup failure reporter")?;
-    let write_result = (|| -> anyhow::Result<()> {
-        let mut input = child
-            .stdin
-            .take()
-            .context("startup failure reporter stdin was not piped")?;
-        input
-            .write_all(&payload)
-            .context("failed to transmit startup failure report")
-    })();
-    // `stdin` is dropped by the closure before waiting for the child.
-    let status = child
-        .wait()
-        .context("failed to wait for startup reporter")?;
-    write_result?;
-    if !status.success() {
-        bail!("startup reporter exited with {status}");
-    }
-    Ok(())
 }
 
 #[cfg(test)]

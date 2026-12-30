@@ -7,22 +7,13 @@ use std::{
 };
 
 use anyhow::{Context as _, bail};
-use serde::{Deserialize, Serialize};
+pub use chimera_crash_reporter::PanicDetails;
 
 use crate::cmds::{panic_dialog, reporter_language};
 
 const PANIC_DIALOG: &str = "panic-dialog";
 const REPORTER_FLAG: &str = "--chimera-internal-panic-dialog";
 pub(crate) const MAX_REPORT_BYTES: u64 = 1024 * 1024;
-
-/// Keep the same fields as the upstream crash reporter protocol.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PanicDetails {
-    pub parent_pid: u32,
-    pub payload: Option<String>,
-    pub location: Option<String>,
-    pub backtrace: String,
-}
 
 /// The CLI must dispatch before path discovery. Reporter processes
 /// never install the panic hook or recursively launch another reporter.

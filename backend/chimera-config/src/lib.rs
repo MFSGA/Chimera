@@ -5,6 +5,7 @@ pub mod clash;
 pub mod profile;
 pub mod redact;
 pub mod runtime;
+pub mod script_storage;
 pub mod state;
 
 pub mod request;

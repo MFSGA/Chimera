@@ -63,24 +63,26 @@ pub(crate) fn run_pending_migrations(
         use snafu::ResultExt as _;
         let current_exe = current_exe().context(LocateExecutableSnafu)?;
         let current_exe = dunce::canonicalize(current_exe).context(CanonicalizeExecutableSnafu)?;
-        let path = paths.migration_log_path().into_std_path_buf();
-        let file = open_migration_log(&path).inspect_err(|error| {
+        let log_path = paths.migration_log_path().into_std_path_buf();
+        let file = open_migration_log(&log_path).inspect_err(|error| {
             let mut report = crate::startup_failure::Report::from_error(
                 error.as_ref(),
                 crate::startup_failure::StartupStage::MigrationPrepare,
                 &legacy,
             );
             report.failure.kind = crate::startup_failure::FailureKind::Logging;
-            report.failure.path = Some(path.clone());
+            report.failure.path = Some(log_path.clone());
             *capture.lock() = Some(report);
         })?;
         let mut command = Command::new(current_exe);
-        command
-            .arg(crate::migration_child::CHILD_FLAG)
-            .arg(legacy.app_config_dir())
-            .arg(legacy.app_data_dir());
         crate::migration_child::run_with_spawn(&legacy, capture, file, |result_path, log| {
-            command.arg(result_path);
+            command
+                .env("CHIMERA_MIGRATION_CONFIG", legacy.app_config_dir())
+                .env("CHIMERA_MIGRATION_DATA", legacy.app_data_dir())
+                .env("CHIMERA_MIGRATION_RESULT", result_path)
+                .arg("migrate")
+                .arg("--result-file")
+                .arg(result_path);
             run_migration_command(command, log.try_clone()?)
         })
     }
@@ -186,12 +188,18 @@ pub(crate) fn migrate_in_process(
 
 /// Initialize missing documents only after the migration has committed.
 pub(crate) fn init_config(paths: &PathResolver) -> Result<()> {
-    use anyhow::Context as _;
-    fs::create_dir_all(paths.app_profiles_dir()).context("failed to create profiles directory")?;
+    use snafu::ResultExt as _;
+    anyhow::Context::context(
+        fs::create_dir_all(paths.app_profiles_dir()),
+        "failed to create profiles directory",
+    )?;
     let path = paths.profiles_path();
-    if !crate::core::corrupt::config_node_exists(path.as_std_path())
-        .with_context(|| format!("failed to inspect startup config {path}"))?
-    {
+    if !anyhow::Context::with_context(
+        crate::core::corrupt::config_node_exists(path.as_std_path()),
+        || format!("failed to inspect startup config {path}"),
+    )? {
+        // Stamped like every later write, since the app refuses to load
+        // an unstamped profiles.yaml.
         let mut content = Vec::new();
         ProfilesFormat::default()
             .serialize(
@@ -199,16 +207,16 @@ pub(crate) fn init_config(paths: &PathResolver) -> Result<()> {
                 &chimera_config::profile::Profiles::default(),
                 Some("# Clash Chimera"),
             )
-            .map_err(|source| Error::SerializeProfiles { source })?;
-        save_default(path.as_std_path(), &content).map_err(|source| Error::SaveProfiles {
-            path: path.into_std_path_buf(),
-            source,
+            .context(SerializeProfilesSnafu)?;
+        save_default(path.as_std_path(), &content).context(SaveProfilesSnafu {
+            path: path.as_std_path(),
         })?;
     } else {
         // An existing, readable link is a supported input. A missing target
         // or directory must never be mistaken for an initialized document.
-        let meta = fs::metadata(&path)
-            .with_context(|| format!("failed to inspect startup config {path}"))?;
+        let meta = anyhow::Context::with_context(fs::metadata(&path), || {
+            format!("failed to inspect startup config {path}")
+        })?;
         anyhow::ensure!(meta.is_file(), "expected a profiles file at {path}");
     }
 

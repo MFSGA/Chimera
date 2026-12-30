@@ -3,10 +3,16 @@ use std::io::{self, Read as _};
 use anyhow::{Context as _, bail};
 use chimera_config::application::I18nLanguage;
 
+#[cfg(test)]
+use crate::panic_reporter::format_report;
 use crate::{
-    panic_reporter::{MAX_REPORT_BYTES, PanicDetails, format_report},
+    consts::BUILD_INFO,
+    panic_reporter::{MAX_REPORT_BYTES, PanicDetails},
     utils,
 };
+use chimera_crash_reporter::{CrashReport, ReporterInput, ReporterText, show_report};
+use rust_i18n::t;
+use sysinfo::System;
 
 pub(crate) fn show(language: Option<I18nLanguage>) -> anyhow::Result<()> {
     let locale = language
@@ -14,9 +20,98 @@ pub(crate) fn show(language: Option<I18nLanguage>) -> anyhow::Result<()> {
         .unwrap_or_else(utils::help::detect_system_i18n_key);
     rust_i18n::set_locale(locale);
     read_and_show(io::stdin().lock(), |details| {
-        let message = format_report(&details);
-        let concise = message.lines().take(44).collect::<Vec<_>>().join("\n");
-        utils::dialog::panic_dialog(&concise);
+        let (sender, events) = std::sync::mpsc::channel();
+        let report = CrashReport {
+            app: format!("{} ({})", BUILD_INFO.pkg_version, BUILD_INFO.commit_hash),
+            os: format!(
+                "{} {} ({})",
+                System::long_os_version().unwrap_or_else(|| "<unknown>".into()),
+                System::kernel_version().unwrap_or_default(),
+                System::cpu_arch(),
+            ),
+            panic: details,
+        };
+        let text = ReporterText {
+            manual_heading: t!("dialog.crash_reporter.manual_heading").into_owned(),
+            manual_description: t!("dialog.crash_reporter.manual_description").into_owned(),
+            collecting: t!("dialog.crash_reporter.collecting").into_owned(),
+            steps: [
+                t!("dialog.crash_reporter.step_host").into_owned(),
+                t!("dialog.crash_reporter.step_webview").into_owned(),
+                t!("dialog.crash_reporter.step_core").into_owned(),
+                t!("dialog.crash_reporter.step_app_logs").into_owned(),
+                t!("dialog.crash_reporter.step_core_logs").into_owned(),
+            ],
+            ready: t!("dialog.crash_reporter.ready").into_owned(),
+            failed: t!("dialog.crash_reporter.failed").into_owned(),
+            interrupted: t!("dialog.crash_reporter.interrupted").into_owned(),
+            show_in_folder: t!("dialog.crash_reporter.show_in_folder").into_owned(),
+
+            heading: t!("dialog.crash_reporter.heading").into_owned(),
+            description: t!("dialog.crash_reporter.description").into_owned(),
+            version: t!("dialog.crash_reporter.version").into_owned(),
+            system: t!("dialog.crash_reporter.system").into_owned(),
+            error: t!("dialog.crash_reporter.error").into_owned(),
+            location: t!("dialog.crash_reporter.location").into_owned(),
+            backtrace: t!("dialog.crash_reporter.backtrace").into_owned(),
+            environment: t!("dialog.crash_reporter.environment").into_owned(),
+            copy: t!("dialog.crash_reporter.copy").into_owned(),
+            copied: t!("dialog.crash_reporter.copied").into_owned(),
+            copy_section: t!("dialog.crash_reporter.copy_section").into_owned(),
+            section_copied: t!("dialog.crash_reporter.section_copied").into_owned(),
+            copy_failed: t!("dialog.crash_reporter.copy_failed").into_owned(),
+            close: t!("dialog.crash_reporter.close").into_owned(),
+            report_issue: t!("dialog.crash_reporter.report_issue").into_owned(),
+            issue_opened: t!("dialog.crash_reporter.issue_opened").into_owned(),
+            open_failed: t!("dialog.crash_reporter.open_failed").into_owned(),
+            issue_template: "bug_report.yaml".into(),
+        };
+        let input = ReporterInput::Crash(report);
+        if let Ok(paths) = crate::host_paths::current() {
+            let around = (input.head(), input.tail());
+            let parent_pid = match &input {
+                ReporterInput::Crash(report) => report.panic.parent_pid,
+                _ => 0,
+            };
+            std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .build();
+                let Ok(runtime) = runtime else {
+                    return;
+                };
+                let _guard = runtime.enter();
+                utils::collect::diagnose(
+                    &paths,
+                    None,
+                    Default::default(),
+                    around,
+                    parent_pid,
+                    true,
+                    |event| {
+                        let _ = sender.send(event);
+                    },
+                );
+            });
+        } else {
+            drop(sender);
+        }
+        let fallback = input.text();
+        if let Err(error) = show_report(input, &text, events) {
+            tracing::error!(?error, "Failed to show the crash reporter");
+            let report = fallback;
+            let lines: Vec<_> = report.lines().collect();
+            let mut message = lines
+                .iter()
+                .take(40)
+                .copied()
+                .collect::<Vec<_>>()
+                .join("\n");
+            if lines.len() > 40 {
+                message.push_str(&format!("\n… ({} more lines)", lines.len() - 40));
+            }
+            utils::dialog::panic_dialog(&message);
+        }
         Ok(())
     })
 }

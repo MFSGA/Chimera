@@ -78,6 +78,7 @@ pub(crate) use chimera_core::client::composition::LegacyBridgeSet;
 pub(crate) struct ClientSetupArgs {
     pub(crate) logging: chimera_core::client::logs::LoggingSetup,
     pub(crate) storage: chimera_core::storage::Storage,
+    pub(crate) script_storage: Option<Arc<chimera_core::script_storage::ScriptStorage>>,
     pub(crate) paths: chimera_paths::PathResolver,
     pub runtime_paths: RuntimePaths,
     pub(crate) bundle_metadata: BundleMetadata,
@@ -129,6 +130,7 @@ fn utf8_path(path: std::path::PathBuf) -> anyhow::Result<camino::Utf8PathBuf> {
 struct ChimeraClientInner {
     resolved_paths: chimera_paths::PathResolver,
     storage: chimera_core::storage::Storage,
+    script_storage: Option<Arc<chimera_core::script_storage::ScriptStorage>>,
     rpc: std::sync::OnceLock<
         Result<chimera_rpc::registry::UnifiedRpc, chimera_rpc::registry::SetupError>,
     >,
@@ -224,6 +226,10 @@ impl chimera_core::client::configuration_mutations::ConfigurationMutations
 }
 
 impl ChimeraClient {
+    pub fn script_storage(&self) -> Option<&Arc<chimera_core::script_storage::ScriptStorage>> {
+        self.inner.script_storage.as_ref()
+    }
+
     pub(crate) fn rpc(&self) -> anyhow::Result<&chimera_rpc::registry::UnifiedRpc> {
         // On desktop the shared registry is installed by setup_unified_rpc. An
         // early icon request must never initialize a smaller second registry.
@@ -351,6 +357,7 @@ impl ChimeraClient {
         let ClientSetupArgs {
             logging,
             storage,
+            script_storage,
             paths,
             runtime_paths,
             bundle_metadata,
@@ -490,6 +497,7 @@ impl ChimeraClient {
         let client = Self::with_parts_and_typed_config(
             activity,
             storage,
+            script_storage,
             paths.clone(),
             typed,
             core_lifecycle,
@@ -669,6 +677,7 @@ impl ChimeraClient {
                 &test_profile_dir.path().join("rpc-test-storage.redb"),
             )
             .unwrap(),
+            None,
             resolved_paths,
             typed,
             core_lifecycle,
@@ -735,6 +744,7 @@ impl ChimeraClient {
     fn with_parts_and_typed_config(
         activity: chimera_core::client::activity::ActivityLogClient,
         storage: chimera_core::storage::Storage,
+        script_storage: Option<Arc<chimera_core::script_storage::ScriptStorage>>,
         resolved_paths: chimera_paths::PathResolver,
         typed: TypedConfigClients,
         core_lifecycle: RuntimeReconcilerClient,
@@ -826,6 +836,7 @@ impl ChimeraClient {
             ChimeraClientInner {
                 resolved_paths,
                 storage,
+                script_storage,
                 rpc: std::sync::OnceLock::new(),
                 shared,
                 clash_config: typed.clash_config,
