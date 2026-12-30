@@ -268,6 +268,11 @@ pub fn init(
                     current_rotation = Some(rotation);
                 }
             }
+            // Every sender is gone, so no reload can come, but the guard still has
+            // to outlive every log line the process writes.
+            loop {
+                thread::park();
+            }
         })
         .context(StartReloadThreadSnafu)?;
 

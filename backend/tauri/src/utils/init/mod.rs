@@ -1,28 +1,66 @@
+use chimera_paths::PathResolver;
 use std::{fs, path::Path, path::PathBuf};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::{
+    fs::File,
+    io::{self, BufRead, BufReader, Write},
+    process::{Child, Command, ExitStatus},
+    sync::Arc,
+    thread::JoinHandle,
+};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use tauri::utils::platform::current_exe;
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use chimera_migration::modules::profiles::ProfilesFormat;
 use chimera_persistence::format::Format;
 use serde::Serialize;
 
 use crate::{
     config::{chimera::IVerge, clash::IClashTemp},
-    utils::path::PathResolver,
+    utils::path::PathResolver as LegacyPathResolver,
 };
 
 pub(crate) mod logging;
 
+#[derive(Debug, snafu::Snafu)]
+pub(crate) enum Error {
+    #[snafu(display("failed to locate the executable"))]
+    LocateExecutable { source: std::io::Error },
+    #[snafu(display("failed to canonicalize executable"))]
+    CanonicalizeExecutable { source: std::io::Error },
+    #[snafu(display("failed to open migration stdout pipe"))]
+    OpenStdoutPipe { source: std::io::Error },
+    #[snafu(display("failed to open migration stderr pipe"))]
+    OpenStderrPipe { source: std::io::Error },
+    #[snafu(display("failed to spawn migration child"))]
+    SpawnMigration { source: std::io::Error },
+    #[snafu(display("failed to wait for migration child"))]
+    WaitMigration { source: std::io::Error },
+    // The existing Format port returns anyhow; do not erase or reformat that source.
+    #[snafu(display("failed to serialize initial profiles"))]
+    SerializeProfiles { source: anyhow::Error },
+    #[snafu(display("failed to save initial profiles {}", path.display()))]
+    SaveProfiles {
+        path: PathBuf,
+        source: anyhow::Error,
+    },
+}
+
 /// The migration-only child must finish before logging reads preferences,
 /// defaults change the baseline, or any runtime owner opens the databases.
 pub(crate) fn run_pending_migrations(
-    paths: &chimera_paths::PathResolver,
+    paths: &PathResolver,
     capture: &parking_lot::Mutex<Option<crate::startup_failure::Report>>,
 ) -> Result<Option<crate::core::backup::BackupInfo>> {
-    let legacy = PathResolver::from(paths);
+    let legacy = LegacyPathResolver::from(paths);
     #[cfg(any(target_os = "android", target_os = "ios"))]
     return migrate_in_process(&legacy, capture);
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
+        use snafu::ResultExt as _;
+        let current_exe = current_exe().context(LocateExecutableSnafu)?;
+        let current_exe = dunce::canonicalize(current_exe).context(CanonicalizeExecutableSnafu)?;
         let path = paths.migration_log_path().into_std_path_buf();
         let file = open_migration_log(&path).inspect_err(|error| {
             let mut report = crate::startup_failure::Report::from_error(
@@ -34,14 +72,82 @@ pub(crate) fn run_pending_migrations(
             report.failure.path = Some(path.clone());
             *capture.lock() = Some(report);
         })?;
-        crate::migration_child::run_subprocess(&legacy, file, capture)
+        let mut command = Command::new(current_exe);
+        command
+            .arg(crate::migration_child::CHILD_FLAG)
+            .arg(legacy.app_config_dir())
+            .arg(legacy.app_data_dir());
+        crate::migration_child::run_with_spawn(&legacy, capture, file, |result_path, log| {
+            command.arg(result_path);
+            run_migration_command(command, log.try_clone()?)
+        })
     }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) fn run_migration_command(
+    mut command: Command,
+    file: File,
+) -> anyhow::Result<ExitStatus> {
+    use snafu::ResultExt as _;
+    let file = Arc::new(parking_lot::Mutex::new(file));
+    let (stdout_reader, stdout_writer) = os_pipe::pipe().context(OpenStdoutPipeSnafu)?;
+    let (stderr_reader, stderr_writer) = os_pipe::pipe().context(OpenStderrPipeSnafu)?;
+    let mut child = command
+        .stdin(std::process::Stdio::null())
+        .stderr(stderr_writer)
+        .stdout(stdout_writer)
+        .spawn()
+        .context(SpawnMigrationSnafu)?;
+    // Command owns the parent's write handles until dropped; readers need them closed for EOF.
+    drop(command);
+    // Keep diagnostics as bytes in the private log. The outcome adapter
+    // reads a bounded excerpt only if no valid result was returned.
+    let [stdout_thread, stderr_thread] = [stdout_reader, stderr_reader].map(|pipe| {
+        let file = file.clone();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(pipe);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        let _ = file.lock().write_all(&buf);
+                    }
+                    Err(e) => {
+                        eprintln!("failed to read migration output: {e:?}");
+                        break;
+                    }
+                }
+            }
+        })
+    });
+    let result = wait_for_migration_output(&mut child, [stdout_thread, stderr_thread]);
+    Ok(result.context(WaitMigrationSnafu)?)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn wait_for_migration_output(
+    child: &mut Child,
+    readers: [JoinHandle<()>; 2],
+) -> io::Result<ExitStatus> {
+    let result = child.wait();
+    // Join both readers before returning or resuming a reader's panic.
+    let reader_results = readers.map(JoinHandle::join);
+    for result in reader_results {
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
+    }
+    result
 }
 
 /// Persist a private, empty log before spawning. Truncating the previous
 /// inode in place could also truncate a linked user file.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) fn open_migration_log(path: &Path) -> Result<fs::File> {
+    use anyhow::Context as _;
     chimera_migration::fs::validate_destination(path)?;
     let dir = path.parent().context("missing migration log directory")?;
     tempfile::NamedTempFile::new_in(dir)?
@@ -52,9 +158,10 @@ pub(crate) fn open_migration_log(path: &Path) -> Result<fs::File> {
 
 #[cfg(any(test, target_os = "android", target_os = "ios"))]
 pub(crate) fn migrate_in_process(
-    paths: &PathResolver,
+    paths: &LegacyPathResolver,
     capture: &parking_lot::Mutex<Option<crate::startup_failure::Report>>,
 ) -> anyhow::Result<Option<crate::core::backup::BackupInfo>> {
+    use anyhow::Context as _;
     let mut migrations = crate::startup_failure::report_boundary_with_backup_and_capture(
         crate::core::migration::Runner::with_paths(paths.clone(), false)
             .context("failed to setup config migrations"),
@@ -76,7 +183,8 @@ pub(crate) fn migrate_in_process(
 }
 
 /// Initialize missing documents only after the migration has committed.
-pub(crate) fn init_config(paths: &chimera_paths::PathResolver) -> Result<()> {
+pub(crate) fn init_config(paths: &PathResolver) -> Result<()> {
+    use anyhow::Context as _;
     fs::create_dir_all(paths.app_profiles_dir()).context("failed to create profiles directory")?;
     let path = paths.profiles_path();
     if !crate::core::corrupt::config_node_exists(path.as_std_path())
@@ -89,8 +197,11 @@ pub(crate) fn init_config(paths: &chimera_paths::PathResolver) -> Result<()> {
                 &chimera_config::profile::Profiles::default(),
                 Some("# Clash Chimera"),
             )
-            .context("failed to serialize default profiles")?;
-        save_default(path.as_std_path(), &content)?;
+            .map_err(|source| Error::SerializeProfiles { source })?;
+        save_default(path.as_std_path(), &content).map_err(|source| Error::SaveProfiles {
+            path: path.into_std_path_buf(),
+            source,
+        })?;
     } else {
         // An existing, readable link is a supported input. A missing target
         // or directory must never be mistaken for an initialized document.
@@ -99,6 +210,10 @@ pub(crate) fn init_config(paths: &chimera_paths::PathResolver) -> Result<()> {
         anyhow::ensure!(meta.is_file(), "expected a profiles file at {path}");
     }
 
+    init_legacy_config(paths)
+}
+
+fn init_legacy_config(paths: &PathResolver) -> Result<()> {
     // The legacy projection still reads these two files. Keep its templates
     // out of the typed migration baseline and the original backup.
     initialize_default_yaml(
@@ -112,6 +227,7 @@ pub(crate) fn init_config(paths: &chimera_paths::PathResolver) -> Result<()> {
 }
 
 fn save_default(path: &Path, bytes: &[u8]) -> Result<()> {
+    use anyhow::Context as _;
     use atomicwrites::{AtomicFile, OverwriteBehavior};
     use std::io::Write as _;
     AtomicFile::new(path, OverwriteBehavior::DisallowOverwrite)
@@ -122,6 +238,7 @@ fn save_default(path: &Path, bytes: &[u8]) -> Result<()> {
 /// A dangling symlink is an existing config node, not an empty installation.
 /// Defaults run *after* typed migration and must never erase links or evidence.
 fn initialize_default_yaml<T: Serialize>(path: &Path, template: &T) -> Result<()> {
+    use anyhow::Context as _;
     if !crate::core::corrupt::config_node_exists(path)
         .with_context(|| format!("failed to inspect startup config {}", path.display()))?
     {
@@ -200,6 +317,7 @@ pub fn init_resources(app_dir: &Path, res_dir: Option<&Path>) -> Result<()> {
 /// after tauri setup
 #[tracing::instrument(skip(client))]
 pub async fn init_service(client: crate::client::ChimeraClient) -> Result<()> {
+    use anyhow::Context as _;
     tracing::debug!("init services");
     let check_service_update = client
         .get_app_config()
