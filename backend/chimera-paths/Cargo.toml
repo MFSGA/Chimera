@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+rayon = '1.12'
+strum = { version = '0.28', features = ['derive'] }
+tokio = { version = '1', default-features = false, features = ['sync'] }
 atomicwrites = '0.4.4'
 camino = { version = '1.1.9', features = ['serde1'] }
 convert_case = '0.12'
@@ -27,4 +30,5 @@ specta = ['dep:specta']
 test-support = []
 
 [dev-dependencies]
+serde_json = '1'
 tempfile = '3'
