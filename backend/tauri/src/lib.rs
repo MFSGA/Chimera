@@ -275,8 +275,10 @@ pub fn run() -> std::process::ExitCode {
 
     let transport_builder = specta_export::build_transport_builder();
     #[cfg(all(debug_assertions, not(feature = "e2e")))]
+    let rpc_schema_builder = specta_export::build_specta_builder();
+    #[cfg(all(debug_assertions, not(feature = "e2e")))]
     if let Err(error) = specta_export::export_typescript_bindings(
-        &transport_builder,
+        &rpc_schema_builder,
         std::path::Path::new(specta_export::SPECTA_BINDINGS_PATH),
     ) {
         startup_failure::show_internal(
@@ -353,7 +355,7 @@ pub fn run() -> std::process::ExitCode {
     #[cfg(any(not(desktop), feature = "e2e"))]
     let exit_boundary = utils::exit::ExitBoundary::default();
     let setup_backup = backup.clone();
-    let invoke_handler = transport_builder.invoke_handler();
+    let invoke_handler = specta_export::invoke_handler(transport_builder.invoke_handler());
     #[cfg(feature = "e2e")]
     let invoke_handler = e2e_test::invoke_handler(invoke_handler);
 
