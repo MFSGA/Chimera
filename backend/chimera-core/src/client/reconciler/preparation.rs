@@ -21,6 +21,23 @@ use chimera_contracts::{
 };
 use snafu::ResultExt as _;
 
+/// Read-only view of the monotonic script storage revision counter.
+#[derive(Clone, Default)]
+pub struct ScriptStorageRevisionReader(Option<Arc<dyn Fn() -> u64 + Send + Sync>>);
+
+impl ScriptStorageRevisionReader {
+    pub fn from_storage(storage: Option<&Arc<crate::script_storage::ScriptStorage>>) -> Self {
+        Self(storage.map(|store| {
+            let store = Arc::clone(store);
+            Arc::new(move || store.current_revision()) as Arc<dyn Fn() -> u64 + Send + Sync>
+        }))
+    }
+
+    pub(crate) fn read(&self) -> u64 {
+        self.0.as_ref().map_or(0, |reader| reader())
+    }
+}
+
 /// Builds runtime candidates from committed source config. It holds read-only
 /// state handles, never a domain client: build capture must not write the source
 /// domains it reads.
@@ -69,6 +86,7 @@ impl RuntimePreparation {
             .candidate(self.builder.capture_content(&profiles))
             .await;
         super::inputs::RuntimeInputs {
+            script_storage_revision: self.profile_content.script_storage_revision.read(),
             app,
             clash,
             profiles,
@@ -87,6 +105,10 @@ impl RuntimePreparation {
                 (
                     profiles.version,
                     super::inputs::RuntimeInputs {
+                        script_storage_revision: self
+                            .profile_content
+                            .script_storage_revision
+                            .read(),
                         app,
                         clash,
                         profiles: Arc::new(profiles.state.clone()),

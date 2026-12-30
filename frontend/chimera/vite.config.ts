@@ -18,12 +18,12 @@ const IS_NIGHTLY = process.env.NIGHTLY?.toLowerCase() === 'true';
 // https://vitejs.dev/config/
 export default defineConfig(({ command, mode, isPreview }) => {
   const isDev = command === 'serve';
-  // Don't block Linux WebKit startup on an external debugging script.
+  // Don't block WebKit startup on an external debugging script.
   const enableReactScan =
     isDev &&
     !isPreview &&
     mode === 'development' &&
-    (process.platform !== 'linux' || process.env.CHIMERA_REACT_SCAN === '1');
+    process.env.CHIMERA_REACT_SCAN === '1';
 
   const config = {
     // root: "/",

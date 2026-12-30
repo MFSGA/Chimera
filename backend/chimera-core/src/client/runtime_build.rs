@@ -119,6 +119,27 @@ fn transform_uid_of(tag: &chimera_config::runtime::snapshot::OperatorTag) -> Opt
 }
 
 impl RuntimeBuildService {
+    pub fn content_source(&self) -> Arc<dyn ProfileContentSource + Send + Sync> {
+        self.content.clone()
+    }
+
+    pub async fn build_staged(
+        &self,
+        revision: runtime::RuntimeRevision,
+        input: RuntimeBuildInput,
+        staged: BTreeMap<String, String>,
+    ) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildError> {
+        Self::build_from_source(
+            revision,
+            input,
+            self.content.clone(),
+            staged,
+            self.scripts.clone(),
+            true,
+        )
+        .await
+    }
+
     /// Injects content capture, publication paths, core resolution and a blocking runner factory.
     pub fn new(
         content: Arc<dyn ProfileContentSource + Send + Sync>,
@@ -207,6 +228,7 @@ impl RuntimeBuildPort for RuntimeBuildService {
         let script_runner = self.scripts.clone();
         let built = tokio::task::spawn_blocking(move || {
             let inputs::RuntimeInputs {
+                script_storage_revision: _,
                 app,
                 clash,
                 profiles,
@@ -238,6 +260,21 @@ impl RuntimeBuildPort for RuntimeBuildService {
             snapshot.product_bytes().to_vec(),
         )
         .await
+    }
+    async fn extract_script_manifest(
+        &self,
+        runtime: chimera_config::profile::ScriptRuntime,
+        source: String,
+    ) -> Result<Option<chimera_config::script_transform::ScriptManifest>, String> {
+        let script_runner = self.scripts.clone();
+        let extracted = tokio::task::spawn_blocking(move || {
+            let scripts = script_runner().map_err(|error| error.to_string())?;
+            scripts
+                .extract_manifest(runtime, &source)
+                .map_err(|error| error.to_string())
+        })
+        .await;
+        chimera_owner_support::blocking::join(extracted)
     }
 }
 

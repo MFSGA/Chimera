@@ -58,6 +58,7 @@ impl FrozenProfileContent {
 // Debug for the success payload; the upstream fields are already Debug.
 #[derive(Debug, Clone)]
 pub struct RuntimeInputs {
+    pub script_storage_revision: u64,
     pub app: ChimeraAppConfig,
     pub clash: ClashConfig,
     pub profiles: Arc<Profiles>,
@@ -73,6 +74,7 @@ impl RuntimeInputs {
             impact::clash_target(&self.clash)?,
             impact::profiles_target(&self.profiles)?,
             &self.content.0,
+            self.script_storage_revision,
         );
         Some(chimera_core_manager::payload_digest(
             &serde_json::to_vec(&projections).ok()?,
@@ -114,6 +116,7 @@ mod tests {
 
     fn inputs() -> RuntimeInputs {
         RuntimeInputs {
+            script_storage_revision: 0,
             app: ChimeraAppConfig::default(),
             clash: ClashConfig::default(),
             profiles: Arc::new(Profiles::default()),
@@ -143,7 +146,10 @@ mod tests {
             .content
             .0
             .insert("profile.yaml".into(), Ok("mode: direct".into()));
-        assert_ne!(inputs.target_key().unwrap(), content_changed);
+        let direct_changed = inputs.target_key().unwrap();
+        assert_ne!(direct_changed, content_changed);
+        inputs.script_storage_revision = 1;
+        assert_ne!(inputs.target_key().unwrap(), direct_changed);
     }
 
     // Chimera-specific managed-file regressions not present in pinned ref.

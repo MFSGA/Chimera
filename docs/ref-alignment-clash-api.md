@@ -2006,3 +2006,16 @@ against the committed code completed on the Windows host:
 - The core-owned production ProxiesActor now rejects snapshot assembly/publication after owner shutdown. A delayed controller GET can no longer publish a new proxy/provider view after shutdown cancellation.
 - Added a mock-controller blocked-read regression. `chimera-core --lib` **202/202** passed; targeted stable Rustfmt and `git diff --check` passed. Workspace-wide fmt failed on pre-existing vendored Tauri files; Tauri/TypeScript/Specta and real Windows/Service E2E were not rerun for this narrow core-only change.
 - Pending: mutation/shutdown races, complete ref StreamsActor and lifecycle ownership, Unified RPC and frontend package migration.
+
+## Chimera Client v0.32.1 — Unix socket 指标订阅交接
+
+2026-12-30 在 macOS arm64 开发版复现。实际运行的 `backend/target/debug/chimera-client` 自报 `clash-rs 0.32.1`，对应 `manifest/version.json` 的 `chimera_client: v0.32.1`。SHA-256 为 `1196b1bdd3187a4468d024fd177a7ca86be32e85bc12f48cc9356481268dcfae`。范围限此二进制的 Unix 控制套接字，未判定 alpha、TCP 或其他版本也受影响。
+
+请 Chimera Client 维护者检查 `clash-lib/src/app/api` 的路由与 Upgrade 分派。在同一控制套接字上分别发送合法 WebSocket Upgrade 请求，结果如下。
+
+| 标准路径 | 实测 HTTP | 兼容路径    | 实测 HTTP 及连续两帧 JSON 的字段  |
+| -------- | --------- | ----------- | --------------------------------- |
+| /memory  | 200       | /ws/memory  | 101，inuse、oslimit               |
+| /traffic | 500       | /ws/traffic | 101，up、down、upTotal、downTotal |
+
+内核验收要求为两个标准路径均能升级至 101 并持续推送上述指标，同时保留普通 HTTP 查询、原授权检查和既有 /ws 路径。以 ref `beddab478` 的标准路径为准。桌面端 `backend/chimera-core/src/actor_v2/api.rs` 的 `metric_stream` 只在 Unix 套接字收到表中对应状态时回退。内核修复后先验证标准路径、确认日志不再出现 `connected via prefixed metrics WebSocket`，等最低支持版本包含修复后删除回退及其直接依赖。

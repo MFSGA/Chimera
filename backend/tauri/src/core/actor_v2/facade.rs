@@ -163,6 +163,7 @@ impl CoreFacade {
         runtime_paths: crate::client::RuntimePaths,
         core_router: CoreClient,
         service_commands: Arc<dyn ServiceCommandPort>,
+        runtime_build: Arc<chimera_core::client::runtime_build::RuntimeBuildService>,
         shutdown: CancellationToken,
         tasks: &TaskTracker,
     ) -> Self {
@@ -175,7 +176,7 @@ impl CoreFacade {
                     shutdown,
                     tasks,
                     tauri::async_runtime::handle().inner(),
-                    super::local_runtime::host_inputs(),
+                    super::local_runtime::host_inputs(runtime_build),
                 ),
             )),
             core_router: Some(core_router),

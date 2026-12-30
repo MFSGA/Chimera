@@ -1,0 +1,36 @@
+[package]
+name = 'boa_utils'
+version = '0.1.0'
+repository.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+async-trait = '0.1'
+snafu = { workspace = true }
+boa_engine = { workspace = true, features = ['annex-b'] }
+boa_parser = { version = '0.22', features = ['annex-b'] }
+chimera-log-preview = { workspace = true }
+futures-util = '0.3'
+futures-concurrency = '7'
+tracing = '0.1'
+url = '2'
+log = '0.4'
+anyhow = '1.0'
+include_url_macro = { workspace = true }
+phf = { version = '0.14.0', features = ['macros'] }
+
+mime = '0.3.17'
+
+# for encoding/decoding
+serde = { version = '1.0', features = ['derive'] }
+serde_json = { version = '1.0', features = ['preserve_order'] }
+brotli = '9.0.0'
+
+[dev-dependencies]
+smol = '2'
+test-log = { workspace = true }

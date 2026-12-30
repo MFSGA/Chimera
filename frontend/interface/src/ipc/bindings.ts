@@ -6088,6 +6088,14 @@ export type RuntimeTransformFailureDiagnostics = {
  */
 export type SchemeRequestReceivedEvent = null;
 
+export type ScriptOptionValue =
+  | boolean
+  | number
+  | null
+  | string
+  | (ScriptOptionValue | null)[]
+  | { [key in string]: ScriptOptionValue | null };
+
 export type ScriptRuntime = 'javascript' | 'lua';
 
 export type ScriptType = 'javascript' | 'lua';
@@ -6612,6 +6620,7 @@ export type TransformDefinition =
 export type TransformDefinition_Deserialize =
   /**  Declarative YAML overlay/patch. This is the new name for legacy Merge. */
   | ({ type: 'overlay'; source: ProfileSource_Deserialize } & {
+      options?: never;
       runtime?: never;
     })
   /**  Imperative JS/Lua transform. */
@@ -6619,14 +6628,23 @@ export type TransformDefinition_Deserialize =
       type: 'script';
       source: ProfileSource_Deserialize;
       runtime: ScriptRuntime;
+      options?: { [key in string]: ScriptOptionValue | null };
     };
 
 /**  A named config transformer. Transform profiles are reusable but not activatable. */
 export type TransformDefinition_Serialize =
   /**  Declarative YAML overlay/patch. This is the new name for legacy Merge. */
-  | ({ type: 'overlay'; source: ProfileSource_Serialize } & { runtime?: never })
+  | ({ type: 'overlay'; source: ProfileSource_Serialize } & {
+      options?: never;
+      runtime?: never;
+    })
   /**  Imperative JS/Lua transform. */
-  | { type: 'script'; source: ProfileSource_Serialize; runtime: ScriptRuntime };
+  | {
+      type: 'script';
+      source: ProfileSource_Serialize;
+      runtime: ScriptRuntime;
+      options?: { [key in string]: ScriptOptionValue | null };
+    };
 
 export type TransformKind =
   { type: 'overlay' } | { type: 'script'; runtime: ScriptRuntime };

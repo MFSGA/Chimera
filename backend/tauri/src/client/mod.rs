@@ -84,6 +84,7 @@ pub(crate) struct ClientSetupArgs {
     pub(crate) bundle_metadata: BundleMetadata,
     pub(crate) app_update_backend: Arc<dyn app_update::AppUpdateBackend>,
     pub(crate) app_update_events: Arc<dyn app_update::AppUpdateEventSink>,
+    pub(crate) runtime_build: Arc<chimera_core::client::runtime_build::RuntimeBuildService>,
     pub(crate) host_adapters: chimera_core::client::host_adapters::ClientHostAdapters,
     pub(crate) self_proxy_port: Arc<dyn chimera_contracts::net::SelfProxyPortSource>,
     pub(crate) bridges: LegacyBridgeSet,
@@ -130,7 +131,6 @@ fn utf8_path(path: std::path::PathBuf) -> anyhow::Result<camino::Utf8PathBuf> {
 struct ChimeraClientInner {
     resolved_paths: chimera_paths::PathResolver,
     storage: chimera_core::storage::Storage,
-    script_storage: Option<Arc<chimera_core::script_storage::ScriptStorage>>,
     rpc: std::sync::OnceLock<
         Result<chimera_rpc::registry::UnifiedRpc, chimera_rpc::registry::SetupError>,
     >,
@@ -227,7 +227,7 @@ impl chimera_core::client::configuration_mutations::ConfigurationMutations
 
 impl ChimeraClient {
     pub fn script_storage(&self) -> Option<&Arc<chimera_core::script_storage::ScriptStorage>> {
-        self.inner.script_storage.as_ref()
+        self.inner.shared.script_storage()
     }
 
     pub(crate) fn rpc(&self) -> anyhow::Result<&chimera_rpc::registry::UnifiedRpc> {
@@ -364,6 +364,7 @@ impl ChimeraClient {
             app_update_backend,
             app_update_events,
             host_adapters,
+            runtime_build,
             self_proxy_port,
             bridges,
             core_v2,
@@ -439,16 +440,17 @@ impl ChimeraClient {
                 shutdown.clone(),
                 &tasks,
             ))?;
-        let profile_content_source = Arc::new(crate::enhance::FsProfileContentSource::new(
-            paths.app_profiles_dir().into_std_path_buf(),
-        ));
+        let content_reader = typed_profiles.content_reader().with_script_storage_revision(
+            chimera_core::client::reconciler::preparation::ScriptStorageRevisionReader::from_storage(script_storage.as_ref()),
+        );
+        let profile_content_source = runtime_build.content_source();
         let core_lifecycle =
             tauri::async_runtime::block_on(reconciler::spawn_with_profiles_and_content(
                 core.clone(),
                 typed.application.clone(),
                 typed.clash_config.clone(),
                 Some(typed_profiles.snapshot_handle()),
-                Some(typed_profiles.content_reader()),
+                Some(content_reader.clone()),
                 Some(profile_content_source.clone()),
                 runtime_paths.clone(),
                 Arc::new(chimera_os::core_install::FsBinaryInstaller::new(Arc::new(
@@ -461,13 +463,10 @@ impl ChimeraClient {
         let profile_gate = Arc::new(reconciler::composition::prepare_production_gate(
             &typed.application,
             &typed.clash_config,
-            typed_profiles.content_reader(),
-            profile_content_source,
-            runtime_paths,
+            content_reader,
+            runtime_build.clone(),
             &core_v2,
             &core_lifecycle,
-            host_adapters.core_specs,
-            host_adapters.scripts,
         )?);
         // Both Application and Clash legacy postcommit paths validate via
         // the exact Profiles production checker. Install it in the sole
@@ -498,6 +497,7 @@ impl ChimeraClient {
             activity,
             storage,
             script_storage,
+            Some(runtime_build),
             paths.clone(),
             typed,
             core_lifecycle,
@@ -678,6 +678,7 @@ impl ChimeraClient {
             )
             .unwrap(),
             None,
+            None,
             resolved_paths,
             typed,
             core_lifecycle,
@@ -745,6 +746,7 @@ impl ChimeraClient {
         activity: chimera_core::client::activity::ActivityLogClient,
         storage: chimera_core::storage::Storage,
         script_storage: Option<Arc<chimera_core::script_storage::ScriptStorage>>,
+        runtime_build: Option<Arc<chimera_core::client::runtime_build::RuntimeBuildService>>,
         resolved_paths: chimera_paths::PathResolver,
         typed: TypedConfigClients,
         core_lifecycle: RuntimeReconcilerClient,
@@ -804,6 +806,8 @@ impl ChimeraClient {
                     reconciler: Some(core_lifecycle.shared_handle()),
                     ui_sink: Arc::new(event_sink::SharedUiEventSink(ui_sink.clone())),
                     profile_fs,
+                    runtime_build,
+                    script_storage,
                     profile_paths,
                     application: typed.application,
                     session_state: typed.session_state,
@@ -836,7 +840,6 @@ impl ChimeraClient {
             ChimeraClientInner {
                 resolved_paths,
                 storage,
-                script_storage,
                 rpc: std::sync::OnceLock::new(),
                 shared,
                 clash_config: typed.clash_config,

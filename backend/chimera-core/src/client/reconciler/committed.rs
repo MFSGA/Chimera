@@ -470,6 +470,7 @@ mod ref_selection_tests {
 
     fn inputs(clash: ClashConfig, profiles: Profiles) -> RuntimeInputs {
         RuntimeInputs {
+            script_storage_revision: 0,
             app: ChimeraAppConfig::default(),
             clash,
             profiles: Arc::new(profiles),

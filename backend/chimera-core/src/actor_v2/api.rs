@@ -571,16 +571,71 @@ impl ApiClient {
         Ok(ApiStream::new(self.clone(), stream))
     }
 
+    // Older Chimera Client Unix controllers route unprefixed metrics to HTTP
+    // handlers. Keep the standard endpoint first and retain the same lease.
+    async fn metric_stream<T: serde::de::DeserializeOwned + Send + 'static>(
+        &self,
+        standard: impl Future<Output = clash_api::Result<clash_api::WebSocketStream<T>>>,
+        path: &'static str,
+        operation: &'static str,
+        legacy_status: u16,
+    ) -> ApiResult<MetricStream<T>> {
+        use reqwest_websocket::{Error, HandshakeError, Message, Upgrade};
+        self.execute(DEFAULT_API_TIMEOUT, async {
+            match standard.await {
+                Ok(stream) => return Ok(stream.boxed()),
+                Err(clash_api::Error::WebSocket {
+                    source: Error::Handshake(HandshakeError::UnexpectedStatusCode(status)),
+                    ..
+                }) if matches!(self.client.host(), clash_api::Host::UnixSocket(_))
+                    && status.as_u16() == legacy_status => {}
+                Err(error) => return Err(error),
+            }
+            let upgrade = |source| clash_api::Error::WebSocket { operation, source };
+            let socket = self
+                .client
+                .get(path)?
+                .upgrade()
+                .send()
+                .await
+                .map_err(upgrade)?
+                .into_websocket()
+                .await
+                .map_err(upgrade)?;
+            tracing::debug!(operation, "connected via prefixed metrics WebSocket");
+            Ok(socket
+                .take_while(|frame| {
+                    futures_util::future::ready(!matches!(frame, Ok(Message::Close { .. })))
+                })
+                .filter_map(move |frame| async move {
+                    let value = match frame {
+                        Ok(Message::Text(text)) => serde_json::from_str(&text),
+                        Ok(Message::Binary(bytes)) => serde_json::from_slice(&bytes),
+                        Ok(_) => return None,
+                        Err(source) => {
+                            return Some(Err(clash_api::Error::WebSocketRead {
+                                operation,
+                                source,
+                            }));
+                        }
+                    };
+                    Some(value.map_err(|source| clash_api::Error::Decode { operation, source }))
+                })
+                .boxed())
+        })
+        .await
+    }
+
     pub async fn traffic_ws(&self) -> ApiResult<ApiStream<clash_api::Traffic>> {
         let stream = self
-            .execute(DEFAULT_API_TIMEOUT, self.client.traffic_ws())
+            .metric_stream(self.client.traffic_ws(), "/ws/traffic", "traffic_ws", 500)
             .await?;
         Ok(ApiStream::new(self.clone(), stream))
     }
 
     pub async fn memory_ws(&self) -> ApiResult<ApiStream<clash_api::Memory>> {
         let stream = self
-            .execute(DEFAULT_API_TIMEOUT, self.client.memory_ws())
+            .metric_stream(self.client.memory_ws(), "/ws/memory", "memory_ws", 200)
             .await?;
         Ok(ApiStream::new(self.clone(), stream))
     }
@@ -619,7 +674,7 @@ impl ApiClient {
             }
             ApiStreamKind::Traffic => {
                 let stream = self
-                    .execute(DEFAULT_API_TIMEOUT, self.client.traffic_ws())
+                    .metric_stream(self.client.traffic_ws(), "/ws/traffic", "traffic_ws", 500)
                     .await?;
                 Ok(forward_api_stream(
                     self.clone(),
@@ -629,7 +684,7 @@ impl ApiClient {
             }
             ApiStreamKind::Memory => {
                 let stream = self
-                    .execute(DEFAULT_API_TIMEOUT, self.client.memory_ws())
+                    .metric_stream(self.client.memory_ws(), "/ws/memory", "memory_ws", 200)
                     .await?;
                 Ok(forward_api_stream(
                     self.clone(),
@@ -641,18 +696,23 @@ impl ApiClient {
     }
 }
 
+type MetricStream<T> = futures_util::stream::BoxStream<'static, clash_api::Result<T>>;
+
 /// An owned subscription bound to the same capability for its entire lifetime.
 /// Revocation interrupts both idle reads and in-flight frame delivery.
 pub struct ApiStream<T> {
     api: ApiClient,
-    stream: Option<clash_api::WebSocketStream<T>>,
+    stream: Option<MetricStream<T>>,
 }
 
 impl<T> ApiStream<T> {
-    fn new(api: ApiClient, stream: clash_api::WebSocketStream<T>) -> Self {
+    fn new(
+        api: ApiClient,
+        stream: impl Stream<Item = clash_api::Result<T>> + Send + 'static,
+    ) -> Self {
         Self {
             api,
-            stream: Some(stream),
+            stream: Some(stream.boxed()),
         }
     }
 

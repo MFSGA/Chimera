@@ -315,6 +315,7 @@ mod tests {
 
     fn inputs() -> RuntimeInputs {
         RuntimeInputs {
+            script_storage_revision: 0,
             app: ChimeraAppConfig {
                 enable_service_mode: true,
                 ..Default::default()

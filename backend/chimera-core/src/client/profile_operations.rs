@@ -1,5 +1,6 @@
 //! Profile mutation facade. The actor remains the sole commit owner.
 use super::ChimeraClient;
+use super::reconciler::ports::RuntimeBuildPort;
 use crate::{
     client::event_sink::StateChanged,
     state::profiles::{CommitReport, ProfilesError, ReorderOp},
@@ -13,6 +14,7 @@ use chimera_config::profile::{
 use chimera_contracts::runtime::{
     Degradation, DegradationPhase, DegradationReason, MutationOutcome,
 };
+use std::sync::Arc;
 use struct_patch::Patch as _;
 
 impl ChimeraClient {
@@ -416,5 +418,348 @@ pub fn auto_activation_failure_degradation(
         },
         message: error.to_string(),
         retryable: true,
+    }
+}
+
+/// Structured domain failures for declarative script transform option queries and mutations.
+#[derive(Debug, Clone, PartialEq, thiserror::Error, serde::Serialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScriptOptionsError {
+    #[error("profile '{profile_id}' is not a script transform")]
+    NotScriptTransform { profile_id: String },
+    #[error("script transform '{profile_id}' does not declare configurable options")]
+    NoDeclarativeManifest { profile_id: String },
+    #[error("script transform '{profile_id}' has an invalid manifest: {reason}")]
+    ManifestInvalid { profile_id: String, reason: String },
+    #[error(transparent)]
+    ValidationFailed(#[from] chimera_config::script_transform::ScriptOptionsValidationError),
+}
+impl ChimeraClient {
+    pub fn script_storage(&self) -> Option<&Arc<crate::script_storage::ScriptStorage>> {
+        self.inner.script_storage.as_ref()
+    }
+
+    fn require_script_storage(&self) -> anyhow::Result<&Arc<crate::script_storage::ScriptStorage>> {
+        self.inner.script_storage.as_ref().ok_or_else(|| {
+            chimera_config::script_storage::ScriptStorageError::Backend {
+                message: "script storage is not configured".to_owned(),
+            }
+            .into()
+        })
+    }
+
+    fn ensure_transform_profile_exists(&self, transform_id: &ProfileId) -> anyhow::Result<()> {
+        let snapshot = self.profiles_client()?.snapshot();
+        let Some(item) = snapshot.items.get(transform_id) else {
+            return Err(ProfilesError::ProfileNotFound(transform_id.clone()).into());
+        };
+        if !matches!(item.definition, ProfileDefinition::Transform { .. }) {
+            return Err(
+                chimera_config::script_storage::ScriptStorageError::InvalidProfileId {
+                    profile_id: transform_id.0.clone(),
+                    reason: "profile is not a transform profile".to_owned(),
+                }
+                .into(),
+            );
+        }
+        Ok(())
+    }
+
+    fn ensure_target_config_profile_exists(
+        &self,
+        scope: &chimera_config::script_storage::ScriptStorageScope,
+    ) -> anyhow::Result<()> {
+        if let chimera_config::script_storage::ScriptStorageScope::Profile { target_profile_id } =
+            scope
+        {
+            let snapshot = self.profiles_client()?.snapshot();
+            let Some(item) = snapshot.items.get(target_profile_id) else {
+                return Err(ProfilesError::ProfileNotFound(target_profile_id.clone()).into());
+            };
+            if !matches!(item.definition, ProfileDefinition::Config { .. }) {
+                return Err(
+                    chimera_config::script_storage::ScriptStorageError::InvalidProfileId {
+                        profile_id: target_profile_id.0.clone(),
+                        reason: "target profile is not a config profile".to_owned(),
+                    }
+                    .into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub fn list_script_storage_items(
+        &self,
+        transform_id: &ProfileId,
+        scope: Option<&chimera_config::script_storage::ScriptStorageScope>,
+    ) -> anyhow::Result<chimera_config::script_storage::ScriptStorageList> {
+        self.ensure_transform_profile_exists(transform_id)?;
+        let store = self.require_script_storage()?;
+        Ok(store.list_items(transform_id, scope)?)
+    }
+
+    async fn notify_script_storage_changed(&self, previous_revision: u64, current_revision: u64) {
+        if current_revision > previous_revision {
+            // Use the same reconciler as configuration changes. Never change
+            // the persisted run intent to refresh a storage-only revision.
+            if let Err(error) = self.retry_configuration_runtime().await {
+                tracing::warn!(%error, current_revision, "script storage committed but runtime refresh failed");
+            }
+        }
+    }
+
+    pub async fn set_script_storage_item(
+        &self,
+        transform_id: &ProfileId,
+        key: &str,
+        value: &serde_json::Value,
+        scope: Option<chimera_config::script_storage::ScriptStorageScope>,
+    ) -> anyhow::Result<chimera_config::script_storage::ScriptStorageUsage> {
+        use chimera_config::script_storage::{
+            ScriptStoragePort as _, ScriptStorageScope, StorageAccessMode,
+        };
+        self.ensure_transform_profile_exists(transform_id)?;
+        let resolved_scope = scope.unwrap_or(ScriptStorageScope::Script);
+        self.ensure_target_config_profile_exists(&resolved_scope)?;
+        let store = self.require_script_storage()?;
+        let before = store.current_revision();
+        store.set(
+            transform_id,
+            &resolved_scope,
+            key,
+            value,
+            StorageAccessMode::ReadWrite,
+        )?;
+        let usage = store.usage(transform_id)?;
+        let after = store.current_revision();
+        self.notify_script_storage_changed(before, after).await;
+        Ok(usage)
+    }
+
+    pub async fn delete_script_storage_item(
+        &self,
+        transform_id: &ProfileId,
+        key: &str,
+        scope: Option<chimera_config::script_storage::ScriptStorageScope>,
+    ) -> anyhow::Result<chimera_config::script_storage::ScriptStorageUsage> {
+        use chimera_config::script_storage::{
+            ScriptStoragePort as _, ScriptStorageScope, StorageAccessMode,
+        };
+        self.ensure_transform_profile_exists(transform_id)?;
+        let resolved_scope = scope.unwrap_or(ScriptStorageScope::Script);
+        let store = self.require_script_storage()?;
+        let before = store.current_revision();
+        store.delete(
+            transform_id,
+            &resolved_scope,
+            key,
+            StorageAccessMode::ReadWrite,
+        )?;
+        let usage = store.usage(transform_id)?;
+        let after = store.current_revision();
+        self.notify_script_storage_changed(before, after).await;
+        Ok(usage)
+    }
+
+    pub async fn clear_script_storage(
+        &self,
+        transform_id: &ProfileId,
+        scope: Option<chimera_config::script_storage::ScriptStorageScope>,
+    ) -> anyhow::Result<chimera_config::script_storage::ScriptStorageUsage> {
+        use chimera_config::script_storage::{ScriptStoragePort as _, StorageAccessMode};
+        self.ensure_transform_profile_exists(transform_id)?;
+        let store = self.require_script_storage()?;
+        let before = store.current_revision();
+        match scope {
+            Some(resolved_scope) => {
+                store.clear(transform_id, &resolved_scope, StorageAccessMode::ReadWrite)?;
+            }
+            None => {
+                store.clear_transform(transform_id)?;
+            }
+        }
+        let usage = store.usage(transform_id)?;
+        let after = store.current_revision();
+        self.notify_script_storage_changed(before, after).await;
+        Ok(usage)
+    }
+
+    fn read_script_transform_entry(
+        &self,
+        transform_id: &ProfileId,
+    ) -> anyhow::Result<(
+        chimera_config::profile::ScriptRuntime,
+        std::collections::BTreeMap<String, serde_json::Value>,
+        String,
+    )> {
+        use chimera_config::profile::TransformDefinition;
+
+        let snapshot = self.profiles_client()?.snapshot();
+        let Some(item) = snapshot.items.get(transform_id) else {
+            return Err(ProfilesError::ProfileNotFound(transform_id.clone()).into());
+        };
+        let ProfileDefinition::Transform {
+            transform: TransformDefinition::Script(script),
+        } = &item.definition
+        else {
+            return Err(ScriptOptionsError::NotScriptTransform {
+                profile_id: transform_id.0.clone(),
+            }
+            .into());
+        };
+        let source_code = self
+            .inner
+            .profile_fs
+            .read(&script.source.materialized().file)?;
+        Ok((script.runtime, script.options.clone(), source_code))
+    }
+
+    pub async fn get_script_transform_options(
+        &self,
+        transform_id: &ProfileId,
+    ) -> anyhow::Result<chimera_config::script_transform::ScriptTransformOptionsSnapshot> {
+        use chimera_config::script_transform::{
+            ScriptTransformOptionsSnapshot, resolve_script_options,
+        };
+
+        let (runtime, saved_values, source_code) =
+            self.read_script_transform_entry(transform_id)?;
+        match self
+            .inner
+            .runtime_build
+            .as_ref()
+            .ok_or_else(|| anyhow!("runtime build service is unavailable"))?
+            .extract_script_manifest(runtime, source_code)
+            .await
+        {
+            Ok(Some(manifest)) => {
+                let effective_values = resolve_script_options(&manifest, &saved_values);
+                Ok(ScriptTransformOptionsSnapshot {
+                    manifest: Some(manifest),
+                    saved_values,
+                    effective_values,
+                    schema_error: None,
+                })
+            }
+            Ok(None) => Ok(ScriptTransformOptionsSnapshot {
+                manifest: None,
+                saved_values,
+                effective_values: Default::default(),
+                schema_error: None,
+            }),
+            Err(error) => {
+                tracing::debug!(
+                    transform_id = %transform_id,
+                    %error,
+                    "declarative script manifest extraction failed"
+                );
+                Ok(ScriptTransformOptionsSnapshot {
+                    manifest: None,
+                    saved_values,
+                    effective_values: Default::default(),
+                    schema_error: Some(error),
+                })
+            }
+        }
+    }
+
+    pub async fn set_script_transform_options(
+        &self,
+        transform_id: &ProfileId,
+        options: std::collections::BTreeMap<String, serde_json::Value>,
+    ) -> anyhow::Result<chimera_config::script_transform::ScriptTransformOptionsSnapshot> {
+        use chimera_config::script_transform::{
+            ScriptTransformOptionsSnapshot, redact_secret_options, resolve_script_options,
+            validate_script_options,
+        };
+
+        let expected_version = *self
+            .profiles_client()?
+            .snapshot_handle()
+            .load()
+            .version
+            .as_ref();
+        let (runtime, _saved, source_code) = self.read_script_transform_entry(transform_id)?;
+        let manifest = match self
+            .inner
+            .runtime_build
+            .as_ref()
+            .ok_or_else(|| anyhow!("runtime build service is unavailable"))?
+            .extract_script_manifest(runtime, source_code)
+            .await
+        {
+            Ok(Some(manifest)) => manifest,
+            Ok(None) => {
+                return Err(ScriptOptionsError::NoDeclarativeManifest {
+                    profile_id: transform_id.0.clone(),
+                }
+                .into());
+            }
+            Err(reason) => {
+                return Err(ScriptOptionsError::ManifestInvalid {
+                    profile_id: transform_id.0.clone(),
+                    reason,
+                }
+                .into());
+            }
+        };
+
+        validate_script_options(&manifest, &options).map_err(ScriptOptionsError::from)?;
+
+        let Some(report) = self
+            .profiles_client()?
+            .set_script_options(
+                transform_id.clone(),
+                options.clone(),
+                Some(expected_version),
+            )
+            .await?
+        else {
+            return Err(ScriptOptionsError::NotScriptTransform {
+                profile_id: transform_id.0.clone(),
+            }
+            .into());
+        };
+
+        let redacted = redact_secret_options(&manifest, &options);
+        tracing::debug!(
+            transform_id = %transform_id,
+            options = ?redacted,
+            "persisted declarative script transform options"
+        );
+
+        let _ = self.after_commit(&report).await;
+        let effective_values = resolve_script_options(&manifest, &options);
+        Ok(ScriptTransformOptionsSnapshot {
+            manifest: Some(manifest),
+            saved_values: options,
+            effective_values,
+            schema_error: None,
+        })
+    }
+
+    pub async fn reset_script_transform_options(
+        &self,
+        transform_id: &ProfileId,
+    ) -> anyhow::Result<chimera_config::script_transform::ScriptTransformOptionsSnapshot> {
+        let Some(report) = self
+            .profiles_client()?
+            .set_script_options(transform_id.clone(), Default::default(), None)
+            .await?
+        else {
+            return Err(ScriptOptionsError::NotScriptTransform {
+                profile_id: transform_id.0.clone(),
+            }
+            .into());
+        };
+
+        tracing::debug!(
+            transform_id = %transform_id,
+            "reset declarative script transform options to defaults"
+        );
+
+        let _ = self.after_commit(&report).await;
+        self.get_script_transform_options(transform_id).await
     }
 }

@@ -392,11 +392,52 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
             service.clone(),
         ),
     );
+    let script_storage = Arc::new(
+        chimera_core::script_storage::ScriptStorage::try_new(
+            paths.script_storage_path().as_std_path(),
+        )
+        .context(OpenScriptStorageSnafu)?,
+    );
+
+    #[cfg(not(feature = "script-javascript"))]
+    let scripts = crate::client::reconciler::composition::host_script_runner_factory();
+    #[cfg(feature = "script-javascript")]
+    let scripts: Arc<chimera_core::client::reconciler::ports::ScriptRunnerFactory> = {
+        use crate::adapters::script_extensions::DesktopScriptExtensions;
+        let dirs = chimera_scripts::ScriptDirs::new(
+            paths.scripts_dir().into_std_path_buf(),
+            paths.cache_dir().into_std_path_buf(),
+        );
+        let script_storage_port: Option<
+            Arc<dyn chimera_config::script_storage::ScriptStoragePort>,
+        > = Some(script_storage.clone());
+        Arc::new(move || {
+            let extensions =
+                DesktopScriptExtensions::new(dirs.cache.clone(), script_storage_port.clone());
+            Ok(Box::new(chimera_scripts::EnhanceScriptRunner::with_dirs(
+                dirs.clone(),
+                Arc::new(extensions),
+            )?))
+        })
+    };
+    let runtime_build = Arc::new(
+        chimera_core::client::runtime_build::RuntimeBuildService::new(
+            Arc::new(
+                chimera_profile_io::content_source::FsProfileContentSource::new(
+                    paths.app_profiles_dir().into_std_path_buf(),
+                ),
+            ),
+            crate::client::reconciler::composition::host_core_spec_resolver(),
+            runtime_paths.clone(),
+            scripts,
+        ),
+    );
     let core_facade = Arc::new(crate::core::actor_v2::CoreFacade::new_local_with_control(
         control,
         runtime_paths.clone(),
         core_v2.clone(),
         service_commands,
+        runtime_build.clone(),
         shutdown.child_token(),
         &tasks,
     ));
@@ -443,12 +484,6 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     );
     let storage = chimera_core::storage::Storage::try_new(paths.storage_path().as_std_path())
         .context(OpenStorageSnafu)?;
-    let script_storage = Arc::new(
-        chimera_core::script_storage::ScriptStorage::try_new(
-            paths.script_storage_path().as_std_path(),
-        )
-        .context(OpenScriptStorageSnafu)?,
-    );
     app.manage(storage.clone());
 
     let network = Arc::new(chimera_net::net_adapters::ReqwestNetworkAdapter::new(
@@ -464,8 +499,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         core_versions: Arc::new(chimera_os::core_version::SidecarCoreVersionReader::new(
             Arc::new(crate::adapters::core_version::TauriCoreVersionExecutableSource),
         )),
-        core_specs: crate::client::reconciler::composition::host_core_spec_resolver(),
-        scripts: crate::client::reconciler::composition::host_script_runner_factory(),
+
         profile_files: {
             let paths = LegacyPathResolver::from(&paths);
             let system_proxy_source = system_proxy_source.clone();
@@ -525,6 +559,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         app_update_backend,
         app_update_events,
         host_adapters,
+        runtime_build,
         self_proxy_port: update_proxy_port,
         bridges,
         core_v2,

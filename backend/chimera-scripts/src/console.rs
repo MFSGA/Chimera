@@ -4,7 +4,7 @@ pub(crate) use chimera_profile_transform::{LogSpan, Logs};
 pub(crate) const SCRIPT_LOG_ENTRY_LIMIT: usize = 256;
 pub(crate) const SCRIPT_LOG_MESSAGE_LIMIT_BYTES: usize = 4 * 1024;
 const SCRIPT_LOG_TRUNCATED_SUFFIX: &str = "… [truncated]";
-const SCRIPT_LOG_LIMIT_WARNING: &str = "Additional transform logs were discarded.";
+pub(crate) const SCRIPT_LOG_LIMIT_WARNING: &str = "Additional transform logs were discarded.";
 
 pub(crate) fn push_script_log(logs: &mut Logs, span: LogSpan, message: String) {
     if logs.len() >= SCRIPT_LOG_ENTRY_LIMIT {
@@ -18,7 +18,7 @@ pub(crate) fn push_script_log(logs: &mut Logs, span: LogSpan, message: String) {
     logs.push((span, truncate_script_log_message(message)));
 }
 
-fn truncate_script_log_message(mut message: String) -> String {
+pub(crate) fn truncate_script_log_message(mut message: String) -> String {
     if message.len() <= SCRIPT_LOG_MESSAGE_LIMIT_BYTES {
         return message;
     }

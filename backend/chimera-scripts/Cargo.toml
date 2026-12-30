@@ -7,12 +7,25 @@ license.workspace = true
 authors.workspace = true
 
 [features]
+boa = ['javascript', 'dep:async-io', 'dep:futures-lite', 'dep:boa_utils', 'dep:boa_engine', 'dep:boa_runtime', 'dep:dunce', 'dep:url', 'dep:libc']
 default = ['javascript', 'lua']
 javascript = ['dep:rquickjs', 'dep:parking_lot', 'dep:oxc_allocator', 'dep:oxc_ast', 'dep:oxc_ast_visit', 'dep:oxc_parser', 'dep:oxc_span', 'dep:oxc_syntax']
 lua = ['dep:mlua', 'dep:indexmap']
 test-support = []
 
 [dependencies]
+async-io = {version='2', optional=true}
+futures-lite = {version='2', optional=true}
+boa_utils = { path = '../boa_utils', optional = true }
+boa_engine = { workspace = true, optional = true }
+boa_runtime = { version = '0.22', optional = true, default-features = false, features = ['url'] }
+dunce = { version = '1', optional = true }
+url = { version = '2', optional = true }
+libc = { version = '0.2', optional = true }
+chimera-log-preview.workspace = true
+serde = {version='1', features=['derive']}
+thiserror.workspace = true
+tracing.workspace = true
 chimera-config = { path = '../chimera-config', default-features = false, features = ['nesting'] }
 chimera-profile-transform = { path = '../chimera-profile-transform' }
 anyhow = '1'
@@ -24,7 +37,7 @@ tokio.workspace = true
 rquickjs = { version = '0.13.0', optional = true }
 parking_lot = { version = '0.12', optional = true }
 indexmap = { version = '2', optional = true }
-mlua = { version = '0.12', features = ['lua54', 'vendored', 'serde'], optional = true }
+mlua = { version = '0.12', features = ['lua54', 'vendored', 'serde', 'error-send'], optional = true }
 oxc_parser = { version = '0.152', optional = true }
 oxc_allocator = { version = '0.152', optional = true }
 oxc_span = { version = '0.152', optional = true }
@@ -33,6 +46,7 @@ oxc_syntax = { version = '0.152', optional = true }
 oxc_ast_visit = { version = '0.152', optional = true }
 
 [dev-dependencies]
+test-log.workspace = true
 chimera-profile-transform = { path = '../chimera-profile-transform', features = ['test-support'] }
 chimera-config = { path = '../chimera-config', features = ['default-meta'] }
 tempfile = '3'

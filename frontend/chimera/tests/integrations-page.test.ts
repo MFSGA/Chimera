@@ -33,6 +33,9 @@ test('integrations show only applicable actions for agent folders and Windows PA
         name: 'integrations-fixtures',
         enforce: 'pre',
         resolveId(id) {
+          if (id === '@/utils/clipboard') {
+            return this.resolve('/src/utils/clipboard.ts');
+          }
           if (id === '@/paraglide/messages') {
             return this.resolve('/src/paraglide/messages.js');
           }

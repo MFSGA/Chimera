@@ -26,6 +26,8 @@ use crate::{
 use chimera_profile_transform::LogSpan;
 
 pub struct EnhanceScriptRunner {
+    #[cfg(feature = "boa")]
+    dirs: Option<crate::ScriptDirs>,
     runtime: tokio::runtime::Runtime,
     extensions: Arc<dyn ScriptExtensionFactory>,
 }
@@ -35,8 +37,20 @@ impl EnhanceScriptRunner {
         Self::with_extensions(Arc::new(SandboxedExtensions))
     }
 
+    #[cfg(feature = "boa")]
+    pub fn with_dirs(
+        dirs: crate::ScriptDirs,
+        extensions: Arc<dyn ScriptExtensionFactory>,
+    ) -> anyhow::Result<Self> {
+        let mut runner = Self::with_extensions(extensions)?;
+        runner.dirs = Some(dirs);
+        Ok(runner)
+    }
+
     pub fn with_extensions(extensions: Arc<dyn ScriptExtensionFactory>) -> anyhow::Result<Self> {
         Ok(Self {
+            #[cfg(feature = "boa")]
+            dirs: None,
             extensions,
             runtime: tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -113,6 +127,17 @@ impl ScriptRunner for EnhanceScriptRunner {
         config: &ConfigValue,
         logs: &mut Vec<StepLogEntry>,
     ) -> Result<ConfigValue, PortError> {
+        self.run_with_context(runtime, source, config, &Default::default(), logs)
+    }
+
+    fn run_with_context(
+        &self,
+        runtime: ScriptRuntime,
+        source: &str,
+        config: &ConfigValue,
+        _context: &chimera_config::script_storage::ScriptExecutionContext,
+        logs: &mut Vec<StepLogEntry>,
+    ) -> Result<ConfigValue, PortError> {
         let enabled = match runtime {
             ScriptRuntime::JavaScript => cfg!(feature = "javascript"),
             ScriptRuntime::Lua => cfg!(feature = "lua"),
@@ -124,6 +149,30 @@ impl ScriptRunner for EnhanceScriptRunner {
             }
             .into());
         }
+        #[cfg(feature = "boa")]
+        if let (ScriptRuntime::JavaScript, Some(dirs)) = (runtime, &self.dirs) {
+            use crate::runner::Runner;
+            let runner = crate::js::JSRunner::new(dirs, self.extensions.clone())?;
+            let mapping = self.runtime.block_on(runner.process_honey_with_context(
+                config_to_mapping(config)?,
+                source,
+                _context,
+                logs,
+            ))?;
+            return mapping_to_config(mapping);
+        }
+        #[cfg(feature = "lua")]
+        if runtime == ScriptRuntime::Lua {
+            let request = ScriptRunRequest {
+                uid: "runtime".into(),
+                source: source.into(),
+                config: config_to_mapping(config)?,
+            };
+            let output =
+                crate::lua::run_script(request, self.extensions.script_storage(), _context)?;
+            logs.extend(to_step_logs(output.logs));
+            return mapping_to_config(output.config);
+        }
         let output = run_legacy_script(
             &self.runtime,
             runtime,
@@ -133,6 +182,49 @@ impl ScriptRunner for EnhanceScriptRunner {
         )?;
         logs.extend(to_step_logs(output.logs));
         mapping_to_config(output.config)
+    }
+
+    #[cfg(feature = "boa")]
+    fn extract_manifest(
+        &self,
+        runtime: ScriptRuntime,
+        source: &str,
+    ) -> Result<Option<chimera_config::script_transform::ScriptManifest>, PortError> {
+        let (ScriptRuntime::JavaScript, Some(dirs)) = (runtime, &self.dirs) else {
+            return Ok(None);
+        };
+        if !self.extensions.allows(runtime) {
+            return Err(ScriptExecutionError::StartEngine {
+                runtime,
+                operation: ScriptOperation::Transform,
+            }
+            .into());
+        }
+        std::fs::create_dir_all(&dirs.scripts)?;
+        let scripts_dir = dunce::canonicalize(&dirs.scripts)?;
+        let ext = self
+            .extensions
+            .javascript(&scripts_dir)
+            .map_err(|e| e.to_string())?
+            .ok_or(ScriptExecutionError::StartEngine {
+                runtime,
+                operation: ScriptOperation::Transform,
+            })?;
+        if let Some(limits) = ext.sandbox
+            && let Some(helper) = &limits.subprocess_helper
+        {
+            let result = self.runtime.block_on(crate::js::run_in_subprocess(
+                helper,
+                &scripts_dir,
+                source,
+                Default::default(),
+                &limits,
+                &mut Vec::new(),
+                None,
+            ))?;
+            return Ok(serde_json::from_value(result)?);
+        }
+        crate::js_manifest::extract_js_manifest(source)
     }
 
     #[cfg(feature = "lua")]
@@ -256,6 +348,55 @@ function main(config) {
             .expect("script should succeed");
         assert_eq!(to_yaml(&result)["mode"], serde_yaml_ng::Value::from("rule"));
         assert!(!logs.is_empty(), "console.log must surface as step log");
+    }
+
+    // A controlled HTTP module is served entirely by FixtureSource. Async ESM
+    // rejects accidental routing through the legacy synchronous runner.
+    #[cfg(feature = "boa")]
+    #[test]
+    fn boa_adapter_runs_imports_and_keeps_logs() {
+        use crate::{
+            extensions::{JavaScriptExtensions, JsSandboxLimits},
+            test_extensions::TestExtensions,
+        };
+        struct DesktopFixture;
+        impl ScriptExtensionFactory for DesktopFixture {
+            fn allows(&self, runtime: ScriptRuntime) -> bool {
+                runtime == ScriptRuntime::JavaScript
+            }
+            fn javascript(
+                &self,
+                dir: &std::path::Path,
+            ) -> boa_engine::JsResult<Option<JavaScriptExtensions>> {
+                Ok(TestExtensions
+                    .javascript(dir)?
+                    .map(|ext| ext.with_sandbox(JsSandboxLimits::strict())))
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let runner = EnhanceScriptRunner::with_dirs(
+            crate::ScriptDirs::under(root.path()),
+            Arc::new(DesktopFixture),
+        )
+        .unwrap();
+        let mut logs = Vec::new();
+        let result = runner
+            .run(
+                ScriptRuntime::JavaScript,
+                r#"
+            import fromAsync from "https://esm.run/array-from-async@3.0.0";
+            export default async function main(config) {
+                console.log("boa-import");
+                const [mode] = await fromAsync([Promise.resolve("rule")]);
+                return {...config, mode};
+            }
+        "#,
+                &value("mixed-port: 7890\n"),
+                &mut logs,
+            )
+            .unwrap();
+        assert_eq!(to_yaml(&result)["mode"], serde_yaml_ng::Value::from("rule"));
+        assert_eq!(logs.len(), 1);
     }
 
     #[cfg(feature = "javascript")]

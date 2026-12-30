@@ -76,6 +76,7 @@ fn managed_script(runtime: ScriptRuntime, filename: &str, source: &str) {
         },
         definition: ProfileDefinition::Transform {
             transform: TransformDefinition::Script(ScriptTransform {
+                options: Default::default(),
                 source: ProfileSource::Local {
                     binding: LocalBinding::Managed {
                         materialized: managed(filename),

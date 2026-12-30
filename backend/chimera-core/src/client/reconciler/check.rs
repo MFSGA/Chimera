@@ -691,6 +691,7 @@ mod tests {
         };
         let (gate, builder, validator, inbox) = gate(RuntimeCheckOutcome::Passed, false).await;
         let inputs = RuntimeInputs {
+            script_storage_revision: 0,
             app: ChimeraAppConfig::default(),
             clash: ClashConfig::default(),
             profiles: Arc::new(Profiles::default()),
@@ -722,6 +723,7 @@ mod tests {
             reconciler::ports::RuntimeCheckOutcome as ProfileCheckOutcome,
         };
         let inputs = || RuntimeInputs {
+            script_storage_revision: 0,
             app: ChimeraAppConfig::default(),
             clash: ClashConfig::default(),
             profiles: Arc::new(Profiles::default()),
@@ -799,6 +801,7 @@ mod tests {
         let (gate, builder, validator, inbox) = gate(RuntimeCheckOutcome::Passed, false).await;
         builder.reject_core_spec.store(true, Ordering::Relaxed);
         let inputs = RuntimeInputs {
+            script_storage_revision: 0,
             app: ChimeraAppConfig::default(),
             clash: ClashConfig::default(),
             profiles: Arc::new(Profiles::default()),
@@ -835,6 +838,7 @@ mod tests {
         )
         .await;
         let inputs = RuntimeInputs {
+            script_storage_revision: 0,
             app: ChimeraAppConfig::default(),
             clash: ClashConfig::default(),
             profiles: Arc::new(Profiles::default()),
@@ -859,6 +863,7 @@ mod tests {
 
         let (gate, builder, validator, inbox) = gate(RuntimeCheckOutcome::Passed, false).await;
         let inputs = RuntimeInputs {
+            script_storage_revision: 0,
             app: ChimeraAppConfig::default(),
             clash: ClashConfig::default(),
             profiles: Arc::new(Profiles::default()),
@@ -903,6 +908,7 @@ mod tests {
         let app = ChimeraAppConfig::default();
         let clash = ClashConfig::default();
         let target = RuntimeInputs {
+            script_storage_revision: 0,
             app: app.clone(),
             clash: clash.clone(),
             profiles: Arc::new(Profiles::default()),
@@ -957,6 +963,7 @@ mod tests {
         let app = ChimeraAppConfig::default();
         let clash = ClashConfig::default();
         let inputs = RuntimeInputs {
+            script_storage_revision: 0,
             app: app.clone(),
             clash: clash.clone(),
             profiles: Arc::new(Profiles::default()),
@@ -999,6 +1006,7 @@ mod tests {
         let app = ChimeraAppConfig::default();
         let clash = ClashConfig::default();
         let inputs = RuntimeInputs {
+            script_storage_revision: 0,
             app: app.clone(),
             clash: clash.clone(),
             profiles: Arc::new(Profiles::default()),
@@ -1045,6 +1053,7 @@ mod tests {
         let prior_clash = ClashConfig::default();
         let profiles = Arc::new(Profiles::default());
         let previous = Selection::of(&RuntimeInputs {
+            script_storage_revision: 0,
             app: app.clone(),
             clash: prior_clash.clone(),
             profiles: profiles.clone(),
@@ -1057,6 +1066,7 @@ mod tests {
         });
         clash.break_connection.on_mode_change = true;
         let inputs = RuntimeInputs {
+            script_storage_revision: 0,
             app: app.clone(),
             clash: clash.clone(),
             profiles,

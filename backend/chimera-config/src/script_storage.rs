@@ -94,7 +94,7 @@ pub enum ScriptStorageScope {
 }
 
 /// Explicit host context passed into [`crate::runtime::executor::ScriptRunner::run`].
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ScriptExecutionContext {
     /// `Some(id)` for user transform profiles; `None` for builtin transforms.
     pub transform_id: Option<ProfileId>,

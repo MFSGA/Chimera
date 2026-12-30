@@ -1133,6 +1133,7 @@ mod desktop_regression_tests {
             },
         );
         let inputs = RuntimeInputs {
+            script_storage_revision: 0,
             app: ChimeraAppConfig {
                 core: ClashCore::Mihomo,
                 ..Default::default()

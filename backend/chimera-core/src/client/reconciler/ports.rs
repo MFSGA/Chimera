@@ -33,6 +33,13 @@ pub trait RuntimeBuildPort: Send + Sync + 'static {
     ) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildError>;
     async fn publish(&self, snapshot: &runtime::RuntimeSnapshot)
     -> Result<(), PublishRuntimeError>;
+    async fn extract_script_manifest(
+        &self,
+        _runtime: chimera_config::profile::ScriptRuntime,
+        _source: String,
+    ) -> Result<Option<chimera_config::script_transform::ScriptManifest>, String> {
+        Ok(None)
+    }
 }
 
 /// One advisory check of a candidate runtime. The document is the built

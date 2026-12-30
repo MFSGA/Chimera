@@ -1,6 +1,6 @@
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -14,11 +14,15 @@ use mlua::{
 };
 
 use crate::{
-    console::{LogSpan, Logs, push_script_log},
+    console::LogSpan,
     runner::{ScriptRunOutput, ScriptRunRequest, ScriptRunner},
 };
 
+mod console;
 pub(super) mod ordered_map;
+mod storage;
+use crate::runner::ConsoleSink;
+use chimera_config::runtime::executor::StepLogLevel;
 
 const LUA_MEMORY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
 const LUA_HOOK_INTERVAL: u32 = 10_000;
@@ -45,20 +49,77 @@ impl ScriptRunner for LuaRunner {
 }
 
 fn execute(request: ScriptRunRequest) -> Result<ScriptRunOutput> {
+    run_script(request, None, &Default::default())
+}
+
+pub(super) fn run_script(
+    request: ScriptRunRequest,
+    storage_port: Option<Arc<dyn chimera_config::script_storage::ScriptStoragePort>>,
+    exec_context: &chimera_config::script_storage::ScriptExecutionContext,
+) -> Result<ScriptRunOutput> {
+    use serde_yaml::{Mapping, Value};
     let lua = create_sandbox(&request.uid)?;
     let environment = create_environment(&lua, &request.uid)?;
-    let logs = install_log_functions(&lua, &environment)?;
+    let logs = ConsoleSink::default();
+    ConsoleSink::register_lua(&lua, &logs)?;
+    let console: Table = lua.globals().get("console")?;
+    for (alias, method) in [
+        ("log", "log"),
+        ("info", "info"),
+        ("warn", "warn"),
+        ("error_log", "error"),
+    ] {
+        environment.set(alias, console.get::<mlua::Function>(method)?)?;
+    }
+    environment.set("console", console)?;
+    // Existing profiles use tab-separated print arguments.
+    let sink = logs.clone();
+    environment.set(
+        "print",
+        lua.create_function(move |_, values: Variadic<LuaValue>| {
+            sink.push(
+                StepLogLevel::Log,
+                values
+                    .iter()
+                    .map(LuaValue::to_string)
+                    .collect::<mlua::Result<Vec<_>>>()?
+                    .join("\t"),
+            );
+            Ok(())
+        })?,
+    )?;
+
     install_limits(&lua, &request.uid)?;
 
-    let config = lua_result(
-        ordered_map::to_lua(&lua, &serde_yaml::Value::Mapping(request.config)),
-        format!("failed to encode config for lua transform {}", request.uid),
-    )?;
-    lua_result(
-        environment.set("config", config),
-        format!("failed to expose config to lua transform {}", request.uid),
-    )?;
+    let storage_tbl = storage::register(&environment, &lua, storage_port, exec_context)
+        .context("Failed to register script storage")?;
+    let config = ordered_map::to_lua(&lua, &Value::Mapping(request.config))
+        .context("Failed to convert mapping to value")?;
+    environment
+        .set("config", config.clone())
+        .context("Failed to set config")?;
 
+    let mut options_mapping = Mapping::new();
+    for (k, v) in &exec_context.options {
+        options_mapping.insert(Value::String(k.clone()), storage::json_to_yaml(v));
+    }
+    let options_val = ordered_map::to_lua(&lua, &Value::Mapping(options_mapping))
+        .context("Failed to convert options to value")?;
+    let ctx_tbl = lua
+        .create_table()
+        .context("Failed to create Lua ctx table")?;
+    ctx_tbl
+        .set("config", config)
+        .context("Failed to set ctx.config")?;
+    ctx_tbl
+        .set("storage", storage_tbl)
+        .context("Failed to set ctx.storage")?;
+    ctx_tbl
+        .set("options", options_val)
+        .context("Failed to set ctx.options")?;
+    environment
+        .set("ctx", ctx_tbl)
+        .context("Failed to set ctx")?;
     let value: LuaValue = lua_result(
         lua.load(&request.source)
             .set_name(format!("@profile/{}", request.uid))
@@ -76,10 +137,20 @@ fn execute(request: ScriptRunRequest) -> Result<ScriptRunOutput> {
         anyhow::bail!("lua transform {} must return a config mapping", request.uid);
     };
     let logs = logs
-        .lock()
-        .map_err(|_| anyhow::anyhow!("lua transform {} log sink is poisoned", request.uid))?
-        .clone();
-
+        .take()
+        .into_iter()
+        .map(|entry| {
+            (
+                match entry.level {
+                    StepLogLevel::Log => LogSpan::Log,
+                    StepLogLevel::Info => LogSpan::Info,
+                    StepLogLevel::Warn => LogSpan::Warn,
+                    StepLogLevel::Error => LogSpan::Error,
+                },
+                entry.message,
+            )
+        })
+        .collect();
     Ok(ScriptRunOutput { config, logs })
 }
 
@@ -108,7 +179,8 @@ pub(super) fn create_environment(lua: &Lua, uid: &str) -> Result<Table> {
     )?;
 
     for name in [
-        "assert", "error", "ipairs", "next", "pairs", "select", "tonumber", "tostring", "type",
+        "assert", "rawequal", "error", "ipairs", "next", "pairs", "select", "tonumber", "tostring",
+        "type",
     ] {
         let value: LuaValue = lua_result(
             globals.get(name),
@@ -168,75 +240,6 @@ pub(super) fn install_limits(lua: &Lua, uid: &str) -> Result<()> {
         format!("failed to install lua execution limits for transform {transform_uid}"),
     )?;
     Ok(())
-}
-
-fn install_log_functions(lua: &Lua, environment: &Table) -> Result<Arc<Mutex<Logs>>> {
-    let logs = Arc::new(Mutex::new(Vec::new()));
-    for (name, span) in [
-        ("print", LogSpan::Log),
-        ("log", LogSpan::Log),
-        ("info", LogSpan::Info),
-        ("warn", LogSpan::Warn),
-        ("error_log", LogSpan::Error),
-    ] {
-        let sink = logs.clone();
-        let callback = lua_result(
-            lua.create_function(move |_lua, values: Variadic<LuaValue>| {
-                let message = values
-                    .iter()
-                    .map(LuaValue::to_string)
-                    .collect::<mlua::Result<Vec<_>>>()?
-                    .join("\t");
-                let mut logs = sink
-                    .lock()
-                    .map_err(|_| mlua::Error::RuntimeError("lua log sink is poisoned".into()))?;
-                push_script_log(&mut logs, span, message);
-                Ok(())
-            }),
-            format!("failed to create lua {name} logger"),
-        )?;
-        lua_result(
-            environment.set(name, callback),
-            format!("failed to install lua {name} logger"),
-        )?;
-    }
-
-    let console = lua_result(
-        lua.create_table(),
-        "failed to create lua console logger".into(),
-    )?;
-    for (name, span) in [
-        ("log", LogSpan::Log),
-        ("info", LogSpan::Info),
-        ("warn", LogSpan::Warn),
-        ("error", LogSpan::Error),
-    ] {
-        let sink = logs.clone();
-        let callback = lua_result(
-            lua.create_function(move |_lua, values: Variadic<LuaValue>| {
-                let message = values
-                    .iter()
-                    .map(LuaValue::to_string)
-                    .collect::<mlua::Result<Vec<_>>>()?
-                    .join("\t");
-                let mut logs = sink
-                    .lock()
-                    .map_err(|_| mlua::Error::RuntimeError("lua log sink is poisoned".into()))?;
-                push_script_log(&mut logs, span, message);
-                Ok(())
-            }),
-            format!("failed to create lua console.{name} logger"),
-        )?;
-        lua_result(
-            console.set(name, callback),
-            format!("failed to install lua console.{name} logger"),
-        )?;
-    }
-    lua_result(
-        environment.set("console", console),
-        "failed to install lua console logger".into(),
-    )?;
-    Ok(logs)
 }
 
 fn lua_result<T>(result: mlua::Result<T>, context: String) -> Result<T> {

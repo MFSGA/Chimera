@@ -1702,3 +1702,9 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - On base `3aa9b61b`, a synthetic unreadable `config/runtime/.candidates/candidate-stale.yaml` reproduced macOS error 13 in the shared backup copier. The desktop migration also copies this tree before runtime cleanup. Both the pinned ref `beddab478` and local backup implementations included these disposable candidates. The writer of the original file was not established.
 - Exclude only regular candidate YAML files at this exact location. Keep `runtime_candidates_never_block_or_enter_a_backup` and the real child fixture `real_child_process_succeeds_without_gui_and_returns_verified_legacy_snapshot` covering the exclusion, original files, adjacent configuration and snapshot verification. Recheck when upstream changes the runtime layout or backup exclusions. Never ignore general permission errors.
+
+### 2026-12-30 — Desktop script execution and option bindings
+
+- A plain script returned JSON `null` from the child manifest probe. Review found that the parent treated that valid absence as a missing result. Accept it only for manifest probes. Keep the plain and declarative cases in `desktop_child_isolates_legacy_and_scoped_scripts`.
+- Four Lua fixture failures exposed missing globals in the restricted environment, including `storage` and `rawequal`. Bind the required names inside that environment and run `storage_tests` and `define_transform_tests` through the actual runner.
+- Specta rejected recursively inlined JSON in script options during `update_typescript_bindings`. Use named `ScriptOptionValue` for export, retain JSON values in persistence and check both the wire round trip and `typescript_bindings_are_fresh` after regeneration.

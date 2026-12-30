@@ -307,6 +307,7 @@ mod tests {
     fn one_owner_retains_attempt_across_selection_invalidation() {
         let mut progress = RuntimeProgress::default();
         let selection = Selection::of(&super::super::inputs::RuntimeInputs {
+            script_storage_revision: 0,
             app: ChimeraAppConfig::default(),
             clash: ClashConfig::default(),
             profiles: Arc::new(Profiles::default()),

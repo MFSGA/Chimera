@@ -62,6 +62,9 @@ impl<'a> SourceCapture<'a> {
             ),
         };
         Ok(RuntimeInputs {
+            script_storage_revision: self
+                .profile_content
+                .map_or(0, |reader| reader.script_storage_revision.read()),
             app,
             clash,
             profiles,
@@ -87,6 +90,9 @@ impl<'a> SourceCapture<'a> {
                         BTreeMap::new(),
                     );
                     Ok(RuntimeInputs {
+                        script_storage_revision: self
+                            .profile_content
+                            .map_or(0, |reader| reader.script_storage_revision.read()),
                         app,
                         clash,
                         profiles,

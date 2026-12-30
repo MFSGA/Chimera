@@ -24,6 +24,11 @@ rustc_version = "0.4"
 toml = "1"
 
 [dependencies]
+boa_engine = { workspace = true, optional = true }
+boa_utils = { path = "../boa_utils", optional = true }
+async-fs = {version = "2", optional = true}
+postcard = {version = "1", features=["use-std"], optional = true}
+mime = {version = "0.3", optional = true}
 chimera-owner-support = { path = "../chimera-owner-support" }
 chimera-logging = { path = "../chimera-runtime/crates/chimera-logging", features = ["specta"] }
 chimera-diagnose = { path = "../chimera-diagnose" }
@@ -300,7 +305,8 @@ tower = { version = "0.5", features = ["util"] }
 tokio = { workspace = true, features = ["test-util"] }
 
 [features]
-default = ["default-meta", "agent"]
+script-javascript = ["chimera-scripts/boa", "dep:boa_engine", "dep:boa_utils", "dep:async-fs", "dep:postcard", "dep:mime"]
+default = ["default-meta", "agent", "script-javascript"]
 agent = []
 nightly = ['devtools', 'deadlock-detection']
 verge-dev = ["chimera-os/verge-dev"]

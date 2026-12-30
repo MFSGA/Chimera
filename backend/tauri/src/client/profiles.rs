@@ -152,6 +152,7 @@ mod tests {
     fn kind_switch_script_definition() -> ProfileDefinition {
         ProfileDefinition::Transform {
             transform: TransformDefinition::Script(ScriptTransform {
+                options: Default::default(),
                 source: ProfileSource::Local {
                     binding: LocalBinding::Managed {
                         materialized: MaterializedFile {
@@ -3415,6 +3416,7 @@ mod tests {
         let mut item = overlay_item("placeholder");
         item.definition = ProfileDefinition::Transform {
             transform: TransformDefinition::Script(ScriptTransform {
+                options: Default::default(),
                 source: overlay_item("p").definition.source().unwrap().clone(),
                 runtime: ScriptRuntime::Lua,
             }),
@@ -5063,6 +5065,7 @@ mod tests {
 
         let definition = ProfileDefinition::Transform {
             transform: TransformDefinition::Script(chimera_config::profile::ScriptTransform {
+                options: Default::default(),
                 source: ProfileSource::Local {
                     binding: LocalBinding::Managed {
                         materialized: MaterializedFile {

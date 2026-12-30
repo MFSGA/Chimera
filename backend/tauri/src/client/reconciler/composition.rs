@@ -1,20 +1,19 @@
 //! Compose the pinned ref CandidateCheck from the existing source owners and
 //! Core-owned runtime session. Construction itself is read-only.
 //!
-//! Profiles production installs this gate through MutationCoordinator and
-//! sends checked commits to the single RuntimeReconciler mailbox. Application and
-//! Clash mutations still use their separate legacy runtime paths.
+//! The desktop facade and profile gate use one RuntimeBuildService.
 
 use std::sync::Arc;
 
-use chimera_config::runtime::executor::ProfileContentSource;
 use chimera_core::client::{
     reconciler::composition::{CandidateGateSources, production_candidate_gate},
     runtime_build::CoreSpecResolver,
 };
 
-use super::{check::CandidateCheck, ports::ScriptRunnerFactory};
-use crate::{client::runtime::RuntimePaths, state::mutation::ProfileContentReader};
+use super::check::CandidateCheck;
+#[cfg(not(feature = "script-javascript"))]
+use super::ports::ScriptRunnerFactory;
+use crate::state::mutation::ProfileContentReader;
 
 /// Assemble the Profiles production gate from the live source owners and the
 /// canonical Core host. Only checked-source notifications consume its products;
@@ -24,12 +23,9 @@ pub(in crate::client) fn prepare_production_gate(
     application: &crate::client::application::ApplicationClient,
     clash: &crate::client::clash_config::ClashConfigClient,
     profiles: ProfileContentReader,
-    content: Arc<dyn ProfileContentSource + Send + Sync>,
-    paths: RuntimePaths,
+    builder: Arc<chimera_core::client::runtime_build::RuntimeBuildService>,
     core: &chimera_core::actor_v2::CoreClient,
     owner: &crate::client::reconciler::RuntimeReconcilerClient,
-    core_specs: Arc<CoreSpecResolver>,
-    scripts: Arc<ScriptRunnerFactory>,
 ) -> anyhow::Result<CandidateCheck> {
     let session = owner.runtime_preparation_session().ok_or_else(|| {
         anyhow::anyhow!("ref CandidateCheck requires the active Core-owned runtime session")
@@ -38,15 +34,12 @@ pub(in crate::client) fn prepare_production_gate(
         application: application.committed_snapshot_handle()?,
         clash: clash.committed_snapshot_handle()?,
         profile_content: profiles,
-        content,
+        builder,
         session,
-        paths,
     };
     Ok(production_candidate_gate(
         sources,
         core,
-        core_specs,
-        scripts,
         owner.checked_inbox()?,
     ))
 }
@@ -64,6 +57,7 @@ pub(crate) fn host_core_spec_resolver() -> Arc<CoreSpecResolver> {
     })
 }
 
+#[cfg(not(feature = "script-javascript"))]
 pub(crate) fn host_script_runner_factory() -> Arc<ScriptRunnerFactory> {
     Arc::new(|| Ok(Box::new(crate::enhance::EnhanceScriptRunner::new()?)))
 }

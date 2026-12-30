@@ -13,6 +13,8 @@ mod network_info;
 mod network_probe;
 
 mod adapters;
+#[cfg(all(feature = "script-javascript", desktop))]
+pub use adapters::script_extensions::run_script_child;
 mod bridge;
 mod client;
 #[cfg(desktop)]

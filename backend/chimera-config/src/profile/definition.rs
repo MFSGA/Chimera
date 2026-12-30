@@ -70,6 +70,9 @@ pub struct OverlayTransform {
 pub struct ScriptTransform {
     pub source: ProfileSource,
     pub runtime: ScriptRuntime,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[specta(type = std::collections::BTreeMap<String, Option<specta_wire::ScriptOptionValue>>)]
+    pub options: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
@@ -197,6 +200,19 @@ mod specta_wire {
     use serde::{Deserialize, Serialize};
     use specta::Type;
 
+    // Specta cannot inline serde_json::Value recursively. Keep the named
+    // JSON shape at the binding boundary, as in clash-api connection fields.
+    #[allow(dead_code)]
+    #[derive(Serialize, Deserialize, Type)]
+    #[serde(untagged)]
+    pub(super) enum ScriptOptionValue {
+        Bool(bool),
+        Number(f64),
+        String(String),
+        Array(Vec<Option<ScriptOptionValue>>),
+        Object(std::collections::BTreeMap<String, Option<ScriptOptionValue>>),
+    }
+
     /// A profile that can produce a complete config and can be selected by current.
     #[allow(dead_code)]
     #[derive(Serialize, Deserialize, Type)]
@@ -234,6 +250,8 @@ mod specta_wire {
         Script {
             source: crate::profile::ProfileSource,
             runtime: crate::profile::ScriptRuntime,
+            #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+            options: std::collections::BTreeMap<String, Option<ScriptOptionValue>>,
         },
     }
 }

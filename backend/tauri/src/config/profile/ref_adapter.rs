@@ -114,6 +114,7 @@ fn convert_item(item: &Profile) -> Result<ProfileItem> {
         },
         Profile::Script(profile) => ProfileDefinition::Transform {
             transform: TransformDefinition::Script(ScriptTransform {
+                options: Default::default(),
                 source: managed_source(&profile.shared.file, profile.shared.updated)?,
                 runtime: match profile.script_type {
                     super::item_type::ScriptType::JavaScript => ScriptRuntime::JavaScript,

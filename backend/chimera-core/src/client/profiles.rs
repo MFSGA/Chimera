@@ -276,6 +276,23 @@ impl ProfilesClient {
         .await
     }
 
+    pub(super) async fn set_script_options(
+        &self,
+        uid: ProfileId,
+        options: std::collections::BTreeMap<String, serde_json::Value>,
+        expected_version: Option<u64>,
+    ) -> Result<Option<CommitReport>, ProfilesError> {
+        self.call(
+            |reply| ProfilesActorMessage::SetScriptOptions {
+                uid,
+                options,
+                expected_version,
+                reply,
+            },
+            None,
+        )
+        .await
+    }
     pub async fn set_global_transforms(
         &self,
         ids: Vec<ProfileId>,

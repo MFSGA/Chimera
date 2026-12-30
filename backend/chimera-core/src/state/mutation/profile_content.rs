@@ -27,13 +27,26 @@ impl ProfileContentLock {
 /// failed write is about to compensate.
 #[derive(Clone)]
 pub struct ProfileContentReader {
+    pub(crate) script_storage_revision:
+        crate::client::reconciler::preparation::ScriptStorageRevisionReader,
     committed: StateSnapshot<Profiles>,
     lock: ProfileContentLock,
 }
 
 impl ProfileContentReader {
     pub fn new(committed: StateSnapshot<Profiles>, lock: ProfileContentLock) -> Self {
-        Self { committed, lock }
+        Self {
+            committed,
+            lock,
+            script_storage_revision: Default::default(),
+        }
+    }
+    pub fn with_script_storage_revision(
+        mut self,
+        reader: crate::client::reconciler::preparation::ScriptStorageRevisionReader,
+    ) -> Self {
+        self.script_storage_revision = reader;
+        self
     }
 
     /// Runs `read` on the committed document. No profile write replaces a file

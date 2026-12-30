@@ -1,5 +1,4 @@
 //! Host-provided adapters consumed while assembling the application facade.
-use super::{core_spec::CoreSpecResolver, reconciler::ports::ScriptRunnerFactory};
 use crate::state::profiles::ports::{
     ProfileFsPort, ProfileMaterializationPort, SubscriptionFetcher,
 };
@@ -25,15 +24,12 @@ pub type ChangelogHttpFactory =
     dyn Fn(Arc<dyn SelfProxyPortSource>) -> Arc<dyn ChangelogHttp> + Send + Sync;
 
 /// Host-built capabilities and factories consumed during facade assembly.
-/// The runtime build port is constructed with the committed profile reader
-/// and runtime paths; the host supplies only the binary and script factories.
+/// The shared runtime build service is injected through ClientSetupArgs.
 pub struct ClientHostAdapters {
     pub rule_provider_files: Arc<dyn chimera_contracts::rule_providers::RuleProviderFilePort>,
     pub icon_fetcher: Arc<dyn IconFetcher>,
     pub network_diagnostics: Arc<dyn NetworkDiagnostics>,
     pub core_versions: Arc<dyn chimera_contracts::core_version::CoreVersionReader>,
-    pub core_specs: Arc<CoreSpecResolver>,
-    pub scripts: Arc<ScriptRunnerFactory>,
     pub profile_files: Arc<ProfileFileFactory>,
     pub changelog_http: Arc<ChangelogHttpFactory>,
 }

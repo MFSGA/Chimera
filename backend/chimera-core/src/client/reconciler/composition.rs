@@ -2,14 +2,10 @@
 use super::{
     adapters::CoreCheckValidator,
     check::{self, CandidateCheck, CheckedCandidatePort},
-    ports::{RuntimeValidatorPort, ScriptRunnerFactory},
+    ports::RuntimeValidatorPort,
 };
 use crate::{
-    client::{
-        ports::RuntimePreparationSession,
-        runtime::RuntimePaths,
-        runtime_build::{CoreSpecResolver, RuntimeBuildService},
-    },
+    client::{ports::RuntimePreparationSession, runtime_build::RuntimeBuildService},
     state::mutation::ProfileContentReader,
 };
 use chimera_config::{
@@ -121,33 +117,24 @@ pub struct CandidateGateSources {
     pub application: StateSnapshot<ChimeraAppConfig>,
     pub clash: StateSnapshot<ClashConfig>,
     pub profile_content: ProfileContentReader,
-    pub content: Arc<dyn ProfileContentSource + Send + Sync>,
+    pub builder: Arc<RuntimeBuildService>,
     pub session: RuntimePreparationSession,
-    pub paths: RuntimePaths,
 }
 
 pub fn production_candidate_gate(
     sources: CandidateGateSources,
     core: &crate::actor_v2::CoreClient,
-    core_specs: Arc<CoreSpecResolver>,
-    scripts: Arc<ScriptRunnerFactory>,
+
     workflow: Arc<dyn CheckedCandidatePort>,
 ) -> CandidateCheck {
-    candidate_gate_with_ports(
-        sources,
-        core_specs,
-        scripts,
-        Arc::new(CoreCheckValidator::new(core)),
-        workflow,
-    )
+    candidate_gate_with_ports(sources, Arc::new(CoreCheckValidator::new(core)), workflow)
 }
 
 /// Test-injectable verification seam. Only the checker is substitutable;
 /// the real RuntimeBuildService and canonical Core runtime session remain.
 pub fn candidate_gate_with_ports(
     sources: CandidateGateSources,
-    core_specs: Arc<CoreSpecResolver>,
-    scripts: Arc<ScriptRunnerFactory>,
+
     validator: Arc<dyn RuntimeValidatorPort>,
     workflow: Arc<dyn CheckedCandidatePort>,
 ) -> CandidateCheck {
@@ -155,13 +142,10 @@ pub fn candidate_gate_with_ports(
         application,
         clash,
         profile_content,
-        content,
+        builder,
         session,
-        paths,
     } = sources;
-    let builder = Arc::new(RuntimeBuildService::new(
-        content, core_specs, paths, scripts,
-    ));
+
     CandidateCheck::new(check::Args {
         application,
         clash,
@@ -399,7 +383,8 @@ mod tests {
             .from_state(Profiles::default())
             .await
             .unwrap();
-        let product_paths = RuntimePaths::from_config_root(dir.path().to_path_buf());
+        let product_paths =
+            crate::client::runtime::RuntimePaths::from_config_root(dir.path().to_path_buf());
         let lifecycle = Arc::new(RuntimeLifecycle::default());
         let next_revision = lifecycle.revision_allocator();
         let sources = CandidateGateSources {
@@ -409,24 +394,24 @@ mod tests {
                 profiles_manager.snapshot_handle(),
                 ProfileContentLock::default(),
             ),
-            content: Arc::new(MissingManagedFiles),
+            builder: Arc::new(RuntimeBuildService::new(
+                Arc::new(MissingManagedFiles),
+                Arc::new(|core| {
+                    crate::client::core_spec::resolve_with(core, |_, _| {
+                        Ok("/bin/test-mihomo".into())
+                    })
+                }),
+                product_paths.clone(),
+                Arc::new(|| Ok(Box::new(EchoScript))),
+            )),
             session: RuntimePreparationSession {
                 revisions: next_revision.clone(),
                 ports: Arc::new(SessionPortResolver::new(lifecycle.clone())),
             },
-            paths: product_paths.clone(),
         };
         let inbox = Arc::new(RecordingInbox::default());
         let validator = Arc::new(RecordingValidator::default());
-        let gate = candidate_gate_with_ports(
-            sources,
-            Arc::new(|core| {
-                crate::client::core_spec::resolve_with(core, |_, _| Ok("/bin/test-mihomo".into()))
-            }),
-            Arc::new(|| Ok(Box::new(EchoScript))),
-            validator.clone(),
-            inbox.clone(),
-        );
+        let gate = candidate_gate_with_ports(sources, validator.clone(), inbox.clone());
         gate.check(RuntimeCandidate {
             change: DomainChange::Application {
                 candidate: Arc::new(app),

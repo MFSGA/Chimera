@@ -108,6 +108,7 @@ impl LiveSourceAuthority {
     /// publication that arrived while comparing the independent domains.
     /// A moving snapshot is a refusal, not a candidate for blind retries.
     async fn read_committed_target(&self) -> anyhow::Result<SourceTarget> {
+        let script_storage_revision = self.profiles.script_storage_revision.read();
         let (app, app_version) = self.application.committed_runtime_source();
         let (clash, clash_version) = self.clash.committed_runtime_source();
         let content = self.content.clone();
@@ -144,6 +145,7 @@ impl LiveSourceAuthority {
         // that accidentally return different data without changing version.
         anyhow::ensure!(
             super::inputs::RuntimeInputs {
+                script_storage_revision,
                 app: app.clone(),
                 clash: clash.clone(),
                 profiles: profiles.clone(),
@@ -151,6 +153,7 @@ impl LiveSourceAuthority {
             }
             .target_key()
                 == super::inputs::RuntimeInputs {
+                    script_storage_revision,
                     app: after_app,
                     clash: after_clash,
                     profiles: profiles.clone(),
@@ -159,7 +162,12 @@ impl LiveSourceAuthority {
                 .target_key(),
             "authoritative application or Clash content changed without a version update"
         );
+        anyhow::ensure!(
+            script_storage_revision == self.profiles.script_storage_revision.read(),
+            "script storage changed during final target read"
+        );
         let inputs = RuntimeInputs {
+            script_storage_revision,
             app,
             clash,
             profiles,
@@ -411,6 +419,7 @@ mod tests {
             ..Default::default()
         });
         let previous = Selection::of(&RuntimeInputs {
+            script_storage_revision: 0,
             app: ChimeraAppConfig::default(),
             clash: prior_clash,
             profiles: Arc::new(selected_profile()),

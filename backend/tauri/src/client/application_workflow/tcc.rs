@@ -1364,6 +1364,7 @@ mod tests {
             staged_content: std::collections::BTreeMap<String, String>,
         ) -> anyhow::Result<super::super::inputs::RuntimeInputs> {
             Ok(super::super::inputs::RuntimeInputs {
+                script_storage_revision: 0,
                 app: chimera_config::application::ChimeraAppConfig::default(),
                 clash: chimera_config::clash::config::ClashConfig::default(),
                 profiles,

@@ -202,6 +202,7 @@ pub fn script_item(uid: &str, file: &str, runtime: ScriptRuntime) -> ProfileItem
         metadata: metadata(uid),
         definition: ProfileDefinition::Transform {
             transform: TransformDefinition::Script(ScriptTransform {
+                options: Default::default(),
                 source: managed_file_source(file),
                 runtime,
             }),

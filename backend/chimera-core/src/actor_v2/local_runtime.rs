@@ -49,9 +49,8 @@ use chimera_profile_transform::PostProcessingOutput;
 /// All desktop policy remains at the composition root. The runtime host
 /// owns the exact prepared submission and its confirmation, not global state.
 pub struct RuntimeHostInputs {
-    pub profiles_dir: fn() -> anyhow::Result<std::path::PathBuf>,
     pub core_spec: fn(&ClashCore) -> anyhow::Result<chimera_core_manager::CoreSpec>,
-    pub scripts: Arc<crate::client::reconciler::ports::ScriptRunnerFactory>,
+    pub runtime_build: Arc<crate::client::runtime_build::RuntimeBuildService>,
     pub publish_legacy: fn(&serde_yaml::Mapping),
     pub legacy_clash_info: fn() -> ClashInfo,
     pub legacy_transform_failure: fn(
@@ -694,29 +693,19 @@ impl LocalRuntimeHost {
         resolved_ports: chimera_config::runtime::executor::ResolvedPortBindings,
         staged_content: std::collections::BTreeMap<String, String>,
     ) -> anyhow::Result<Arc<RuntimeSnapshot>> {
-        use crate::client::runtime_build::{RuntimeBuildInput, RuntimeBuildService};
+        use crate::client::runtime_build::RuntimeBuildInput;
         app.core = target_core;
-        let source = Arc::new(
-            chimera_profile_io::content_source::FsProfileContentSource::new((self
-                .inputs
-                .profiles_dir)(
-            )?),
-        );
         let input = RuntimeBuildInput {
             profiles,
             clash,
             app,
             resolved_ports,
         };
-        Ok(RuntimeBuildService::build_from_source(
-            revision,
-            input,
-            source,
-            staged_content,
-            self.inputs.scripts.clone(),
-            true,
-        )
-        .await?)
+        Ok(self
+            .inputs
+            .runtime_build
+            .build_staged(revision, input, staged_content)
+            .await?)
     }
 
     async fn check_prepared_profile(
@@ -1744,9 +1733,17 @@ mod tests {
 
     pub(super) fn host_inputs() -> RuntimeHostInputs {
         RuntimeHostInputs {
-            profiles_dir: || bail!("test must supply a prepared artifact"),
             core_spec: |_| bail!("test must supply a checked CoreSpec"),
-            scripts: Arc::new(|| panic!("test must supply a prepared artifact")),
+            runtime_build: Arc::new(crate::client::runtime_build::RuntimeBuildService::new(
+                Arc::new(
+                    chimera_profile_io::content_source::FsProfileContentSource::new(
+                        "/no-profiles".into(),
+                    ),
+                ),
+                Arc::new(|_| panic!("test must supply a checked CoreSpec")),
+                crate::client::runtime::RuntimePaths::from_config_root("/no-config".into()),
+                Arc::new(|| panic!("test must supply a prepared artifact")),
+            )),
             publish_legacy: |_| {},
             legacy_clash_info: || ClashInfo::from_mapping(&serde_yaml::Mapping::new()),
             legacy_transform_failure: |_, _| None,

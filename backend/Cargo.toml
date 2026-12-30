@@ -10,6 +10,7 @@ members = [
   "chimera-persistence",
   "chimera-profile-io",
   "chimera-profile-transform",
+  "boa_utils",
   "chimera-scripts",
   "chimera-migration",
   "chimera-panics",
@@ -54,6 +55,9 @@ lto = true
 opt-level = "s"
 
 [workspace.dependencies]
+include_url_macro = { git = 'https://github.com/libnyanpasu/include_url_macro', rev = 'fbe47bd71047892a218e3166a2a1bac474488218' }
+boa_engine = { version = '0.22', features = ['annex-b'] }
+test-log = { version = '0.2.16', features = ['trace'] }
 chimera-log-preview = { path = "chimera-log-preview" }
 interprocess = '2.4.8'
 # --- chimera runtime ---

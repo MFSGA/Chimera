@@ -11648,6 +11648,7 @@ async fn service_startup_submits_one_prepared_core_only_for_ready_owned_service(
     let clash = ClashConfig::default();
     let profiles = chimera_config::profile::Profiles::default();
     let source = RuntimeInputs {
+        script_storage_revision: 0,
         app: app.clone(),
         clash: clash.clone(),
         profiles: Arc::new(profiles.clone()),
@@ -11801,6 +11802,7 @@ async fn service_release_selects_local_before_one_prepared_core_apply() {
     let clash = ClashConfig::default();
     let profiles = chimera_config::profile::Profiles::default();
     let inputs = RuntimeInputs {
+        script_storage_revision: 0,
         app: app.clone(),
         clash: clash.clone(),
         profiles: Arc::new(profiles.clone()),
@@ -11976,6 +11978,7 @@ async fn stable_local_reconcile_uses_one_prepared_core_submission_and_source_fen
     let clash = ClashConfig::default();
     let profiles = chimera_config::profile::Profiles::default();
     let target_inputs = RuntimeInputs {
+        script_storage_revision: 0,
         app: app.clone(),
         clash: clash.clone(),
         profiles: Arc::new(profiles.clone()),
@@ -12108,6 +12111,7 @@ async fn legacy_running_receipt_recovers_only_matching_authoritative_selection()
     use crate::client::reconciler::{committed::Selection, inputs::RuntimeInputs};
 
     let selection = Selection::of(&RuntimeInputs {
+        script_storage_revision: 0,
         app: chimera_config::application::ChimeraAppConfig::default(),
         clash: ClashConfig::default(),
         profiles: Arc::new(chimera_config::profile::Profiles::default()),
@@ -12585,6 +12589,7 @@ async fn checked_runtime_refuses_latest_source_convergence_after_core_succeeded_
 async fn checked_apply_records_only_authoritatively_confirmed_selection() {
     use crate::client::reconciler::{committed::Selection, inputs::RuntimeInputs};
     let selection = Selection::of(&RuntimeInputs {
+        script_storage_revision: 0,
         app: chimera_config::application::ChimeraAppConfig::default(),
         clash: ClashConfig::default(),
         profiles: Arc::new(chimera_config::profile::Profiles::default()),
@@ -12675,6 +12680,7 @@ async fn profile_tcc_try_without_core_owned_gate_fails_before_any_core_submit() 
         Arc::new(RecordingService { events }),
     );
     let input = RuntimeInputs {
+        script_storage_revision: 0,
         app: chimera_config::application::ChimeraAppConfig::default(),
         clash: ClashConfig::default(),
         profiles: Arc::new(chimera_config::profile::Profiles::default()),
@@ -12716,6 +12722,7 @@ async fn legacy_lifecycle_operation_invalidates_checked_selection_baseline() {
         Arc::new(RecordingService { events }),
     );
     let selection = Selection::of(&RuntimeInputs {
+        script_storage_revision: 0,
         app: chimera_config::application::ChimeraAppConfig::default(),
         clash: ClashConfig::default(),
         profiles: Arc::new(chimera_config::profile::Profiles::default()),
@@ -12804,6 +12811,7 @@ async fn checked_core_completion_with_new_mailbox_source_requires_latest_reconci
     .unwrap();
     let selection = crate::client::reconciler::committed::Selection::of(
         &crate::client::reconciler::inputs::RuntimeInputs {
+            script_storage_revision: 0,
             app: chimera_config::application::ChimeraAppConfig::default(),
             clash: ClashConfig::default(),
             profiles: Arc::new(chimera_config::profile::Profiles::default()),
@@ -13223,6 +13231,7 @@ async fn installed_production_authority_verifies_real_source_before_core_submit(
     let app = ApplicationClient::legacy().unwrap();
     let clash = ClashConfigClient::legacy().unwrap();
     let target = crate::client::reconciler::inputs::RuntimeInputs {
+        script_storage_revision: 0,
         app: app.get_typed(),
         clash: clash.get().unwrap(),
         profiles: Arc::new(Profiles::default()),
@@ -13327,6 +13336,7 @@ async fn same_domain_request_receipts_abort_one_and_apply_exact_committed_bytes(
     let app = ApplicationClient::legacy().unwrap();
     let clash = ClashConfigClient::legacy().unwrap();
     let target = crate::client::reconciler::inputs::RuntimeInputs {
+        script_storage_revision: 0,
         app: app.get_typed(),
         clash: clash.get().unwrap(),
         profiles: Arc::new(Profiles::default()),
@@ -13425,6 +13435,7 @@ async fn checked_gate_postcommit_uses_one_core_apply_without_legacy_rebuild() {
     let app = ApplicationClient::legacy().unwrap();
     let clash = ClashConfigClient::legacy().unwrap();
     let target = crate::client::reconciler::inputs::RuntimeInputs {
+        script_storage_revision: 0,
         app: app.get_typed(),
         clash: clash.get().unwrap(),
         profiles: Arc::new(Profiles::default()),
@@ -13519,6 +13530,7 @@ async fn interleaved_checked_domains_keep_original_core_specs_and_apply_independ
     let app = ApplicationClient::legacy().unwrap();
     let clash = ClashConfigClient::legacy().unwrap();
     let target = crate::client::reconciler::inputs::RuntimeInputs {
+        script_storage_revision: 0,
         app: app.get_typed(),
         clash: clash.get().unwrap(),
         profiles: Arc::new(Profiles::default()),

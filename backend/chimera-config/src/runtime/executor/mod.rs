@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use indexmap::{IndexMap, IndexSet};
 
+pub use crate::script_storage::ScriptExecutionContext;
 pub use artifact::{RuntimeArtifact, StepLog, StepLogEntry, StepLogLevel, TransformFailure};
 pub use error::RuntimePipelineError;
 pub use ports::{PortError, ProfileContentSource, ScriptRunner};
@@ -197,6 +198,7 @@ pub(crate) fn apply_transform(
     content: &dyn ProfileContentSource,
     runner: &dyn ScriptRunner,
     transform_id: &ProfileId,
+    target_profile_id: Option<&ProfileId>,
     current: &Arc<ConfigValue>,
 ) -> Result<(Arc<ConfigValue>, TransformKind, Vec<StepLogEntry>, bool), RuntimePipelineError> {
     let mut entries = Vec::new();
@@ -241,7 +243,12 @@ pub(crate) fn apply_transform(
             }
         },
         TransformDefinition::Script(script) => {
-            match runner.run(script.runtime, &text, current, &mut entries) {
+            let context = ScriptExecutionContext::transform_readonly(
+                transform_id.clone(),
+                target_profile_id.cloned(),
+            )
+            .with_options(script.options.clone());
+            match runner.run_with_context(script.runtime, &text, current, &context, &mut entries) {
                 Ok(next) => (Arc::new(next), kind, entries, false),
                 Err(error) => {
                     let error = error::ordinary_script_error(error)?;
@@ -313,8 +320,14 @@ pub fn execute(
     // Shared tail (spec §7.1): global → sample → whitelist → guard →
     // builtin×N → finalizing.
     for (index, transform_id) in inputs.profiles.global_transforms.iter().enumerate() {
-        let (next, kind, entries, failed) =
-            apply_transform(inputs.profiles, content, runner, transform_id, &working)?;
+        let (next, kind, entries, failed) = apply_transform(
+            inputs.profiles,
+            content,
+            runner,
+            transform_id,
+            selected.as_ref(),
+            &working,
+        )?;
         let tag = OperatorTag::GlobalTransform {
             selected_profile_id: selected.clone(),
             transform_profile_id: transform_id.clone(),
@@ -372,10 +385,11 @@ pub fn execute(
 
     for (index, builtin_transform) in inputs.builtin_transforms.iter().enumerate() {
         let mut entries = Vec::new();
-        let result = runner.run(
+        let result = runner.run_with_context(
             builtin_transform.runtime,
             &builtin_transform.source,
             &working,
+            &ScriptExecutionContext::builtin(selected.clone()),
             &mut entries,
         );
         let tag = OperatorTag::BuiltinTransform {

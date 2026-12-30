@@ -543,6 +543,12 @@ pub enum ProfilesActorMessage {
         patch: RemoteProfileOptionsPatch,
         reply: RpcReplyPort<Result<CommitReport, ProfilesError>>,
     },
+    SetScriptOptions {
+        expected_version: Option<u64>,
+        uid: ProfileId,
+        options: std::collections::BTreeMap<String, serde_json::Value>,
+        reply: RpcReplyPort<Result<Option<CommitReport>, ProfilesError>>,
+    },
     SyncRemote {
         uid: ProfileId,
         patch: Option<RemoteProfileOptionsPatch>,
@@ -624,7 +630,7 @@ impl ProfilesActorMessage {
             | Self::ReplaceDefinition { reply, .. } => {
                 let _ = reply.send(Err(ProfilesError::ShuttingDown));
             }
-            Self::SetCurrentIfNone { reply, .. } => {
+            Self::SetCurrentIfNone { reply, .. } | Self::SetScriptOptions { reply, .. } => {
                 let _ = reply.send(Err(ProfilesError::ShuttingDown));
             }
             Self::CreateFolder { reply, .. } | Self::CreateProxyGroupFolder { reply, .. } => {
@@ -2502,6 +2508,53 @@ impl Actor for ProfilesActor {
                 })
                 .await;
                 let _ = reply.send(result);
+            }
+            ProfilesActorMessage::SetScriptOptions {
+                uid,
+                options,
+                expected_version,
+                reply,
+            } => {
+                let actual = *state.manager.snapshot_handle().load().version.as_ref();
+                if let Some(expected) = expected_version
+                    && expected != actual
+                {
+                    let _ = reply.send(Err(ProfilesError::VersionConflict { expected, actual }));
+                    return Ok(());
+                }
+                let current = Self::current_state(state);
+                match current.items.get(&uid) {
+                    None => {
+                        let _ = reply.send(Err(ProfilesError::ProfileNotFound(uid)));
+                    }
+                    Some(item)
+                        if !matches!(
+                            item.definition,
+                            ProfileDefinition::Transform {
+                                transform: TransformDefinition::Script(_),
+                            }
+                        ) =>
+                    {
+                        let _ = reply.send(Ok(None));
+                    }
+                    Some(_) => {
+                        let result = Self::run_state_write(&myself, state, move |profiles| {
+                            let Some(item) = profiles.items.get_mut(&uid) else {
+                                return Err(ProfilesError::ProfileNotFound(uid));
+                            };
+                            if let ProfileDefinition::Transform {
+                                transform: TransformDefinition::Script(script),
+                            } = &mut item.definition
+                            {
+                                script.options = options;
+                            }
+                            Ok(AffectsRule::Touched(uid))
+                        })
+                        .await
+                        .map(Some);
+                        let _ = reply.send(result);
+                    }
+                }
             }
             ProfilesActorMessage::PatchRemoteOptions { uid, patch, reply } => {
                 let result = Self::run_state_write(&myself, state, move |profiles| {

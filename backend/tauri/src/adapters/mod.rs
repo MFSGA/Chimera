@@ -14,5 +14,7 @@ pub(crate) mod legacy_config_dir;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) mod main_thread;
 pub(crate) mod rpc_host;
+#[cfg(feature = "script-javascript")]
+pub(crate) mod script_extensions;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) mod ui_effects;

@@ -2,11 +2,12 @@
 pub use chimera_core::actor_v2::local_runtime::LocalRuntimeHost;
 use chimera_core::actor_v2::local_runtime::RuntimeHostInputs;
 
-pub(crate) fn host_inputs() -> RuntimeHostInputs {
+pub(crate) fn host_inputs(
+    runtime_build: std::sync::Arc<chimera_core::client::runtime_build::RuntimeBuildService>,
+) -> RuntimeHostInputs {
     RuntimeHostInputs {
-        profiles_dir: crate::utils::dirs::app_profiles_dir,
         core_spec: super::local_host::core_spec,
-        scripts: std::sync::Arc::new(|| Ok(Box::new(crate::enhance::EnhanceScriptRunner::new()?))),
+        runtime_build,
         publish_legacy: crate::config::core::Config::publish_applied_runtime_legacy,
         legacy_clash_info: || {
             crate::config::core::Config::clash()
@@ -54,4 +55,22 @@ mod tests {
         release.send(()).expect("tracked task is still waiting");
         tauri::async_runtime::block_on(tasks.wait());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn local_runtime_preserves_the_reconciler_build_service() {
+    use chimera_core::client::{runtime::RuntimePaths, runtime_build::RuntimeBuildService};
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let builder = Arc::new(RuntimeBuildService::new(
+        Arc::new(
+            chimera_profile_io::content_source::FsProfileContentSource::new(dir.path().into()),
+        ),
+        Arc::new(|_| panic!("no core in fixture")),
+        RuntimePaths::from_config_root(dir.path().into()),
+        Arc::new(|| Err("fixture".into())),
+    ));
+    let inputs = host_inputs(builder.clone());
+    assert!(Arc::ptr_eq(&inputs.runtime_build, &builder));
 }
