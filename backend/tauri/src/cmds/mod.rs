@@ -12,6 +12,7 @@ use serde::Deserialize as _;
 use snafu::ResultExt as _;
 
 pub(crate) mod panic_dialog;
+pub(crate) mod relocate;
 pub(crate) mod startup_failed;
 
 /// Internal children run before path discovery, the panic hook or any
@@ -43,6 +44,8 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
+    #[command(hide = true)]
+    RelocateStorage(relocate::RelocateOpts),
     /// Wait for the old instance, then start the application with its original arguments.
     Launch {
         #[arg(raw = true)]
@@ -87,6 +90,8 @@ pub(crate) enum Error {
     // Never include the raw arguments in diagnostics: a URL may hold a secret.
     #[snafu(display("invalid application relaunch command"))]
     InvalidLaunch,
+    #[snafu(display("storage relocation requires matching startup paths"))]
+    InvalidRelocation,
     #[snafu(display("failed to resolve the current application"))]
     CurrentExe { source: std::io::Error },
     #[snafu(display("failed to relaunch the application"))]
@@ -98,7 +103,10 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<Option<Cli>, E
     let Some(exe) = args.next() else {
         return Ok(None);
     };
-    let Some(command) = args.next().filter(|arg| arg == "launch") else {
+    let Some(command) = args
+        .next()
+        .filter(|arg| arg == "launch" || arg == "relocate-storage")
+    else {
         return Ok(None);
     };
     Cli::try_parse_from([exe, command].into_iter().chain(args))
@@ -116,6 +124,12 @@ pub fn parse(paths: &PathResolver) -> Result<bool, Error> {
 
 fn dispatch(cli: Cli, paths: &PathResolver) -> Result<(), Error> {
     match cli.command {
+        Commands::RelocateStorage(opts) => {
+            if cfg!(feature = "e2e") || !opts.matches_parent(paths) {
+                return Err(Error::InvalidRelocation);
+            }
+            relocate::parse(&opts, paths);
+        }
         Commands::Launch { args } => {
             // Drop the transient claim before spawning. On timeout the new GUI
             // negotiates with the previous owner through instance::acquire.
@@ -162,7 +176,9 @@ mod tests {
             let relaunch = crate::utils::exit::relaunch_args(argv).collect::<Vec<_>>();
             assert_eq!(relaunch, [&["launch", "--"][..], original].concat());
             let child = std::iter::once(OsString::from("chimera")).chain(relaunch);
-            let Commands::Launch { args } = parse_args(child).unwrap().unwrap().command;
+            let Commands::Launch { args } = parse_args(child).unwrap().unwrap().command else {
+                panic!("expected launch")
+            };
             assert_eq!(args, original);
         }
     }

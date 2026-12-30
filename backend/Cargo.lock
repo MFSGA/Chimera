@@ -1376,6 +1376,7 @@ dependencies = [
  "chimera-contracts",
  "chimera-core",
  "chimera-core-manager",
+ "chimera-crash-reporter",
  "chimera-diagnose",
  "chimera-geodata",
  "chimera-ipc",
@@ -1735,6 +1736,25 @@ dependencies = [
  "uuid",
  "windows 0.62.2",
  "zerocopy",
+]
+
+[[package]]
+name = "chimera-crash-reporter"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "chimera-diagnose",
+ "i-slint-backend-winit",
+ "nyanpasu-slint",
+ "open",
+ "opener",
+ "png",
+ "serde",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "snafu 0.9.2",
+ "url",
 ]
 
 [[package]]
@@ -7287,6 +7307,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nyanpasu-slint"
+version = "0.1.0"
+source = "git+https://github.com/libnyanpasu/nyanpasu-slint?rev=3b0c94502d325f5e5cbafc12fd723a20f57675d5#3b0c94502d325f5e5cbafc12fd723a20f57675d5"
+dependencies = [
+ "fontique",
+ "i-slint-backend-winit",
+ "slint",
+ "slint-build",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "objc-sys"
 version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7853,6 +7885,18 @@ dependencies = [
  "dunce",
  "is-wsl",
  "libc",
+]
+
+[[package]]
+name = "opener"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c826edd923022c3907477383fc77708fa68807170754fe7be1fd3496c57a1f1c"
+dependencies = [
+ "normpath",
+ "url",
+ "windows-sys 0.61.2",
+ "zbus",
 ]
 
 [[package]]
@@ -14793,6 +14837,7 @@ dependencies = [
  "endi",
  "enumflags2",
  "serde",
+ "url",
  "winnow 1.0.4",
  "zcheapstr",
  "zvariant_derive",

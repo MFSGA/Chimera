@@ -16,11 +16,8 @@ Keep the desktop setup resolver as the source for client/storage.rs.
   while its raw fallback still says NotInstalled. Require the matching
   NotInstalled phase before accepting that value for relocation.
 
-This is a library port. No UI, RPC, agent or startup activation. Do not rely
-on the desktop to consume scheduled moves yet. The upstream child handoff in
-tauri/src/lib.rs precedes migrations and setup. Integrating it requires coordinating
-single-instance ownership, re-resolving paths and checking recovery with a real
-restart. Keep the upstream writer separate from active desktop backups until
+Desktop startup now consumes scheduled moves. See
+[the startup contract](desktop-startup-relocation.md). Keep the upstream writer separate from active desktop backups until
 partial cleanup and inventory verification have one compatible policy.
 
 Run in backend with temporary config, data and temp roots.
