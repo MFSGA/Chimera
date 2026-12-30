@@ -37,6 +37,7 @@ import { Route as mainMainTopologyRouteRouteImport } from './pages/(main)/main/t
 import { Route as trayMenuTrayMenuIndexRouteImport } from './pages/(tray-menu)/tray-menu/index'
 import { Route as trayMenuTrayMenuProxiesRouteRouteImport } from './pages/(tray-menu)/tray-menu/proxies/route'
 import { Route as editorEditorCssIndexRouteImport } from './pages/(editor)/editor/css/index'
+import { Route as editorEditorDnsHostsIndexRouteImport } from './pages/(editor)/editor/dns-hosts/index'
 import { Route as editorEditorProfileIndexRouteImport } from './pages/(editor)/editor/profile/index'
 import { Route as mainMainConnectionsIndexRouteImport } from './pages/(main)/main/connections/index'
 import { Route as mainMainDashboardIndexRouteImport } from './pages/(main)/main/dashboard/index'
@@ -241,6 +242,12 @@ const editorEditorCssIndexRoute = editorEditorCssIndexRouteImport.update({
   path: '/css/',
   getParentRoute: () => editorEditorRouteRoute,
 } as any)
+const editorEditorDnsHostsIndexRoute =
+  editorEditorDnsHostsIndexRouteImport.update({
+    id: '/dns-hosts/',
+    path: '/dns-hosts/',
+    getParentRoute: () => editorEditorRouteRoute,
+  } as any)
 const editorEditorProfileIndexRoute =
   editorEditorProfileIndexRouteImport.update({
     id: '/profile/',
@@ -643,6 +650,7 @@ export interface FileRoutesByFullPath {
   '/tray-menu/proxies/group': typeof trayMenuTrayMenuProxiesGroupRouteRouteWithChildren
   '/main/proxies/$name': typeof mainMainProxiesNameRoute
   '/editor/css/': typeof editorEditorCssIndexRoute
+  '/editor/dns-hosts/': typeof editorEditorDnsHostsIndexRoute
   '/editor/profile/': typeof editorEditorProfileIndexRoute
   '/main/connections/': typeof mainMainConnectionsIndexRoute
   '/main/dashboard/': typeof mainMainDashboardIndexRoute
@@ -720,6 +728,7 @@ export interface FileRoutesByTo {
   '/tray-menu/proxies/group': typeof trayMenuTrayMenuProxiesGroupRouteRouteWithChildren
   '/main/proxies/$name': typeof mainMainProxiesNameRoute
   '/editor/css': typeof editorEditorCssIndexRoute
+  '/editor/dns-hosts': typeof editorEditorDnsHostsIndexRoute
   '/editor/profile': typeof editorEditorProfileIndexRoute
   '/main/connections': typeof mainMainConnectionsIndexRoute
   '/main/dashboard': typeof mainMainDashboardIndexRoute
@@ -811,6 +820,7 @@ export interface FileRoutesById {
   '/(tray-menu)/tray-menu/proxies/group': typeof trayMenuTrayMenuProxiesGroupRouteRouteWithChildren
   '/(main)/main/proxies/$name': typeof mainMainProxiesNameRoute
   '/(editor)/editor/css/': typeof editorEditorCssIndexRoute
+  '/(editor)/editor/dns-hosts/': typeof editorEditorDnsHostsIndexRoute
   '/(editor)/editor/profile/': typeof editorEditorProfileIndexRoute
   '/(main)/main/connections/': typeof mainMainConnectionsIndexRoute
   '/(main)/main/dashboard/': typeof mainMainDashboardIndexRoute
@@ -903,6 +913,7 @@ export interface FileRouteTypes {
     | '/tray-menu/proxies/group'
     | '/main/proxies/$name'
     | '/editor/css/'
+    | '/editor/dns-hosts/'
     | '/editor/profile/'
     | '/main/connections/'
     | '/main/dashboard/'
@@ -980,6 +991,7 @@ export interface FileRouteTypes {
     | '/tray-menu/proxies/group'
     | '/main/proxies/$name'
     | '/editor/css'
+    | '/editor/dns-hosts'
     | '/editor/profile'
     | '/main/connections'
     | '/main/dashboard'
@@ -1070,6 +1082,7 @@ export interface FileRouteTypes {
     | '/(tray-menu)/tray-menu/proxies/group'
     | '/(main)/main/proxies/$name'
     | '/(editor)/editor/css/'
+    | '/(editor)/editor/dns-hosts/'
     | '/(editor)/editor/profile/'
     | '/(main)/main/connections/'
     | '/(main)/main/dashboard/'
@@ -1326,6 +1339,13 @@ declare module '@tanstack/react-router' {
       path: '/css'
       fullPath: '/editor/css/'
       preLoaderRoute: typeof editorEditorCssIndexRouteImport
+      parentRoute: typeof editorEditorRouteRoute
+    }
+    '/(editor)/editor/dns-hosts/': {
+      id: '/(editor)/editor/dns-hosts/'
+      path: '/dns-hosts'
+      fullPath: '/editor/dns-hosts/'
+      preLoaderRoute: typeof editorEditorDnsHostsIndexRouteImport
       parentRoute: typeof editorEditorRouteRoute
     }
     '/(editor)/editor/profile/': {
@@ -2150,11 +2170,13 @@ const mainRouteRouteWithChildren = mainRouteRoute._addFileChildren(
 
 interface editorEditorRouteRouteChildren {
   editorEditorCssIndexRoute: typeof editorEditorCssIndexRoute
+  editorEditorDnsHostsIndexRoute: typeof editorEditorDnsHostsIndexRoute
   editorEditorProfileIndexRoute: typeof editorEditorProfileIndexRoute
 }
 
 const editorEditorRouteRouteChildren: editorEditorRouteRouteChildren = {
   editorEditorCssIndexRoute: editorEditorCssIndexRoute,
+  editorEditorDnsHostsIndexRoute: editorEditorDnsHostsIndexRoute,
   editorEditorProfileIndexRoute: editorEditorProfileIndexRoute,
 }
 

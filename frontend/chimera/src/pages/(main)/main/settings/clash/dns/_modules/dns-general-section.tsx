@@ -12,6 +12,7 @@ import {
   SelectValue,
 } from '@chimera/ui/select';
 import { Switch } from '@chimera/ui/switch';
+import type { DnsValues } from '@/hooks/use-dns-settings';
 import * as m from '@/paraglide/messages';
 import {
   ItemContainer,
@@ -23,7 +24,7 @@ import {
   SettingsGroup,
   SettingsLabel,
 } from '../../../_modules/settings-card';
-import { useDnsDraft, type DnsValues } from './dns-draft';
+import { useDnsDraft } from './dns-draft';
 import { StringListField } from './list-fields';
 
 type BooleanKey = {

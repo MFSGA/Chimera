@@ -73,11 +73,12 @@ export default function DnsControlSwitches({
   dnsControl: ControlSource | undefined;
   hostsControl: ControlSource | undefined;
 }) {
-  const { draft, dirty } = useDnsDraft();
+  const { draft, dirty, confirmSave } = useDnsDraft();
   const { upsert } = useClashSettings();
   const patchControl = useLockFn(
     async (field: 'dns_control' | 'hosts_control', value: ControlSource) => {
       try {
+        if (dirty && !(await confirmSave())) return;
         // A toggle must never activate an older DNS snapshot or discard dirty
         // edits when the query cache refreshes. Commit the two draft tables and
         // selector together in one typed patch.

@@ -6,6 +6,7 @@ import {
 import { Button } from '@chimera/ui/button';
 import { createFileRoute } from '@tanstack/react-router';
 import { PageTitle } from '@/components/page-title';
+import { useSavedDns } from '@/hooks/use-dns-settings';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
@@ -15,11 +16,12 @@ import {
   SettingsCardContent,
 } from '../../_modules/settings-card';
 import DnsControlSwitches from './_modules/dns-control-switches';
-import { DnsDraftProvider, useSavedDns } from './_modules/dns-draft';
+import { DnsDraftProvider } from './_modules/dns-draft';
 import DnsGeneralSection from './_modules/dns-general-section';
 import DnsSaveBar from './_modules/dns-save-bar';
 import DnsTools from './_modules/dns-tools';
 import DnsUpstreamSection from './_modules/dns-upstream-section';
+import DnsYamlEntry from './_modules/dns-yaml-entry';
 import HostsSection from './_modules/hosts-section';
 
 export const Route = createFileRoute('/(main)/main/settings/clash/dns/')({
@@ -109,6 +111,7 @@ function RouteComponent() {
                 <DnsGeneralSection />
                 <DnsUpstreamSection />
                 <HostsSection hostsControl={query.data.hosts_control} />
+                <DnsYamlEntry />
                 <DnsSaveBar />
               </DnsDraftProvider>
             ) : (
