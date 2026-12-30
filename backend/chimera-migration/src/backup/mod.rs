@@ -326,6 +326,18 @@ fn skipped_paths(paths: &PathResolver) -> Vec<PathBuf> {
     .collect()
 }
 
+/// Only generated candidate files can be omitted. The backup-relative path
+/// includes the config root. Never suppress errors copying other YAML files.
+pub fn is_runtime_candidate(relative: &Path) -> bool {
+    relative.parent() == Some(Path::new("config/runtime/.candidates"))
+        && relative
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("candidate-"))
+            .and_then(|name| name.strip_suffix(".yaml"))
+            .is_some_and(|id| !id.is_empty())
+}
+
 /// Copies `src` into `dst`. Symlinks are neither followed nor recreated; they
 /// are recorded under `rel`, their path relative to the backup root. Sockets,
 /// FIFOs and devices, such as the core's control socket under `runtime/`,
@@ -358,6 +370,9 @@ fn copy_dir(
         } else if file_type.is_dir() {
             copy_dir(&path, &dst, &rel, skipped, secret_dir, symlinks)?;
         } else if file_type.is_file() {
+            if is_runtime_candidate(&rel) {
+                continue;
+            }
             fs::copy(&path, &dst).map_err(io_error(&path))?;
         }
     }
@@ -450,6 +465,42 @@ mod tests {
             kind: BackupKind::Manual,
             now: now(),
         }
+    }
+
+    #[test]
+    fn runtime_candidates_never_block_or_enter_a_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        let root = paths.app_config_dir().as_std_path();
+        let candidate = root.join("runtime/.candidates/candidate-stale.yaml");
+        write(&candidate, "ephemeral");
+        write(&root.join("runtime/clash-config.yaml"), "active");
+        write(&root.join("profiles/candidate-stale.yaml"), "profile");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&candidate, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        let backup = create_backup(&manual(
+            &paths,
+            StorageSource::File(paths.storage_path().as_std_path()),
+        ))
+        .unwrap();
+        let saved = backup.path.join("config");
+        assert!(
+            !saved
+                .join("runtime/.candidates/candidate-stale.yaml")
+                .exists()
+        );
+        assert!(candidate.is_file());
+        assert_eq!(
+            fs::read(saved.join("runtime/clash-config.yaml")).unwrap(),
+            b"active"
+        );
+        assert_eq!(
+            fs::read(saved.join("profiles/candidate-stale.yaml")).unwrap(),
+            b"profile"
+        );
     }
 
     fn assert_backup_excludes_remote_access_secrets(config_dir: &Path, data_dir: &Path) {
