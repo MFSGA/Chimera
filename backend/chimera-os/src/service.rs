@@ -581,7 +581,6 @@ mod tests {
         }
         struct RecordingRunner(Mutex<Vec<OsString>>, AtomicI32);
         #[async_trait::async_trait]
-        #[async_trait::async_trait]
         impl CommandRunner for RecordingRunner {
             fn runas(&self, _: &mut runas::Command) -> std::io::Result<ExitStatus> {
                 panic!("Linux service must use pkexec directly")

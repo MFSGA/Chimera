@@ -4657,6 +4657,67 @@ async fn health_observation_updates_cached_service_status_without_reprobe() {
 }
 
 #[tokio::test]
+async fn desktop_service_commands_share_the_lifecycle_mailbox() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let mut app_state = chimera_config::application::ChimeraAppConfig::default();
+    app_state.enable_service_mode = true;
+    let reconciler = RuntimeReconcilerClient::spawn_with_service(
+        Arc::new(ServiceHandoffCore {
+            events: events.clone(),
+            local: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }),
+        ApplicationClient::static_state(app_state),
+        ClashConfigClient::legacy_with(Default::default()).unwrap(),
+        RuntimePaths::from_config_root(std::path::PathBuf::from("test-runtime-root")),
+        Arc::new(RecordingInstaller {
+            events: events.clone(),
+        }),
+        Arc::new(RecordingService {
+            events: events.clone(),
+        }),
+    )
+    .await
+    .unwrap();
+
+    let (mut client, _) = crate::client::tests::recording_client(false).await;
+    client
+        .configure_test_inner(|inner| inner.shared.test_set_reconciler(reconciler.shared_handle()));
+    client.install_service().await.unwrap();
+    client.start_service(Duration::from_secs(1)).await.unwrap();
+    client
+        .restart_service(Duration::from_secs(1))
+        .await
+        .unwrap();
+    client.update_service().await.unwrap();
+    client.stop_service().await.unwrap();
+    client.uninstall_service().await.unwrap();
+    let events = events.lock().unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| **event == "service-begin")
+            .count(),
+        6
+    );
+    let commands = [
+        "service-install",
+        "service-start",
+        "service-restart",
+        "service-update",
+        "service-stop",
+        "service-uninstall",
+    ];
+    assert_eq!(
+        events
+            .iter()
+            .copied()
+            .filter(|event| commands.contains(event))
+            .collect::<Vec<_>>(),
+        commands
+    );
+}
+
+#[tokio::test]
 async fn start_and_restart_service_confirm_ready_before_returning() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let mut app_state = chimera_config::application::ChimeraAppConfig::default();

@@ -35,10 +35,12 @@ desktop adapters or the test helpers as direct ports.
 Run in backend with isolated temp, data and config roots.
 
 ```sh
-cargo test --locked --offline -p chimera-core -p chimera-rpc -p chimera-os -p chimera --lib -- an_installed_service_blocks_every_form shared_facade_owns_real_handles service::compat::tests native_restart_preserves refused_service_command_keeps absent_host externally_managed_host production_service_status_uses production_ref_facade_fences refused_service_command_never_spawns upstream_owner_uses_injected snapshot_retries_observations factory_builds_a_service_host_endpoint probe_service_reads_through_lifecycle_mailbox legacy_health_watcher_stops_only service_status_tracks_ready session_end_probe_publishes
+cargo test --locked --offline -p chimera-core -p chimera-rpc -p chimera-os -p chimera --lib -- desktop_service_commands_share_the_lifecycle_mailbox an_installed_service_blocks_every_form shared_facade_owns_real_handles service::compat::tests native_restart_preserves refused_service_command_keeps absent_host externally_managed_host production_service_status_uses production_ref_facade_fences refused_service_command_never_spawns upstream_owner_uses_injected snapshot_retries_observations factory_builds_a_service_host_endpoint probe_service_reads_through_lifecycle_mailbox legacy_health_watcher_stops_only service_status_tracks_ready session_end_probe_publishes
 ```
 
-Fixtures cover refusal before OS mutation, actor status and event reads,
+The desktop fixture calls install, start, restart, update, stop and uninstall
+through the shared client, checks one lease per command and records the
+ordered calls at a fake service port. Other fixtures cover refusal before OS mutation, actor status and event reads,
 external supervision, native restart, mailbox probing and relocation refusal.
 No actual service installation, elevation, TUN, live relocation, desktop
 E2E or Windows validation. Revert the change as a unit for rollback.
