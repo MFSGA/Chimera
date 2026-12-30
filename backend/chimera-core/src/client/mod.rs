@@ -1427,6 +1427,21 @@ mod tests {
             serde_json::to_value(ClashSettings::from(&client.get_clash_config().unwrap())).unwrap()
         );
         assert!(client.get_app_update_state().await.is_err());
+        let relocation = client.storage_relocation().await.unwrap();
+        assert!(!relocation.scheduled);
+        assert!(relocation.leftovers.is_empty());
+        assert!(matches!(
+            client
+                .schedule_storage_relocation(chimera_migration::relocation::RelocationRequest {
+                    config: Some(chimera_migration::relocation::Target::Folder(
+                        root.join("new-config")
+                    )),
+                    data: None,
+                })
+                .await,
+            Err(storage::RelocationError::ServiceUnavailable)
+        ));
+        assert!(!client.storage_relocation().await.unwrap().scheduled);
         let locations = client.storage_locations();
         assert_eq!(locations.data, root.join("data"));
         assert_eq!(locations.backups, root.join("data/backups"));
