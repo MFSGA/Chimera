@@ -49,7 +49,9 @@ network settings or persisted config schemas.
   `Nyanpasu` → `Chimera`. In `desktop/deep_link.rs` nine of eleven
   functions match exactly after branding, including whitespace in
   signatures and bodies. `deliver` targets the configured UI through
-  `wake_pending` and the generated event until the bus has a native sink.
+  `wake_pending` and the managed native event bus. Use `publish_to` with
+  the selected window instead of ref's all-window publication while Main
+  and Legacy can coexist. A failed delivery leaves the URL queued.
   `show_app_entry` looks
   up the desktop wrapper. Attributes and other modules require separate
   review. This is partial alignment.
@@ -127,3 +129,24 @@ metadata, a real window, system network changes or full desktop E2E.
 Revert this unit including the lockfile and generated bindings to restore
 the prior delivery and registration paths. No persisted data conversion
 is involved. No system handler was registered during verification.
+
+## Startup follow-up on `37ca04cb`
+
+L2 against clean `ref@beddab47874580f81b70664d37dd92d0a626d428`.
+The runtime stays at `9267c866`. In `run`, the optional heap and trace
+profilers now use ref's `utils/profiling.rs::output_file` with Jiff.
+Only the path crate and tracing targets use Chimera names. The local
+timestamp pattern and log directory are unchanged. Restore the optional
+`trace-chrome` feature with ref's locked `tracing-chrome 0.7.2`. Neither
+profiler is enabled by default. Treat captured span arguments as private.
+Check both with `cargo check --locked -p chimera --lib --features trace-chrome,dhat-heap`.
+
+For the later launch handoff, run
+`cargo test --offline --locked -p chimera --lib -- a_committed_switch_wakes_the_new_window_if_the_queue_is_not_empty`
+from `backend` with isolated application roots. The existing MockRuntime
+fixture uses the production delivery adapter. Check the null wake on
+the bus before the configuration invalidation and on only the selected
+window. No URL should leave the queue in an event. This does not exercise
+OS registration, a real desktop, profiler capture or external traffic.
+No permission, persistence, agent or frontend API changes. Revert this
+unit to restore direct emission and the prior timestamp formatter.

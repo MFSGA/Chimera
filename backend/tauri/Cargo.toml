@@ -224,6 +224,7 @@ rfd = { version = '0.17', default-features = false, features = [
   'common-controls-v6',
 ] }  # cross platform dialog
 
+tracing-chrome = { version = '0.7', optional = true }
 dhat = { version = '0.3', optional = true }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
@@ -305,6 +306,8 @@ verge-dev = ["chimera-os/verge-dev"]
 default-meta = []
 deadlock-detection = ["parking_lot/deadlock_detection"]
 e2e = ["dep:tauri-plugin-wdio-webdriver", "chimera-core/e2e"]
+# Writes a Chrome trace of the app's spans to the logs directory.
+trace-chrome = ['dep:tracing-chrome']
 # Records the Rust heap's allocation sites and writes a DHAT profile to the
 # logs directory.
 dhat-heap = ['dep:dhat']

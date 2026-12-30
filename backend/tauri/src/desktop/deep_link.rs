@@ -12,7 +12,6 @@ use std::{ffi::OsStr, path::Path};
 
 use snafu::Snafu;
 use tauri::{AppHandle, Manager as _};
-use tauri_specta::Event as _;
 use url::Url;
 
 use crate::{
@@ -70,11 +69,15 @@ pub(crate) fn wake_pending<R: tauri::Runtime>(app_handle: &AppHandle<R>) {
     {
         return;
     }
-    // The desktop bus still has no native sink. Wake only the selected UI.
-    if let Some(client) = app_handle.try_state::<crate::client::ChimeraClient>()
-        && let Err(error) = crate::ipc::system::os::SchemeRequestReceivedEvent.emit_to(
-            app_handle,
-            first_run::window_label(client.app_config_snapshot().window_type),
+    // The URL stays in the queue. Only the selected UI may drain it.
+    if let Some(events) = app_handle.try_state::<chimera_rpc::events::EventBus>()
+        && let Some(client) = app_handle.try_state::<crate::client::ChimeraClient>()
+        && let Err(error) = events.publish_to(
+            chimera_rpc_protocol::EventName::SchemeRequestReceived.as_str(),
+            serde_json::Value::Null,
+            chimera_rpc::events::DeliveryTarget::Window(
+                first_run::window_label(client.app_config_snapshot().window_type).to_owned(),
+            ),
         )
     {
         tracing::error!(%error, "failed to emit scheme-request-received event");
