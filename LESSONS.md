@@ -1692,3 +1692,8 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - During the port from `ref@beddab478` on `54344090`, a React fixture ran the upstream draft and editor state blocks and YAML helpers with synthetic data. After a saved mapping changed from `192.0.2.1` to `192.0.2.2`, the page reset its unsaved `192.0.2.3` draft and Apply in the untouched editor submitted `192.0.2.1` to a recording mutation. Neither a live window nor user settings were involved.
 - Follow observed saves in clean views and keep each edited document's baseline until save or discard. Confirm overwriting a later observed save in the editor, page and control toggles. Run `pnpm exec vitest run --project browser frontend/chimera/tests/dns-edits.browser.test.tsx`. Both [hook cases](docs/testing/contracts/dns-hosts-editor.md) passed. They cover the response to a refreshed query and the confirmation decision. They cannot establish native event delivery or atomic protection against simultaneous writes.
+
+### 2026-12-30 — Storage relocation environment variable fixture
+
+- Porting ref `beddab478`, the environment relocation fixture selected `clash-chimera` but still expected `CLASH_NYANPASU_DATA_DIR`. The resolver correctly reported `CLASH_CHIMERA_DATA_DIR` and refused the move.
+- Review uppercase environment keys alongside the application name. Keep the exact variable assertion in `a_directory_from_the_environment_or_portable_layout_cannot_change`. After correcting the fixture, all 45 selected migration tests passed.
