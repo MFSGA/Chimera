@@ -9,6 +9,7 @@ pub mod fs;
 pub mod module;
 pub mod modules;
 pub mod registry;
+pub mod relocation;
 pub mod runner;
 pub mod store;
 
