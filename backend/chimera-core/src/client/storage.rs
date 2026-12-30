@@ -180,10 +180,13 @@ impl ChimeraClient {
         request: RelocationRequest,
     ) -> Result<RelocationCheck, RelocationError> {
         let paths = self.inner.paths.clone();
-        let service = self
-            .service_actor_status()
-            .ok_or(RelocationError::ServiceUnavailable)?
-            .status;
+        let observed = self.service_status();
+        if observed.status == ServiceStatus::NotInstalled
+            && observed.phase != chimera_runtime_values::core_status::ServicePhase::NotInstalled
+        {
+            return Err(RelocationError::ServiceUnavailable);
+        }
+        let service = observed.status;
         chimera_owner_support::blocking::join(
             tokio::task::spawn_blocking(move || {
                 let mut check = check_relocation(&paths, &request)?;
@@ -307,4 +310,29 @@ fn check_relocation(
             data: bytes_of(Root::Data),
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_installed_service_blocks_every_form() {
+        for status in [ServiceStatus::Stopped, ServiceStatus::Running] {
+            let mut check = RelocationCheck {
+                dirs: Vec::new(),
+                volumes: Vec::new(),
+                blockers: Vec::new(),
+            };
+            block_for_service(&mut check, &status);
+            assert_eq!(check.blockers, vec![RelocationBlocker::ServiceInstalled]);
+        }
+        let mut check = RelocationCheck {
+            dirs: Vec::new(),
+            volumes: Vec::new(),
+            blockers: Vec::new(),
+        };
+        block_for_service(&mut check, &ServiceStatus::NotInstalled);
+        assert!(check.blockers.is_empty());
+    }
 }

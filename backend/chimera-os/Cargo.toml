@@ -7,6 +7,7 @@ license.workspace = true
 authors.workspace = true
 
 [features]
+test-support = []
 # Ref host observation remains opt-in until the network automation owner is
 # connected to validated, permission-scoped system mutations.
 network-environment = [

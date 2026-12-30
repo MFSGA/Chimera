@@ -160,7 +160,7 @@ pub struct ClientParts {
     pub icons: crate::service::icon::IconService,
     pub bundle_metadata: Option<BundleMetadata>,
     pub core_api: Option<CoreClientV2>,
-    pub service_actor: Option<ServiceClient>,
+    pub service: ServiceClient,
     pub core: Arc<dyn CoreLifecyclePort>,
     pub shutdown: tokio_util::sync::CancellationToken,
     pub tasks: tokio_util::task::TaskTracker,
@@ -201,7 +201,7 @@ struct ChimeraClientInner {
     configuration_mutations: Option<Arc<dyn configuration_mutations::ConfigurationMutations>>,
     window: Option<Arc<dyn hotkey::ports::WindowControl>>,
     effects: Option<effects::actor::EffectsClient>,
-    reconciler: Option<Arc<dyn reconciler::facade::RuntimeReconciler>>,
+    reconciler: reconciler::RuntimeReconcilerClient,
     profile_fs: Arc<dyn crate::state::profiles::ports::ProfileFsPort>,
     profile_paths: chimera_profile_io::fs_service::ProfileFileService,
     ui_sink: Arc<dyn event_sink::UiEventSink>,
@@ -216,7 +216,7 @@ struct ChimeraClientInner {
     icons: crate::service::icon::IconService,
     bundle_metadata: Option<BundleMetadata>,
     core_api: Option<CoreClientV2>,
-    service_actor: Option<ServiceClient>,
+
     ref_facade: Option<crate::actor_v2::facade::CoreFacade>,
     core: Arc<dyn CoreLifecyclePort>,
     shutdown: tokio_util::sync::CancellationToken,
@@ -281,13 +281,9 @@ impl ChimeraClient {
     }
 
     pub fn with_parts(parts: ClientParts) -> Self {
-        let ref_facade = parts
-            .core_api
-            .as_ref()
-            .zip(parts.service_actor.as_ref())
-            .map(|(core, service)| {
-                crate::actor_v2::facade::CoreFacade::new(core.clone(), service.clone())
-            });
+        let ref_facade = parts.core_api.as_ref().map(|core| {
+            crate::actor_v2::facade::CoreFacade::new(core.clone(), parts.service.clone())
+        });
         let local_source = Arc::new(traffic::LocalSourceCache::new(
             parts.application.clone(),
             parts.clash_config.clone(),
@@ -301,7 +297,10 @@ impl ChimeraClient {
                 configuration_mutations: parts.configuration_mutations,
                 window: parts.window,
                 effects: parts.effects,
-                reconciler: parts.reconciler,
+                reconciler: reconciler::RuntimeReconcilerClient::new(
+                    parts.service,
+                    parts.reconciler,
+                ),
                 profile_fs: parts.profile_fs,
                 profile_paths: parts.profile_paths,
                 ui_sink: parts.ui_sink,
@@ -318,7 +317,7 @@ impl ChimeraClient {
                 icons: parts.icons,
                 bundle_metadata: parts.bundle_metadata,
                 core_api: parts.core_api,
-                service_actor: parts.service_actor,
+
                 core: parts.core,
                 activity: parts.activity,
                 shutdown: parts.shutdown,
@@ -360,7 +359,7 @@ impl ChimeraClient {
     /// Real actor handle supplied by the composition root. Only isolated
     /// read-only facade fixtures may omit it.
     pub fn reconciler(&self) -> Option<&Arc<dyn reconciler::facade::RuntimeReconciler>> {
-        self.inner.reconciler.as_ref()
+        self.inner.reconciler.lifecycle()
     }
 
     fn runtime_reconciler(&self) -> Result<&dyn reconciler::facade::RuntimeReconciler> {
@@ -465,7 +464,8 @@ impl ChimeraClient {
     ) {
         Arc::get_mut(&mut self.inner)
             .expect("one shared fixture owner")
-            .reconciler = Some(reconciler);
+            .reconciler
+            .replace_lifecycle(reconciler);
     }
 
     pub fn downgrade(&self) -> WeakChimeraClient {
@@ -482,9 +482,6 @@ impl ChimeraClient {
     }
     pub fn core_api(&self) -> &Option<CoreClientV2> {
         &self.inner.core_api
-    }
-    pub fn service_actor(&self) -> &Option<ServiceClient> {
-        &self.inner.service_actor
     }
     pub fn ref_facade(&self) -> &Option<crate::actor_v2::facade::CoreFacade> {
         &self.inner.ref_facade
@@ -516,10 +513,11 @@ impl ChimeraClient {
             .core_api = value;
     }
     #[cfg(feature = "test-support")]
-    pub fn test_set_service_actor(&mut self, value: Option<ServiceClient>) {
+    pub fn test_set_service_actor(&mut self, value: ServiceClient) {
         Arc::get_mut(&mut self.inner)
             .expect("one shared fixture owner")
-            .service_actor = value;
+            .reconciler
+            .replace_service(value);
     }
     #[cfg(feature = "test-support")]
     pub fn test_set_ref_facade(&mut self, value: Option<crate::actor_v2::facade::CoreFacade>) {
@@ -782,23 +780,30 @@ impl ChimeraClient {
         self.core_api().as_ref().map(|core| core.subscribe_events())
     }
 
-    pub fn subscribe_service_events(
-        &self,
-    ) -> Option<tokio::sync::watch::Receiver<ServiceHostStatus>> {
-        self.service_actor()
-            .as_ref()
-            .map(|service| service.subscribe())
+    pub fn service_status(&self) -> ServiceHostStatus {
+        self.inner.reconciler.service_status()
     }
-
-    /// Read the ref Service Actor directly, without asking the old Facade to
-    /// reconstruct its own Service phase from a separate IPC status cache.
-    pub fn service_actor_status(&self) -> Option<ServiceHostStatus> {
-        if let Some(facade) = &self.inner.ref_facade {
-            return Some(facade.service_status());
-        }
-        self.inner.service_actor.as_ref().map(ServiceClient::status)
+    pub fn subscribe_service_events(&self) -> tokio::sync::watch::Receiver<ServiceHostStatus> {
+        self.inner.reconciler.service_events()
     }
-
+    pub async fn install_service(&self) -> anyhow::Result<()> {
+        self.inner.reconciler.install_service().await
+    }
+    pub async fn start_service(&self, ready_timeout: std::time::Duration) -> anyhow::Result<()> {
+        self.inner.reconciler.start_service(ready_timeout).await
+    }
+    pub async fn stop_service(&self) -> anyhow::Result<()> {
+        self.inner.reconciler.stop_service().await
+    }
+    pub async fn restart_service(&self, ready_timeout: std::time::Duration) -> anyhow::Result<()> {
+        self.inner.reconciler.restart_service(ready_timeout).await
+    }
+    pub async fn update_service(&self) -> anyhow::Result<()> {
+        self.inner.reconciler.update_service().await
+    }
+    pub async fn uninstall_service(&self) -> anyhow::Result<()> {
+        self.inner.reconciler.uninstall_service().await
+    }
     pub fn spawn_tracked(
         &self,
         task: impl std::future::Future<Output = ()> + Send + 'static,
@@ -1348,6 +1353,19 @@ mod tests {
             .withf(|core| *core == chimera_config::application::ClashCore::ClashRs)
             .times(1)
             .returning(|core| Err(CoreVersionError::CoreVersionNotReported { core }));
+        let mut process = chimera_contracts::service::MockServiceProcessControl::new();
+        process
+            .expect_probe()
+            .times(1)
+            .returning(|| Err(chimera_contracts::service::ServiceCommandError::SessionEnding));
+        let service = ServiceClient::spawn(
+            Arc::new(process),
+            Arc::new(crate::actor_v2::test_support::IdleServiceAdapter),
+            0,
+        )
+        .await
+        .unwrap();
+        service.drain_on_shutdown(&tasks, shutdown.child_token());
         let client = ChimeraClient::with_parts(ClientParts {
             paths: paths.clone(),
             activity: crate::client::activity::ActivityLogClient::spawn_local(&shutdown, &tasks)
@@ -1373,7 +1391,7 @@ mod tests {
             icons: crate::service::icon::IconService::new(paths, Arc::new(MockIconFetcher::new())),
             bundle_metadata: None,
             core_api: Some(core.clone()),
-            service_actor: None,
+            service,
             core: Arc::new(Port),
             shutdown: shutdown.clone(),
             tasks: tasks.clone(),
@@ -1430,6 +1448,14 @@ mod tests {
         let relocation = client.storage_relocation().await.unwrap();
         assert!(!relocation.scheduled);
         assert!(relocation.leftovers.is_empty());
+        assert_eq!(
+            client.service_status().phase,
+            chimera_runtime_values::core_status::ServicePhase::Unknown
+        );
+        assert_eq!(
+            client.subscribe_service_events().borrow().phase,
+            client.service_status().phase
+        );
         assert!(matches!(
             client
                 .schedule_storage_relocation(chimera_migration::relocation::RelocationRequest {

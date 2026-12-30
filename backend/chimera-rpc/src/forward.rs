@@ -100,11 +100,8 @@ fn service_status(
     client: &ChimeraClient,
     events: EventBus,
 ) -> impl Future<Output = ()> + Send + use<> {
-    let service_events = client.subscribe_service_events();
+    let mut service_events = client.subscribe_service_events();
     async move {
-        let Some(mut service_events) = service_events else {
-            return;
-        };
         // The desktop also announces the initial Service observation.
         service_events.mark_changed();
         while service_events.changed().await.is_ok() {

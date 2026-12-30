@@ -495,7 +495,7 @@ impl ChimeraClient {
             core_lifecycle,
             core,
             Some(core_v2),
-            Some(service_v2),
+            service_v2,
             observers.app_logs,
             observers.service_logs,
             observers.frontend_log,
@@ -674,7 +674,14 @@ impl ChimeraClient {
             core_lifecycle,
             core,
             None,
-            None,
+            {
+                let adapter = Arc::new(chimera_core::actor_v2::test_support::IdleServiceAdapter);
+                let service = ServiceClient::spawn(adapter.clone(), adapter, 0)
+                    .await
+                    .unwrap();
+                service.drain_on_shutdown(&tasks, shutdown.child_token());
+                service
+            },
             chimera_logging::LogsClient::start(logging.files, logging.clock)
                 .await
                 .unwrap(),
@@ -733,7 +740,7 @@ impl ChimeraClient {
         core_lifecycle: RuntimeReconcilerClient,
         core: Arc<dyn CoreLifecyclePort>,
         core_api: Option<CoreClientV2>,
-        service_actor: Option<ServiceClient>,
+        service: ServiceClient,
         app_logs: chimera_logging::LogsClient,
         service_logs: Arc<dyn chimera_core::client::logs::ServiceLogsPort>,
         frontend_log: Arc<dyn chimera_core::client::frontend_events::FrontendLogSink>,
@@ -802,7 +809,7 @@ impl ChimeraClient {
                     icons,
                     bundle_metadata,
                     core_api,
-                    service_actor,
+                    service,
                     core,
                     shutdown,
                     tasks,
@@ -3433,8 +3440,7 @@ pub(crate) mod tests {
             actor.probe().await.expect("probe ServiceActor").phase,
             chimera_core::actor_v2::service_router::ServicePhase::NotInstalled
         );
-        client
-            .configure_test_inner(|inner| inner.shared.test_set_service_actor(Some(actor.clone())));
+        client.configure_test_inner(|inner| inner.shared.test_set_service_actor(actor.clone()));
 
         assert_eq!(client.service_status().phase, ServicePhase::NotInstalled);
         assert_eq!(
@@ -3482,6 +3488,7 @@ pub(crate) mod tests {
             ServicePhase::NotInstalled
         );
         client.configure_test_inner(|inner| {
+            inner.shared.test_set_service_actor(service.clone());
             inner.shared.test_set_ref_facade(Some(
                 chimera_core::actor_v2::facade::CoreFacade::new(core.clone(), service.clone()),
             ));
@@ -3495,10 +3502,7 @@ pub(crate) mod tests {
             ExecutionHost::Local
         );
         assert_eq!(
-            client
-                .service_actor_status()
-                .expect("ref service projection")
-                .phase,
+            client.inner.shared.service_status().phase,
             ServicePhase::NotInstalled
         );
         let observed = client.refreshed_routed_core_status().await.unwrap();

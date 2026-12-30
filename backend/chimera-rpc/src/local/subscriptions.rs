@@ -119,14 +119,7 @@ impl SubscriptionSource for ChimeraClient {
                     )
                 })?,
             )),
-            EventName::ServiceStatusChanged => {
-                serde_json::to_value(self.service_actor_status().ok_or_else(|| {
-                    error::application_error_for(
-                        visibility,
-                        anyhow::anyhow!("ServiceActor is not connected"),
-                    )
-                })?)
-            }
+            EventName::ServiceStatusChanged => serde_json::to_value(self.service_status()),
             EventName::AppUpdateStateChanged => serde_json::to_value(
                 self.get_app_update_state()
                     .await
