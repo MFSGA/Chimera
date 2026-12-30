@@ -3,29 +3,20 @@ import {
   useClashSettings,
   type DnsFeatures,
   type DnsKey,
-  type DnsSettings,
-  type FallbackFilter,
-  type OneOrMany,
 } from '@chimera/interface';
 import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
-  useState,
   type PropsWithChildren,
 } from 'react';
-
-/**
- * Serde supplies every field when reading persisted DNS settings, although
- * Specta marks them optional because Rust accepts incomplete input.
- */
-export type DnsValues = Required<Omit<DnsSettings, 'fallback-filter'>> & {
-  'fallback-filter': Required<FallbackFilter>;
-};
-export type Hosts = Record<string, OneOrMany>;
-export type DnsDraft = { dns: DnsValues; hosts: Hosts };
+import {
+  useDnsEdits,
+  type DnsDraft,
+  type DnsValues,
+  type Hosts,
+} from '@/hooks/use-dns-settings';
 
 type DnsDraftContextValue = {
   draft: DnsDraft;
@@ -37,6 +28,7 @@ type DnsDraftContextValue = {
   setHosts: (hosts: Hosts) => void;
   replaceDraft: (draft: DnsDraft) => void;
   discard: () => void;
+  confirmSave: () => Promise<boolean>;
   save: () => Promise<void>;
 };
 
@@ -54,15 +46,7 @@ export function DnsDraftProvider({
   children,
 }: PropsWithChildren<{ saved: DnsDraft; features: DnsFeatures }>) {
   const { upsert } = useClashSettings();
-  const [draft, setDraft] = useState(saved);
-
-  // The source of truth is the persisted settings. A confirmed save or change
-  // from another window refreshes the draft, just as in ref's DNS editor.
-  useEffect(() => setDraft(saved), [saved]);
-  const dirty = useMemo(
-    () => JSON.stringify(draft) !== JSON.stringify(saved),
-    [draft, saved],
-  );
+  const { draft, setDraft, dirty, confirmSave } = useDnsEdits(saved, saved);
 
   const updateDns = useCallback(
     (patch: Partial<DnsValues>) =>
@@ -70,18 +54,19 @@ export function DnsDraftProvider({
         ...current,
         dns: { ...current.dns, ...patch },
       })),
-    [],
+    [setDraft],
   );
   const setHosts = useCallback(
     (hosts: Hosts) => setDraft((current) => ({ ...current, hosts })),
-    [],
+    [setDraft],
   );
-  const discard = useCallback(() => setDraft(saved), [saved]);
+  const discard = useCallback(() => setDraft(saved), [saved, setDraft]);
   const save = useCallback(async () => {
+    if (!dirty || !(await confirmSave())) return;
     // Both tables are committed by one typed ClashConfigPatch. Do not patch
     // just one list and accidentally leave the other half unsaved.
     await upsert.mutateAsync({ dns: draft.dns, hosts: draft.hosts });
-  }, [upsert, draft]);
+  }, [upsert, draft, dirty, confirmSave]);
 
   const value = useMemo(
     () => ({
@@ -94,6 +79,7 @@ export function DnsDraftProvider({
       setHosts,
       replaceDraft: setDraft,
       discard,
+      confirmSave,
       save,
     }),
     [
@@ -101,9 +87,11 @@ export function DnsDraftProvider({
       features,
       dirty,
       upsert.isPending,
+      setDraft,
       updateDns,
       setHosts,
       discard,
+      confirmSave,
       save,
     ],
   );
@@ -113,16 +101,4 @@ export function DnsDraftProvider({
       {children}
     </DnsDraftContext.Provider>
   );
-}
-
-export function useSavedDns() {
-  const { query } = useClashSettings();
-  const saved = useMemo(
-    () =>
-      query.data?.dns && query.data.hosts
-        ? { dns: query.data.dns as DnsValues, hosts: query.data.hosts }
-        : undefined,
-    [query.data],
-  );
-  return { saved, query };
 }

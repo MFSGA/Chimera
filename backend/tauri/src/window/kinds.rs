@@ -165,6 +165,8 @@ impl AppWindow for LegacyWindow {
 pub enum EditorWindowType {
     Profile,
     CssEditor,
+    /// The `dns` and `hosts` settings as one YAML document.
+    DnsHosts,
 }
 
 impl EditorWindowType {
@@ -173,6 +175,7 @@ impl EditorWindowType {
         match self {
             Self::Profile => "profile",
             Self::CssEditor => "css",
+            Self::DnsHosts => "dns-hosts",
         }
     }
 
@@ -180,6 +183,7 @@ impl EditorWindowType {
         match self {
             Self::Profile => "profile",
             Self::CssEditor => "css",
+            Self::DnsHosts => "dns-hosts",
         }
     }
 }
@@ -213,6 +217,7 @@ impl EditorWindow {
                 }
                 Self::css_editor(uid)
             }
+            EditorWindowType::DnsHosts => Self::dns_hosts(),
         };
         let mut builder = WindowParamsBuilder::new().param("type", window_type.type_str());
         if let Some(u) = uid {
@@ -242,6 +247,18 @@ impl EditorWindow {
             window_type: EditorWindowType::CssEditor,
         }
     }
+
+    /// DNS and Hosts editor — a singleton, since the settings are one document.
+    fn dns_hosts() -> Self {
+        Self {
+            label: format!(
+                "{}-{}",
+                crate::consts::EDITOR_WINDOW_LABEL,
+                EditorWindowType::DnsHosts.label_suffix(),
+            ),
+            window_type: EditorWindowType::DnsHosts,
+        }
+    }
 }
 
 impl AppWindow for EditorWindow {
@@ -253,6 +270,7 @@ impl AppWindow for EditorWindow {
         match self.window_type {
             EditorWindowType::Profile => "Profile Editor",
             EditorWindowType::CssEditor => "Clash Chimera - CSS Editor",
+            EditorWindowType::DnsHosts => "Clash Chimera - DNS and Hosts",
         }
     }
 
@@ -614,6 +632,16 @@ mod tests {
             windows.instances("profile-editor-a-1"),
             ["profile-editor-a-1"]
         );
+    }
+
+    #[test]
+    fn the_dns_hosts_editor_needs_no_item_and_is_opened_once() {
+        let (first, params) = EditorWindow::for_type(EditorWindowType::DnsHosts, None).unwrap();
+        let (again, _) = EditorWindow::for_type(EditorWindowType::DnsHosts, None).unwrap();
+
+        assert_eq!(first.label(), again.label());
+        assert!(first.config().singleton);
+        assert_eq!(first.url_with_params(params.as_ref()), "/editor/dns-hosts");
     }
 
     #[test]
