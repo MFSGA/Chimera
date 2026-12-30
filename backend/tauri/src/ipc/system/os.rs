@@ -651,8 +651,12 @@ mod tests {
         app.manage(client.clone());
         app.manage(PendingDeepLinks::default());
         let pending = app.state::<PendingDeepLinks>();
-        let sink =
-            TauriUiEventSink::new(app.handle().clone(), chimera_rpc::events::EventBus::new());
+        let bus = chimera_rpc::events::EventBus::new_with_native(std::sync::Arc::new(
+            crate::adapters::event_delivery::TauriEventDelivery::new(app.handle().clone()),
+        ));
+        let mut stream = bus.subscribe();
+        app.manage(bus.clone());
+        let sink = TauriUiEventSink::new(app.handle().clone(), bus);
         let (tx, rx) = std::sync::mpsc::channel();
         for label in [MAIN_WINDOW_LABEL, LEGACY_WINDOW_LABEL] {
             let window = WebviewWindowBuilder::new(&app, label, Default::default())
@@ -669,6 +673,12 @@ mod tests {
             let config = serde_json::from_value(serde_json::json!({"window_type": label})).unwrap();
             client.patch_app_config(config).await.unwrap();
             sink.state_changed(StateChanged::NyanpasuConfig);
+            assert_eq!(
+                stream.try_recv().unwrap(),
+                (SchemeRequestReceivedEvent::NAME, serde_json::Value::Null)
+            );
+            // Drain the configuration invalidation before switching again.
+            assert_eq!(stream.try_recv().unwrap().0, StateChangedEvent::NAME);
             assert_eq!(rx.try_recv().unwrap(), (label, "null".to_owned()));
             assert!(matches!(
                 rx.try_recv(),
