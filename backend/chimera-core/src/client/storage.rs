@@ -4,8 +4,7 @@
 //! Stateless filesystem reads (and deleting a backup) over the injected
 //! [`PathResolver`](chimera_paths::PathResolver); blocking work runs on
 //! `spawn_blocking`, like desktop backup creation. A relocation is only
-//! checked and scheduled here. Chimera has not yet connected the startup worker that
-//! must consume the intent before opening any store.
+//! checked and scheduled here; the next launch carries it out before opening any store.
 
 use std::path::PathBuf;
 
@@ -197,8 +196,7 @@ impl ChimeraClient {
         )
     }
 
-    /// Checks the request again and writes the intent for a startup worker. Restarting
-    /// the current desktop build alone does not execute the move.
+    /// Checks the request again and writes the intent for the next desktop launch.
     ///
     /// # Errors
     /// [`RelocationError::Blocked`] with the check when anything blocks the request.

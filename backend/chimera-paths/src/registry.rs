@@ -37,3 +37,18 @@ pub fn set_custom_config_dir(app_name: &str, path: &Utf8Path) -> Result<(), Regi
     let (key, _) = hcu.create_subkey(key_name(app_name)).context(OpenSnafu)?;
     key.set_value("AppDir", &path.as_str()).context(WriteSnafu)
 }
+
+/// Removes the custom config dir, so the next launch no longer reads it. A key or value
+/// that is already gone counts as removed.
+pub fn clear_custom_config_dir(app_name: &str) -> Result<(), RegistryError> {
+    let hcu = RegKey::predef(HKEY_CURRENT_USER);
+    let key = match hcu.open_subkey_with_flags(key_name(app_name), KEY_SET_VALUE) {
+        Ok(key) => key,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).context(OpenSnafu),
+    };
+    match key.delete_value("AppDir") {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        result => result.context(WriteSnafu),
+    }
+}

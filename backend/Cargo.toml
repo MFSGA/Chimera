@@ -5,6 +5,7 @@ members = [
   "chimera-observers",
   "chimera-owner-support",
   "chimera-diagnose",
+  "chimera-crash-reporter",
   "chimera-state-engine",
   "chimera-persistence",
   "chimera-profile-io",

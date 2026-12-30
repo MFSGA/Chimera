@@ -22,6 +22,8 @@ use crate::{
 };
 
 pub(crate) mod logging;
+#[cfg(desktop)]
+pub(crate) mod relocation;
 
 #[derive(Debug, snafu::Snafu)]
 pub(crate) enum Error {

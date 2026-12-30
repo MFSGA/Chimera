@@ -119,6 +119,81 @@ fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)
 }
 
+#[cfg(all(desktop, not(feature = "e2e")))]
+/// Runs a relocation scheduled from the storage page before any store opens. Only the
+/// primary instance owns the directories it moves. The launch then goes on with the
+/// directories it resolves now; `Err` is the exit code when it must not.
+fn relocate_storage(
+    paths: chimera_paths::PathResolver,
+    launches: Option<chimera_single_instance::instance::Launches>,
+    runtime: &tokio::runtime::Handle,
+) -> Result<
+    (
+        chimera_paths::PathResolver,
+        Option<chimera_single_instance::instance::Launches>,
+    ),
+    std::process::ExitCode,
+> {
+    use init::relocation::{Claimed, Relocation, Resume};
+    if launches.is_none() {
+        return Ok((paths, launches));
+    }
+    match init::relocation::run_pending_relocation(&paths) {
+        Ok(Relocation::NotPending) => return Ok((paths, launches)),
+        Ok(Relocation::Finished(result)) => eprintln!("storage relocation finished: {result:?}"),
+        Ok(Relocation::NoResult(status)) => {
+            eprintln!("the storage relocation ended without a result: {status}");
+        }
+        // Nothing switches without the child; the relocation waits for the next launch.
+        Err(error) => {
+            eprintln!("{}", snafu::Report::from_error(&error));
+            return Ok((paths, launches));
+        }
+    }
+    let Some(moved) = startup_failure::discover_paths(
+        host_paths::discover,
+        startup_failure::ask_retry_unavailable_dir,
+    ) else {
+        return Err(std::process::ExitCode::FAILURE);
+    };
+    let resume = init::relocation::hand_over(
+        launches,
+        paths.app_config_dir(),
+        moved.app_config_dir(),
+        || {
+            if let Err(error) = std::fs::create_dir_all(moved.app_config_dir()) {
+                eprintln!("failed to initialize relocated directory: {error}");
+                return Claimed::Failed;
+            }
+            match runtime.block_on(desktop::instance::acquire(
+                host_paths::INSTANCE_NAMESPACE,
+                moved.app_config_dir().as_std_path(),
+            )) {
+                Ok(desktop::instance::Acquired::Primary(launches)) => Claimed::Primary(launches),
+                Ok(desktop::instance::Acquired::HandedOff) => Claimed::HandedOff,
+                Ok(desktop::instance::Acquired::Unchecked(error)) => {
+                    eprintln!(
+                        "single-instance check unavailable; stopping: {}",
+                        snafu::Report::from_error(&error)
+                    );
+                    Claimed::Unchecked
+                }
+                Err(error) => {
+                    eprintln!("{}", snafu::Report::from_error(&error));
+                    Claimed::Failed
+                }
+            }
+        },
+        |launches, queued| launches.take_over(queued),
+    );
+    let launches = match resume {
+        Resume::Continue(launches) => launches,
+        Resume::HandedOff => return Err(std::process::ExitCode::SUCCESS),
+        Resume::Failed => return Err(std::process::ExitCode::FAILURE),
+    };
+    Ok((moved, launches))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() -> std::process::ExitCode {
     // Nothing before the logger reaches a trace, so its share is logged.
@@ -132,7 +207,7 @@ pub fn run() -> std::process::ExitCode {
 
     rust_i18n::set_locale(utils::help::detect_system_i18n_key());
 
-    // The one resolver: every later stage is given it, none looks the directories up again.
+    // Resolve again after relocation, before installing the process-wide paths.
     // Every stage needs both roots, so a host that has none ends the process here.
     let Some(paths) = startup_failure::discover_paths(
         host_paths::discover,
@@ -161,7 +236,7 @@ pub fn run() -> std::process::ExitCode {
     }
 
     #[cfg(all(desktop, not(feature = "e2e")))]
-    let launches = {
+    let (paths, launches) = {
         let runtime = chimera_utils::runtime::get_runtime_handle();
         tauri::async_runtime::set(runtime.clone());
         let root = paths.app_config_dir().as_std_path();
@@ -175,7 +250,7 @@ pub fn run() -> std::process::ExitCode {
             );
             return std::process::ExitCode::FAILURE;
         }
-        match runtime.block_on(desktop::instance::acquire(
+        let launches = match runtime.block_on(desktop::instance::acquire(
             host_paths::INSTANCE_NAMESPACE,
             root,
         )) {
@@ -195,6 +270,11 @@ pub fn run() -> std::process::ExitCode {
                 eprintln!("{}", snafu::Report::from_error(&error));
                 return std::process::ExitCode::FAILURE;
             }
+        };
+        match relocate_storage(paths, Some(launches), &runtime) {
+            Ok((paths, Some(launches))) => (paths, launches),
+            Ok((_, None)) => return std::process::ExitCode::FAILURE,
+            Err(code) => return code,
         }
     };
 

@@ -64,8 +64,7 @@ fn test_paths() -> Result<PathResolver, DiscoverError> {
     })
 }
 
-/// Collects the host inputs once and resolves the process's directories from them. `run()`
-/// calls this once and passes the resolver down.
+/// Resolve fresh host inputs before startup and again after a relocation child exits.
 #[cfg(feature = "e2e")]
 pub fn discover() -> Result<PathResolver, DiscoverError> {
     // Fail closed if the E2E runner omits either isolated root: never read or
