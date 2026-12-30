@@ -360,6 +360,9 @@ fn copy_dir(
         } else if file_type.is_dir() {
             copy_dir(&path, &dst, &rel, skipped, symlinks)?;
         } else if file_type.is_file() {
+            if chimera_migration::backup::is_runtime_candidate(&rel) {
+                continue;
+            }
             fs::copy(&path, &dst).map_err(io_error(&path))?;
         } else {
             return Err(BackupError::InvalidNode { path });

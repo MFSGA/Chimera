@@ -479,6 +479,16 @@ mod process_tests {
             PathResolver::with_base_dirs(temp.path().join("config"), temp.path().join("data"));
         fs::create_dir_all(paths.app_config_dir()).unwrap();
         fs::create_dir_all(paths.app_data_dir()).unwrap();
+        let candidate = paths
+            .app_config_dir()
+            .join("runtime/.candidates/candidate-old.yaml");
+        fs::create_dir_all(candidate.parent().unwrap()).unwrap();
+        fs::write(&candidate, "temporary runtime data").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&candidate, fs::Permissions::from_mode(0o000)).unwrap();
+        }
         const LEGACY: &str = include_str!(
             "../../../ref/backend/nyanpasu-migration/src/fixtures/v1_6_1/nyanpasu-config.yaml"
         );
@@ -507,6 +517,13 @@ mod process_tests {
         .unwrap()
         .expect("the real child must create a verified pre-migration backup");
         assert!(snapshot.is_available());
+        assert!(candidate.is_file());
+        assert!(
+            !snapshot
+                .path
+                .join("config/runtime/.candidates/candidate-old.yaml")
+                .exists()
+        );
         let log = fs::read_to_string(paths.app_data_dir().join("migration.log")).unwrap();
         assert!(log.contains("Running migrations up to version"), "{log}");
         assert_eq!(

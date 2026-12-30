@@ -1697,3 +1697,8 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - Porting ref `beddab478`, the environment relocation fixture selected `clash-chimera` but still expected `CLASH_NYANPASU_DATA_DIR`. The resolver correctly reported `CLASH_CHIMERA_DATA_DIR` and refused the move.
 - Review uppercase environment keys alongside the application name. Keep the exact variable assertion in `a_directory_from_the_environment_or_portable_layout_cannot_change`. After correcting the fixture, all 45 selected migration tests passed.
+
+### 2026-12-30 — Runtime candidate blocked the pre-migration backup
+
+- On base `3aa9b61b`, a synthetic unreadable `config/runtime/.candidates/candidate-stale.yaml` reproduced macOS error 13 in the shared backup copier. The desktop migration also copies this tree before runtime cleanup. Both the pinned ref `beddab478` and local backup implementations included these disposable candidates. The writer of the original file was not established.
+- Exclude only regular candidate YAML files at this exact location. Keep `runtime_candidates_never_block_or_enter_a_backup` and the real child fixture `real_child_process_succeeds_without_gui_and_returns_verified_legacy_snapshot` covering the exclusion, original files, adjacent configuration and snapshot verification. Recheck when upstream changes the runtime layout or backup exclusions. Never ignore general permission errors.
