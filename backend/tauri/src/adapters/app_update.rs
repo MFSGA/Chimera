@@ -58,7 +58,7 @@ impl AppUpdateBackend for TauriAppUpdateBackend {
                 .app
                 .updater_builder()
                 .endpoints(
-                    crate::bundle::update_endpoints(channel, self.bundle_metadata.is_fixed_webview)
+                    crate::bundle::update_endpoints(channel, &self.bundle_metadata)
                         .into_iter()
                         .map(|endpoint| endpoint.parse())
                         .collect::<std::result::Result<Vec<_>, _>>()?,
