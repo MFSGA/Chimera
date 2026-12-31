@@ -218,7 +218,10 @@ pub struct ClientParts {
     pub rule_provider_files: Arc<dyn chimera_contracts::rule_providers::RuleProviderFilePort>,
     pub icons: crate::service::icon::IconService,
     pub bundle_metadata: Option<BundleMetadata>,
+    #[cfg(any(test, feature = "test-support"))]
     pub core_api: Option<CoreClientV2>,
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub core_api: CoreClientV2,
     pub service: ServiceClient,
     pub core: Arc<dyn CoreLifecyclePort>,
     pub shutdown: tokio_util::sync::CancellationToken,
@@ -268,6 +271,11 @@ struct ChimeraClientInner {
     configuration_mutations: Option<Arc<dyn configuration_mutations::ConfigurationMutations>>,
     window: Option<Arc<dyn hotkey::ports::WindowControl>>,
     effects: Option<effects::actor::EffectsClient>,
+    core: Arc<dyn CoreLifecyclePort>,
+    #[cfg(not(any(test, feature = "test-support")))]
+    core_api: CoreClientV2,
+    #[cfg(any(test, feature = "test-support"))]
+    core_api: FixtureCoreApi,
     reconciler: reconciler::RuntimeReconcilerClient,
     script_storage: Option<Arc<crate::script_storage::ScriptStorage>>,
     runtime_build: Option<Arc<runtime_build::RuntimeBuildService>>,
@@ -635,7 +643,10 @@ impl ChimeraClient {
                     host_adapters.icon_fetcher,
                 ),
                 bundle_metadata: Some(bundle_metadata),
+                #[cfg(any(test, feature = "test-support"))]
                 core_api: Some(core_v2.clone()),
+                #[cfg(not(any(test, feature = "test-support")))]
+                core_api: core_v2.clone(),
                 service: service_v2,
                 core,
                 shutdown: shutdown.clone(),
@@ -791,11 +802,21 @@ impl ChimeraClient {
                     .runtime_preparation_session()
                     .map(|session| session.ports),
                 reconciler: reconciler::RuntimeReconcilerClient::new(
-                    parts.core,
-                    parts.core_api,
+                    #[cfg(not(any(test, feature = "test-support")))]
+                    Some(parts.core_api.observer()),
+                    #[cfg(any(test, feature = "test-support"))]
+                    parts.core_api.as_ref().map(CoreClientV2::observer),
                     parts.service,
                     parts.reconciler,
                 ),
+                #[cfg(not(any(test, feature = "test-support")))]
+                core_api: parts.core_api,
+                #[cfg(any(test, feature = "test-support"))]
+                core_api: FixtureCoreApi {
+                    router: parts.core_api,
+                    port: parts.core.clone(),
+                },
+                core: parts.core,
                 script_storage: parts.script_storage,
                 runtime_build: parts.runtime_build,
                 profile_fs: parts.profile_fs,
@@ -1049,11 +1070,14 @@ impl ChimeraClient {
     pub fn session_state(&self) -> &SessionStateClient {
         &self.inner.session_state
     }
-    pub fn core_api(&self) -> &Option<CoreClientV2> {
-        self.inner.reconciler.core_api()
+    pub fn core_api(&self) -> Option<&CoreClientV2> {
+        #[cfg(any(test, feature = "test-support"))]
+        return self.inner.core_api.router.as_ref();
+        #[cfg(not(any(test, feature = "test-support")))]
+        Some(&self.inner.core_api)
     }
     pub fn core(&self) -> &Arc<dyn CoreLifecyclePort> {
-        self.inner.reconciler.core_port()
+        &self.inner.core
     }
     pub fn shutdown(&self) -> &tokio_util::sync::CancellationToken {
         &self.inner.shutdown
@@ -1074,10 +1098,11 @@ impl ChimeraClient {
 
     #[cfg(feature = "test-support")]
     pub fn test_set_core_api(&mut self, value: Option<CoreClientV2>) {
-        Arc::get_mut(&mut self.inner)
-            .expect("one shared fixture owner")
+        let inner = Arc::get_mut(&mut self.inner).expect("one shared fixture owner");
+        inner
             .reconciler
-            .replace_core(value);
+            .replace_core(value.as_ref().map(CoreClientV2::observer));
+        inner.core_api.router = value;
     }
     #[cfg(feature = "test-support")]
     pub fn test_set_service_actor(&mut self, value: ServiceClient) {
@@ -1410,7 +1435,7 @@ impl ChimeraClient {
         &self,
     ) -> anyhow::Result<chimera_ipc::api::network::transparent_proxy::NetworkTransparentProxyStatus>
     {
-        if let Some(core) = self.inner.reconciler.core_api() {
+        if let Some(core) = self.core_api() {
             return Ok(core.transparent_proxy_status().await?);
         }
         // Test-only legacy lifecycle injection.
@@ -1570,7 +1595,6 @@ impl ChimeraClient {
     ) -> Result<crate::actor_v2::router::CoreStatusProjection> {
         let core = self
             .core_api()
-            .as_ref()
             .ok_or_else(|| anyhow::anyhow!("the ref Core Actor is unavailable"))?;
         Ok(core.refresh_status().await?)
     }
@@ -1995,3 +2019,23 @@ mod tests {
 }
 
 pub mod node_probe;
+
+#[cfg(any(test, feature = "test-support"))]
+struct FixtureCoreApi {
+    router: Option<CoreClientV2>,
+    port: Arc<dyn CoreLifecyclePort>,
+}
+#[cfg(any(test, feature = "test-support"))]
+impl FixtureCoreApi {
+    async fn api_client(
+        &self,
+    ) -> Result<crate::actor_v2::api::ApiClient, crate::actor_v2::api::ApiError> {
+        if let Some(core) = &self.router {
+            return core.api_client().await;
+        }
+        self.port
+            .clash_api_client()
+            .await
+            .map_err(|_| crate::actor_v2::api::ApiError::Unavailable("core API unavailable".into()))
+    }
+}

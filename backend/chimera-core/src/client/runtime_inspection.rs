@@ -739,7 +739,7 @@ impl super::ChimeraClient {
         &self,
         receipt: &crate::client::runtime::RuntimeApplyReceipt,
     ) -> anyhow::Result<Option<CoreEffectiveConfig>> {
-        let Some(core) = self.core_api().as_ref() else {
+        let Some(core) = self.core_api() else {
             return self.core().active_effective_config().await;
         };
         let before = core.refresh_status().await?;

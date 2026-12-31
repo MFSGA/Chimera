@@ -85,7 +85,7 @@ pub mod facade;
 
 pub mod legacy_check;
 
-use crate::actor_v2::{CoreClient, router::CoreStatusProjection, service_actor::ServiceClient};
+use crate::actor_v2::{CoreObserver, router::CoreStatusProjection, service_actor::ServiceClient};
 use chimera_core_manager::OperationId;
 use chimera_runtime_values::core_status::ServiceHostStatus;
 use std::sync::Arc;
@@ -125,16 +125,14 @@ fn refuse(command: Command, error: &anyhow::Error) {
 pub struct RuntimeReconcilerClient(Arc<ClientInner>);
 struct ClientInner {
     handoff: Arc<tokio::sync::RwLock<()>>,
-    core_port: Arc<dyn super::CoreLifecyclePort>,
-    core: Option<CoreClient>,
+    core: Option<CoreObserver>,
     service_status: watch::Receiver<ServiceHostStatus>,
-    _service: ServiceClient,
+    service: ServiceClient,
     lifecycle: Option<Arc<facade::Handle>>,
 }
 impl RuntimeReconcilerClient {
     pub(super) fn new(
-        core_port: Arc<dyn super::CoreLifecyclePort>,
-        core: Option<CoreClient>,
+        core: Option<CoreObserver>,
         service: ServiceClient,
         lifecycle: Option<Arc<facade::Handle>>,
     ) -> Self {
@@ -143,10 +141,9 @@ impl RuntimeReconcilerClient {
                 .as_ref()
                 .map(|owner| owner.handoff())
                 .unwrap_or_default(),
-            core_port,
             core,
             service_status: service.subscribe(),
-            _service: service,
+            service,
             lifecycle,
         }))
     }
@@ -163,39 +160,19 @@ impl RuntimeReconcilerClient {
     pub(super) fn replace_service(&mut self, service: ServiceClient) {
         let inner = Arc::get_mut(&mut self.0).expect("one fixture owner");
         inner.service_status = service.subscribe();
-        inner._service = service;
+        inner.service = service;
     }
 
-    pub(super) fn core_api(&self) -> &Option<CoreClient> {
-        &self.0.core
-    }
     #[cfg(feature = "test-support")]
-    pub(super) fn replace_core(&mut self, core: Option<CoreClient>) {
+    pub(super) fn replace_core(&mut self, core: Option<CoreObserver>) {
         Arc::get_mut(&mut self.0).expect("one fixture owner").core = core;
-    }
-    pub(super) fn core_port(&self) -> &Arc<dyn super::CoreLifecyclePort> {
-        &self.0.core_port
-    }
-
-    pub(super) async fn api_client(
-        &self,
-    ) -> Result<crate::actor_v2::api::ApiClient, crate::actor_v2::api::ApiError> {
-        use crate::actor_v2::api::ApiError;
-        // Isolated fixtures may inject the router without Service or just a port.
-        if let Some(core) = self.core_api() {
-            return core.api_client().await;
-        }
-        self.core_port()
-            .clash_api_client()
-            .await
-            .map_err(|_| ApiError::Unavailable("core API unavailable".into()))
     }
 
     pub fn core_status(&self) -> Option<CoreStatusProjection> {
-        self.0.core.as_ref().map(CoreClient::status)
+        self.0.core.as_ref().map(CoreObserver::status)
     }
     pub fn core_events(&self) -> Option<tokio::sync::broadcast::Receiver<CoreStatusProjection>> {
-        self.0.core.as_ref().map(CoreClient::subscribe_events)
+        self.0.core.as_ref().map(CoreObserver::subscribe_events)
     }
     pub fn service_status(&self) -> ServiceHostStatus {
         self.0.service_status.borrow().clone()

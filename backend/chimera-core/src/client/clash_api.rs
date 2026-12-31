@@ -123,17 +123,17 @@ impl ChimeraClient {
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("the Core actor confirmed the core is stopped"));
         }
-        Ok(self.inner.reconciler.api_client().await?)
+        Ok(self.inner.core_api.api_client().await?)
     }
 
     pub async fn clash_configs(&self) -> Result<ClashApiConfig> {
-        config_item(self.inner.reconciler.api_client().await?.configs().await?)
+        config_item(self.inner.core_api.api_client().await?.configs().await?)
     }
 
     pub async fn clash_version(&self) -> Result<ClashVersion, ClashReadError> {
         let version = self
             .inner
-            .reconciler
+            .core_api
             .api_client()
             .await
             .map_err(|_| ClashReadError::VersionUnavailable)?
@@ -151,7 +151,7 @@ impl ChimeraClient {
         let query = DnsQuery::new(name, DnsRecordType::new(record_type)?)?;
         Ok(self
             .inner
-            .reconciler
+            .core_api
             .api_client()
             .await?
             .dns_query(&query)
@@ -160,7 +160,7 @@ impl ChimeraClient {
 
     pub async fn flush_core_fake_ip_cache(&self) -> Result<()> {
         self.inner
-            .reconciler
+            .core_api
             .api_client()
             .await?
             .flush_fake_ip_cache()
@@ -170,7 +170,7 @@ impl ChimeraClient {
 
     pub async fn flush_core_dns_cache(&self) -> Result<()> {
         self.inner
-            .reconciler
+            .core_api
             .api_client()
             .await?
             .flush_dns_cache()
@@ -184,7 +184,7 @@ impl ChimeraClient {
         };
         let rules = self
             .inner
-            .reconciler
+            .core_api
             .api_client()
             .await
             .map_err(unavailable)?
@@ -212,7 +212,7 @@ impl ChimeraClient {
             )
         };
         self.inner
-            .reconciler
+            .core_api
             .api_client()
             .await
             .map_err(|error| unavailable(error.into()))?
@@ -234,7 +234,7 @@ impl ChimeraClient {
 
     pub async fn update_clash_rule_provider(&self, name: String) -> Result<()> {
         self.inner
-            .reconciler
+            .core_api
             .api_client()
             .await?
             .update_rule_provider(&clash_api::RuleProviderName::new(name))
@@ -324,7 +324,7 @@ impl ChimeraClient {
             .map(clash_api::ProviderName::new);
         Ok(self
             .inner
-            .reconciler
+            .core_api
             .api_client()
             .await?
             .proxy_delay(&clash_api::ProxyName::new(name), provider.as_ref(), &query)
@@ -345,7 +345,7 @@ impl ChimeraClient {
         )?;
         Ok(self
             .inner
-            .reconciler
+            .core_api
             .api_client()
             .await?
             .group_delay(&clash_api::ProxyName::new(group), &query)
@@ -355,7 +355,7 @@ impl ChimeraClient {
     /// Native UI names a member, not its potentially private test URL.
     pub async fn test_native_proxy_node_delay(&self, group: String, name: String) -> Result<u16> {
         let default_url = self.get_app_config()?.default_latency_test;
-        let api = self.inner.reconciler.api_client().await?;
+        let api = self.inner.core_api.api_client().await?;
         let result = crate::proxies::test_group_node_delay(
             &api,
             &group,
@@ -373,7 +373,7 @@ impl ChimeraClient {
         group: String,
     ) -> Result<indexmap::IndexMap<clash_api::ProxyName, u16>> {
         let default_url = self.get_app_config()?.default_latency_test;
-        let api = self.inner.reconciler.api_client().await?;
+        let api = self.inner.core_api.api_client().await?;
         crate::proxies::test_group_delay(
             &api,
             &clash_api::ProxyName::new(group),
@@ -386,7 +386,7 @@ impl ChimeraClient {
     pub async fn close_clash_connections(&self, id: Option<String>) -> Result<()> {
         Ok(self
             .inner
-            .reconciler
+            .core_api
             .api_client()
             .await?
             .delete_connections(id.as_deref())

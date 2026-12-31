@@ -1011,3 +1011,7 @@ Acceptance covers startup contention, stale generations, host selection and reco
 ### Lifecycle submission ownership (L2, ref 14b32ed567f3f9768c01167e67f9758da279625b)
 
 Align client/core_lifecycle/{apply,workflow}, actor_v2 and client/reconciler with the pinned nyanpasu-core paths. The workflow captures the old connection and submits through its own Core. Drop desktop unit, replacement-only and settlement adapters. Only test-support has the synthetic verdict chain. Preserve the already checked CoreSpec and the operation registry until the shared router can own all desktop operations including cancelled helpers. An uncertain result still revokes the prior receipt. No RPC, persisted format, brand or host changes. Native desktop check and 39 local runtime/apply tests passed. Revert this commit as one unit. Further authorization needed for new privileges or migration.
+
+### Core observer and controller access (L2, same ref)
+
+Match ref client/mod.rs, clash_api.rs and reconciler/mod.rs. Only the application holds CoreClient for controller leases. The outer reconciler now observes status and events with CoreObserver. It no longer holds a lifecycle port or leases controllers. The outer application still needs the port for desktop baseline recovery and confirmed inspection. Only isolated fixtures may omit the router and supply a synthetic API. Preserve command and RPC shapes. Native library and all-feature desktop test compilation passed. Revert the four client files together.
