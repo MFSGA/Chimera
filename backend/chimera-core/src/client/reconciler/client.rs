@@ -845,12 +845,14 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
 
     pub async fn execute_service_command(
         &self,
-        command: impl FnOnce(
-            Box<dyn crate::client::core_lifecycle::ports::ServiceTransitionLease>,
-        ) -> Command<P>,
+        operation: crate::client::core_lifecycle::ServiceOperation,
     ) -> anyhow::Result<()> {
         let transition = self.service.begin_transition().await?;
-        self.execute(command(transition)).await
+        self.execute(Command::Service {
+            operation,
+            transition,
+        })
+        .await
     }
 
     pub async fn interrupt_connections(

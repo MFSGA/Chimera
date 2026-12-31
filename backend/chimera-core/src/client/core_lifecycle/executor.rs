@@ -2,7 +2,7 @@
 //! The host supplies source snapshots and platform ports, never a second
 //! command queue or independent Core controller.
 use super::{
-    CoreLifecycleWorkflow, ServiceOperation,
+    CoreLifecycleWorkflow,
     command::{ApplicationPatchResult, Command},
     ports::{BinaryInstaller, CoreLifecyclePort, PreparedRuntime, ServiceTransitionLease},
     workflow::ServiceRecovery,
@@ -195,71 +195,11 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
         Command::ReplaceCoreBinary(artifact) => {
             super::binary::replace_binary(host, operation_id, artifact).await
         }
-        Command::InstallService(mut transition) => {
-            CoreLifecycleWorkflow::execute(
-                host,
-                operation_id,
-                ServiceOperation::Install,
-                transition.as_mut(),
-                None,
-            )
-            .await
-        }
-        Command::StartService {
+        Command::Service {
+            operation,
             mut transition,
-            ready_timeout,
         } => {
-            CoreLifecycleWorkflow::execute(
-                host,
-                operation_id,
-                ServiceOperation::Start,
-                transition.as_mut(),
-                Some(ready_timeout),
-            )
-            .await
-        }
-        Command::StopService(mut transition) => {
-            CoreLifecycleWorkflow::execute(
-                host,
-                operation_id,
-                ServiceOperation::Stop,
-                transition.as_mut(),
-                None,
-            )
-            .await
-        }
-        Command::RestartService {
-            mut transition,
-            ready_timeout,
-        } => {
-            CoreLifecycleWorkflow::execute(
-                host,
-                operation_id,
-                ServiceOperation::Restart,
-                transition.as_mut(),
-                Some(ready_timeout),
-            )
-            .await
-        }
-        Command::UpdateService(mut transition) => {
-            CoreLifecycleWorkflow::execute(
-                host,
-                operation_id,
-                ServiceOperation::Update,
-                transition.as_mut(),
-                None,
-            )
-            .await
-        }
-        Command::UninstallService(mut transition) => {
-            CoreLifecycleWorkflow::execute(
-                host,
-                operation_id,
-                ServiceOperation::Uninstall,
-                transition.as_mut(),
-                None,
-            )
-            .await
+            CoreLifecycleWorkflow::execute(host, operation_id, operation, transition.as_mut()).await
         }
         Command::MaintainServiceRelease => host.maintain_service_release().await,
         Command::ServiceEndpointDown(mut transition) => {

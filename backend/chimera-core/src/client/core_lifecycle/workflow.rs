@@ -67,7 +67,6 @@ impl CoreLifecycleWorkflow {
         operation_id: chimera_core_manager::OperationId,
         command: ServiceOperation,
         transition: &mut dyn ServiceTransitionLease,
-        ready_timeout: Option<std::time::Duration>,
     ) -> anyhow::Result<()> {
         if matches!(
             command,
@@ -90,14 +89,12 @@ impl CoreLifecycleWorkflow {
         }
         match command {
             ServiceOperation::Install => transition.install_daemon().await,
-            ServiceOperation::Start | ServiceOperation::Restart => {
-                let timeout = ready_timeout
-                    .ok_or_else(|| anyhow::anyhow!("missing Service readiness timeout"))?;
+            ServiceOperation::Start(timeout) | ServiceOperation::Restart(timeout) => {
                 super::service::start_service(
                     host,
                     operation_id,
                     transition,
-                    matches!(command, ServiceOperation::Restart),
+                    matches!(command, ServiceOperation::Restart(_)),
                     timeout,
                 )
                 .await

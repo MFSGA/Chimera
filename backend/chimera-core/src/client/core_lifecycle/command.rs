@@ -95,18 +95,10 @@ pub enum Command<P> {
         staged_content: std::collections::BTreeMap<String, String>,
     },
     ReplaceCoreBinary(PreparedCoreBinary),
-    InstallService(Box<dyn ServiceTransitionLease>),
-    UninstallService(Box<dyn ServiceTransitionLease>),
-    UpdateService(Box<dyn ServiceTransitionLease>),
-    StartService {
+    Service {
+        operation: super::ServiceOperation,
         transition: Box<dyn ServiceTransitionLease>,
-        ready_timeout: std::time::Duration,
     },
-    RestartService {
-        transition: Box<dyn ServiceTransitionLease>,
-        ready_timeout: std::time::Duration,
-    },
-    StopService(Box<dyn ServiceTransitionLease>),
     ServiceEndpointDown(Box<dyn ServiceTransitionLease>),
 }
 

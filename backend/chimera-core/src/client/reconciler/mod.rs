@@ -88,6 +88,7 @@ pub mod legacy_check;
 use crate::actor_v2::{
     CoreClient, facade::CoreFacade, router::CoreStatusProjection, service_actor::ServiceClient,
 };
+use crate::client::core_lifecycle::ServiceOperation;
 use chimera_runtime_values::core_status::ServiceHostStatus;
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -273,22 +274,26 @@ impl RuntimeReconcilerClient {
     }
 
     pub async fn install_service(&self) -> anyhow::Result<()> {
-        self.commands()?.install_service().await
+        self.commands()?.unit(ServiceOperation::Install).await
     }
     pub async fn start_service(&self, ready_timeout: std::time::Duration) -> anyhow::Result<()> {
-        self.commands()?.start_service(ready_timeout).await
+        self.commands()?
+            .unit(ServiceOperation::Start(ready_timeout))
+            .await
     }
     pub async fn stop_service(&self) -> anyhow::Result<()> {
-        self.commands()?.stop_service().await
+        self.commands()?.unit(ServiceOperation::Stop).await
     }
     pub async fn restart_service(&self, ready_timeout: std::time::Duration) -> anyhow::Result<()> {
-        self.commands()?.restart_service(ready_timeout).await
+        self.commands()?
+            .unit(ServiceOperation::Restart(ready_timeout))
+            .await
     }
     pub async fn update_service(&self) -> anyhow::Result<()> {
-        self.commands()?.update_service().await
+        self.commands()?.unit(ServiceOperation::Update).await
     }
     pub async fn uninstall_service(&self) -> anyhow::Result<()> {
-        self.commands()?.uninstall_service().await
+        self.commands()?.unit(ServiceOperation::Uninstall).await
     }
 }
 

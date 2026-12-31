@@ -14,7 +14,7 @@ use crate::{
         },
     },
 };
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 type ProxyHandle = crate::client::system_proxy::SystemProxyClient;
@@ -62,12 +62,10 @@ pub trait RuntimeReconciler: Send + Sync {
         patch: chimera_config::application::ChimeraAppConfigPatch,
     ) -> anyhow::Result<ApplicationPatchResult>;
     async fn replace_core_binary(&self, artifact: PreparedCoreBinary) -> anyhow::Result<()>;
-    async fn install_service(&self) -> anyhow::Result<()>;
-    async fn uninstall_service(&self) -> anyhow::Result<()>;
-    async fn update_service(&self) -> anyhow::Result<()>;
-    async fn start_service(&self, ready_timeout: Duration) -> anyhow::Result<()>;
-    async fn restart_service(&self, ready_timeout: Duration) -> anyhow::Result<()>;
-    async fn stop_service(&self) -> anyhow::Result<()>;
+    async fn unit(
+        &self,
+        operation: crate::client::core_lifecycle::ServiceOperation,
+    ) -> anyhow::Result<()>;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     async fn disable_stale_system_proxy(
         &self,
@@ -186,37 +184,11 @@ impl<W: Send + 'static> RuntimeReconciler for ActorClient<W, ProxyHandle> {
         self.execute(Command::ReplaceCoreBinary(artifact)).await
     }
 
-    async fn install_service(&self) -> anyhow::Result<()> {
-        self.execute_service_command(Command::InstallService).await
-    }
-
-    async fn uninstall_service(&self) -> anyhow::Result<()> {
-        self.execute_service_command(Command::UninstallService)
-            .await
-    }
-
-    async fn update_service(&self) -> anyhow::Result<()> {
-        self.execute_service_command(Command::UpdateService).await
-    }
-
-    async fn start_service(&self, ready_timeout: Duration) -> anyhow::Result<()> {
-        self.execute_service_command(|transition| Command::StartService {
-            transition,
-            ready_timeout,
-        })
-        .await
-    }
-
-    async fn restart_service(&self, ready_timeout: Duration) -> anyhow::Result<()> {
-        self.execute_service_command(|transition| Command::RestartService {
-            transition,
-            ready_timeout,
-        })
-        .await
-    }
-
-    async fn stop_service(&self) -> anyhow::Result<()> {
-        self.execute_service_command(Command::StopService).await
+    async fn unit(
+        &self,
+        operation: crate::client::core_lifecycle::ServiceOperation,
+    ) -> anyhow::Result<()> {
+        self.execute_service_command(operation).await
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

@@ -1,5 +1,6 @@
 //! Runtime application and lifecycle operations share one actor mailbox.
 //! The desktop compatibility client is re-exported by core_lifecycle.
+use chimera_core::client::core_lifecycle::ServiceOperation;
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 #[cfg(test)]
@@ -1554,57 +1555,56 @@ impl RuntimeReconcilerClient {
         self.execute(Command::ReplaceCoreBinary(artifact)).await
     }
 
-    async fn execute_service_command<F>(&self, command: F) -> anyhow::Result<()>
-    where
-        F: FnOnce(Box<dyn ports::ServiceTransitionLease>) -> Command,
-    {
+    async fn execute_service_command(
+        &self,
+        operation: chimera_core::client::core_lifecycle::ServiceOperation,
+    ) -> anyhow::Result<()> {
         match self.0.as_ref() {
-            ClientInner::Actor(client) => client.execute_service_command(command).await,
+            ClientInner::Actor(client) => client.execute_service_command(operation).await,
             #[cfg(test)]
             ClientInner::Direct { service, .. } => {
                 let transition = service.begin_transition().await?;
-                self.execute(command(transition)).await
+                self.execute(Command::Service {
+                    operation,
+                    transition,
+                })
+                .await
             }
         }
     }
 
     pub(in crate::client) async fn install_service(&self) -> anyhow::Result<()> {
-        self.execute_service_command(Command::InstallService).await
+        self.execute_service_command(ServiceOperation::Install)
+            .await
     }
 
     pub(in crate::client) async fn uninstall_service(&self) -> anyhow::Result<()> {
-        self.execute_service_command(Command::UninstallService)
+        self.execute_service_command(ServiceOperation::Uninstall)
             .await
     }
 
     pub(in crate::client) async fn update_service(&self) -> anyhow::Result<()> {
-        self.execute_service_command(Command::UpdateService).await
+        self.execute_service_command(ServiceOperation::Update).await
     }
 
     pub(in crate::client) async fn start_service(
         &self,
         ready_timeout: Duration,
     ) -> anyhow::Result<()> {
-        self.execute_service_command(|transition| Command::StartService {
-            transition,
-            ready_timeout,
-        })
-        .await
+        self.execute_service_command(ServiceOperation::Start(ready_timeout))
+            .await
     }
 
     pub(in crate::client) async fn restart_service(
         &self,
         ready_timeout: Duration,
     ) -> anyhow::Result<()> {
-        self.execute_service_command(|transition| Command::RestartService {
-            transition,
-            ready_timeout,
-        })
-        .await
+        self.execute_service_command(ServiceOperation::Restart(ready_timeout))
+            .await
     }
 
     pub(in crate::client) async fn stop_service(&self) -> anyhow::Result<()> {
-        self.execute_service_command(Command::StopService).await
+        self.execute_service_command(ServiceOperation::Stop).await
     }
 }
 
@@ -1736,28 +1736,11 @@ impl chimera_core::client::reconciler::facade::RuntimeReconciler for RuntimeReco
         RuntimeReconcilerClient::replace_core_binary(self, artifact).await
     }
 
-    async fn install_service(&self) -> anyhow::Result<()> {
-        RuntimeReconcilerClient::install_service(self).await
-    }
-
-    async fn uninstall_service(&self) -> anyhow::Result<()> {
-        RuntimeReconcilerClient::uninstall_service(self).await
-    }
-
-    async fn update_service(&self) -> anyhow::Result<()> {
-        RuntimeReconcilerClient::update_service(self).await
-    }
-
-    async fn start_service(&self, ready_timeout: Duration) -> anyhow::Result<()> {
-        RuntimeReconcilerClient::start_service(self, ready_timeout).await
-    }
-
-    async fn restart_service(&self, ready_timeout: Duration) -> anyhow::Result<()> {
-        RuntimeReconcilerClient::restart_service(self, ready_timeout).await
-    }
-
-    async fn stop_service(&self) -> anyhow::Result<()> {
-        RuntimeReconcilerClient::stop_service(self).await
+    async fn unit(
+        &self,
+        operation: chimera_core::client::core_lifecycle::ServiceOperation,
+    ) -> anyhow::Result<()> {
+        self.execute_service_command(operation).await
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

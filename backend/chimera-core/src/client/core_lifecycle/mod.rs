@@ -24,11 +24,12 @@ pub mod stale_proxy;
 
 mod operations;
 
-pub(in crate::client) enum ServiceOperation {
+#[derive(Clone, Copy)]
+pub enum ServiceOperation {
     Install,
-    Start,
+    Start(std::time::Duration),
     Stop,
-    Restart,
+    Restart(std::time::Duration),
     Update,
     Uninstall,
 }

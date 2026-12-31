@@ -245,21 +245,20 @@ pub fn prepare_round<P>(
     ) || application_runtime_reconcile;
     #[cfg(any(test, feature = "test-support"))]
     let reconciled = reconciled || matches!(&request.command, Command::SelectCore(_));
+    use crate::client::core_lifecycle::ServiceOperation;
     let service_phase = match &request.command {
-        Command::InstallService(_) => Some(ServicePhase::Installing),
-        Command::StartService { .. } => Some(ServicePhase::StartingDaemon),
-        Command::RestartService { .. } => Some(ServicePhase::Restarting),
-        Command::UninstallService(_) => Some(ServicePhase::Uninstalling),
+        Command::Service { operation, .. } => match operation {
+            ServiceOperation::Install => Some(ServicePhase::Installing),
+            ServiceOperation::Start(_) => Some(ServicePhase::StartingDaemon),
+            ServiceOperation::Restart(_) => Some(ServicePhase::Restarting),
+            ServiceOperation::Uninstall => Some(ServicePhase::Uninstalling),
+            ServiceOperation::Update | ServiceOperation::Stop => None,
+        },
         _ => None,
     };
     let service_mutation = matches!(
         &request.command,
-        Command::InstallService(_)
-            | Command::UninstallService(_)
-            | Command::UpdateService(_)
-            | Command::StartService { .. }
-            | Command::RestartService { .. }
-            | Command::StopService(_)
+        Command::Service { .. }
             | Command::ServiceEndpointDown(_)
             | Command::StartupReconcile { .. }
             | Command::FollowService { .. }
@@ -268,11 +267,7 @@ pub fn prepare_round<P>(
     );
     let retry_reconcile_on_failure = matches!(
         &request.command,
-        Command::StartService { .. }
-            | Command::RestartService { .. }
-            | Command::StopService(_)
-            | Command::UninstallService(_)
-            | Command::UpdateService(_)
+        Command::Service { operation, .. } if !matches!(operation, ServiceOperation::Install)
     );
     let recover = matches!(&request.command, Command::RecoverCore);
     let service_endpoint_recovery = matches!(&request.command, Command::ServiceEndpointDown(_));

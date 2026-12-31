@@ -693,3 +693,14 @@ adapter when all embedded hosts use the same runtime. Reject cached applied kind
 on a disconnected endpoint, including when a snapshot survives disconnection.
 No UI, agent, RPC schema or host networking changes. Check runtime projections,
 read failures and desktop compilation. Revert this batch for rollback.
+
+### Service command dispatch (L2)
+
+Follow ref 14b32ed5 client/reconciler/mod.rs unit dispatch and
+core_lifecycle/workflow.rs ServiceOperation across all six commands. The
+desktop port still acquires one transition lease before enqueueing. Start and
+restart carry the caller's readiness timeout because legacy callers can
+override it. This difference can go once all hosts use the same timeout.
+Preserve phases, failure retries, ownership checks and public RPC contracts.
+Check desktop test compilation and service command fixtures without running a
+daemon. Roll back by reverting the dispatch change.
