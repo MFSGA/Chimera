@@ -140,6 +140,7 @@ const DEFAULT_SERVICE_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration
 const HEALTH_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub struct ServiceActorArgs {
+    observer: Option<Arc<dyn super::StatusObserver<ServiceHostStatus>>>,
     pub instance_config_dir: std::path::PathBuf,
     pub process_control: Arc<dyn ServiceProcessControl>,
     pub endpoint_factory: Arc<dyn ServiceEndpointFactory>,
@@ -157,6 +158,7 @@ pub struct ServiceActorArgs {
 }
 
 pub struct ServiceActorState {
+    observer: Option<Arc<dyn super::StatusObserver<ServiceHostStatus>>>,
     process_control: Arc<dyn ServiceProcessControl>,
     endpoint_factory: Arc<dyn ServiceEndpointFactory>,
     status_tx: watch::Sender<ServiceHostStatus>,
@@ -213,6 +215,9 @@ impl ServiceActorState {
             compat,
             restart_attempts: self.restart_attempts,
         });
+        if let Some(observer) = &self.observer {
+            observer.published(&self.status_tx.borrow())
+        }
     }
 
     fn publish_probe(
@@ -234,6 +239,9 @@ impl ServiceActorState {
             compat,
             restart_attempts: self.restart_attempts,
         });
+        if let Some(observer) = &self.observer {
+            observer.published(&self.status_tx.borrow())
+        }
     }
 
     fn command_error(what: &str, error: ServiceCommandError) -> CoreError {
@@ -671,6 +679,7 @@ impl Actor for ServiceActor {
             process_control: args.process_control,
             endpoint_factory: args.endpoint_factory,
             status_tx: args.status_tx,
+            observer: args.observer,
             restart_budget: args.restart_budget,
             restart_attempts: 0,
             exhausted: false,
@@ -1144,6 +1153,7 @@ impl ServiceClient {
             DEFAULT_SERVICE_COMMAND_TIMEOUT,
             management,
             Default::default(),
+            None,
         )
         .await
     }
@@ -1162,6 +1172,7 @@ impl ServiceClient {
             DEFAULT_SERVICE_COMMAND_TIMEOUT,
             management,
             instance_config_dir,
+            None,
         )
         .await
     }
@@ -1214,6 +1225,28 @@ impl ServiceClient {
             command_timeout,
             ServiceHostManagement::Installable,
             Default::default(),
+            None,
+        )
+        .await
+    }
+
+    /// Attach the observer before the initial daemon probe.
+    pub async fn spawn_observed(
+        process_control: Arc<dyn ServiceProcessControl>,
+        endpoint_factory: Arc<dyn ServiceEndpointFactory>,
+        restart_budget: u8,
+        management: ServiceHostManagement,
+        instance_config_dir: std::path::PathBuf,
+        observer: Arc<dyn super::StatusObserver<ServiceHostStatus>>,
+    ) -> Result<Self, ractor::SpawnErr> {
+        Self::spawn_with_bounds_and_management(
+            process_control,
+            endpoint_factory,
+            restart_budget,
+            DEFAULT_SERVICE_COMMAND_TIMEOUT,
+            management,
+            instance_config_dir,
+            Some(observer),
         )
         .await
     }
@@ -1225,6 +1258,7 @@ impl ServiceClient {
         command_timeout: std::time::Duration,
         management: ServiceHostManagement,
         instance_config_dir: std::path::PathBuf,
+        observer: Option<Arc<dyn super::StatusObserver<ServiceHostStatus>>>,
     ) -> Result<Self, ractor::SpawnErr> {
         let (status_tx, status_rx) = watch::channel(ServiceHostStatus {
             name: std::borrow::Cow::Borrowed("chimera-service"),
@@ -1241,6 +1275,7 @@ impl ServiceClient {
             None,
             ServiceActor,
             ServiceActorArgs {
+                observer,
                 instance_config_dir,
                 process_control,
                 endpoint_factory,
