@@ -1779,3 +1779,8 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - `5e813ef7` 的 [Ubuntu 后端单测](https://github.com/MFSGA/Chimera/actions/runs/53002459537/job/164115958778) 中 RPC 测试 52 项通过、1 项失败。更新事件序列化包含 `core_compatibility: null`，旧样本缺少该字段。该测试直接比较事件总线 JSON，无桌面截图。
 - 按 ref `14b32ed5` 补全样本。以后变更更新快照时同时核对完整事件和摘要，保留严格相等断言。在 backend 运行 `cargo test --offline --locked -p chimera-rpc --lib -- events::tests::`，2 项通过。
+
+### 2026-12-31 · RPC 完成摘要清单与生产命令同步
+
+- `45c922df` 的 [Ubuntu RPC 宏测试](https://github.com/MFSGA/Chimera/actions/runs/53006159395/job/164128355494) 发现生产命令中 31 项生成完成摘要，固定预期只有 28 项。宏展开测试没有桌面画面。
+- 对照 ref `14b32ed5` 和本项目实际注册项，补上 `apply_network_automation`、`request_wifi_name_access`、`set_activity_notifications`，保留清单严格比较。新增摘要命令时同时核对此清单。在 backend 运行 `cargo test --offline --locked -p chimera-rpc-macro --lib -- production_privacy_projection_commands_are_fixed`，1 项通过。
