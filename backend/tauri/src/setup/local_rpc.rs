@@ -106,7 +106,13 @@ mod tests {
     // free to handle the initial reconciliation while it waits.
     async fn install(app: &tauri::App<tauri::test::MockRuntime>) -> Result<(), UnifiedRpcError> {
         let handle = app.handle().clone();
-        tokio::task::spawn_blocking(move || setup_unified_rpc(&handle))
+        let client = app.state::<ChimeraClient>();
+        let owners = crate::setup::StartupOwners {
+            tasks: client.tasks().clone(),
+            shutdown: client.shutdown().clone(),
+            ..Default::default()
+        };
+        tokio::task::spawn_blocking(move || setup_unified_rpc(&handle, &owners))
             .await
             .unwrap()
     }
@@ -120,6 +126,9 @@ mod tests {
         frontend: Option<Frontend>,
     ) -> LocalSocketClient {
         assert!(app.manage(EventBus::new()));
+        assert!(app.manage(paths.clone()));
+        assert!(app.manage(client.test_rpc_storage()));
+        assert!(app.manage(chimera_core::client::ChimeraClient::clone(client)));
         let socket = start(app.handle(), client, paths, None, frontend)
             .await
             .unwrap();
@@ -344,6 +353,7 @@ mod tests {
         Tls,
         Http,
         Local,
+        Desktop,
         Client,
     }
 
@@ -379,6 +389,16 @@ mod tests {
                 .unwrap(),
             Http => app.state::<Arc<RpcHttpRoutes>>().install(&prior).unwrap(),
             Local => app.state::<Arc<RpcLocalRoutes>>().install(&prior).unwrap(),
+            Desktop => assert!(
+                app.manage(
+                    crate::unified_rpc::native::DesktopRpc::new(
+                        prior.clone(),
+                        client.tasks().clone(),
+                        client.shutdown().clone(),
+                    )
+                    .unwrap()
+                )
+            ),
             Client => assert!(client.install_rpc(prior.clone())),
         }
         let error = install(&app)
@@ -407,7 +427,7 @@ mod tests {
                     UnifiedRpcError::InstallLocalRoutes {
                         source: SetupError::InstallRoutes
                     }
-                ) | (Client, UnifiedRpcError::RegisterState)
+                ) | (Desktop | Client, UnifiedRpcError::RegisterState)
             ),
             "{occupied:?}: {error:?}"
         );
@@ -435,13 +455,13 @@ mod tests {
         use Occupied::*;
         const CASE: &str =
             "setup::local_rpc::tests::duplicate_installation_never_starts_a_listener";
-        const MARKER: &str = "all five failed installations drained";
+        const MARKER: &str = "all six failed installations drained";
         let Some(mode) = test_process::mode(CASE) else {
             test_process::run(CASE, "rpc-duplicates", 0, MARKER).await;
             return;
         };
         assert_eq!(mode, "rpc-duplicates");
-        for occupied in [Auth, Tls, Http, Local, Client] {
+        for occupied in [Auth, Tls, Http, Local, Desktop, Client] {
             reject_duplicate(occupied).await;
         }
         println!("{MARKER}");

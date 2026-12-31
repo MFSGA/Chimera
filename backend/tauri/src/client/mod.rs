@@ -81,6 +81,7 @@ pub(crate) struct ClientSetupArgs {
     pub(crate) node_entry_resolver: Arc<dyn chimera_contracts::node_probe::NodeEntryResolver>,
     pub(crate) sync_adapters: chimera_core::client::sync::SyncAdapters,
     pub(crate) logging: chimera_core::client::logs::LoggingSetup,
+    #[cfg(any(test, target_os = "android", target_os = "ios"))]
     pub(crate) storage: chimera_core::storage::Storage,
     pub(crate) script_storage: Option<Arc<chimera_core::script_storage::ScriptStorage>>,
     pub(crate) paths: chimera_paths::PathResolver,
@@ -134,7 +135,9 @@ fn utf8_path(path: std::path::PathBuf) -> anyhow::Result<camino::Utf8PathBuf> {
 }
 
 struct ChimeraClientInner {
+    #[cfg(any(test, target_os = "android", target_os = "ios"))]
     resolved_paths: chimera_paths::PathResolver,
+    #[cfg(any(test, target_os = "android", target_os = "ios"))]
     storage: chimera_core::storage::Storage,
     rpc: std::sync::OnceLock<
         Result<chimera_rpc::registry::UnifiedRpc, chimera_rpc::registry::SetupError>,
@@ -275,29 +278,24 @@ impl ChimeraClient {
         self.build_rpc_with_events(provided, chimera_rpc::events::EventBus::new())
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_rpc_storage(&self) -> chimera_core::storage::Storage {
+        self.inner.storage.clone()
+    }
+
+    #[cfg(any(test, target_os = "android", target_os = "ios"))]
     pub(crate) fn build_rpc_with_events(
         &self,
         provided: &[chimera_rpc_protocol::ShellCapability],
         events: chimera_rpc::events::EventBus,
     ) -> Result<chimera_rpc::registry::UnifiedRpc, chimera_rpc::registry::SetupError> {
-        use chimera_rpc::{
-            audit::{RpcAudit, TracingRpcAuditSink},
-            registry::{RpcDependencies, UnifiedRpc},
-        };
-        UnifiedRpc::new(
-            RpcDependencies {
-                icon_files: Some(Arc::new(crate::adapters::rpc_host::DesktopIconFiles)),
-                core_directory: Some(Arc::new(crate::adapters::rpc_host::DesktopCoreDirectory)),
-                service_prompt: Some(Arc::new(crate::adapters::rpc_host::OsServiceInstallPrompt)),
-                host_environment: chimera_rpc::ports::HostEnvironment {
-                    is_appimage: *crate::consts::IS_APPIMAGE,
-                },
-                client: self.inner.shared.clone(),
-                storage: self.inner.storage.clone(),
-                paths: self.inner.resolved_paths.clone(),
+        chimera_rpc::registry::UnifiedRpc::new(
+            crate::setup::rpc_dependencies(
+                self.inner.shared.clone(),
+                self.inner.storage.clone(),
+                self.inner.resolved_paths.clone(),
                 events,
-                audit: RpcAudit::new(Arc::new(TracingRpcAuditSink)),
-            },
+            ),
             chimera_rpc_protocol::ServerInfo::desktop(env!("CHIMERA_VERSION")),
             provided,
         )
@@ -350,6 +348,7 @@ impl ChimeraClient {
     pub(crate) async fn try_new(args: ClientSetupArgs) -> anyhow::Result<Self> {
         let ClientSetupArgs {
             logging,
+            #[cfg(any(test, target_os = "android", target_os = "ios"))]
             storage,
             script_storage,
             paths,
@@ -387,6 +386,7 @@ impl ChimeraClient {
 
         let configuration_mutations =
             Arc::new(DesktopConfigurationMutations::new(std::sync::Weak::new()));
+        #[cfg(any(test, target_os = "android", target_os = "ios"))]
         let resolved_paths = paths.clone();
         let spawn_reconciler = {
             let runtime_paths = runtime_paths.clone();
@@ -480,7 +480,9 @@ impl ChimeraClient {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let effects = shared.desktop_effects()?.clone();
         let inner = Arc::new(ChimeraClientInner {
+            #[cfg(any(test, target_os = "android", target_os = "ios"))]
             resolved_paths,
+            #[cfg(any(test, target_os = "android", target_os = "ios"))]
             storage,
             rpc: std::sync::OnceLock::new(),
             shared,

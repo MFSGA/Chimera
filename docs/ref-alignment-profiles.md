@@ -517,3 +517,29 @@ passed eight tests, including both directions of the schema/inventory
 comparison and full versus public wrapped error projection. No live requests,
 network settings or credentials. Revert this batch including its Cargo changes
 to restore the old Rust handler signatures.
+
+### Desktop RPC initialization (L2)
+
+Follow the same pinned ref from `tauri/src/lib.rs` into
+`setup::setup_unified_rpc(app, owners)`. Resolve the core client,
+storage, paths and event bus from managed state. Start the desktop
+registry with the root task tracker and shutdown token. The desktop
+adapter no longer stores extra path and storage handles for RPC.
+Mobile and isolated clients lack this managed state, so they retain
+those handles and call the same dependency constructor.
+
+Preserve CHIMERA_VERSION and the desktop host ports. The pinned ref
+also wires accent color, which the local shared port does not yet expose.
+Keep native registration and the legacy registry handle before listener
+reconciliation. This validates duplicates before a listener could serve
+requests and keeps typed IPC on the same audited registry. Revisit that
+order when there are no remaining direct callers. No new endpoints or
+permission changes. Roll back the composition commit as one unit.
+
+Static review found no blocker and prompted the sixth duplicate case.
+From backend, `cargo check --locked --offline -p chimera --lib` passed
+with warnings. Ran `cargo test --locked --offline -p chimera --lib --`
+with the following filters.
+
+- `idle_routes_share_dependencies_without_retaining_the_owner duplicate_installation_never_starts_a_listener shared_rpc_storage_uses_existing_owner_and_namespace migrated_native_commands_are_desktop_only typescript_bindings_are_fresh` passed five.
+- `desktop_local_socket_actor_reconciles_enabled_state_and_drains_on_shutdown duplicate_installation_never_starts_a_listener` passed two after adding the occupied DesktopRpc case. These use isolated data, a mock Tauri runtime and a local socket. No full desktop, HTTP server, agent, mobile, cross-platform or remote CI run.

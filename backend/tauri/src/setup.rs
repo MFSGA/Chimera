@@ -562,6 +562,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
             )),
             frontend: Arc::new(chimera_core::client::frontend_events::TracingFrontendLogSink),
         },
+        #[cfg(any(test, target_os = "android", target_os = "ios"))]
         storage: storage.clone(),
         script_storage: Some(script_storage),
         paths: paths.clone(),
@@ -738,23 +739,53 @@ pub(crate) enum UnifiedRpcError {
     RegisterState,
 }
 
+/// Mobile and isolated tests use the same ports without a desktop Tauri state.
+pub(crate) fn rpc_dependencies(
+    client: chimera_core::client::ChimeraClient,
+    storage: chimera_core::storage::Storage,
+    paths: PathResolver,
+    events: chimera_rpc::events::EventBus,
+) -> chimera_rpc::registry::RpcDependencies {
+    chimera_rpc::registry::RpcDependencies {
+        icon_files: Some(Arc::new(crate::adapters::rpc_host::DesktopIconFiles)),
+        core_directory: Some(Arc::new(crate::adapters::rpc_host::DesktopCoreDirectory)),
+        service_prompt: Some(Arc::new(crate::adapters::rpc_host::OsServiceInstallPrompt)),
+        host_environment: chimera_rpc::ports::HostEnvironment {
+            is_appimage: *crate::consts::IS_APPIMAGE,
+        },
+        audit: chimera_rpc::audit::RpcAudit::new(Arc::new(chimera_rpc::audit::TracingRpcAuditSink)),
+        client,
+        storage,
+        paths,
+        events,
+    }
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 /// Registers the unified RPC command table after `resolve_setup` has managed
 /// storage and the other Tauri state dependencies.
 pub(crate) fn setup_unified_rpc<R: tauri::Runtime, M: tauri::Manager<R>>(
     app: &M,
+    owners: &StartupOwners,
 ) -> Result<(), UnifiedRpcError> {
-    let client = app.state::<ChimeraClient>();
-    let rpc = client
-        .build_rpc_with_events(
-            DESKTOP_RPC_CAPABILITIES,
-            (*app.state::<chimera_rpc::events::EventBus>()).clone(),
-        )
-        .context(BuildRpcSnafu)?;
+    let dependencies = rpc_dependencies(
+        (*app.state::<chimera_core::client::ChimeraClient>()).clone(),
+        (*app.state::<chimera_core::storage::Storage>()).clone(),
+        (*app.state::<PathResolver>()).clone(),
+        (*app.state::<chimera_rpc::events::EventBus>()).clone(),
+    );
+    let rpc = chimera_rpc::registry::UnifiedRpc::new(
+        dependencies,
+        chimera_rpc_protocol::ServerInfo::desktop(env!("CHIMERA_VERSION")),
+        DESKTOP_RPC_CAPABILITIES,
+    )
+    .context(BuildRpcSnafu)?;
+    // Check native linkage before installing any route. Duplicate registration
+    // must fail before persisted listeners can start.
     let desktop = crate::unified_rpc::native::DesktopRpc::new(
         rpc,
-        client.tasks().clone(),
-        client.shutdown().clone(),
+        owners.tasks.clone(),
+        owners.shutdown.clone(),
     )
     .context(BuildRpcSnafu)?;
     let rpc = desktop.rpc().clone();
@@ -779,7 +810,10 @@ pub(crate) fn setup_unified_rpc<R: tauri::Runtime, M: tauri::Manager<R>>(
     // Chimera's typed IPC and icon adapters still receive the managed client.
     // Give them the same registry before any listener starts.
     snafu::ensure!(app.manage(desktop), RegisterStateSnafu);
-    snafu::ensure!(client.install_rpc(rpc), RegisterStateSnafu);
+    snafu::ensure!(
+        app.state::<ChimeraClient>().install_rpc(rpc),
+        RegisterStateSnafu
+    );
     // The routes exist now, so both listeners can follow the persisted remote-access settings.
     // A listener that cannot start degrades the feature, never the application's startup.
     match tauri::async_runtime::block_on(app.state::<ChimeraClient>().reconcile_remote_access()) {
