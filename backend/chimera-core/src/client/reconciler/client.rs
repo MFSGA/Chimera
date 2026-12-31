@@ -175,6 +175,7 @@ pub struct ActorClient<W, P> {
     pub actor_ref: ActorRef<Message<W, P>>,
     pub status: tokio::sync::watch::Receiver<CoreLifecycleStatus>,
     pub reconciler: tokio::sync::watch::Receiver<ReconcilerStatus>,
+    #[cfg(any(test, feature = "test-support"))]
     pub service_status: Option<tokio::sync::watch::Receiver<ServiceHostStatus>>,
     pub service: Arc<dyn ServiceLifecyclePort>,
     pub core: Arc<dyn CoreLifecyclePort>,
@@ -194,6 +195,7 @@ pub struct ActorClient<W, P> {
 pub struct SpawnArgs<'a, W> {
     pub workflow: W,
     pub host: super::actor_state::HostHooks,
+    #[cfg(any(test, feature = "test-support"))]
     pub service_status: Option<crate::actor_v2::service_status::ServiceHostWatch>,
     pub shutdown: tokio_util::sync::CancellationToken,
     pub tasks: &'a tokio_util::task::TaskTracker,
@@ -213,6 +215,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
         let SpawnArgs {
             workflow,
             host,
+            #[cfg(any(test, feature = "test-support"))]
             service_status,
             shutdown,
             tasks,
@@ -235,9 +238,14 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
         let service_actor_updates = observe_service
             .then(|| service.actor_status_updates())
             .flatten();
+        #[cfg(any(test, feature = "test-support"))]
         let service_status_rx = service_status.as_ref().map(|watch| watch.subscribe());
+        #[cfg(not(any(test, feature = "test-support")))]
+        let has_service = service_actor_updates.is_some();
+        #[cfg(any(test, feature = "test-support"))]
+        let has_service = service_actor_updates.is_some() || service_status_rx.is_some();
         anyhow::ensure!(
-            !observe_service || service_actor_updates.is_some() || service_status_rx.is_some(),
+            !observe_service || has_service,
             "Service readiness observer has no status source"
         );
         let startup_owner_unproven_signal = startup_owner_unproven.clone();
@@ -258,6 +266,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
                 workflow,
                 host,
                 status: status_tx,
+                #[cfg(any(test, feature = "test-support"))]
                 service_status,
                 service: service.clone(),
                 source_authority: source_authority.clone(),
@@ -288,6 +297,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
             actor_ref,
             status,
             reconciler,
+            #[cfg(any(test, feature = "test-support"))]
             service_status: service_status_rx.clone(),
             service,
             core,
@@ -302,6 +312,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
             let recovery_shutdown = shutdown.child_token();
             tasks.spawn(super::service_observer::observe_service(
                 service_actor_updates,
+                #[cfg(any(test, feature = "test-support"))]
                 service_status_rx,
                 startup_owner_unproven_signal,
                 recovery_shutdown,
@@ -570,6 +581,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         let Self {
             startup_owner_unproven,
             service_failed_generation,
+            #[cfg(any(test, feature = "test-support"))]
             service_status,
             service,
             core,
@@ -580,6 +592,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
             service.as_ref(),
             startup_owner_unproven,
             *service_failed_generation.borrow(),
+            #[cfg(any(test, feature = "test-support"))]
             service_status.as_ref(),
         )
     }
@@ -689,10 +702,10 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
     }
 
     pub fn service_status(&self) -> ServiceHostStatus {
-        self.service
-            .actor_status()
-            .or_else(|| self.service_status.as_ref().map(|rx| rx.borrow().clone()))
-            .unwrap_or_else(ServiceHostStatus::probing)
+        let status = self.service.actor_status();
+        #[cfg(any(test, feature = "test-support"))]
+        let status = status.or_else(|| self.service_status.as_ref().map(|rx| rx.borrow().clone()));
+        status.unwrap_or_else(ServiceHostStatus::probing)
     }
 
     pub async fn recover_startup(&self) -> anyhow::Result<()> {
@@ -956,6 +969,7 @@ impl<W: Send + 'static, P: Send + 'static> Clone for ActorClient<W, P> {
             actor_ref: self.actor_ref.clone(),
             status: self.status.clone(),
             reconciler: self.reconciler.clone(),
+            #[cfg(any(test, feature = "test-support"))]
             service_status: self.service_status.clone(),
             service: self.service.clone(),
             core: self.core.clone(),

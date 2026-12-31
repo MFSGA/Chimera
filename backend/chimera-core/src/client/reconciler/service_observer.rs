@@ -63,7 +63,9 @@ pub fn startup_recovery_needed(
     service: &dyn ServiceLifecyclePort,
     startup_owner_unproven: &AtomicBool,
     service_failed_generation: Option<u64>,
-    legacy_status: Option<&watch::Receiver<ServiceHostStatus>>,
+    #[cfg(any(test, feature = "test-support"))] legacy_status: Option<
+        &watch::Receiver<ServiceHostStatus>,
+    >,
 ) -> bool {
     !core.outcome_uncertain()
         && (startup_owner_unproven.load(Ordering::Acquire) || {
@@ -71,10 +73,10 @@ pub fn startup_recovery_needed(
                 return false;
             };
             // Compare with the same Actor generation that originally failed.
-            let current = service
-                .actor_status()
-                .or_else(|| legacy_status.map(|rx| rx.borrow().clone()))
-                .unwrap_or_else(ServiceHostStatus::probing);
+            let current = service.actor_status();
+            #[cfg(any(test, feature = "test-support"))]
+            let current = current.or_else(|| legacy_status.map(|rx| rx.borrow().clone()));
+            let current = current.unwrap_or_else(ServiceHostStatus::probing);
             current.ready_generation != failed_generation && current.phase.readiness() == Some(true)
         })
 }
@@ -109,7 +111,9 @@ async fn observe_watch<T: Send + Sync>(
 
 pub async fn observe_service(
     actor_updates: Option<watch::Receiver<ActorServiceStatus>>,
-    legacy_updates: Option<watch::Receiver<ServiceHostStatus>>,
+    #[cfg(any(test, feature = "test-support"))] legacy_updates: Option<
+        watch::Receiver<ServiceHostStatus>,
+    >,
     owner_unproven: Arc<AtomicBool>,
     shutdown: CancellationToken,
     project: impl Fn(&ActorServiceStatus) -> ServiceHostStatus + Send,
@@ -126,7 +130,10 @@ pub async fn observe_service(
             recovery,
         )
         .await;
-    } else if let Some(legacy_updates) = legacy_updates {
+        return;
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(legacy_updates) = legacy_updates {
         observe_watch(
             legacy_updates,
             &owner_unproven,

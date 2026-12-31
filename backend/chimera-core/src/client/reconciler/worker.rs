@@ -2,12 +2,11 @@
 //! The host supplies lifecycle execution and observed evidence. Completion
 //! still belongs to the mailbox and must pass its latest-source fence.
 use super::mailbox::{OperationId, Request, Response};
-use crate::{
-    actor_v2::service_policy::ServiceRestartPolicySnapshot,
-    client::core_lifecycle::{
-        RECOVERY_INTERVAL,
-        ports::{BinaryInstallProgress, ServiceLifecyclePort, ServiceTransitionLease},
-    },
+#[cfg(any(test, feature = "test-support"))]
+use crate::actor_v2::service_policy::ServiceRestartPolicySnapshot;
+use crate::client::core_lifecycle::{
+    RECOVERY_INTERVAL,
+    ports::{BinaryInstallProgress, ServiceLifecyclePort, ServiceTransitionLease},
 };
 use ractor::{ActorRef, rpc::CallResult};
 use std::{
@@ -28,7 +27,9 @@ pub struct WorkerPlan {
     pub deferred_retry: Option<String>,
     pub reconciled: bool,
     pub runtime_converged: Option<Arc<AtomicBool>>,
+    #[cfg(any(test, feature = "test-support"))]
     pub service_mutation: bool,
+    #[cfg(any(test, feature = "test-support"))]
     pub publish_legacy_service: bool,
     pub retry_reconcile_on_failure: bool,
     pub recover: bool,
@@ -39,6 +40,7 @@ pub struct WorkerPlan {
 pub struct WorkerEvidence {
     pub lower_outcome_uncertain: bool,
     pub startup_owner_unproven: bool,
+    #[cfg(any(test, feature = "test-support"))]
     pub service_restart_policy: ServiceRestartPolicySnapshot,
 }
 
@@ -64,7 +66,9 @@ pub struct WorkerCompletion<W> {
     pub workflow_panicked: bool,
     pub lower_outcome_uncertain: bool,
     pub startup_owner_unproven: bool,
+    #[cfg(any(test, feature = "test-support"))]
     pub service_restart_policy: ServiceRestartPolicySnapshot,
+    #[cfg(any(test, feature = "test-support"))]
     pub service_probe: Option<Result<chimera_ipc::types::StatusInfo<'static>, String>>,
     pub retry_reconcile_on_failure: bool,
     pub recover: bool,
@@ -87,6 +91,7 @@ pub trait WorkerWorkflow<C: Send + 'static>: Send + Sync + 'static {
     fn take_terminal(&self) -> WorkerTerminal {
         WorkerTerminal::default()
     }
+    #[cfg(any(test, feature = "test-support"))]
     async fn probe_worker_service(&self)
     -> anyhow::Result<chimera_ipc::types::StatusInfo<'static>>;
 
@@ -146,10 +151,12 @@ pub async fn execute_worker<C: Send + 'static, W: WorkerWorkflow<C>>(
     let WorkerEvidence {
         lower_outcome_uncertain,
         startup_owner_unproven,
+        #[cfg(any(test, feature = "test-support"))]
         service_restart_policy,
     } = workflow.observe_worker();
     // Ref ServiceActor publishes its own bounded probe. Only fixture ports
     // without that owner need this compatibility observation.
+    #[cfg(any(test, feature = "test-support"))]
     let service_probe = if plan.service_mutation
         && !workflow_panicked
         && plan.publish_legacy_service
@@ -173,7 +180,9 @@ pub async fn execute_worker<C: Send + 'static, W: WorkerWorkflow<C>>(
         workflow_panicked,
         lower_outcome_uncertain,
         startup_owner_unproven,
+        #[cfg(any(test, feature = "test-support"))]
         service_restart_policy,
+        #[cfg(any(test, feature = "test-support"))]
         service_probe,
         retry_reconcile_on_failure: plan.retry_reconcile_on_failure,
         recover: plan.recover,
@@ -463,6 +472,7 @@ mod tests {
                 },
             }
         }
+        #[cfg(any(test, feature = "test-support"))]
         async fn probe_worker_service(&self) -> anyhow::Result<StatusInfo<'static>> {
             self.probes.fetch_add(1, Ordering::Relaxed);
             assert!(!self.probe_panics, "test probe panic");

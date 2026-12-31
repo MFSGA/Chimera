@@ -10,12 +10,11 @@ use super::{
     worker::{WorkerCompletion, WorkerPlan, WorkerWorkflow, spawn_worker},
     workflow::{RuntimeAdmission, RuntimeReconcilerState},
 };
-use crate::{
-    actor_v2::service_policy::ServicePhase,
-    client::core_lifecycle::{
-        command::{Command, runtime_trigger},
-        ports::ServiceTransitionLease,
-    },
+#[cfg(any(test, feature = "test-support"))]
+use crate::actor_v2::service_policy::ServicePhase;
+use crate::client::core_lifecycle::{
+    command::{Command, runtime_trigger},
+    ports::ServiceTransitionLease,
 };
 use std::sync::{
     Arc,
@@ -176,8 +175,8 @@ impl<P> Mailbox<Command<P>> {
         request: Request<Command<P>>,
         runtime: &RuntimeReconcilerState,
         reconciler: &tokio::sync::watch::Sender<super::status::ReconcilerStatus>,
-        publish_legacy_service: bool,
-        publish_phase: impl FnOnce(ServicePhase),
+        #[cfg(any(test, feature = "test-support"))] publish_legacy_service: bool,
+        #[cfg(any(test, feature = "test-support"))] publish_phase: impl FnOnce(ServicePhase),
         completed: impl FnOnce(WorkerCompletion<W>) -> M + Send + 'static,
     ) where
         P: Send + 'static,
@@ -190,9 +189,15 @@ impl<P> Mailbox<Command<P>> {
             trigger,
             checked_apply,
             checked_clash,
+            #[cfg(any(test, feature = "test-support"))]
             service_phase,
-        } = prepare_round(&request, publish_legacy_service);
+        } = prepare_round(
+            &request,
+            #[cfg(any(test, feature = "test-support"))]
+            publish_legacy_service,
+        );
         let shutdown = plan.shutdown;
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(phase) = service_phase {
             publish_phase(phase);
         }
@@ -222,12 +227,13 @@ pub struct RoundDispatch {
     pub trigger: Trigger,
     pub checked_apply: bool,
     pub checked_clash: bool,
+    #[cfg(any(test, feature = "test-support"))]
     pub service_phase: Option<ServicePhase>,
 }
 
 pub fn prepare_round<P>(
     request: &Request<Command<P>>,
-    publish_legacy_service: bool,
+    #[cfg(any(test, feature = "test-support"))] publish_legacy_service: bool,
 ) -> RoundDispatch {
     let id = request.response.id;
     let trigger = runtime_trigger(&request.command);
@@ -281,6 +287,7 @@ pub fn prepare_round<P>(
             Command::SelectCore(_) | Command::ReconcileProfiles { .. }
         );
     use crate::client::core_lifecycle::ServiceOperation;
+    #[cfg(any(test, feature = "test-support"))]
     let service_phase = match &request.command {
         Command::Service { operation, .. } => match operation {
             ServiceOperation::Install => Some(ServicePhase::Installing),
@@ -291,6 +298,7 @@ pub fn prepare_round<P>(
         },
         _ => None,
     };
+    #[cfg(any(test, feature = "test-support"))]
     let service_mutation = matches!(
         &request.command,
         Command::Service { .. }
@@ -317,7 +325,9 @@ pub fn prepare_round<P>(
         deferred_retry,
         reconciled,
         runtime_converged,
+        #[cfg(any(test, feature = "test-support"))]
         service_mutation,
+        #[cfg(any(test, feature = "test-support"))]
         publish_legacy_service,
         retry_reconcile_on_failure,
         recover,
@@ -329,6 +339,7 @@ pub fn prepare_round<P>(
         trigger,
         checked_apply,
         checked_clash,
+        #[cfg(any(test, feature = "test-support"))]
         service_phase,
     }
 }

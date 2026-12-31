@@ -1309,3 +1309,13 @@ Native and all-feature compilation passed. Four offline locked chimera-core
 --lib tests passed for clash_version_conflict_after_preflight,
 typed_clash_patch_checks_before_commit, rejected_clash_candidate_keeps_source
 and source_only_clash_patch. Independent static review found no blocker.
+
+### Service status publication (L2)
+
+Follow the sole ServiceActor publisher in ref client/reconciler/mod.rs.
+Remove the legacy status watch, probe, restart-policy sample, phase dispatch
+and worker completion fields from native builds across actor, worker, client
+and workflow. Keep them only for injected actorless fixtures, which verify
+the old probe contract. Startup and endpoint recovery still observe actor
+generation and ownership. Static review and native and all-feature checks
+passed. Revert the batch to restore the optional watch fields.

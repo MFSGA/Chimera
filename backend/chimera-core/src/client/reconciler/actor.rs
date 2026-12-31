@@ -15,9 +15,10 @@ use super::{
     worker::{WorkerCompletion, spawn_service_recovery_lease, spawn_startup_retry_lease},
     workflow::RuntimeReconcilerState,
 };
-use crate::{
-    actor_v2::service_status::ServiceHostWatch,
-    client::core_lifecycle::{RECOVERY_INTERVAL, command::Command, ports::ServiceLifecyclePort},
+#[cfg(any(test, feature = "test-support"))]
+use crate::actor_v2::service_status::ServiceHostWatch;
+use crate::client::core_lifecycle::{
+    RECOVERY_INTERVAL, command::Command, ports::ServiceLifecyclePort,
 };
 use ractor::{Actor, ActorProcessingErr, ActorRef};
 use std::{
@@ -51,6 +52,7 @@ pub struct RuntimeReconcilerArgs<W> {
     pub workflow: W,
     pub host: super::actor_state::HostHooks,
     pub status: tokio::sync::watch::Sender<CoreLifecycleStatus>,
+    #[cfg(any(test, feature = "test-support"))]
     pub service_status: Option<ServiceHostWatch>,
     pub service: Arc<dyn ServiceLifecyclePort>,
     pub source_authority:
@@ -136,6 +138,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
             pending_mutation_connection: None,
             pending_startup_retry_lease_failures: VecDeque::new(),
             startup_retry_lease_failure_observer: None,
+            #[cfg(any(test, feature = "test-support"))]
             service_status: args.service_status,
             service: args.service,
             runtime,
@@ -225,7 +228,9 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     workflow_panicked,
                     lower_outcome_uncertain,
                     startup_owner_unproven,
+                    #[cfg(any(test, feature = "test-support"))]
                     service_restart_policy,
+                    #[cfg(any(test, feature = "test-support"))]
                     service_probe,
                     retry_reconcile_on_failure,
                     recover,
@@ -266,7 +271,10 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                         workflow_panicked,
                         lower_outcome_uncertain,
                         reconciled,
+                        #[cfg(any(test, feature = "test-support"))]
                         service_probe.is_some(),
+                        #[cfg(not(any(test, feature = "test-support")))]
+                        false,
                         shutdown,
                         terminal,
                         || workflow.lifecycle().as_ref().effect_port_binding(),
@@ -349,6 +357,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     }
                     state.mailbox.uncertain |= workflow_panicked || lower_outcome_uncertain;
 
+                    #[cfg(any(test, feature = "test-support"))]
                     match service_probe {
                         Some(Ok(info)) => {
                             state.publish_service_status_with_policy(info, service_restart_policy)

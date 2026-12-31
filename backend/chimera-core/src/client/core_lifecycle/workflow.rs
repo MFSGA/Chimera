@@ -5,11 +5,10 @@ use chimera_core_manager::CoreKind;
 use super::ports::{
     BinaryInstaller, CoreLifecyclePort, ServiceLifecyclePort, ServiceTransitionLease,
 };
-use crate::{
-    actor_v2::service_status::ServiceHostStatus,
-    client::reconciler::{
-        service_evidence::ServiceEvidence, state::RuntimeProgress, worker::WorkerTerminal,
-    },
+#[cfg(any(test, feature = "test-support"))]
+use crate::actor_v2::service_status::ServiceHostStatus;
+use crate::client::reconciler::{
+    service_evidence::ServiceEvidence, state::RuntimeProgress, worker::WorkerTerminal,
 };
 use chimera_config::application::ChimeraAppConfig;
 use std::sync::{
@@ -53,6 +52,7 @@ pub struct CoreLifecycleWorkflow {
     pub service: Arc<dyn ServiceLifecyclePort>,
     startup_owner_unproven: Arc<AtomicBool>,
     service_failed: watch::Sender<Option<u64>>,
+    #[cfg(any(test, feature = "test-support"))]
     pub service_status: Option<watch::Receiver<ServiceHostStatus>>,
     pub recovery: parking_lot::Mutex<ServiceRecovery>,
     pub closing: CancellationToken,
@@ -483,6 +483,7 @@ impl CoreLifecycleWorkflow {
             service,
             startup_owner_unproven: Arc::new(AtomicBool::new(false)),
             service_failed: watch::Sender::new(None),
+            #[cfg(any(test, feature = "test-support"))]
             service_status: None,
             recovery: parking_lot::Mutex::new(ServiceRecovery::default()),
             closing: CancellationToken::new(),
@@ -528,6 +529,7 @@ impl CoreLifecycleWorkflow {
         self
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_service_status(
         mut self,
         service_status: watch::Receiver<ServiceHostStatus>,
@@ -598,6 +600,7 @@ impl CoreLifecycleWorkflow {
         self.startup_owner_unproven.load(Ordering::Acquire)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn probe_service(&self) -> anyhow::Result<chimera_ipc::types::StatusInfo<'static>> {
         self.service.probe().await
     }
@@ -674,6 +677,7 @@ impl CoreLifecycleWorkflow {
             .clone()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn service_restart_policy(
         &self,
     ) -> crate::actor_v2::service_policy::ServiceRestartPolicySnapshot {

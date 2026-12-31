@@ -84,7 +84,7 @@ pub async fn spawn_native_reconciler(
         .actor_status_updates()
         .is_none()
         .then(crate::actor_v2::service_status::ServiceHostWatch::new);
-    #[cfg(not(feature = "test-support"))]
+    #[cfg(all(test, not(feature = "test-support")))]
     let service_status = None;
     let lifecycle = crate::client::core_lifecycle::CoreLifecycleWorkflow::new(
         application,
@@ -104,6 +104,7 @@ pub async fn spawn_native_reconciler(
         super::client::SpawnArgs {
             workflow,
             host,
+            #[cfg(any(test, feature = "test-support"))]
             service_status,
             shutdown,
             tasks,

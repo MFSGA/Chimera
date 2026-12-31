@@ -10,13 +10,12 @@ use super::{
     workflow::RuntimeReconcilerState,
     workflow_progress::WorkflowProgress,
 };
-use crate::{
-    actor_v2::{
-        service_policy::ServiceRestartPolicySnapshot,
-        service_status::{ServiceHostStatus, ServiceHostWatch},
-    },
-    client::core_lifecycle::{command::Command, ports::ServiceLifecyclePort},
+#[cfg(any(test, feature = "test-support"))]
+use crate::actor_v2::{
+    service_policy::ServiceRestartPolicySnapshot,
+    service_status::{ServiceHostStatus, ServiceHostWatch},
 };
+use crate::client::core_lifecycle::{command::Command, ports::ServiceLifecyclePort};
 use ractor::{ActorRef, RpcReplyPort};
 use std::{
     collections::VecDeque,
@@ -77,6 +76,7 @@ pub struct RuntimeReconcilerMailbox<W: Send + 'static, P: Send + 'static> {
     pub pending_mutation_connection: Option<(W, RpcReplyPort<anyhow::Result<()>>)>,
     pub pending_startup_retry_lease_failures: VecDeque<(String, String)>,
     pub startup_retry_lease_failure_observer: Option<tokio::sync::oneshot::Sender<()>>,
+    #[cfg(any(test, feature = "test-support"))]
     pub service_status: Option<ServiceHostWatch>,
     pub service: Arc<dyn ServiceLifecyclePort>,
     pub runtime: RuntimeReconcilerState,
@@ -146,6 +146,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
     /// Ref ServiceActor is the sole production publisher of daemon phase,
     /// retry attempts, and readiness generation. The legacy watch is updated
     /// only for injected compatibility ports that have no actor owner.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn publishes_legacy_service_status(&self) -> bool {
         self.service_status.is_some() && self.service.actor_status().is_none()
     }
@@ -160,6 +161,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn publish_service_status_with_policy(
         &self,
         info: chimera_ipc::types::StatusInfo<'static>,
@@ -173,6 +175,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn publish_service_probe_failure(&self) {
         if let Some(watch) = &self.service_status
             && self.service.actor_status().is_none()
@@ -181,6 +184,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn refresh_service_status(&mut self) -> anyhow::Result<ServiceHostStatus> {
         if let Some(actor) = self.service.actor_status() {
             return Ok(actor);
@@ -490,7 +494,9 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
             progress.run = Some(self.runtime.run_intent);
             progress.binary_restart = false;
         }
+        #[cfg(any(test, feature = "test-support"))]
         let publish_legacy_service = self.publishes_legacy_service_status();
+        #[cfg(any(test, feature = "test-support"))]
         let service_status = &self.service_status;
         self.mailbox.launch_round(
             myself,
@@ -498,7 +504,9 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
             request,
             &self.runtime,
             &self.reconciler,
+            #[cfg(any(test, feature = "test-support"))]
             publish_legacy_service,
+            #[cfg(any(test, feature = "test-support"))]
             |phase| {
                 if publish_legacy_service && let Some(watch) = service_status {
                     watch.publish_phase(phase);

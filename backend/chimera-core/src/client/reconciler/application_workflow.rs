@@ -416,9 +416,11 @@ impl super::worker::WorkerWorkflow<Command<ProxyHandle>> for NativeApplicationWo
         super::worker::WorkerEvidence {
             lower_outcome_uncertain: self.lifecycle.outcome_uncertain(),
             startup_owner_unproven: self.progress.startup_owner_unproven(),
+            #[cfg(any(test, feature = "test-support"))]
             service_restart_policy: self.lifecycle.service_restart_policy(),
         }
     }
+    #[cfg(any(test, feature = "test-support"))]
     async fn probe_worker_service(
         &self,
     ) -> anyhow::Result<chimera_ipc::types::StatusInfo<'static>> {
