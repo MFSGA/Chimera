@@ -1129,3 +1129,17 @@ ungated capture for construction and fixtures. Leave Stop independent.
 No UI, IPC, privilege, branding or persistence changes. Roll back this commit
 to restore the split capture path. Locked offline core build and seven focused
 startup, preparation and recovery tests passed, without a live Service.
+
+### Service recovery and host adoption (L2, same ref)
+
+Move core_lifecycle/workflow::{follow_host,recovery_due,recover_service_endpoint,
+finish_service_recovery,move_execution_host,adopt_ready_service} to shared
+Core decisions. Production no longer dispatches move_execution_host through
+CoreLifecyclePort. Retain the local operation registry for cancelled callers
+and the shared Core mutex for serialized Service actions. Recheck under the
+mutex before spending recovery budget. Only an actual host change resets the
+policy. LocalRuntimeHost already invalidates ports at selection, so repeated
+status observations must not invalidate newly published bindings.
+No daemon install or host changes during verification. Four focused core tests
+passed for budget, generation, preparation and handoff. Static review found no
+blockers. Revert this commit to restore the desktop handoff route.

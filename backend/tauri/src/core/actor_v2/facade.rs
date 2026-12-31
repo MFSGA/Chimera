@@ -879,6 +879,7 @@ impl CoreLifecyclePort for CoreFacade {
         Ok(self.status().await)
     }
 
+    #[cfg(test)]
     async fn move_execution_host(
         &self,
         host: chimera_core::actor_v2::endpoint::ExecutionHost,

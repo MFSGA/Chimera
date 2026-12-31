@@ -651,29 +651,33 @@ impl CoreLifecycleWorkflow {
         self.service.restart_policy()
     }
 
+    fn follow_host(&self, host: ExecutionHost) {
+        // The runtime host invalidates the old port binding as part of
+        // select_execution_host. An observer can run after the new apply.
+        self.recovery.lock().follow_host(host);
+    }
+
     pub async fn refresh_service_recovery_host(&self) {
-        if let Some(router) = &self.router {
-            let status = router.status();
-            self.recovery.lock().follow_host(status.host);
+        if let Some(core) = &self.router {
+            self.follow_host(core.status().host);
             return;
         }
+        #[cfg(any(test, feature = "test-support"))]
         if let Ok(status) = self.core.status().await {
-            self.recovery.lock().follow_host(
-                if status.run_type == super::status::RunType::Service {
-                    ExecutionHost::Service
-                } else {
-                    ExecutionHost::Local
-                },
-            );
+            self.follow_host(if status.run_type == super::status::RunType::Service {
+                ExecutionHost::Service
+            } else {
+                ExecutionHost::Local
+            });
         }
     }
 
     fn recovery_incomplete(&self) -> bool {
-        self.router.as_ref().is_some_and(|router| {
-            let status = router.status();
+        use crate::actor_v2::EndpointConnectivity;
+        self.router.as_ref().is_some_and(|core| {
             matches!(
-                status.connectivity,
-                crate::actor_v2::EndpointConnectivity::Degraded {
+                core.status().connectivity,
+                EndpointConnectivity::Degraded {
                     desired: ExecutionHost::Service,
                     ..
                 }
@@ -681,13 +685,16 @@ impl CoreLifecycleWorkflow {
         })
     }
 
+    pub(in crate::client) fn recovery_armed(&self) -> bool {
+        self.recovery.lock().armed()
+    }
+
     pub fn recovery_due(&self) -> bool {
-        let incomplete = self.recovery_incomplete();
         self.shared_core.is_some()
             && self
                 .recovery
                 .lock()
-                .due(incomplete, self.closing.is_cancelled())
+                .due(self.recovery_incomplete(), self.closing.is_cancelled())
     }
 
     pub async fn service_endpoint_recovery_due(&self) -> bool {
@@ -695,8 +702,7 @@ impl CoreLifecycleWorkflow {
     }
 
     pub fn service_recovery_blocks_handoff(&self) -> bool {
-        let degraded = self.recovery_incomplete();
-        self.recovery.lock().blocks_handoff(degraded)
+        self.recovery_armed() && self.recovery_incomplete()
     }
 
     pub async fn settle_service_recovery_action(&self) -> bool {
@@ -725,39 +731,31 @@ impl CoreLifecycleWorkflow {
         if !self.service_endpoint_recovery_due().await {
             return Ok(false);
         }
-        let degraded = self.recovery_incomplete();
-        if !self
-            .recovery
-            .lock()
-            .begin(degraded, self.closing.is_cancelled())
-        {
-            return Ok(false);
-        }
-        if !self.recovery_incomplete() {
-            self.finish_service_recovery(None);
-            return Ok(!self.closing.is_cancelled());
-        }
         let Some(core) = &self.shared_core else {
             return Ok(false);
         };
-        let result = core
-            .lock()
-            .await
-            .recover_service_endpoint(&self.closing)
-            .await;
-        self.finish_service_recovery(result.as_ref().err());
-        if let Err(error) = result {
-            tracing::warn!(%error, "Service endpoint recovery attempt failed");
-            return Err(error.into());
+        // Recheck after acquiring the only owner. Queued ticks cannot spend
+        // another attempt while a preceding recovery is completing.
+        let mut core = core.lock().await;
+        if core.pending_action().is_some()
+            || !self
+                .recovery
+                .lock()
+                .begin(self.recovery_incomplete(), self.closing.is_cancelled())
+        {
+            return Ok(false);
         }
+        let result = core.recover_service_endpoint(&self.closing).await;
+        self.finish_service_recovery(result.as_ref().err());
+        result?;
         Ok(!self.closing.is_cancelled())
     }
 
     fn finish_service_recovery(&self, error: Option<&chimera_core_manager::CoreError>) {
-        let degraded = self.recovery_incomplete();
-        self.recovery
-            .lock()
-            .finish_attempt(error.is_some_and(|e| !e.retryable), degraded);
+        self.recovery.lock().finish_attempt(
+            error.is_some_and(|error| !error.retryable),
+            self.recovery_incomplete(),
+        );
     }
 
     pub async fn try_release_service_owner(&self) -> Result<ServiceEvidence, String> {
@@ -780,11 +778,8 @@ impl CoreLifecycleWorkflow {
     }
 
     pub async fn adopt_ready_service(&self) -> anyhow::Result<()> {
-        self.core
-            .move_execution_host(ExecutionHost::Service, false)
-            .await?;
-        self.recovery.lock().follow_host(ExecutionHost::Service);
-        Ok(())
+        self.move_execution_host(ExecutionHost::Service, false)
+            .await
     }
 
     pub async fn move_execution_host(
@@ -792,11 +787,52 @@ impl CoreLifecycleWorkflow {
         host: ExecutionHost,
         converge: bool,
     ) -> anyhow::Result<()> {
-        if host == ExecutionHost::Service && !converge {
-            return self.adopt_ready_service().await;
-        }
-        self.core.move_execution_host(host, converge).await?;
-        self.recovery.lock().follow_host(host);
+        let (Some(shared), Some(local_runtime), Some((operations, uncertain))) = (
+            self.shared_core.clone(),
+            self.runtime_host.clone(),
+            self.core.local_operations(),
+        ) else {
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                self.core.move_execution_host(host, converge).await?;
+                self.follow_host(host);
+                return Ok(());
+            }
+            #[cfg(not(any(test, feature = "test-support")))]
+            anyhow::bail!("Core execution host is unavailable");
+        };
+        operations
+            .run(
+                &uncertain,
+                || self.outcome_uncertain(),
+                || {
+                    if let Some(ports) = &self.ports {
+                        ports.invalidate();
+                    }
+                },
+                "startup execution host selection",
+                async move {
+                    let mut core = shared.lock().await;
+                    core.consume_settled_action()
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                    let began = local_runtime.begin_execution_transition(host);
+                    let report = if host == ExecutionHost::Service && !converge {
+                        core.adopt_service_host().await
+                    } else {
+                        core.change_execution_host(host).await
+                    };
+                    if let Err(failure) = report {
+                        if began && !failure.handoff_started {
+                            local_runtime.cancel_execution_transition();
+                        }
+                        return Err(failure.error.into());
+                    }
+                    local_runtime.select_execution_host(host)
+                },
+            )
+            .await?;
+        self.follow_host(host);
         Ok(())
     }
 
@@ -939,7 +975,7 @@ pub struct ServiceRecovery {
     /// otherwise fire the next one immediately. This is what makes the
     /// interval a floor between attempts rather than between their starts.
     next_attempt: Option<tokio::time::Instant>,
-    // Chimera observes host changes through a compatibility port.
+    // Last observed host distinguishes repeated status notices from handoffs.
     owner: Option<ExecutionHost>,
 }
 
@@ -980,7 +1016,7 @@ impl ServiceRecovery {
     }
 
     pub fn blocks_handoff(&self, endpoint_degraded: bool) -> bool {
-        self.owner == Some(ExecutionHost::Service) && self.armed() && endpoint_degraded
+        self.armed() && endpoint_degraded
     }
 
     pub fn due(&self, endpoint_degraded: bool, closing: bool) -> bool {

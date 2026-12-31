@@ -645,6 +645,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     }
 
     /// Non-converging Service adoption must never start or install a daemon.
+    #[cfg(any(test, feature = "test-support"))]
     async fn move_execution_host(
         &self,
         host: crate::actor_v2::endpoint::ExecutionHost,
