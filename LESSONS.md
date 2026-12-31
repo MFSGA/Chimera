@@ -1735,3 +1735,7 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 ### First country index publication
 
 - During the CoreModeSource port, the first mode report cleared an index that had never been published. Three geo observer tests received None before the initial load completed. Only invalidate the preceding instance when one was already bound. The seven geo observer tests passed after this change, including initial publication, missed writes and failed reloads.
+
+### Window schemas and native dispatch
+
+- Exporting the window handlers introduced duplicate Tauri and Specta macros. Removing the forwarding wrappers made binding freshness pass, but static review of d89f29a0 found that the same command list also fed the native invoke handler. Direct dispatch there would skip the RPC permission and audit path. No live unauthorized call was observed. In 3ce72011 the schema uses the real commands and renamed runtime wrappers retain the original wire names and caller context. Check `window_invocations_use_the_audited_bridge`, `transport_only_registers_call_rpc`, `migrated_native_commands_are_desktop_only` and `typescript_bindings_are_fresh` together. All four passed.
