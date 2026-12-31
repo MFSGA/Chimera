@@ -28,7 +28,7 @@ chimera-sync-opendal = { path = "../chimera-sync-opendal", default-features = fa
 boa_engine = { workspace = true, optional = true }
 boa_utils = { path = "../boa_utils", optional = true }
 async-fs = {version = "2", optional = true}
-postcard = {version = "1", features=["use-std"], optional = true}
+postcard = {version = "1", features= ["use-std"], optional = true}
 mime = {version = "0.3", optional = true}
 chimera-owner-support = { path = "../chimera-owner-support" }
 chimera-logging = { path = "../chimera-runtime/crates/chimera-logging", features = ["specta"] }
