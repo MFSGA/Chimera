@@ -245,6 +245,7 @@ pub struct ChimeraAppConfig {
     pub core_run_intent: CoreRunIntent,
     #[serde(default)]
     #[specta(skip)]
+    #[patch(attribute(specta(skip)))]
     pub core_variants: std::collections::BTreeMap<ClashCore, std::collections::BTreeSet<String>>,
 
     /// hotkey map, formatted as `{func},{key}`

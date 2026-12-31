@@ -142,7 +142,10 @@ impl ChimeraClient {
         )
     }
 
-    pub async fn inspect_core_catalog(&self, http: &reqwest::Client) -> Result<Vec<CatalogSlot>> {
+    pub async fn inspect_core_catalog(&self) -> Result<Vec<CatalogSlot>> {
+        self.catalog_slots(None).await
+    }
+    pub async fn catalog_slots(&self, http: Option<&reqwest::Client>) -> Result<Vec<CatalogSlot>> {
         let Some(catalog) = self.cached_catalog().await? else {
             return Ok(Vec::new());
         };
@@ -186,7 +189,11 @@ impl ChimeraClient {
                 blocked: chosen.map_or(Some(BlockReason::UnsupportedSlot), |v| v.blocked),
             };
             // The legacy version-only interface cannot represent a deferred build.
-            if summary.version.is_none() && summary.blocked.is_none() && core.is_alpha() {
+            if let Some(http) = http
+                && summary.version.is_none()
+                && summary.blocked.is_none()
+                && core.is_alpha()
+            {
                 match catalog
                     .plan_core(
                         http,

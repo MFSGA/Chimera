@@ -281,14 +281,14 @@ macro_rules! command_list {
             crate::ipc::clear_core_logs,
             crate::ipc::traffic::connections::subscribe_clash_connection_details,
             crate::ipc::traffic::connections::unsubscribe_clash_connection_details,
-            crate::ipc::get_app_update_state,
-            crate::ipc::get_app_update_changelog,
+            crate::ipc::system::update::get_app_update_state,
+            crate::ipc::system::update::get_app_update_changelog,
             crate::ipc::get_release_channel,
-            crate::ipc::check_app_update,
-            crate::ipc::download_app_update,
-            crate::ipc::cancel_app_update_download,
-            crate::ipc::install_app_update,
-            crate::ipc::discard_app_update_package,
+            crate::ipc::system::update::check_app_update,
+            crate::ipc::system::update::download_app_update,
+            crate::ipc::system::update::cancel_app_update_download,
+            crate::ipc::system::update::install_app_update,
+            crate::ipc::system::update::discard_app_update_package,
             crate::ipc::set_release_channel,
             crate::ipc::is_portable,
             crate::ipc::is_appimage,
@@ -315,11 +315,13 @@ macro_rules! command_list {
             crate::ipc::system::core::open_core_dir,
             crate::ipc::system::os::open_logs_dir,
             crate::ipc::system::core::get_core_version,
-            crate::ipc::update_core,
+            crate::ipc::system::core::update_core,
+ crate::ipc::system::core::set_core_variant,
+crate::ipc::system::update::get_app_update_summary,
             crate::ipc::restart_sidecar,
             crate::ipc::stop_core,
             crate::ipc::fetch_latest_core_versions,
-            crate::ipc::inspect_updater,
+
             crate::ipc::get_storage_item,
             crate::ipc::set_storage_item,
             crate::ipc::remove_storage_item,
@@ -403,6 +405,8 @@ pub(crate) fn build_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<crate::window::boot::WindowBoot>()
         .typ::<chimera_config::application::NavigationSection>()
         .typ::<chimera_core::client::core_catalog::CoreSlotSummary>()
+        .typ::<chimera_core::client::core_catalog::CatalogSlot>()
+        .typ::<chimera_updater::UpdaterSummary>()
         .typ::<chimera_rpc_protocol::RpcDescribeResponse>()
         .typ::<chimera_config::application::ApplicationSettings>()
         .typ::<chimera_config::profile::ProfilesListing>()

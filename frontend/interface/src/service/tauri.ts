@@ -4,6 +4,7 @@ import {
   type UpdaterSummary,
 } from '../ipc/bindings';
 import { restartCoreSidecar } from '../ipc/core-mutation';
+import { createCommandTransport } from '../ipc/rpc-transport/command-transport';
 import { nativeCommands } from '../ipc/rpc-transport/native';
 import { unwrapResult } from '../utils';
 
@@ -32,7 +33,9 @@ export const getServerPort = async () => {
 export const inspectUpdater = async (
   updaterId: number,
 ): Promise<UpdaterSummary> => {
-  return unwrapResult(await commands.inspectUpdater(updaterId));
+  return createCommandTransport().invoke<UpdaterSummary>('inspect_updater', {
+    updaterId,
+  });
 };
 
 export const getStorageItem = async (key: string) => {

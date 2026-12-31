@@ -1016,24 +1016,6 @@ pub fn get_clash_info(client: State<'_, ChimeraClient>) -> Result<ClashInfo> {
     Ok(client.clash_info())
 }
 
-#[tauri::command]
-#[specta::specta]
-pub async fn get_app_update_state(
-    client: State<'_, ChimeraClient>,
-) -> Result<chimera_core::client::app_update::AppUpdateSnapshot> {
-    Ok(client.get_app_update_state().await?)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn get_app_update_changelog(
-    client: State<'_, ChimeraClient>,
-    from: String,
-    to: String,
-) -> Result<chimera_core::client::app_update::changelog::AppUpdateChangelog> {
-    Ok(client.get_app_update_changelog(&from, &to).await?)
-}
-
 #[derive(Debug, Clone, serde::Serialize, specta::Type)]
 pub struct ReleaseChannelInfo {
     pub current: chimera_config::application::ReleaseChannel,
@@ -1058,46 +1040,6 @@ pub async fn set_release_channel(
     channel: chimera_config::application::ReleaseChannel,
 ) -> Result<MutationOutcome<()>> {
     Ok(client.set_release_channel(channel).await?)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn check_app_update(
-    client: State<'_, ChimeraClient>,
-) -> Result<chimera_core::client::app_update::AppUpdateSnapshot> {
-    Ok(client.check_app_update().await?)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn download_app_update(
-    client: State<'_, ChimeraClient>,
-) -> Result<chimera_core::client::app_update::AppUpdateSnapshot> {
-    Ok(client.download_app_update().await?)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn cancel_app_update_download(
-    client: State<'_, ChimeraClient>,
-) -> Result<chimera_core::client::app_update::AppUpdateSnapshot> {
-    Ok(client.cancel_app_update_download().await?)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn install_app_update(
-    client: State<'_, ChimeraClient>,
-) -> Result<chimera_core::client::app_update::AppUpdateSnapshot> {
-    Ok(client.install_app_update().await?)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn discard_app_update_package(
-    client: State<'_, ChimeraClient>,
-) -> Result<chimera_core::client::app_update::AppUpdateSnapshot> {
-    Ok(client.discard_app_update_package().await?)
 }
 
 #[tauri::command]
@@ -1616,21 +1558,6 @@ fn copy_config_contents(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn update_core(
-    client: State<'_, ChimeraClient>,
-    updater: State<'_, tokio::sync::RwLock<updater::UpdaterManager>>,
-    core_type: chimera::ClashCore,
-) -> Result<usize> {
-    let event_id = updater
-        .write()
-        .await
-        .update_core(&client, &core_type)
-        .await?;
-    Ok(event_id)
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn change_clash_core(
     client: State<'_, ChimeraClient>,
     clash_core: Option<chimera::ClashCore>,
@@ -1678,26 +1605,8 @@ pub async fn fetch_latest_core_versions(
         tracing::warn!(%error,"signed catalog refresh failed");
     }
     let http = updater.catalog_http();
-    let slots = client.inspect_core_catalog(&http).boxed().await?;
+    let slots = client.catalog_slots(Some(&http)).boxed().await?;
     Ok(updater.get_latest_versions(slots))
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn inspect_updater(
-    client: State<'_, ChimeraClient>,
-    updater: State<'_, tokio::sync::RwLock<updater::UpdaterManager>>,
-    updater_id: usize,
-) -> Result<updater::UpdaterSummary> {
-    if updater_id < (1usize << 31) {
-        return Ok(client.inspect_updater(updater_id).await?);
-    }
-    let updater = updater
-        .read()
-        .await
-        .inspect_updater(updater_id)
-        .ok_or_else(|| anyhow!("updater not found"))?;
-    Ok(updater)
 }
 
 #[tauri::command]

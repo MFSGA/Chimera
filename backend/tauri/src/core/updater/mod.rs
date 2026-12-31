@@ -329,20 +329,24 @@ impl UpdaterManager {
         Ok(updater_id)
     }
 
-    pub fn inspect_updater(&self, updater_id: usize) -> Option<UpdaterSummary> {
-        let updater = self.instances.get(&updater_id)?;
-        let report = updater.get_report();
-        if matches!(
-            report.state,
-            instance::UpdaterState::Done | instance::UpdaterState::Failed(_)
-        ) {
-            let map = self.instances.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                map.remove(&updater_id);
-            });
-        }
-        Some(report)
+    pub fn product_progress(&self) -> Arc<dyn Fn(usize) -> Option<UpdaterSummary> + Send + Sync> {
+        let instances = Arc::downgrade(&self.instances);
+        Arc::new(move |updater_id| {
+            let instances = instances.upgrade()?;
+            let updater = instances.get(&updater_id)?;
+            let report = updater.get_report();
+            if matches!(
+                report.state,
+                instance::UpdaterState::Done | instance::UpdaterState::Failed(_)
+            ) {
+                let map = instances.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    map.remove(&updater_id);
+                });
+            }
+            Some(report)
+        })
     }
 }
 

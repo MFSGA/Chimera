@@ -20,6 +20,7 @@ local-server = [
 ]
 
 [dependencies]
+chimera-updater={path="../chimera-updater"}
 axum = { optional = true, version = '0.8', features = ['ws'] }
 hyper-util = { optional = true, version = '0.1', features = ['server-auto', 'service', 'tokio'] }
 futures = { version = '0.3', optional = true }

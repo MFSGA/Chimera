@@ -62,3 +62,30 @@ mod core_version_tests {
         );
     }
 }
+
+#[chimera_rpc::rpc(expose = [])]
+#[tauri::command]
+#[specta::specta]
+pub async fn set_core_variant(
+    client: State<'_, ChimeraClient>,
+    core_type: ClashCore,
+    tags: std::collections::BTreeSet<String>,
+) -> Result<()> {
+    client.set_core_variant(core_type, tags).await?;
+    Ok(())
+}
+#[chimera_rpc::rpc(optional_capabilities(elevation,presentation),expose=[])]
+#[tauri::command]
+#[specta::specta]
+pub async fn update_core(
+    client: State<'_, crate::client::ChimeraClient>,
+    updater: State<'_, tokio::sync::RwLock<crate::core::updater::UpdaterManager>>,
+    core_type: ClashCore,
+) -> Result<usize> {
+    let event_id = updater
+        .write()
+        .await
+        .update_core(&client, &core_type)
+        .await?;
+    Ok(event_id)
+}

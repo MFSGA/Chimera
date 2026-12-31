@@ -342,9 +342,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         window: Arc::new(LegacyWindowBridge::new(legacy_lock.clone())),
         clash: Arc::new(LegacyClashBridge::new(legacy_lock)),
     };
-    app.manage(tokio::sync::RwLock::new(
-        crate::core::updater::UpdaterManager::new(),
-    ));
+    let product_updater = crate::core::updater::UpdaterManager::new();
     let service_binary = chimera_os::service::service_binary(
         paths
             .app_install_dir()
@@ -615,6 +613,10 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         window,
     }))
     .context(BuildClientSnafu)?;
+    client
+        .install_product_progress(product_updater.product_progress())
+        .context(BuildClientSnafu)?;
+    app.manage(tokio::sync::RwLock::new(product_updater));
     // The tray menu and the first window render with the process locale, so
     // the configured language replaces the system default before either exists.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

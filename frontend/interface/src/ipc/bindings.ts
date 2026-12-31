@@ -494,11 +494,11 @@ export const commands = {
     typedError<null, string>(__TAURI_INVOKE('clear_proxy_fixed', { group })),
   changeClashCore: (
     clashCore:
-      | 'clash'
-      | 'clash-premium'
       | 'clash-rs'
       | 'mihomo'
       | 'clash-meta'
+      | 'clash'
+      | 'clash-premium'
       | 'chimera-client'
       | 'chimera'
       | 'chimera_client'
@@ -748,11 +748,11 @@ export const commands = {
       __TAURI_INVOKE('unsubscribe_clash_connection_details', { id }),
     ),
   getAppUpdateState: () =>
-    typedError<AppUpdateSnapshot, string>(
+    typedError<AppUpdateSnapshot, IpcError_Serialize>(
       __TAURI_INVOKE('get_app_update_state'),
     ),
   getAppUpdateChangelog: (from: string, to: string) =>
-    typedError<AppUpdateChangelog, string>(
+    typedError<AppUpdateChangelog, IpcError_Serialize>(
       __TAURI_INVOKE('get_app_update_changelog', { from, to }),
     ),
   getReleaseChannel: () =>
@@ -760,19 +760,23 @@ export const commands = {
       __TAURI_INVOKE('get_release_channel'),
     ),
   checkAppUpdate: () =>
-    typedError<AppUpdateSnapshot, string>(__TAURI_INVOKE('check_app_update')),
+    typedError<RpcAppUpdateOutcome, IpcError_Serialize>(
+      __TAURI_INVOKE('check_app_update'),
+    ),
   downloadAppUpdate: () =>
-    typedError<AppUpdateSnapshot, string>(
+    typedError<RpcAppUpdateOutcome, IpcError_Serialize>(
       __TAURI_INVOKE('download_app_update'),
     ),
   cancelAppUpdateDownload: () =>
-    typedError<AppUpdateSnapshot, string>(
+    typedError<RpcAppUpdateOutcome, IpcError_Serialize>(
       __TAURI_INVOKE('cancel_app_update_download'),
     ),
   installAppUpdate: () =>
-    typedError<AppUpdateSnapshot, string>(__TAURI_INVOKE('install_app_update')),
+    typedError<RpcAppUpdateOutcome, IpcError_Serialize>(
+      __TAURI_INVOKE('install_app_update'),
+    ),
   discardAppUpdatePackage: () =>
-    typedError<AppUpdateSnapshot, string>(
+    typedError<RpcAppUpdateOutcome, IpcError_Serialize>(
       __TAURI_INVOKE('discard_app_update_package'),
     ),
   setReleaseChannel: (channel: ReleaseChannel) =>
@@ -844,6 +848,18 @@ export const commands = {
     ),
   updateCore: (coreType: ClashCore_Deserialize) =>
     typedError<number, string>(__TAURI_INVOKE('update_core', { coreType })),
+  setCoreVariant: (coreType: ClashCore_Deserialize, tags: string[]) =>
+    typedError<null, string>(
+      __TAURI_INVOKE('set_core_variant', { coreType, tags }),
+    ),
+  /**
+   *  Safe application update phase, progress, and release metadata without raw error diagnostics.
+   *  The full snapshot is [`get_app_update_state`].
+   */
+  getAppUpdateSummary: () =>
+    typedError<AppUpdateSummary, IpcError_Serialize>(
+      __TAURI_INVOKE('get_app_update_summary'),
+    ),
   /**  restart the sidecar */
   restartSidecar: () =>
     typedError<null, string>(__TAURI_INVOKE('restart_sidecar')),
@@ -852,10 +868,6 @@ export const commands = {
   fetchLatestCoreVersions: () =>
     typedError<ManifestVersionLatest, string>(
       __TAURI_INVOKE('fetch_latest_core_versions'),
-    ),
-  inspectUpdater: (updaterId: number) =>
-    typedError<UpdaterSummary, string>(
-      __TAURI_INVOKE('inspect_updater', { updaterId }),
     ),
   getStorageItem: (key: string) =>
     typedError<StorageItem<string>, string>(
@@ -1409,9 +1421,17 @@ export type AppUpdateRelease = {
   body: string | null;
 };
 
+/**  Safe release summary without release note bodies or source endpoints. */
+export type AppUpdateReleaseSummary = {
+  version: string;
+  date: string | null;
+};
+
 export type AppUpdateSnapshot = {
   revision: number;
   phase: AppUpdatePhase;
+  /**  A safe reason only. Declarations and binary hashes stay in the update owner. */
+  core_compatibility: BlockReason | null;
   release: AppUpdateRelease | null;
   downloaded: number;
   total: number | null;
@@ -1424,6 +1444,22 @@ export type AppUpdateSnapshot = {
 };
 
 export type AppUpdateStateChanged = AppUpdateSnapshot;
+
+/**  Safe app-update state summary for callers without `Scope::SensitiveRead`. */
+export type AppUpdateSummary = {
+  revision: number;
+  phase: AppUpdatePhase;
+  /**  A safe reason only. Declarations and binary hashes stay in the update owner. */
+  core_compatibility: BlockReason | null;
+  release: AppUpdateReleaseSummary | null;
+  downloaded: number;
+  total: number | null;
+  speed: number | null;
+  source: UpdateSource | null;
+  has_error: boolean;
+  last_checked_at: string | null;
+  supported: boolean;
+};
 
 /**
  *  A patch of the ordinary preferences.
@@ -1875,6 +1911,39 @@ export type CandidateStage =
   | 'prechecked'
   /**  It took effect, but the files derived from it were not published. */
   | 'applied_unpublished';
+
+export type CatalogSlot = CatalogSlot_Serialize | CatalogSlot_Deserialize;
+
+export type CatalogSlotSummary =
+  CatalogSlotSummary_Serialize | CatalogSlotSummary_Deserialize;
+
+export type CatalogSlotSummary_Deserialize = {
+  core: ClashCore_Deserialize;
+  version: string | null;
+  blocked: BlockReason | null;
+};
+
+export type CatalogSlotSummary_Serialize = {
+  core: ClashCore_Serialize;
+  version: string | null;
+  blocked: BlockReason | null;
+};
+
+export type CatalogSlot_Deserialize = {
+  updated_at: string;
+  summary: CatalogSlotSummary_Deserialize;
+  selected_tags: string[];
+  variants: CoreVariantInfo_Deserialize[];
+};
+
+export type CatalogSlot_Serialize = {
+  updated_at: string;
+  summary: CatalogSlotSummary_Serialize;
+  selected_tags: string[];
+  variants: CoreVariantInfo_Serialize[];
+};
+
+export type ChecksumKind = 'authoritative' | 'parsed' | 'snapshot' | 'none';
 
 /**
  *  Typed application-owned subset of the legacy `verge.yaml` schema.
@@ -2474,11 +2543,11 @@ export type ClashCoreType =
   | 'chimera_client_alpha';
 
 export type ClashCore_Deserialize =
-  | 'clash'
-  | 'clash-premium'
   | 'clash-rs'
   | 'mihomo'
   | 'clash-meta'
+  | 'clash'
+  | 'clash-premium'
   | 'chimera-client'
   | 'chimera'
   | 'chimera_client'
@@ -2487,7 +2556,6 @@ export type ClashCore_Deserialize =
   | 'chimera-client-alpha';
 
 export type ClashCore_Serialize =
-  | 'clash'
   | 'clash-rs'
   | 'mihomo'
   | 'chimera-client'
@@ -2580,6 +2648,25 @@ export type ClashOverridesSettingsPatch_Serialize = {
   'unified-delay'?: ManageableField<boolean> | null;
   'tcp-concurrent'?: ManageableField<boolean> | null;
 };
+
+/**
+ *  Why a Clash read or probe has no result, in a redacted response.
+ *
+ *  The messages are fixed and carry no source: the core's response, the request it failed on and
+ *  the private URLs behind a probe stay out of the error, and the raw diagnostics stay on the
+ *  protected full queries.
+ */
+export type ClashReadError =
+  | { kind: 'settings_unavailable' }
+  | { kind: 'proxies_unavailable' }
+  | { kind: 'unknown_group' }
+  | { kind: 'unknown_proxy' }
+  | { kind: 'delay_test_failed' }
+  | { kind: 'version_unavailable' }
+  | { kind: 'rules_unavailable' }
+  | { kind: 'rule_providers_unavailable' }
+  | { kind: 'proxy_providers_unavailable' }
+  | { kind: 'streams_unavailable' };
 
 export type ClashRule = {
   type: string;
@@ -2824,6 +2911,86 @@ export type CommandEffect =
   /**  Everything else. */
   | 'mutation';
 
+/**  Why a source transaction did not commit. A source wraps this in its domain error. */
+export type CommitAborted = CommitAborted_Serialize | CommitAborted_Deserialize;
+
+/**  Why a source transaction did not commit. A source wraps this in its domain error. */
+export type CommitAborted_Deserialize =
+  /**  The yaml write failed; nothing committed. */
+  | ({
+      kind: 'write_config';
+      /**
+       *  The checked candidate the write was committing, kept for
+       *  inspection in this session.
+       */
+      candidate_snapshot_id: string | null;
+    } & { errors?: never })
+  /**  The write failed and so did the recovery of what the transaction staged. */
+  | ({
+      kind: 'recover_after_write_failure';
+      /**
+       *  The checked candidate the write was committing, kept for
+       *  inspection in this session.
+       */
+      candidate_snapshot_id: string | null;
+    } & { errors?: never })
+  /**  Candidate validation refused the change. */
+  | ({ kind: 'runtime_refused'; errors: RuntimeError_Deserialize[] } & {
+      candidate_snapshot_id?: never;
+    })
+  /**  Candidate validation could not return a verdict. */
+  | ({ kind: 'runtime_failed'; errors: RuntimeError_Deserialize[] } & {
+      candidate_snapshot_id?: never;
+    });
+
+/**  Why a source transaction did not commit. A source wraps this in its domain error. */
+export type CommitAborted_Serialize =
+  /**  The yaml write failed; nothing committed. */
+  | ({
+      kind: 'write_config';
+      /**
+       *  The checked candidate the write was committing, kept for
+       *  inspection in this session.
+       */
+      candidate_snapshot_id?: string | null;
+    } & { errors?: never })
+  /**  The write failed and so did the recovery of what the transaction staged. */
+  | ({
+      kind: 'recover_after_write_failure';
+      /**
+       *  The checked candidate the write was committing, kept for
+       *  inspection in this session.
+       */
+      candidate_snapshot_id?: string | null;
+    } & { errors?: never })
+  /**  Candidate validation refused the change. */
+  | ({ kind: 'runtime_refused'; errors: RuntimeError_Serialize[] } & {
+      candidate_snapshot_id?: never;
+    })
+  /**  Candidate validation could not return a verdict. */
+  | ({ kind: 'runtime_failed'; errors: RuntimeError_Serialize[] } & {
+      candidate_snapshot_id?: never;
+    });
+
+/**
+ *  Why the source transaction failed before a confirmed document commit.
+ *  `WriteConfig` and `RecoverAfterWriteFailure` are the pinned ref's
+ *  CommitAborted classes. The others distinguish Chimera's actual local
+ *  write, preflight ACK, and post-write recovery ownership boundaries.
+ *  The original ReplaceIfVersionError remains the #[source] in ProfilesActor.
+ */
+export type CommitFailureReason =
+  | 'write_config'
+  | 'recover_after_write_failure'
+  | 'local_write'
+  | 'prepare_ack'
+  | 'state_validation'
+  | 'state_recovery'
+  /**  The Core actually validated and rejected the candidate before commit. */
+  | 'runtime_refused'
+  /**  Candidate validation did not return an authoritative verdict. */
+  | 'runtime_failed';
+
 /**
  *  A source commit and its critical runtime outcome. Side effects settle
  *  separately and cannot undo a committed source mutation.
@@ -2840,6 +3007,8 @@ export type CompletionDto = {
   output: OutputDto;
   journal: JournalDto;
 };
+
+export type CompositionMemberRole = 'base' | 'contributor';
 
 /**  A profile that can produce a complete config and can be selected by current. */
 export type ConfigDefinition =
@@ -2877,8 +3046,353 @@ export type ConfigDefinition_Serialize =
       transforms?: ProfileId[];
     } & { source?: never });
 
+/**  Which source domain a mutation belongs to. */
+export type ConfigDomain = 'application' | 'clash' | 'profiles';
+
 /**  Open response value; mutation and subscription enums remain closed. */
 export type ConfigEnum<T> = T | string;
+
+export type ConfigError = ConfigError_Serialize | ConfigError_Deserialize;
+
+export type ConfigError_Deserialize =
+  /**  A nightly build keeps its channel. */
+  | ({ kind: 'leave_nightly_channel'; to: ReleaseChannel } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'invalid_update_sources'; reason: string } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'invalid_core_logs'; reason: string } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'invalid_public_ip_probe_sources'; reason: string } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({
+      kind: 'invalid_transparent_proxy';
+      source: TransparentProxyValidationError;
+    } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      reason?: never;
+      to?: never;
+    })
+  | ({ kind: 'transparent_proxy_requires_service_mode' } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      reason?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'invalid_latency_timeout'; reason: string } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'invalid_theme_contrast_level'; reason: string } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'invalid_remote_access'; reason: RemoteAccessError } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'invalid_network_automation'; reason: string } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'validate_hotkeys'; source: HotkeyParseError } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      reason?: never;
+      to?: never;
+    })
+  | ({ kind: 'validate_hotkey_capability' } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      reason?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'workflow_not_ready' } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      reason?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'shutting_down'; domain: ConfigDomain } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      expected?: never;
+      reason?: never;
+      source?: never;
+      to?: never;
+    })
+  /**  The owner's mailbox is closed, or it dropped the reply. */
+  | ({ kind: 'owner_stopped'; domain: ConfigDomain } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      expected?: never;
+      reason?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({
+      kind: 'version_conflict';
+      domain: ConfigDomain;
+      expected: number;
+      actual: number;
+      /**
+       *  The checked candidate the change failed to commit, kept for
+       *  inspection in this session.
+       */
+      candidate_snapshot_id: string | null;
+    } & { reason?: never; source?: never; to?: never })
+  | ({
+      kind: 'commit';
+      domain: ConfigDomain;
+      source: CommitAborted_Deserialize;
+    } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      expected?: never;
+      reason?: never;
+      to?: never;
+    })
+  | ({ kind: 'persist_session_state' } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      reason?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'session_state_stopped' } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      reason?: never;
+      source?: never;
+      to?: never;
+    });
+
+export type ConfigError_Serialize =
+  /**  A nightly build keeps its channel. */
+  | ({ kind: 'leave_nightly_channel'; to: ReleaseChannel } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'invalid_update_sources'; reason: string } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'invalid_core_logs'; reason: string } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'invalid_public_ip_probe_sources'; reason: string } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({
+      kind: 'invalid_transparent_proxy';
+      source: TransparentProxyValidationError;
+    } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      reason?: never;
+      to?: never;
+    })
+  | ({ kind: 'transparent_proxy_requires_service_mode' } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      reason?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'invalid_latency_timeout'; reason: string } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'invalid_theme_contrast_level'; reason: string } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'invalid_remote_access'; reason: RemoteAccessError } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'invalid_network_automation'; reason: string } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'validate_hotkeys'; source: HotkeyParseError } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      reason?: never;
+      to?: never;
+    })
+  | ({ kind: 'validate_hotkey_capability' } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      reason?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'workflow_not_ready' } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      reason?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'shutting_down'; domain: ConfigDomain } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      expected?: never;
+      reason?: never;
+      source?: never;
+      to?: never;
+    })
+  /**  The owner's mailbox is closed, or it dropped the reply. */
+  | ({ kind: 'owner_stopped'; domain: ConfigDomain } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      expected?: never;
+      reason?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({
+      kind: 'version_conflict';
+      domain: ConfigDomain;
+      expected: number;
+      actual: number;
+      /**
+       *  The checked candidate the change failed to commit, kept for
+       *  inspection in this session.
+       */
+      candidate_snapshot_id?: string | null;
+    } & { reason?: never; source?: never; to?: never })
+  | ({
+      kind: 'commit';
+      domain: ConfigDomain;
+      source: CommitAborted_Serialize;
+    } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      expected?: never;
+      reason?: never;
+      to?: never;
+    })
+  | ({ kind: 'persist_session_state' } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      reason?: never;
+      source?: never;
+      to?: never;
+    })
+  | ({ kind: 'session_state_stopped' } & {
+      actual?: never;
+      candidate_snapshot_id?: never;
+      domain?: never;
+      expected?: never;
+      reason?: never;
+      source?: never;
+      to?: never;
+    });
 
 /**  Why a config pipeline is being executed. */
 export type ConfigExecutionRole =
@@ -3210,6 +3724,79 @@ export type CoreControllerInfo =
   | ({ UnixSocket: string } & { Http?: never; NamedPipe?: never })
   | ({ Http: string } & { NamedPipe?: never; UnixSocket?: never });
 
+export type CoreErrorKind =
+  | 'native_store_unavailable'
+  /**  The operation needs a running core and there is none. */
+  | 'not_started'
+  /**  The operation needs a stopped core and one is running. */
+  | 'already_running'
+  /**
+   *  `expected_revision` did not match the running revision. Nothing was
+   *  applied; re-read `/status` for the current one and retry.
+   */
+  | 'revision_conflict'
+  /**
+   *  An epoch whose death could not be confirmed has latched the manager.
+   *  Every lifecycle operation is refused until a `Recover` submission clears it.
+   */
+  | 'quarantined'
+  /**  The core itself rejected the config in a dry run. */
+  | 'config_check_failed'
+  | 'config_not_found'
+  | 'binary_not_found'
+  | 'core_not_ingested'
+  | 'busy'
+  | 'unsupported_slot'
+  | 'binary_hash_mismatch'
+  | 'ingest_rejected'
+  | 'unknown_build'
+  | 'too_old'
+  | 'too_new'
+  /**  The config could not be parsed or canonicalized. */
+  | 'invalid_config'
+  /**
+   *  The config declares no external controller, so the core cannot be
+   *  health-probed.
+   */
+  | 'controller_missing'
+  /**  The apply failed and the previous revision was restored. */
+  | 'apply_failed'
+  /**  The apply failed and so did the rollback: no epoch is running. */
+  | 'apply_rollback_failed'
+  /**  A core process could not be proven dead; the manager is now quarantined. */
+  | 'stop_unconfirmed'
+  /**  The control plane is shutting down and admits no new operations. */
+  | 'shutting_down'
+  /**  The bounded operation queue is full; retry after in-flight work drains. */
+  | 'queue_full'
+  /**
+   *  The `OperationId` was already used with a different payload, or the
+   *  operation cannot run concurrently with one that owns the endpoint
+   *  (for example a host handoff in progress).
+   */
+  | 'operation_conflict'
+  /**
+   *  The control endpoint cannot be reached: transport failure, daemon not
+   *  running, or the endpoint is reconnecting. Retryable by definition.
+   */
+  | 'backend_unavailable'
+  /**
+   *  The control plane itself failed — an executor died or a reply channel
+   *  broke. Not retryable; the host must treat this as fatal.
+   */
+  | 'internal';
+
+/**
+ *  Wire representation of a Core Manager error. Retain the original kind,
+ *  operation id, message, and producer-defined retryability, as upstream does.
+ */
+export type CoreFailure = {
+  kind: CoreErrorKind | null;
+  message: string;
+  retryable: boolean;
+  operation_id: string | null;
+};
+
 export type CoreHealthInfo = {
   state: CoreHealthState;
   changed_at: number;
@@ -3325,6 +3912,19 @@ export type CoreLogQuery = {
   limit: number;
 };
 
+/**
+ *  Why a core log query has no result, in a redacted response.
+ *
+ *  The messages are fixed and carry no source: backend store paths and storage errors stay out of
+ *  the error, and their diagnostics stay on the protected full queries.
+ */
+export type CoreLogReadError =
+  | { kind: 'invalid_request' }
+  | { kind: 'cursor_expired' }
+  | { kind: 'record_gone' }
+  | { kind: 'too_large' }
+  | { kind: 'unavailable' };
+
 export type CoreLogRecord = {
   source: CoreLogSource;
   received_at: number;
@@ -3421,6 +4021,12 @@ export type CoreSlotSummary_Serialize = {
 
 export type CoreSource =
   'bundled' | 'external' | 'managed' | 'missing' | 'invalid';
+
+/**  A failure of locating the binary a core is started from. */
+export type CoreSpecError =
+  | { kind: 'core_block'; core: string; reason: BlockReason }
+  | { kind: 'find_core_binary'; core: string }
+  | { kind: 'invalid_path' };
 
 export type CoreState = 'Running' | { Stopped: string | null };
 
@@ -3600,6 +4206,28 @@ export type CoreStatusSummary = {
 };
 
 export type CoreType = { clash: ClashCoreType } | 'singbox';
+
+export type CoreVariantInfo =
+  CoreVariantInfo_Serialize | CoreVariantInfo_Deserialize;
+
+export type CoreVariantInfo_Deserialize = {
+  tags: ResourceTag_Deserialize[];
+  checksum: ChecksumKind;
+  version: string | null;
+  blocked: BlockReason | null;
+};
+
+export type CoreVariantInfo_Serialize = {
+  tags: ResourceTag_Serialize[];
+  checksum: ChecksumKind;
+  version: string | null;
+  blocked: BlockReason | null;
+};
+
+export type CoreVersionError =
+  | { kind: 'run_core_version'; core: string }
+  | { kind: 'core_version_exit'; core: string }
+  | { kind: 'core_version_not_reported'; core: string };
 
 /**  Request payload for minting a named remote-access bearer token. */
 export type CreateRemoteAccessTokenRequest = {
@@ -3928,6 +4556,10 @@ export type EffectKind =
   | 'widget_logo'
   | 'tray';
 
+export type EffectsError =
+  /**  The owner's mailbox is closed: the app is exiting, or the owner died. */
+  { kind: 'effects_stopped' };
+
 export type EgressAddress = {
   address: string;
   country: string | null;
@@ -3937,6 +4569,18 @@ export type EgressAddress = {
 export type EgressSource =
   | { kind: 'stun'; host: string; port: number; transport: StunTransport }
   | { kind: 'lookup'; provider: IpLookupProvider };
+
+/**  The shell cannot request OS authorization for this action. */
+export type ElevationConsentError = {
+  kind: 'authorize_elevation';
+  operation: ElevationOperation;
+};
+
+/**  The action requesting authorization, never an executable or command string. */
+export type ElevationOperation =
+  | { kind: 'service'; command: ServiceCommand }
+  | { kind: 'dns_flush' }
+  | { kind: 'core_binary_copy' };
 
 export type EndpointConnectivity =
   | { kind: 'connected' }
@@ -3956,6 +4600,12 @@ export type EndpointConnectivitySummary =
   | { kind: 'degraded'; desired: ExecutionHost };
 
 export type EnhancedMode = 'normal' | 'fake-ip' | 'redir-host';
+
+/**
+ *  A filesystem path as it appears in an error. The lossy conversion keeps it
+ *  serializable when the path is not valid UTF-8.
+ */
+export type ErrorPath = string;
 
 /**
  *  Which controller owns the runtime. The app perceives the difference in
@@ -4019,6 +4669,20 @@ export type Filter = {
   from_ms: number | null;
   to_ms: number | null;
   text: string | null;
+};
+
+/**  One policy violation found in the final rendered runtime document. */
+export type FinalArtifactViolation =
+  | { kind: 'root_not_mapping' }
+  | { kind: 'forbidden_top_level_key'; key: string }
+  | { kind: 'forbidden_nested_field'; path: string; reason: string }
+  | { kind: 'non_loopback_bind'; path: string; value: string }
+  | { kind: 'invalid_provider'; section: string; name: string; reason: string };
+
+export type FirstRunCommandError = {
+  kind: 'stale_revision';
+  shown: NoticeRevision;
+  current: NoticeRevision;
 };
 
 export type FirstRunState = FirstRunState_Serialize | FirstRunState_Deserialize;
@@ -4130,6 +4794,51 @@ export type HaltedStep =
   /**  A built-in transform. */
   | { kind: 'builtin_transform'; name: string };
 
+/**
+ *  What a hotkey does. The strings are the on-disk and on-wire identifiers, so
+ *  they are fixed by the configurations users already have.
+ */
+export type HotkeyAction =
+  | 'open_or_close_dashboard'
+  | 'clash_mode_rule'
+  | 'clash_mode_global'
+  | 'clash_mode_direct'
+  | 'clash_mode_script'
+  | 'toggle_system_proxy'
+  | 'enable_system_proxy'
+  | 'disable_system_proxy'
+  | 'toggle_tun_mode'
+  | 'enable_tun_mode'
+  | 'disable_tun_mode'
+  | 'toggle_transparent_proxy'
+  | 'enable_transparent_proxy'
+  | 'disable_transparent_proxy';
+
+/**
+ *  Why a hotkey list could not be accepted. Rejected before anything is
+ *  committed, so every variant names the entry the user has to fix.
+ */
+export type HotkeyParseError =
+  /**  Not the `"<function>,<accelerator>"` shape. */
+  | { kind: 'malformed_entry'; entry: string }
+  | { kind: 'unknown_function'; function: string }
+  /**  A `+` separated accelerator with an empty segment. */
+  | { kind: 'empty_key_segment'; accelerator: string }
+  /**
+   *  The platform's parser refused it; its text, which names the offending
+   *  key, reaches the user only through the copied detail. Boxed because
+   *  this module does not name the plugin.
+   */
+  | { kind: 'unsupported_accelerator'; accelerator: string }
+  | { kind: 'missing_super_key'; accelerator: string }
+  /**  The same accelerator was bound to two functions. */
+  | {
+      kind: 'duplicate_accelerator';
+      accelerator: string;
+      first: HotkeyAction;
+      second: HotkeyAction;
+    };
+
 /**  HTTP listener settings. */
 export type HttpAccessConfig = {
   /**  Master switch. Off by default. */
@@ -4189,6 +4898,12 @@ export type HttpListen =
   | 'lan'
   /**  Every IPv4 interface, accepting connections from anywhere. */
   | 'any';
+
+/**  Why an HTTP server query or setting change could not be performed. */
+export type HttpServerControlError =
+  | { kind: 'read_status_unsupported' }
+  | { kind: 'change_unsupported' }
+  | { kind: 'read_status' };
 
 /**  Why the listener is not running although the settings ask for it. */
 export type HttpServerFault =
@@ -4483,6 +5198,23 @@ export type ImportSignal =
   /**  Lines that read as the script language. */
   | 'script_syntax';
 
+/**  A failure of installing a downloaded core binary over the installed one. */
+export type InstallCoreBinaryError =
+  | {
+      kind: 'authorize_core_copy';
+      core: string;
+      destination: ErrorPath;
+      source: ElevationConsentError;
+    }
+  | { kind: 'start_elevated_copy'; core: string; destination: ErrorPath }
+  | {
+      kind: 'elevated_copy_failed';
+      core: string;
+      destination: ErrorPath;
+      exit_code: number | null;
+    }
+  | { kind: 'path_not_utf8'; path: ErrorPath };
+
 /**  The link type of the primary network interface. */
 export type InterfaceKind = 'wifi' | 'ethernet' | 'other';
 
@@ -4498,6 +5230,72 @@ export type IpLookupProviderInfo = {
   provider: IpLookupProvider;
   ipv4_url: string;
   ipv6_url: string;
+};
+
+/**  A failed command as the frontend receives it. */
+export type IpcError = IpcError_Serialize | IpcError_Deserialize;
+
+/**  The domain a command failed in. A domain joins once its errors are typed. */
+export type IpcErrorKind = IpcErrorKind_Serialize | IpcErrorKind_Deserialize;
+
+/**  The domain a command failed in. A domain joins once its errors are typed. */
+export type IpcErrorKind_Deserialize =
+  /**  Not classified into a domain; only `message` describes it. */
+  | ({ domain: 'unknown' } & { error?: never })
+  | { domain: 'profiles'; error: ProfileFailure_Deserialize }
+  | { domain: 'runtime'; error: RuntimeError_Deserialize }
+  | { domain: 'config'; error: ConfigError_Deserialize }
+  | { domain: 'storage'; error: StorageOperationError }
+  | { domain: 'system_dns'; error: SystemDnsError }
+  | { domain: 'system_proxy'; error: OsProxyError }
+  | { domain: 'effects'; error: EffectsError }
+  | { domain: 'http_server'; error: HttpServerControlError }
+  | { domain: 'local_socket'; error: LocalSocketControlError }
+  | { domain: 'clash_read'; error: ClashReadError }
+  | { domain: 'core_log_read'; error: CoreLogReadError }
+  | { domain: 'profile_sync_read'; error: ProfileSyncReadError }
+  | { domain: 'first_run'; error: FirstRunCommandError }
+  /**  Exhaustive public classification for redacted responses. */
+  | { domain: 'public'; error: PublicFailure_Deserialize };
+
+/**  The domain a command failed in. A domain joins once its errors are typed. */
+export type IpcErrorKind_Serialize =
+  /**  Not classified into a domain; only `message` describes it. */
+  | ({ domain: 'unknown' } & { error?: never })
+  | { domain: 'profiles'; error: ProfileFailure_Serialize }
+  | { domain: 'runtime'; error: RuntimeError_Serialize }
+  | { domain: 'config'; error: ConfigError_Serialize }
+  | { domain: 'storage'; error: StorageOperationError }
+  | { domain: 'system_dns'; error: SystemDnsError }
+  | { domain: 'system_proxy'; error: OsProxyError }
+  | { domain: 'effects'; error: EffectsError }
+  | { domain: 'http_server'; error: HttpServerControlError }
+  | { domain: 'local_socket'; error: LocalSocketControlError }
+  | { domain: 'clash_read'; error: ClashReadError }
+  | { domain: 'core_log_read'; error: CoreLogReadError }
+  | { domain: 'profile_sync_read'; error: ProfileSyncReadError }
+  | { domain: 'first_run'; error: FirstRunCommandError }
+  /**  Exhaustive public classification for redacted responses. */
+  | { domain: 'public'; error: PublicFailure_Serialize };
+
+/**  A failed command as the frontend receives it. */
+export type IpcError_Deserialize = {
+  /**  The domain failure; the frontend localizes it. */
+  kind: IpcErrorKind_Deserialize;
+  /**  The error's own message, shown when `kind` cannot be localized. */
+  message: string;
+  /**  The original error, copied by the user for diagnosis when permitted. */
+  detail?: string | null;
+};
+
+/**  A failed command as the frontend receives it. */
+export type IpcError_Serialize = {
+  /**  The domain failure; the frontend localizes it. */
+  kind: IpcErrorKind_Serialize;
+  /**  The error's own message, shown when `kind` cannot be localized. */
+  message: string;
+  /**  The original error, copied by the user for diagnosis when permitted. */
+  detail?: string | null;
 };
 
 export type IpsbResponse = {
@@ -4598,6 +5396,12 @@ export type LocalSocketAccessConfig = {
   /**  Master switch. Off by default. */
   enabled?: boolean;
 };
+
+/**  Why a local-socket query or setting change could not be performed. */
+export type LocalSocketControlError =
+  | { kind: 'read_status_unsupported' }
+  | { kind: 'change_unsupported' }
+  | { kind: 'read_status' };
 
 /**  Why the listener is not running although the settings ask for it. */
 export type LocalSocketFault =
@@ -4832,7 +5636,6 @@ export type ManifestVersionLatest = {
   chimera_client: string;
   chimera_client_alpha?: string;
   clash_rs_alpha: string;
-  clash_premium: string;
 };
 
 /**  What a rule does to one capture mechanism when it starts to apply. */
@@ -5137,6 +5940,15 @@ export type OperatorTag =
       };
     };
 
+/**
+ *  Why the platform proxy settings could not be read or written. The platform's
+ *  own error stays in `source`, boxed because this module does not name the
+ *  crate that produced it; it reaches the user through the copied detail.
+ */
+export type OsProxyError =
+  | { kind: 'read_os_proxy' }
+  | { kind: 'write_os_proxy'; enable: boolean; host: string; port: number };
+
 export type OutcomeDto =
   | { kind: 'succeeded' }
   | { kind: 'failed'; code: string; message: string }
@@ -5195,12 +6007,29 @@ export type Permission = {
   access: Access;
 };
 
+export type PickPortError =
+  { kind: 'port_not_available'; port: number } | { kind: 'no_open_port' };
+
 /**  Where and why a stopped build stopped. */
 export type PipelineHalt = {
   /**  `None` when no step can be named, such as for an internal error. */
   step: HaltedStep | null;
   reason: string;
 };
+
+/**  The port a resolution was picking for. */
+export type PortField =
+  'mixed' | 'http' | 'socks' | 'redir' | 'tproxy' | 'external_controller';
+
+/**  A failure of resolving the ports a candidate runtime would bind. */
+export type PortResolveError =
+  | { kind: 'resolve_port'; field: PortField; source: PickPortError }
+  | {
+      kind: 'port_conflict';
+      first: PortField;
+      second: PortField;
+      port: number;
+    };
 
 export type PortStrategy = {
   /**  外部控制器端口策略类型 */
@@ -5317,6 +6146,655 @@ export type ProfileDocument_Serialize = {
   proxy_group_layouts?: { [key in ProfileId]: ProxyGroupLayout };
   items: ProfileItem_Serialize[];
 };
+
+export type ProfileFailure =
+  ProfileFailure_Serialize | ProfileFailure_Deserialize;
+
+export type ProfileFailure_Deserialize =
+  | ({ kind: 'profile_not_found'; uid: ProfileId } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+    })
+  | ({
+      kind: 'profile_in_use';
+      uid: ProfileId;
+      referrers: ProfileId[];
+      current: boolean;
+      global_transforms: boolean;
+    } & {
+      actual?: never;
+      cleanup?: never;
+      errors?: never;
+      expected?: never;
+      got?: never;
+      reason?: never;
+    })
+  | ({ kind: 'reorder_list_size_mismatch'; expected: number; got: number } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      global_transforms?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'reorder_list_duplicate'; uid: ProfileId } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+    })
+  | ({ kind: 'validation_failed'; errors: ProfileValidationError[] } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({
+      kind: 'version_conflict';
+      expected: number;
+      actual: number;
+      /**  Chimera retains a failed pre-commit staging cleanup separately. */
+      cleanup: string | null;
+    } & {
+      current?: never;
+      errors?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'revision_overflow' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  /**
+   *  Only returned when an actual conditional-write error supplied a
+   *  concrete source category; no source or cleanup object is fabricated.
+   */
+  | ({ kind: 'commit'; reason: CommitFailureReason } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'profile_has_no_file' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'not_a_remote_profile' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'profile_file_not_writable'; uid: ProfileId } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+    })
+  | ({ kind: 'profile_id_collision'; uid: ProfileId } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+    })
+  | ({ kind: 'refresh_in_progress'; uid: ProfileId } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+    })
+  | ({ kind: 'profile_deleted_during_refresh'; uid: ProfileId } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+    })
+  | ({ kind: 'profile_changed_during_refresh'; uid: ProfileId } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+    })
+  | ({ kind: 'fingerprint_definition'; uid: ProfileId } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+    })
+  | ({ kind: 'refresh_failed' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'import_failed' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'persist' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'runtime_check' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'source_transaction' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'materialization_failed' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'fetch_subscription_failed' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'profile_content_rejected' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'rpc' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'profile_sync_jobs' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'shutting_down' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    });
+
+export type ProfileFailure_Serialize =
+  | ({ kind: 'profile_not_found'; uid: ProfileId } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+    })
+  | ({
+      kind: 'profile_in_use';
+      uid: ProfileId;
+      referrers: ProfileId[];
+      current: boolean;
+      global_transforms: boolean;
+    } & {
+      actual?: never;
+      cleanup?: never;
+      errors?: never;
+      expected?: never;
+      got?: never;
+      reason?: never;
+    })
+  | ({ kind: 'reorder_list_size_mismatch'; expected: number; got: number } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      global_transforms?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'reorder_list_duplicate'; uid: ProfileId } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+    })
+  | ({ kind: 'validation_failed'; errors: ProfileValidationError[] } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({
+      kind: 'version_conflict';
+      expected: number;
+      actual: number;
+      /**  Chimera retains a failed pre-commit staging cleanup separately. */
+      cleanup?: string | null;
+    } & {
+      current?: never;
+      errors?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'revision_overflow' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  /**
+   *  Only returned when an actual conditional-write error supplied a
+   *  concrete source category; no source or cleanup object is fabricated.
+   */
+  | ({ kind: 'commit'; reason: CommitFailureReason } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'profile_has_no_file' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'not_a_remote_profile' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'profile_file_not_writable'; uid: ProfileId } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+    })
+  | ({ kind: 'profile_id_collision'; uid: ProfileId } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+    })
+  | ({ kind: 'refresh_in_progress'; uid: ProfileId } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+    })
+  | ({ kind: 'profile_deleted_during_refresh'; uid: ProfileId } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+    })
+  | ({ kind: 'profile_changed_during_refresh'; uid: ProfileId } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+    })
+  | ({ kind: 'fingerprint_definition'; uid: ProfileId } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+    })
+  | ({ kind: 'refresh_failed' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'import_failed' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'persist' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'runtime_check' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'source_transaction' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'materialization_failed' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'fetch_subscription_failed' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'profile_content_rejected' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'rpc' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'profile_sync_jobs' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    })
+  | ({ kind: 'shutting_down' } & {
+      actual?: never;
+      cleanup?: never;
+      current?: never;
+      errors?: never;
+      expected?: never;
+      global_transforms?: never;
+      got?: never;
+      reason?: never;
+      referrers?: never;
+      uid?: never;
+    });
 
 /**  The desktop application's choice of program for opening a profile file. */
 export type ProfileFileOpener =
@@ -5639,6 +7117,18 @@ export type ProfileSubscriptionInfo = {
   expire?: number | null;
 };
 
+/**
+ *  Why a profile's sync status or run history has no result, in a redacted response.
+ *
+ *  The messages are fixed and carry no source: the journal, the scheduler and the adapters stay
+ *  out of the error, and their diagnostics stay on the protected full queries.
+ */
+export type ProfileSyncReadError =
+  | { kind: 'unknown_profile' }
+  | { kind: 'not_remote' }
+  | { kind: 'invalid_cursor' }
+  | { kind: 'unavailable' };
+
 export type ProfileSyncStatus =
   ProfileSyncStatus_Serialize | ProfileSyncStatus_Deserialize;
 
@@ -5692,6 +7182,882 @@ export type ProfileUrlProbe = {
    */
   content: string;
 };
+
+export type ProfileValidationError =
+  | ({
+      ExternalProfileDisabled: {
+        profile: ProfileId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      ItemKeyMismatch: {
+        key: ProfileId;
+        item_uid: ProfileId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({ CurrentNotFound: ProfileId } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({ CurrentNotConfig: ProfileId } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      TransformTargetNotFound: {
+        owner: TransformOwner;
+        target: ProfileId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      TransformTargetNotTransform: {
+        owner: TransformOwner;
+        target: ProfileId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      EmptyCompositionConfig: {
+        composition: ProfileId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      CompositionSelfReference: {
+        composition: ProfileId;
+        role: CompositionMemberRole;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      CompositionMemberNotFound: {
+        composition: ProfileId;
+        role: CompositionMemberRole;
+        profile: ProfileId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      CompositionMemberNotDirectFileConfig: {
+        composition: ProfileId;
+        role: CompositionMemberRole;
+        profile: ProfileId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      CompositionBaseAlsoContributor: {
+        composition: ProfileId;
+        profile: ProfileId;
+      };
+    } & {
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      CompositionDuplicateContributor: {
+        composition: ProfileId;
+        profile: ProfileId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      DuplicateMaterializedFile: {
+        file: ManagedProfilePath;
+        first: ProfileId;
+        second: ProfileId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      UnsupportedRemoteUrlScheme: {
+        profile: ProfileId;
+        scheme: string;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+    })
+  | ({
+      FolderDuplicateId: {
+        id: FolderId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      FolderNameEmpty: {
+        id: FolderId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      FolderMemberNotFound: {
+        folder: FolderId;
+        profile: ProfileId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      FolderMemberNotConfig: {
+        folder: FolderId;
+        profile: ProfileId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      FolderMemberDuplicate: {
+        profile: ProfileId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      FolderNotFound: {
+        id: FolderId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      LayoutMissingProfile: {
+        profile: ProfileId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      LayoutUnknownProfile: {
+        profile: ProfileId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      ProxyGroupLayoutProfileNotConfig: {
+        profile: ProfileId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      ProxyGroupFolderDuplicateId: {
+        profile: ProfileId;
+        id: FolderId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      ProxyGroupFolderNameEmpty: {
+        profile: ProfileId;
+        id: FolderId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      ProxyGroupNameEmpty: {
+        profile: ProfileId;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupDuplicate?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    })
+  | ({
+      ProxyGroupDuplicate: {
+        profile: ProfileId;
+        name: string;
+      };
+    } & {
+      CompositionBaseAlsoContributor?: never;
+      CompositionDuplicateContributor?: never;
+      CompositionMemberNotDirectFileConfig?: never;
+      CompositionMemberNotFound?: never;
+      CompositionSelfReference?: never;
+      CurrentNotConfig?: never;
+      CurrentNotFound?: never;
+      DuplicateMaterializedFile?: never;
+      EmptyCompositionConfig?: never;
+      ExternalProfileDisabled?: never;
+      FolderDuplicateId?: never;
+      FolderMemberDuplicate?: never;
+      FolderMemberNotConfig?: never;
+      FolderMemberNotFound?: never;
+      FolderNameEmpty?: never;
+      FolderNotFound?: never;
+      ItemKeyMismatch?: never;
+      LayoutMissingProfile?: never;
+      LayoutUnknownProfile?: never;
+      ProxyGroupFolderDuplicateId?: never;
+      ProxyGroupFolderNameEmpty?: never;
+      ProxyGroupLayoutProfileNotConfig?: never;
+      ProxyGroupNameEmpty?: never;
+      TransformTargetNotFound?: never;
+      TransformTargetNotTransform?: never;
+      UnsupportedRemoteUrlScheme?: never;
+    });
 
 /**  The secret-free view of [`Profiles`]. */
 export type ProfilesListing =
@@ -6023,6 +8389,1265 @@ export type Proxy_Serialize = {
   provider: string | null;
 };
 
+/**  Safe public Clash read error discriminant. */
+export type PublicClashReadError =
+  | { kind: 'unknown_proxy' }
+  | { kind: 'settings_unavailable' }
+  | { kind: 'proxies_unavailable' }
+  | { kind: 'unknown_group' }
+  | { kind: 'delay_test_failed' }
+  | { kind: 'version_unavailable' }
+  | { kind: 'rules_unavailable' }
+  | { kind: 'rule_providers_unavailable' }
+  | { kind: 'proxy_providers_unavailable' }
+  | { kind: 'streams_unavailable' };
+
+/**  Safe public commit-aborted decision metadata. */
+export type PublicCommitAborted =
+  PublicCommitAborted_Serialize | PublicCommitAborted_Deserialize;
+
+/**  Public commit abort phase discriminant. */
+export type PublicCommitAbortedKind =
+  | 'write_config'
+  | 'recover_after_write_failure'
+  | 'runtime_refused'
+  | 'runtime_failed'
+  | 'local_write'
+  | 'prepare_ack'
+  | 'state_validation'
+  | 'state_recovery';
+
+/**  Safe public commit-aborted decision metadata. */
+export type PublicCommitAborted_Deserialize = {
+  kind: PublicCommitAbortedKind;
+  runtime_causes?: PublicRuntimeError_Deserialize[];
+};
+
+/**  Safe public commit-aborted decision metadata. */
+export type PublicCommitAborted_Serialize = {
+  kind: PublicCommitAbortedKind;
+  runtime_causes?: PublicRuntimeError_Serialize[];
+};
+
+/**  Safe public configuration error for callers without `SensitiveRead`. */
+export type PublicConfigError =
+  PublicConfigError_Serialize | PublicConfigError_Deserialize;
+
+/**  Safe public configuration error for callers without `SensitiveRead`. */
+export type PublicConfigError_Deserialize =
+  | ({ kind: 'invalid_theme_contrast_level' } & {
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'leave_nightly_channel' } & { reason?: never; source?: never })
+  | ({ kind: 'invalid_update_sources' } & { reason?: never; source?: never })
+  | ({ kind: 'invalid_core_logs' } & { reason?: never; source?: never })
+  | ({ kind: 'invalid_public_ip_probe_sources' } & {
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'invalid_latency_timeout' } & { reason?: never; source?: never })
+  | ({ kind: 'invalid_remote_access'; reason: PublicRemoteAccessErrorKind } & {
+      source?: never;
+    })
+  /**
+   *  A network rule was refused. The reason names rules, Wi-Fi names and gateway addresses, so
+   *  a caller without `SensitiveRead` learns only that the policy was invalid.
+   */
+  | ({ kind: 'invalid_network_automation' } & {
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'validate_hotkey_capability' } & {
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'validate_hotkeys'; reason: PublicHotkeyErrorKind } & {
+      source?: never;
+    })
+  | ({ kind: 'workflow_not_ready' } & { reason?: never; source?: never })
+  | ({ kind: 'shutting_down' } & { reason?: never; source?: never })
+  | ({ kind: 'owner_stopped' } & { reason?: never; source?: never })
+  | ({ kind: 'session_state_stopped' } & { reason?: never; source?: never })
+  | ({
+      kind: 'invalid_transparent_proxy';
+      reason: PublicTransparentProxyValidationKind;
+    } & { source?: never })
+  | ({ kind: 'transparent_proxy_requires_service_mode' } & {
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'version_conflict' } & { reason?: never; source?: never })
+  | ({ kind: 'commit'; source: PublicCommitAborted_Deserialize } & {
+      reason?: never;
+    })
+  | ({ kind: 'persist_session_state' } & { reason?: never; source?: never });
+
+/**  Safe public configuration error for callers without `SensitiveRead`. */
+export type PublicConfigError_Serialize =
+  | ({ kind: 'invalid_theme_contrast_level' } & {
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'leave_nightly_channel' } & { reason?: never; source?: never })
+  | ({ kind: 'invalid_update_sources' } & { reason?: never; source?: never })
+  | ({ kind: 'invalid_core_logs' } & { reason?: never; source?: never })
+  | ({ kind: 'invalid_public_ip_probe_sources' } & {
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'invalid_latency_timeout' } & { reason?: never; source?: never })
+  | ({ kind: 'invalid_remote_access'; reason: PublicRemoteAccessErrorKind } & {
+      source?: never;
+    })
+  /**
+   *  A network rule was refused. The reason names rules, Wi-Fi names and gateway addresses, so
+   *  a caller without `SensitiveRead` learns only that the policy was invalid.
+   */
+  | ({ kind: 'invalid_network_automation' } & {
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'validate_hotkey_capability' } & {
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'validate_hotkeys'; reason: PublicHotkeyErrorKind } & {
+      source?: never;
+    })
+  | ({ kind: 'workflow_not_ready' } & { reason?: never; source?: never })
+  | ({ kind: 'shutting_down' } & { reason?: never; source?: never })
+  | ({ kind: 'owner_stopped' } & { reason?: never; source?: never })
+  | ({ kind: 'session_state_stopped' } & { reason?: never; source?: never })
+  | ({
+      kind: 'invalid_transparent_proxy';
+      reason: PublicTransparentProxyValidationKind;
+    } & { source?: never })
+  | ({ kind: 'transparent_proxy_requires_service_mode' } & {
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'version_conflict' } & { reason?: never; source?: never })
+  | ({ kind: 'commit'; source: PublicCommitAborted_Serialize } & {
+      reason?: never;
+    })
+  | ({ kind: 'persist_session_state' } & { reason?: never; source?: never });
+
+/**  Safe public core log read/clear error discriminant. */
+export type PublicCoreLogReadError =
+  | { kind: 'invalid_request' }
+  | { kind: 'cursor_expired' }
+  | { kind: 'record_gone' }
+  | { kind: 'too_large' }
+  | { kind: 'unavailable' };
+
+/**  Safe public side-effects error discriminant. */
+export type PublicEffectsError = { kind: 'effects_stopped' };
+
+/**  Exhaustive public classification for a failed command when the response is redacted. */
+export type PublicFailure = PublicFailure_Serialize | PublicFailure_Deserialize;
+
+/**  Exhaustive public classification for a failed command when the response is redacted. */
+export type PublicFailure_Deserialize =
+  | { domain: 'profiles'; error: PublicProfilesError_Deserialize }
+  | { domain: 'runtime'; error: PublicRuntimeError_Deserialize }
+  | { domain: 'config'; error: PublicConfigError_Deserialize }
+  | { domain: 'storage'; error: PublicStorageError }
+  | { domain: 'system_dns'; error: PublicSystemDnsError }
+  | { domain: 'system_proxy'; error: PublicOsProxyError }
+  | { domain: 'effects'; error: PublicEffectsError }
+  | { domain: 'http_server'; error: PublicHttpServerError }
+  | { domain: 'local_socket'; error: PublicLocalSocketError }
+  | { domain: 'clash_read'; error: PublicClashReadError }
+  | { domain: 'core_log_read'; error: PublicCoreLogReadError }
+  | { domain: 'profile_sync_read'; error: PublicProfileSyncReadError }
+  | { domain: 'first_run'; error: FirstRunCommandError }
+  | {
+      domain: 'core';
+      error: {
+        kind: CoreErrorKind;
+      };
+    };
+
+/**  Exhaustive public classification for a failed command when the response is redacted. */
+export type PublicFailure_Serialize =
+  | { domain: 'profiles'; error: PublicProfilesError_Serialize }
+  | { domain: 'runtime'; error: PublicRuntimeError_Serialize }
+  | { domain: 'config'; error: PublicConfigError_Serialize }
+  | { domain: 'storage'; error: PublicStorageError }
+  | { domain: 'system_dns'; error: PublicSystemDnsError }
+  | { domain: 'system_proxy'; error: PublicOsProxyError }
+  | { domain: 'effects'; error: PublicEffectsError }
+  | { domain: 'http_server'; error: PublicHttpServerError }
+  | { domain: 'local_socket'; error: PublicLocalSocketError }
+  | { domain: 'clash_read'; error: PublicClashReadError }
+  | { domain: 'core_log_read'; error: PublicCoreLogReadError }
+  | { domain: 'profile_sync_read'; error: PublicProfileSyncReadError }
+  | { domain: 'first_run'; error: FirstRunCommandError }
+  | {
+      domain: 'core';
+      error: {
+        kind: CoreErrorKind;
+      };
+    };
+
+/**  Safe public hotkey parse rejection discriminant without binding strings. */
+export type PublicHotkeyErrorKind =
+  | 'malformed_entry'
+  | 'unknown_function'
+  | 'empty_key_segment'
+  | 'unsupported_accelerator'
+  | 'missing_super_key'
+  | 'duplicate_accelerator';
+
+/**  Safe public HTTP server control error discriminant. */
+export type PublicHttpServerError =
+  | { kind: 'read_status_unsupported' }
+  | { kind: 'change_unsupported' }
+  | { kind: 'read_status' };
+
+/**  Safe public core binary installation discriminant without filesystem paths. */
+export type PublicInstallCoreBinaryKind =
+  | PublicInstallCoreBinaryKind_Serialize
+  | PublicInstallCoreBinaryKind_Deserialize;
+
+/**  Safe public core binary installation discriminant without filesystem paths. */
+export type PublicInstallCoreBinaryKind_Deserialize =
+  | ({ kind: 'authorize_core_copy'; core: ClashCore_Deserialize } & {
+      exit_code?: never;
+    })
+  | ({ kind: 'start_elevated_copy'; core: ClashCore_Deserialize } & {
+      exit_code?: never;
+    })
+  | {
+      kind: 'elevated_copy_failed';
+      core: ClashCore_Deserialize;
+      exit_code: number | null;
+    }
+  | ({ kind: 'path_not_utf8' } & { core?: never; exit_code?: never });
+
+/**  Safe public core binary installation discriminant without filesystem paths. */
+export type PublicInstallCoreBinaryKind_Serialize =
+  | ({ kind: 'authorize_core_copy'; core: ClashCore_Serialize } & {
+      exit_code?: never;
+    })
+  | ({ kind: 'start_elevated_copy'; core: ClashCore_Serialize } & {
+      exit_code?: never;
+    })
+  | {
+      kind: 'elevated_copy_failed';
+      core: ClashCore_Serialize;
+      exit_code: number | null;
+    }
+  | ({ kind: 'path_not_utf8' } & { core?: never; exit_code?: never });
+
+/**  Safe public local-socket control error discriminant. */
+export type PublicLocalSocketError =
+  | { kind: 'read_status_unsupported' }
+  | { kind: 'change_unsupported' }
+  | { kind: 'read_status' };
+
+/**  Safe public OS proxy error discriminant without proxy host strings. */
+export type PublicOsProxyError =
+  | { kind: 'read_os_proxy' }
+  | { kind: 'write_os_proxy'; enable: boolean; port: number };
+
+/**  Safe public port resolution discriminant. */
+export type PublicPortResolveKind =
+  | { kind: 'port_not_available'; field: PortField; port: number }
+  | { kind: 'no_open_port'; field: PortField }
+  | {
+      kind: 'port_conflict';
+      first: PortField;
+      second: PortField;
+      port: number;
+    };
+
+/**  Safe public profile content validation failure reason. */
+export type PublicProfileContentKind =
+  'not_yaml_mapping' | 'reserialize_yaml' | 'missing_proxies' | 'empty_script';
+
+/**  Safe public profile sync read error discriminant. */
+export type PublicProfileSyncReadError =
+  | { kind: 'unknown_profile' }
+  | { kind: 'not_remote' }
+  | { kind: 'invalid_cursor' }
+  | { kind: 'unavailable' };
+
+/**  Safe public profile error for callers without `SensitiveRead`. */
+export type PublicProfilesError =
+  PublicProfilesError_Serialize | PublicProfilesError_Deserialize;
+
+/**  Safe public profile error for callers without `SensitiveRead`. */
+export type PublicProfilesError_Deserialize =
+  | ({ kind: 'profile_not_found' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_has_no_file' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'not_a_remote_profile' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_file_not_writable' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_in_use'; referrer_count: number } & {
+      reason?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_id_collision' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'validation_failed' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'reorder_list_size_mismatch' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'reorder_list_duplicate' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'revision_overflow' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'invalid_subscription_url' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'remote_profile_needs_import' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'refresh_in_progress' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'fetch_subscription'; reason: PublicSubscriptionFetchKind } & {
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_content_rejected'; reason: PublicProfileContentKind } & {
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_file_not_yaml' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_deleted_during_refresh' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_changed_during_refresh' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'fingerprint_definition' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'read_profile_file'; unsafe_path: boolean } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+    })
+  | ({ kind: 'profile_file_missing' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'read_external_profile'; unsafe_path: boolean } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+    })
+  | ({ kind: 'materialization'; unsafe_path: boolean } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+    })
+  | ({ kind: 'version_conflict' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'commit'; source: PublicCommitAborted_Deserialize } & {
+      reason?: never;
+      referrer_count?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'workflow_not_ready' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'service_stopped' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'shutting_down' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'refresh_failed' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'import_failed' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'persist' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'runtime_check' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'source_transaction' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'materialization_failed' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'fetch_subscription_failed' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'content_rejected_without_details' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'rpc' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_sync_jobs' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    });
+
+/**  Safe public profile error for callers without `SensitiveRead`. */
+export type PublicProfilesError_Serialize =
+  | ({ kind: 'profile_not_found' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_has_no_file' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'not_a_remote_profile' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_file_not_writable' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_in_use'; referrer_count: number } & {
+      reason?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_id_collision' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'validation_failed' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'reorder_list_size_mismatch' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'reorder_list_duplicate' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'revision_overflow' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'invalid_subscription_url' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'remote_profile_needs_import' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'refresh_in_progress' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'fetch_subscription'; reason: PublicSubscriptionFetchKind } & {
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_content_rejected'; reason: PublicProfileContentKind } & {
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_file_not_yaml' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_deleted_during_refresh' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_changed_during_refresh' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'fingerprint_definition' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'read_profile_file'; unsafe_path: boolean } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+    })
+  | ({ kind: 'profile_file_missing' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'read_external_profile'; unsafe_path: boolean } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+    })
+  | ({ kind: 'materialization'; unsafe_path: boolean } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+    })
+  | ({ kind: 'version_conflict' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'commit'; source: PublicCommitAborted_Serialize } & {
+      reason?: never;
+      referrer_count?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'workflow_not_ready' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'service_stopped' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'shutting_down' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'refresh_failed' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'import_failed' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'persist' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'runtime_check' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'source_transaction' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'materialization_failed' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'fetch_subscription_failed' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'content_rejected_without_details' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'rpc' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    })
+  | ({ kind: 'profile_sync_jobs' } & {
+      reason?: never;
+      referrer_count?: never;
+      source?: never;
+      unsafe_path?: never;
+    });
+
+/**  Safe public remote-access config rejection discriminant. */
+export type PublicRemoteAccessErrorKind =
+  | 'port_zero'
+  | 'anonymous_beyond_operator'
+  | 'use_dedicated_command'
+  | 'optional_authentication_beyond_local'
+  | 'network_requires_tls'
+  | 'lan_allow_empty';
+
+/**  Safe public runtime build failure discriminant without script output logs. */
+export type PublicRuntimeBuildKind =
+  | { kind: 'start_script_runner' }
+  | { kind: 'validate_profiles' }
+  | {
+      kind: 'validate_transparent_proxy';
+      reason: PublicTransparentProxyValidationKind;
+    }
+  | { kind: 'transparent_proxy_requires_service_mode' }
+  | { kind: 'run_pipeline'; stage: PublicRuntimePipelineKind }
+  | { kind: 'transforms_failed' }
+  | { kind: 'serialize_final_config' }
+  | { kind: 'config_not_mapping' }
+  | { kind: 'unsupported_config_values' }
+  | { kind: 'policy_violation' }
+  | { kind: 'build_worker' }
+  | { kind: 'project_artifact' }
+  | { kind: 'unsupported_dns_core' };
+
+/**  Safe public runtime check unavailability discriminant without raw messages. */
+export type PublicRuntimeCheckUnavailableKind =
+  | { kind: 'backend'; core_kind: CoreErrorKind | null }
+  | { kind: 'candidate_unavailable' }
+  | { kind: 'no_endpoint' }
+  | { kind: 'host_unsupported' }
+  | { kind: 'not_checked' }
+  | { kind: 'other' };
+
+/**  Safe public runtime error for callers without `SensitiveRead`. */
+export type PublicRuntimeError =
+  PublicRuntimeError_Serialize | PublicRuntimeError_Deserialize;
+
+/**  Safe public runtime error for callers without `SensitiveRead`. */
+export type PublicRuntimeError_Deserialize =
+  | ({ kind: 'shutting_down' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'owner_unresponsive' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'apply_runtime'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'stop_core'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'recover_runtime'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'recover_service_endpoint'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'refresh_status'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'install_service'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'start_service'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'stop_service'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'restart_service'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'uninstall_service'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'move_host';
+      host: ExecutionHost;
+      core_kind: CoreErrorKind | null;
+    } & { core?: never; reason?: never; source?: never })
+  | ({ kind: 'submission_unobserved'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'service_hosts_core' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'configuration_not_in_effect' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'build_runtime'; source: PublicRuntimeBuildKind } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+    })
+  | ({ kind: 'publish_runtime' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'resolve_port'; source: PublicPortResolveKind } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+    })
+  | ({ kind: 'resolve_core_binary'; core: ClashCore_Deserialize } & {
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'install_core_binary';
+      source: PublicInstallCoreBinaryKind_Deserialize;
+    } & { core?: never; core_kind?: never; host?: never; reason?: never })
+  | ({ kind: 'prepare_service_install_prompt' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'read_core_version'; core: ClashCore_Deserialize } & {
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'core_rejected_config'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'check_unavailable';
+      reason: PublicRuntimeCheckUnavailableKind;
+    } & { core?: never; core_kind?: never; host?: never; source?: never })
+  | ({ kind: 'core_rolled_back' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'no_runtime_config' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'serialize_runtime_config' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'convert_runtime_config' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'runtime_snapshot_changed' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'runtime_node_not_found' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'allocate_runtime_revision' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'invalid_core_path' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    });
+
+/**  Safe public runtime error for callers without `SensitiveRead`. */
+export type PublicRuntimeError_Serialize =
+  | ({ kind: 'shutting_down' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'owner_unresponsive' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'apply_runtime'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'stop_core'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'recover_runtime'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'recover_service_endpoint'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'refresh_status'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'install_service'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'start_service'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'stop_service'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'restart_service'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'uninstall_service'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'move_host';
+      host: ExecutionHost;
+      core_kind: CoreErrorKind | null;
+    } & { core?: never; reason?: never; source?: never })
+  | ({ kind: 'submission_unobserved'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'service_hosts_core' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'configuration_not_in_effect' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'build_runtime'; source: PublicRuntimeBuildKind } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+    })
+  | ({ kind: 'publish_runtime' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'resolve_port'; source: PublicPortResolveKind } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+    })
+  | ({ kind: 'resolve_core_binary'; core: ClashCore_Serialize } & {
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'install_core_binary';
+      source: PublicInstallCoreBinaryKind_Serialize;
+    } & { core?: never; core_kind?: never; host?: never; reason?: never })
+  | ({ kind: 'prepare_service_install_prompt' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'read_core_version'; core: ClashCore_Serialize } & {
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'core_rejected_config'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'check_unavailable';
+      reason: PublicRuntimeCheckUnavailableKind;
+    } & { core?: never; core_kind?: never; host?: never; source?: never })
+  | ({ kind: 'core_rolled_back' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'no_runtime_config' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'serialize_runtime_config' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'convert_runtime_config' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'runtime_snapshot_changed' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'runtime_node_not_found' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'allocate_runtime_revision' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'invalid_core_path' } & {
+      core?: never;
+      core_kind?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    });
+
+/**  Safe public runtime pipeline failure stage without script/file diagnostics. */
+export type PublicRuntimePipelineKind =
+  | 'execute_script'
+  | 'selected_profile_not_found'
+  | 'selected_profile_not_config'
+  | 'composition_member_invalid'
+  | 'content_source'
+  | 'parse_profile'
+  | 'snapshot'
+  | 'internal';
+
+/**  Safe public storage operation discriminant without database paths or keys. */
+export type PublicStorageError =
+  | { kind: 'revision_conflict' }
+  | { kind: 'snapshot_destination_exists' }
+  | { kind: 'open_database' }
+  | { kind: 'inspect_database' }
+  | { kind: 'preserve_database' }
+  | { kind: 'begin_transaction' }
+  | { kind: 'open_table' }
+  | { kind: 'read_item' }
+  | { kind: 'write_item' }
+  | { kind: 'remove_item' }
+  | { kind: 'list_items' }
+  | { kind: 'commit_transaction' }
+  | { kind: 'decode_value' }
+  | { kind: 'encode_value' };
+
+/**  Safe public subscription fetch failure classification without request URLs. */
+export type PublicSubscriptionFetchKind =
+  | { kind: 'build_http_client' }
+  | { kind: 'request_subscription' }
+  | { kind: 'subscription_http_status'; status: number }
+  | { kind: 'read_subscription_body' };
+
+/**  Safe public system DNS flush discriminant without host command paths. */
+export type PublicSystemDnsError =
+  | { kind: 'authorize_dns_flush' }
+  | { kind: 'run_flush_command' }
+  | { kind: 'flush_rejected'; exit_code: number | null }
+  | { kind: 'unsupported' };
+
+/**  Safe public transparent proxy mode discriminant. */
+export type PublicTransparentProxyMode = 'disabled' | 'redir' | 'tproxy';
+
+/**  Safe public transparent proxy validation discriminant without interface names. */
+export type PublicTransparentProxyValidationKind =
+  | { kind: 'unsupported_target' }
+  | { kind: 'tun_conflict' }
+  | { kind: 'missing_listener'; mode: PublicTransparentProxyMode }
+  | { kind: 'zero_port' }
+  | { kind: 'empty_target' }
+  | { kind: 'invalid_interface' }
+  | { kind: 'duplicate_interface' }
+  | { kind: 'too_many_interfaces' };
+
+/**  A failure of publishing the derived runtime config file. */
+export type PublishRuntimeError =
+  | { kind: 'create_runtime_directory'; path: ErrorPath }
+  | { kind: 'write_runtime_config'; path: ErrorPath };
+
 /**  Public query parameters for [`ChimeraClient::query_logs_summary`]. */
 export type QueryLogSummary = {
   session: string;
@@ -6123,6 +9748,32 @@ export type RemoteAccessDegradation = {
 export type RemoteAccessDegradationReason =
   { code: 'http_server_unavailable' } | { code: 'local_socket_unavailable' };
 
+/**  Why a remote-access value cannot be committed. */
+export type RemoteAccessError =
+  /**  Port 0 asks the OS for any port; the persisted port is always a concrete one. */
+  | { kind: 'port_zero' }
+  /**
+   *  Anonymous callers are unidentified local processes, so they never exceed the `operator`
+   *  role.
+   */
+  | {
+      kind: 'anonymous_beyond_operator';
+      /**  The first permission beyond the `operator` role. */
+      resource: Resource;
+      access: Access;
+    }
+  /**
+   *  The section is changed only by the dedicated remote-access command, never by a
+   *  general application patch.
+   */
+  | { kind: 'use_dedicated_command' }
+  /**  Only loopback callers may skip the credential. */
+  | { kind: 'optional_authentication_beyond_local' }
+  /**  Credentials would cross the network in the clear. */
+  | { kind: 'network_requires_tls' }
+  /**  A LAN listener that allows no network is reachable from loopback only. */
+  | { kind: 'lan_allow_empty' };
+
 /**
  *  Native projection of the remote-access owner's exact committed outcome. The legacy
  *  desktop mutation DTO uses a different Degradation schema; keep both wire shapes intact.
@@ -6219,6 +9870,25 @@ export type Resource =
   /**  Traffic, connection lists and their history. */
   | 'traffic';
 
+/**  A tag with its identifier, as embedded in compiled variants. */
+export type ResourceTag = ResourceTag_Serialize | ResourceTag_Deserialize;
+
+/**  A tag with its identifier, as embedded in compiled variants. */
+export type ResourceTag_Deserialize = {
+  id: string;
+  name: string;
+  group?: string | null;
+  description?: string | null;
+};
+
+/**  A tag with its identifier, as embedded in compiled variants. */
+export type ResourceTag_Serialize = {
+  id: string;
+  name: string;
+  group?: string | null;
+  description?: string | null;
+};
+
 export type RevisionIdInfo = {
   epoch: number;
   generation: number;
@@ -6243,6 +9913,14 @@ export type Role =
   | 'admin'
   /**  The desktop window and the same-user local socket; never assignable. */
   | 'owner';
+
+/**
+ *  Canonical command reply union for app-update state-changing commands.
+ *
+ *  Unredacted responses carry [`AppUpdateSnapshot`]; redacted ones carry
+ *  [`AppUpdateSummary`].
+ */
+export type RpcAppUpdateOutcome = AppUpdateSnapshot | AppUpdateSummary;
 
 /**  Canonical caller-specific discovery document returned by `rpc_describe`. */
 export type RpcDescribeResponse = {
@@ -6452,6 +10130,54 @@ export type RunType =
   /**  Run as elevated process, if profile advice to run as elevated */
   | 'elevated';
 
+/**  A failure of building a runtime candidate from source config. */
+export type RuntimeBuildError =
+  | { kind: 'start_script_runner' }
+  | { kind: 'validate_profiles'; errors: ProfileValidationError[] }
+  | {
+      kind: 'validate_transparent_proxy';
+      source: TransparentProxyValidationError;
+    }
+  | { kind: 'transparent_proxy_requires_service_mode' }
+  | { kind: 'run_pipeline'; source: RuntimePipelineError }
+  | {
+      kind: 'transforms_failed';
+      failures: TransformFailure[];
+      logs: RuntimeBuildLog[];
+    }
+  /**  The final rendered config violated host security or storage policy. */
+  | { kind: 'policy_violation'; violations: FinalArtifactViolation[] }
+  | { kind: 'build_worker' }
+  | { kind: 'project_artifact' }
+  | { kind: 'unsupported_dns_core'; core: string }
+  | { kind: 'serialize_final_config' }
+  | { kind: 'config_not_mapping' }
+  /**  The profiles or transforms wrote values the selected core rejects. */
+  | { kind: 'unsupported_config_values'; values: UnsupportedConfigValue[] };
+
+export type RuntimeBuildLog = {
+  tag: OperatorTag;
+  entries: StepLogEntry[];
+};
+
+/**
+ *  A candidate validation had no authoritative verdict. `Backend` is the
+ *  exact pinned-ref wire case; the other branches retain Chimera's distinct
+ *  no-endpoint, unavailable input, and skipped/not-owed boundaries.
+ */
+export type RuntimeCheckUnavailable =
+  | {
+      cause: 'backend';
+      kind: CoreErrorKind | null;
+      message: string;
+      retryable: boolean;
+    }
+  | { cause: 'candidate_unavailable'; reason: string }
+  | { cause: 'no_endpoint'; reason: string }
+  | { cause: 'host_unsupported'; host: string; reason: string }
+  | { cause: 'not_checked'; reason: string }
+  | { cause: 'other'; reason: string };
+
 export type RuntimeCommitStatus =
   | 'applied'
   | 'deferred'
@@ -6487,6 +10213,679 @@ export type RuntimeConvergence_Serialize = {
   /**  The candidate the current failure kept for inspection in this session. */
   candidate_snapshot_id?: string | null;
 };
+/**  A failure of an operation on the running core or the runtime workflow. */
+export type RuntimeError = RuntimeError_Serialize | RuntimeError_Deserialize;
+
+/**  A failure of an operation on the running core or the runtime workflow. */
+export type RuntimeError_Deserialize =
+  | ({ kind: 'shutting_down' } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'owner_unresponsive'; operation_id: string } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'apply_runtime';
+      candidate_snapshot_id: string | null;
+      failure: CoreFailure;
+    } & {
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'stop_core'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'recover_runtime'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'recover_service_endpoint'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'refresh_status'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'move_host'; host: ExecutionHost; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'install_service'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'start_service'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'stop_service'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'restart_service'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'uninstall_service'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'resolve_core_binary';
+      candidate_snapshot_id: string | null;
+      source: CoreSpecError;
+    } & {
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  | ({ kind: 'install_core_binary'; source: InstallCoreBinaryError } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  | ({ kind: 'prepare_service_install_prompt'; source: ServiceCommandError } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  | ({ kind: 'read_core_version'; source: CoreVersionError } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  | ({
+      kind: 'build_runtime';
+      candidate_snapshot_id: string | null;
+      source: RuntimeBuildError;
+    } & {
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  | ({ kind: 'allocate_runtime_revision' } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'publish_runtime';
+      candidate_snapshot_id: string | null;
+      source: PublishRuntimeError;
+    } & {
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  | ({ kind: 'resolve_port'; source: PortResolveError } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  /**  The core restored its previous configuration; this is not a successful apply. */
+  | ({
+      kind: 'core_rolled_back';
+      candidate_snapshot_id: string | null;
+      reason: string | null;
+    } & {
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'configuration_not_in_effect';
+      candidate_snapshot_id: string | null;
+      reason: string;
+    } & {
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'core_rejected_config';
+      candidate_snapshot_id: string | null;
+      core_kind: CoreErrorKind | null;
+      message: string;
+    } & {
+      failure?: never;
+      host?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'check_unavailable';
+      candidate_snapshot_id: string | null;
+      reason: RuntimeCheckUnavailable;
+    } & {
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'submission_unobserved';
+      candidate_snapshot_id: string | null;
+      failure: CoreFailure;
+    } & {
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'service_hosts_core' } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'no_runtime_config' } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'runtime_snapshot_changed' } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'runtime_node_not_found'; node_id: number } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    });
+
+/**  A failure of an operation on the running core or the runtime workflow. */
+export type RuntimeError_Serialize =
+  | ({ kind: 'shutting_down' } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'owner_unresponsive'; operation_id: string } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'apply_runtime';
+      candidate_snapshot_id?: string | null;
+      failure: CoreFailure;
+    } & {
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'stop_core'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'recover_runtime'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'recover_service_endpoint'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'refresh_status'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'move_host'; host: ExecutionHost; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'install_service'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'start_service'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'stop_service'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'restart_service'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'uninstall_service'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'resolve_core_binary';
+      candidate_snapshot_id?: string | null;
+      source: CoreSpecError;
+    } & {
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  | ({ kind: 'install_core_binary'; source: InstallCoreBinaryError } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  | ({ kind: 'prepare_service_install_prompt'; source: ServiceCommandError } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  | ({ kind: 'read_core_version'; source: CoreVersionError } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  | ({
+      kind: 'build_runtime';
+      candidate_snapshot_id?: string | null;
+      source: RuntimeBuildError;
+    } & {
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  | ({ kind: 'allocate_runtime_revision' } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'publish_runtime';
+      candidate_snapshot_id?: string | null;
+      source: PublishRuntimeError;
+    } & {
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  | ({ kind: 'resolve_port'; source: PortResolveError } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  /**  The core restored its previous configuration; this is not a successful apply. */
+  | ({
+      kind: 'core_rolled_back';
+      candidate_snapshot_id?: string | null;
+      reason: string | null;
+    } & {
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'configuration_not_in_effect';
+      candidate_snapshot_id?: string | null;
+      reason: string;
+    } & {
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'core_rejected_config';
+      candidate_snapshot_id?: string | null;
+      core_kind: CoreErrorKind | null;
+      message: string;
+    } & {
+      failure?: never;
+      host?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'check_unavailable';
+      candidate_snapshot_id?: string | null;
+      reason: RuntimeCheckUnavailable;
+    } & {
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      source?: never;
+    })
+  | ({
+      kind: 'submission_unobserved';
+      candidate_snapshot_id?: string | null;
+      failure: CoreFailure;
+    } & {
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'service_hosts_core' } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'no_runtime_config' } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'runtime_snapshot_changed' } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'runtime_node_not_found'; node_id: number } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      failure?: never;
+      host?: never;
+      message?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    });
+
 
 export type RuntimeInfos = {
   service_data_dir: string;
@@ -6531,6 +10930,26 @@ export type RuntimeInspectionNode = {
   changed_fields: string[] | null;
 };
 
+/**
+ *  Wire shape for the app's error channel: library sources are skipped and
+ *  reach the user only through the error's `Debug` detail.
+ */
+export type RuntimePipelineError =
+  | { kind: 'execute_script'; source: ScriptExecutionError }
+  | { kind: 'selected_profile_not_found'; profile: ProfileId }
+  | { kind: 'selected_profile_not_config'; profile: ProfileId }
+  | {
+      kind: 'composition_member_invalid';
+      composition: ProfileId;
+      member: ProfileId;
+      reason: string;
+    }
+  | { kind: 'content_source'; profile: ProfileId; path: ManagedProfilePath }
+  | { kind: 'parse_profile'; profile: ProfileId; message: string }
+  | { kind: 'snapshot' }
+  /**  Theoretically unreachable invariant breaks (e.g. guard serialization). */
+  | { kind: 'internal'; message: string };
+
 export type RuntimeTransformDiagnostics = {
   revision: number;
   output: PostProcessingOutput;
@@ -6553,6 +10972,17 @@ export type RuntimeTransformFailureDiagnostics = {
  *  Event name: `scheme-request-received-event` (derived by `tauri_specta`).
  */
 export type SchemeRequestReceivedEvent = null;
+
+/**  A missing engine rejects the entire build, even when transforms are lenient. */
+export type ScriptExecutionError = {
+  kind: 'start_engine';
+  runtime: ScriptRuntime;
+  operation: ScriptOperation;
+};
+
+/**  The operation that requires a compiled script engine. */
+export type ScriptOperation =
+  'transform' | 'item_predicate' | 'item_expression';
 
 export type ScriptOptionValue =
   | boolean
@@ -6632,6 +11062,44 @@ export type ServerKind =
   | 'desktop'
   /**  Headless service daemon (`chimera-server`). */
   | 'headless';
+
+/**  The elevated operations `chimera-service` is asked to perform. */
+export type ServiceCommand =
+  'install' | 'update' | 'uninstall' | 'start' | 'stop' | 'restart';
+
+/**
+ *  A failure of running or querying the system service, including the bounds
+ *  the service actor puts on every call.
+ */
+export type ServiceCommandError =
+  | {
+      kind: 'authorize_service_command';
+      command: ServiceCommand;
+      source: ElevationConsentError;
+    }
+  | { kind: 'session_ending' }
+  | { kind: 'resolve_service_user' }
+  | { kind: 'resolve_service_dirs' }
+  | { kind: 'run_elevated'; command: ServiceCommand }
+  | {
+      kind: 'service_command_exit';
+      command: ServiceCommand;
+      exit_code: number | null;
+      signal: number | null;
+    }
+  | { kind: 'run_service_status' }
+  | {
+      kind: 'service_status_exit';
+      exit_code: number | null;
+      signal: number | null;
+    }
+  | { kind: 'service_status_not_utf8' }
+  | { kind: 'parse_service_status' }
+  | { kind: 'timed_out'; limit_ms: number }
+  | { kind: 'still_running'; limit_ms: number }
+  | { kind: 'task_cancelled' }
+  | { kind: 'host_absent'; command: ServiceCommand }
+  | { kind: 'externally_managed'; command: ServiceCommand };
 
 export type ServiceCompat =
   /**  daemon 未安装 / 未运行 / 未上报 server 信息，没有可判定的版本。 */
@@ -6989,6 +11457,31 @@ export type StorageItem<T> = {
 };
 
 /**
+ *  What a storage operation failed with. Library causes stay in `source`
+ *  (skipped on the wire); they reach the user only through the copied detail.
+ *  A `key` is the storage key, which the web layer prefixes.
+ */
+export type StorageOperationError =
+  | { kind: 'open_database'; path: string }
+  | { kind: 'inspect_database'; path: string }
+  | { kind: 'preserve_database' }
+  | { kind: 'begin_transaction' }
+  | { kind: 'open_table' }
+  | { kind: 'read_item'; key: string }
+  | { kind: 'write_item'; key: string }
+  | { kind: 'remove_item'; key: string }
+  | { kind: 'list_items' }
+  | { kind: 'commit_transaction' }
+  | { kind: 'decode_value'; key: string }
+  | { kind: 'encode_value'; key: string }
+  | { kind: 'snapshot_destination_exists'; path: string }
+  | {
+      kind: 'revision_conflict';
+      expected: StorageRevision;
+      current: StorageRevision;
+    };
+
+/**
  *  Emitted after the change stream falls behind. Consumers should reread keys.
  *  Event name: `storage-resync-event`.
  */
@@ -7314,6 +11807,24 @@ export type SyncStatus = {
 /**  Full sync status, revisioned so a delayed read cannot replace a newer value. */
 export type SyncStatusChanged = SyncStatus;
 
+/**
+ *  Why the system DNS cache could not be flushed. No variant is compiled out
+ *  per platform, so the generated bindings do not depend on the build host.
+ */
+export type SystemDnsError =
+  | { kind: 'authorize_dns_flush'; source: ElevationConsentError }
+  /**
+   *  The elevated flush could not be started: the user declined the prompt,
+   *  or the platform has no way to ask for elevation.
+   */
+  | { kind: 'run_flush_command'; command: string }
+  /**
+   *  The flush ran and reported failure; declining the macOS authorization
+   *  dialog lands here too.
+   */
+  | { kind: 'flush_rejected'; command: string; code: number | null }
+  | { kind: 'unsupported' };
+
 export type ThemeMode = 'light' | 'dark' | 'system';
 
 /**  The certificate's fields, as a certificate viewer names them. */
@@ -7466,8 +11977,14 @@ export type TransformDefinition_Serialize =
       options?: { [key in string]: ScriptOptionValue | null };
     };
 
+export type TransformFailure =
+  { kind: 'profile'; id: string } | { kind: 'builtin'; name: string };
+
 export type TransformKind =
   { type: 'overlay' } | { type: 'script'; runtime: ScriptRuntime };
+
+export type TransformOwner =
+  { type: 'global' } | { type: 'config'; uid: ProfileId };
 
 export type TransparentProxyConfig = {
   mode?: TransparentProxyMode;
@@ -7484,6 +12001,16 @@ export type TransparentProxyConfigPatch = {
 };
 
 export type TransparentProxyMode = 'disabled' | 'redir' | 'tproxy';
+
+export type TransparentProxyValidationError =
+  | { kind: 'unsupported_target' }
+  | { kind: 'tun_conflict' }
+  | { kind: 'missing_listener'; mode: TransparentProxyMode }
+  | { kind: 'zero_port' }
+  | { kind: 'empty_target' }
+  | { kind: 'invalid_interface'; name: string }
+  | { kind: 'duplicate_interface' }
+  | { kind: 'too_many_interfaces' };
 
 export type TrayIcon =
   | 'normal'
@@ -7565,6 +12092,16 @@ export type TunStack =
    *  processor architecture.
    */
   | 'mips';
+
+/**  A value in the final runtime config that the selected core rejects. */
+export type UnsupportedConfigValue = {
+  /**  Dotted path in the final config, such as `tun.stack`. */
+  path: string;
+  /**  The value as written in the config. */
+  value: string;
+  /**  The values the core accepts at `path`. */
+  supported: string[];
+};
 
 export type UpdateSource = 'chimera' | 'github' | 'ghfast' | 'sourceforge';
 

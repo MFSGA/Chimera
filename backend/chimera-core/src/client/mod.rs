@@ -249,7 +249,9 @@ impl WeakChimeraClient {
     }
 }
 
+type ProductProgress = dyn Fn(usize) -> Option<chimera_updater::UpdaterSummary> + Send + Sync;
 struct ChimeraClientInner {
+    product_progress: std::sync::OnceLock<Arc<ProductProgress>>,
     variant_write: tokio::sync::Mutex<()>,
     handoff: Arc<tokio::sync::RwLock<()>>,
     updater: Option<chimera_updater::UpdaterClient>,
@@ -713,6 +715,7 @@ impl ChimeraClient {
                 core: parts.core,
                 activity: parts.activity,
                 updater: parts.updater,
+                product_progress: Default::default(),
                 variant_write: Default::default(),
                 handoff: parts.handoff,
                 shutdown: parts.shutdown,
@@ -901,7 +904,21 @@ impl ChimeraClient {
             )
             .await
     }
+    pub fn install_product_progress(&self, source: Arc<ProductProgress>) -> Result<()> {
+        self.inner
+            .product_progress
+            .set(source)
+            .map_err(|_| anyhow::anyhow!("duplicate product updater"))
+    }
     pub async fn inspect_updater(&self, id: usize) -> Result<chimera_updater::UpdaterSummary> {
+        if id >= 1usize << 31 {
+            return self
+                .inner
+                .product_progress
+                .get()
+                .and_then(|source| source(id))
+                .context("product update unavailable");
+        }
         self.updater()?.inspect(id).await
     }
     pub async fn refresh_core_catalog(&self) -> Result<()> {

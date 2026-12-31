@@ -109,3 +109,47 @@ pub async fn list_core_slots_summary(
         .map(|slot| slot.summary)
         .collect())
 }
+
+use chimera_core::client::core_catalog::{CatalogSlot, CatalogSlotSummary};
+use chimera_updater::UpdaterProgressSummary;
+#[chimera_rpc::rpc(expose = [])]
+#[specta::specta]
+pub async fn refresh_core_catalog(client: RpcState<'_, ChimeraClient>) -> Result<()> {
+    client.refresh_core_catalog().await?;
+    Ok(())
+}
+#[chimera_rpc::rpc(query, expose = [http], sensitive)]
+#[specta::specta]
+pub async fn inspect_core_catalog(client: RpcState<'_, ChimeraClient>) -> Result<Vec<CatalogSlot>> {
+    Ok(client.inspect_core_catalog().await?)
+}
+#[chimera_rpc::rpc(query, expose = [http])]
+#[specta::specta]
+pub async fn inspect_core_catalog_summary(
+    client: RpcState<'_, ChimeraClient>,
+) -> Result<Vec<CatalogSlotSummary>> {
+    Ok(client
+        .inspect_core_catalog()
+        .await?
+        .into_iter()
+        .map(|slot| slot.summary)
+        .collect())
+}
+#[chimera_rpc::rpc(query, expose = [http], sensitive)]
+#[specta::specta]
+pub async fn inspect_updater(
+    client: RpcState<'_, ChimeraClient>,
+    updater_id: usize,
+) -> Result<chimera_updater::UpdaterSummary> {
+    Ok(client.inspect_updater(updater_id).await?)
+}
+#[chimera_rpc::rpc(query, expose = [http])]
+#[specta::specta]
+pub async fn inspect_updater_summary(
+    client: RpcState<'_, ChimeraClient>,
+    updater_id: usize,
+) -> Result<UpdaterProgressSummary> {
+    Ok(UpdaterProgressSummary::from(
+        &client.inspect_updater(updater_id).await?,
+    ))
+}

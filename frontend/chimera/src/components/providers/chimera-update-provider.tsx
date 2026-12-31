@@ -135,6 +135,7 @@ export default function ChimeraUpdateProvider({ children }: PropsWithChildren) {
       setIsPending(true);
       try {
         const next = unwrapResult(await command());
+        if (!('endpoints' in next)) return await refresh();
         publish(next);
         return next;
       } catch (error) {

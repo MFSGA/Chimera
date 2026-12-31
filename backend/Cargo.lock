@@ -2446,6 +2446,7 @@ dependencies = [
  "chimera-runtime-values",
  "chimera-single-instance",
  "chimera-traffic",
+ "chimera-updater",
  "clash-api",
  "dirs 7.0.0",
  "futures",
