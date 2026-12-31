@@ -1155,3 +1155,17 @@ Remove this extra proof when daemon and router acknowledgements are atomic.
 No IPC or host changes. The confirmed_daemon_stop core test and eight isolated
 desktop lifecycle tests passed. Static review cleared both handoff findings.
 Revert this batch together to restore the previous status path.
+
+### Bound controllers and connection demand (L2)
+
+Ref 14b32ed5 actor_v2/api, clash/{ws,connection_rates}, client/clash_streams
+map to the same paths. Require the router binding for every production
+controller. Detached controllers are fixtures only. Main, legacy and agent
+retain their existing entry points. Use ref's renewable demand for polled
+details. Preserve explicit shutdown, log ownership and monitor panic propagation
+until desktop cleanup and log configuration share ref's owner. Keep chrono
+for the existing clock dependency and the Chimera Client WebSocket fallback
+until the kernel supports the standard handshake. Reject empty instance IDs.
+Four isolated tests passed (polled_details, same_instance, revoked_lease,
+api_lease filters). Static review found no blockers. No live core or UI test.
+Revert this batch atomically to restore the optional identity contract.

@@ -7,8 +7,7 @@
 
 use chimera_core::actor_v2::endpoint::ControlEndpoint;
 use chimera_core::actor_v2::host_operations::{
-    project_service_status, recover_service_core, select_routed_host, service_clash_info,
-    stop_service_core,
+    project_service_status, recover_service_core, select_routed_host, stop_service_core,
 };
 use chimera_core::actor_v2::local_operations::LocalOperationRegistry;
 #[cfg(test)]
@@ -35,15 +34,20 @@ use chimera_config::clash::config::ClashConfig;
 use chimera_core_manager::{CoreOwner, OperationId};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use super::{api::ApiClient, endpoint::CoreStatusSnapshot};
+#[cfg(test)]
+use super::api::ApiClient;
+use super::endpoint::CoreStatusSnapshot;
+#[cfg(test)]
 use crate::{
-    config::{chimera::ClashCore, clash::ClashInfo, core::Config},
-    core::{
-        clash::core::{CoreManager, RunType},
-        connection_interruption::ConnectionInterruptionService,
-    },
+    config::clash::ClashInfo, core::connection_interruption::ConnectionInterruptionService,
+};
+use crate::{
+    config::{chimera::ClashCore, core::Config},
+    core::clash::core::{CoreManager, RunType},
     log_err,
 };
+#[cfg(test)]
+use chimera_core::actor_v2::host_operations::service_clash_info;
 
 fn unsupported_transparent_proxy_status()
 -> chimera_ipc::api::network::transparent_proxy::NetworkTransparentProxyStatus {
@@ -595,12 +599,14 @@ impl CoreLifecyclePort for CoreFacade {
             .as_ref()
             .and_then(|runtime| runtime.candidate_context())
     }
+    #[cfg(test)]
     fn effective_clash_info(&self) -> ClashInfo {
         if let Some(local_runtime) = self.local_runtime.as_ref() {
             return local_runtime.effective_clash_info();
         }
         self.manager.effective_clash_info()
     }
+    #[cfg(test)]
     async fn active_clash_info(&self) -> anyhow::Result<ClashInfo> {
         if let Some(local_runtime) = self.local_runtime.as_ref() {
             match local_runtime.run_type() {
@@ -657,6 +663,7 @@ impl CoreLifecyclePort for CoreFacade {
         };
         router.api_client_if_running().await
     }
+    #[cfg(test)]
     async fn clash_api_client(&self) -> anyhow::Result<ApiClient> {
         if self.local_runtime.is_none() {
             let info = self.active_clash_info().await?;
@@ -852,6 +859,7 @@ impl CoreLifecyclePort for CoreFacade {
         }
         Ok(())
     }
+    #[cfg(test)]
     async fn on_profile_change(&self, break_when: bool) {
         let result = match self.clash_api_client().await {
             Ok(api) => ConnectionInterruptionService::on_profile_change(&api, break_when).await,

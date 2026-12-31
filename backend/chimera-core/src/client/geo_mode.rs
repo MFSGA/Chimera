@@ -104,18 +104,14 @@ impl CoreModeSource {
         let running_instance = running_actor_geodata_instance(&before)?;
         let api = self.core.api_client().await?;
         anyhow::ensure!(
-            api.instance_id() == Some(running_instance) && !api.is_revoked(),
+            api.instance_id() == running_instance && !api.is_revoked(),
             "the CoreActor changed while acquiring the geodata API lease"
         );
         let config = api.configs().await?;
         let after = self.core.refresh_status().await?;
         anyhow::ensure!(
             !api.is_revoked()
-                && actor_geodata_lease_still_owned(
-                    &before,
-                    &after,
-                    api.instance_id().unwrap_or_default(),
-                ),
+                && actor_geodata_lease_still_owned(&before, &after, api.instance_id(),),
             "the CoreActor changed host, instance, or applied revision while reading geodata mode"
         );
         Ok((

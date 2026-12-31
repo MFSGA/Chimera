@@ -742,8 +742,12 @@ pub trait CoreLifecyclePort: Send + Sync {
         Ok(false)
     }
 
-    fn effective_clash_info(&self) -> crate::client::clash_info::ClashInfo;
+    #[cfg(any(test, feature = "test-support"))]
+    fn effective_clash_info(&self) -> crate::client::clash_info::ClashInfo {
+        unreachable!("only injected test controllers supply detached Clash information")
+    }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn active_clash_info(&self) -> anyhow::Result<crate::client::clash_info::ClashInfo> {
         let status = self.status().await?;
         if !matches!(status.state, chimera_ipc::api::status::CoreState::Running) {
@@ -752,15 +756,17 @@ pub trait CoreLifecyclePort: Send + Sync {
         Ok(self.effective_clash_info())
     }
 
-    /// Acquires the running controller API through the lifecycle owner. The
-    /// legacy default remains only for compatibility ports without a v2 host
-    /// endpoint; production bridges override it with an instance-bound client.
+    /// Only fixtures without a Core actor may supply a detached controller.
+    #[cfg(any(test, feature = "test-support"))]
     async fn clash_api_client(&self) -> anyhow::Result<crate::actor_v2::api::ApiClient> {
         let info = self.active_clash_info().await?;
         crate::actor_v2::api::ApiClient::new_unbound(info.server, info.secret)
     }
 
-    async fn on_profile_change(&self, break_when: bool);
+    #[cfg(any(test, feature = "test-support"))]
+    async fn on_profile_change(&self, _break_when: bool) {
+        unreachable!("only injected test controllers handle detached profile changes")
+    }
 }
 
 #[async_trait]

@@ -28,7 +28,7 @@ pub(super) async fn observed_core_config(client: &ChimeraClient) -> Result<Obser
         .map_err(|_| ())?;
     let instance = probe_running_instance(&before)?;
     let api = client.clash_api_client().await.map_err(|_| ())?;
-    if api.instance_id() != Some(instance) || api.is_revoked() {
+    if api.instance_id() != instance || api.is_revoked() {
         return Err(());
     }
 

@@ -22,7 +22,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::clash::api::{ClashRuntimeConfig, ConnectionItem, ConnectionsRes, DelayRes};
 
-use super::endpoint::{ApiChanges, EndpointHandle};
+use super::endpoint::EndpointHandle;
+use chimera_ipc::api::status::CoreControllerInfo;
+use futures_util as futures;
 /// Core-owned controller error semantics, matching ref's actor_v2::api.
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
@@ -76,125 +78,66 @@ pub enum ApiStreamKind {
     Memory,
 }
 
-/// Compatibility adapter from the application's existing API/IPC DTOs to the
-/// shared Clash API client. Production instances are bound to the host's
-/// authoritative controller receipt; `new` is retained only for core startup
-/// readiness probes and tests that do not have a CoreControl endpoint.
+/// Shared, permanently revocable capability; it cannot be rebound to a new core.
 #[derive(Clone)]
 pub struct ApiClient {
     client: clash_api::Client,
-    binding: Option<CoreApiConnection>,
-    endpoint: Option<EndpointHandle>,
-    /// Clones share identity; separately acquired leases with the same
-    /// authoritative CoreApiConnection compare equal by their binding.
-    identity: Arc<()>,
+    binding: CoreApiConnection,
+    endpoint: EndpointHandle,
     revoked: CancellationToken,
-    /// Cache a conclusive `/group` availability answer per running core.
+    /// Whether this instance serves `/group`, settled by its first conclusive
+    /// answer. The client never outlives its instance, so the result is bound
+    /// to that core and its version.
     group_list: Arc<OnceLock<bool>>,
 }
 
 impl std::fmt::Debug for ApiClient {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("ApiClient")
-            .field("instance_id", &self.instance_id())
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApiClient")
+            .field("instance_id", &self.binding.instance_id)
             .field("revoked", &self.revoked.is_cancelled())
             .finish_non_exhaustive()
     }
 }
 
 impl ApiClient {
-    pub fn instance_id(&self) -> Option<&str> {
-        self.binding
-            .as_ref()
-            .map(|binding| binding.instance_id.as_str())
-    }
-
-    /// Whether two leases refer to the same running controller instance.
-    /// Bound leases compare their full authority receipt; unbound startup/test
-    /// clients compare only when they are clones of the same client.
-    pub fn same_instance(&self, other: &Self) -> bool {
-        if self.is_revoked() || other.is_revoked() {
-            return false;
+    pub fn new(binding: CoreApiConnection, endpoint: EndpointHandle) -> Result<Self, ApiError> {
+        if binding.instance_id.is_empty() {
+            return Err(ApiError::Unavailable(
+                "the running core API has no stable instance identity".into(),
+            ));
         }
-        match (&self.binding, &other.binding) {
-            (Some(left), Some(right)) => left == right,
-            (None, None) => Arc::ptr_eq(&self.identity, &other.identity),
-            _ => false,
-        }
-    }
-
-    pub fn is_revoked(&self) -> bool {
-        self.revoked.is_cancelled()
-    }
-
-    /// Explicitly unbound client for startup readiness probes and tests.
-    /// Production controller calls must use `from_connection`.
-    pub fn new_unbound(server: String, secret: Option<String>) -> Result<Self> {
-        let host = clash_api::Host::http(format!("http://{server}"))?;
-        Self::from_host(host, secret, false).context("failed to create Clash API client")
-    }
-
-    pub fn new(binding: CoreApiConnection, endpoint: EndpointHandle) -> Result<Self> {
-        anyhow::ensure!(
-            !binding.instance_id.is_empty(),
-            "the running core API has no stable instance identity"
-        );
-        use chimera_ipc::api::status::CoreControllerInfo;
         let host = match &binding.controller {
             CoreControllerInfo::Http(url) => clash_api::Host::url(url)?,
             CoreControllerInfo::UnixSocket(path) => clash_api::Host::unix_socket(path),
             CoreControllerInfo::NamedPipe(path) => clash_api::Host::named_pipe(path),
         };
-        let mut client = Self::from_host(host, binding.secret.clone(), true)?;
-        client.binding = Some(binding);
-        client.endpoint = Some(endpoint);
-        Ok(client)
-    }
-
-    fn from_host(
-        host: clash_api::Host,
-        secret: Option<String>,
-        websocket_token_query: bool,
-    ) -> Result<Self> {
-        let mut builder = clash_api::Client::builder(host);
-        if let Some(secret) = secret {
-            builder = builder.secret(secret);
-        }
-        if websocket_token_query {
-            builder = builder.websocket_token_query_compatibility();
+        let mut builder = clash_api::Client::builder(host).websocket_token_query_compatibility();
+        if let Some(secret) = &binding.secret {
+            builder = builder.secret(secret.clone());
         }
         Ok(Self {
             client: builder.build()?,
-            binding: None,
-            endpoint: None,
-            identity: Arc::new(()),
+            binding,
+            endpoint,
             revoked: CancellationToken::new(),
             group_list: Arc::default(),
         })
     }
 
     pub fn matches(&self, binding: &CoreApiConnection) -> bool {
-        !self.revoked.is_cancelled() && self.binding.as_ref() == Some(binding)
+        !self.revoked.is_cancelled() && self.binding == *binding
     }
 
     pub fn revoke(&self) {
         self.revoked.cancel();
     }
 
-    /// Wait for permanent revocation without exposing the token to adapters.
-    pub async fn cancelled(&self) {
-        self.revoked.cancelled().await;
-    }
-
-    pub async fn check(&self) -> ApiResult<()> {
+    pub async fn check(&self) -> Result<(), ApiError> {
         if self.revoked.is_cancelled() {
             return Err(ApiError::Stale);
         }
-        let (Some(_), Some(endpoint)) = (&self.binding, &self.endpoint) else {
-            return Ok(());
-        };
-        match endpoint.api_connection().await {
+        match self.endpoint.api_connection().await {
             Ok(Some(binding)) if self.matches(&binding) => Ok(()),
             Ok(_) => {
                 self.revoke();
@@ -207,8 +150,8 @@ impl ApiClient {
         }
     }
 
-    /// Preflight, full protocol read/decode, and postflight share one deadline.
-    /// No retry: a timed-out write may have been applied by the controller.
+    // One bound includes preflight, the complete body decode, and postflight.
+    // No automatic retry: losing a mutation reply does not authorize replay.
     async fn execute<T>(
         &self,
         operation: impl Future<Output = clash_api::Result<T>>,
@@ -233,6 +176,73 @@ impl ApiClient {
         }
     }
 
+    pub fn is_revoked(&self) -> bool {
+        self.revoked.is_cancelled()
+    }
+
+    pub fn instance_id(&self) -> &str {
+        &self.binding.instance_id
+    }
+
+    pub fn same_instance(&self, other: &Self) -> bool {
+        !self.is_revoked() && !other.is_revoked() && self.binding == other.binding
+    }
+
+    pub async fn cancelled(&self) {
+        self.revoked.cancelled().await;
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+mod fixture {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    struct TestEndpoint(CoreApiConnection);
+    #[async_trait::async_trait]
+    impl super::super::endpoint::ControlEndpoint for TestEndpoint {
+        async fn api_connection(
+            &self,
+        ) -> Result<Option<CoreApiConnection>, chimera_core_manager::CoreError> {
+            Ok(Some(self.0.clone()))
+        }
+        fn host(&self) -> crate::actor_v2::endpoint::ExecutionHost {
+            crate::actor_v2::endpoint::ExecutionHost::Local
+        }
+        async fn submit(
+            &self,
+            _: crate::actor_v2::endpoint::CoreSubmission,
+        ) -> Result<chimera_ipc::api::core::v2::OperationInfo, chimera_core_manager::CoreError>
+        {
+            unreachable!()
+        }
+        async fn wait_operation(
+            &self,
+            _: chimera_core_manager::OperationId,
+            _: std::time::Duration,
+        ) -> Option<chimera_ipc::api::core::v2::OperationInfo> {
+            unreachable!()
+        }
+        async fn status(
+            &self,
+        ) -> Result<crate::actor_v2::endpoint::CoreStatusSnapshot, chimera_core_manager::CoreError>
+        {
+            unreachable!()
+        }
+    }
+
+    impl ApiClient {
+        pub fn new_unbound(server: String, secret: Option<String>) -> Result<Self> {
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            let binding = CoreApiConnection {
+                instance_id: format!("fixture-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
+                controller: CoreControllerInfo::Http(format!("http://{server}")),
+                secret,
+            };
+            Ok(Self::new(binding.clone(), Arc::new(TestEndpoint(binding)))?)
+        }
+    }
+}
+impl ApiClient {
     /// Wait until the applied core's HTTP controller is actually accepting
     /// authenticated requests. Process liveness alone is not API readiness.
     pub async fn wait_until_ready(&self, timeout: Duration) -> Result<()> {
@@ -769,54 +779,58 @@ impl std::fmt::Debug for ApiLease {
 
 impl ApiLease {
     pub fn new(client: ApiClient) -> Self {
-        use futures_util::StreamExt;
-
         let monitored = client.clone();
-        let endpoint = monitored
-            .endpoint
-            .as_ref()
-            .expect("an API lease requires an instance-bound endpoint")
-            .clone();
         let monitor = tokio::spawn(async move {
-            const MONITOR_TIMEOUT: Duration = Duration::from_secs(10);
-            let subscription = tokio::time::timeout(MONITOR_TIMEOUT, endpoint.api_changes()).await;
-            let mut changes: ApiChanges = match subscription {
+            use futures::StreamExt;
+            let subscription =
+                tokio::time::timeout(Duration::from_secs(10), monitored.endpoint.api_changes())
+                    .await;
+            let mut changes = match subscription {
                 Ok(Ok(Some(changes))) => changes,
-                Ok(Ok(None)) => Box::pin(futures_util::stream::pending()),
+                Ok(Ok(None)) => Box::pin(futures::stream::pending()) as super::endpoint::ApiChanges,
                 Ok(Err(error)) => {
-                    tracing::warn!(host = ?endpoint.host(), "API lifecycle subscription failed: {error}");
+                    tracing::warn!(host = ?monitored.endpoint.host(), "API lifecycle subscription failed: {error}");
                     monitored.revoke();
                     return;
                 }
                 Err(error) => {
-                    tracing::warn!(host = ?endpoint.host(), "API lifecycle subscription timed out: {error}");
+                    tracing::warn!(host = ?monitored.endpoint.host(), "API lifecycle subscription timed out: {error}");
                     monitored.revoke();
                     return;
                 }
             };
-            let mut authority_check = tokio::time::interval(Duration::from_secs(2));
+            let mut timer = tokio::time::interval(Duration::from_secs(2));
             loop {
                 tokio::select! {
                     biased;
-                    _ = monitored.cancelled() => return,
-                    event = changes.next() => match event {
-                        Some(Ok(())) => {}
-                        Some(Err(error)) => {
-                            tracing::warn!(host = ?endpoint.host(), "API lifecycle stream failed: {error}");
-                            monitored.revoke();
-                            return;
+                    _ = monitored.revoked.cancelled() => return,
+                    event = changes.next() => {
+                        match event {
+                            Some(Ok(())) => {},
+                            Some(Err(error)) => {
+                                tracing::warn!(host = ?monitored.endpoint.host(), "API lifecycle stream failed: {error}");
+                                monitored.revoke();
+                                return;
+                            }
+                            None => {
+                                tracing::warn!(host = ?monitored.endpoint.host(), "API lifecycle stream ended; revoking API access");
+                                monitored.revoke();
+                                return;
+                            }
                         }
-                        None => {
-                            tracing::warn!(host = ?endpoint.host(), "API lifecycle stream ended; revoking API access");
-                            monitored.revoke();
-                            return;
-                        }
-                    },
-                    _ = authority_check.tick() => {}
+                    }
+                    _ = timer.tick() => {}
                 }
-                match tokio::time::timeout(MONITOR_TIMEOUT, monitored.check()).await {
+                match tokio::time::timeout(Duration::from_secs(10), monitored.check()).await {
                     Ok(Ok(())) => {}
-                    Ok(Err(_)) | Err(_) => {
+                    Ok(Err(ApiError::Stale)) => return,
+                    Ok(Err(error)) => {
+                        tracing::warn!(host = ?monitored.endpoint.host(), "API binding monitor failed: {:#}", anyhow::Error::new(error));
+                        monitored.revoke();
+                        return;
+                    }
+                    Err(error) => {
+                        tracing::warn!(host = ?monitored.endpoint.host(), "API binding monitor timed out: {error}");
                         monitored.revoke();
                         return;
                     }
@@ -1367,7 +1381,7 @@ mod ref_core_actor_tests {
         revoked(&first).await;
         assert!(matches!(clone.version().await, Err(ApiError::Stale)));
         let second = core.api_client().await.unwrap();
-        assert_eq!(second.instance_id(), Some("second-process"));
+        assert_eq!(second.instance_id(), "second-process");
         assert!(!second.revoked.is_cancelled());
         endpoint
             .binding

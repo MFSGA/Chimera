@@ -1518,7 +1518,7 @@ async fn streams_and_proxies_share_ref_core_api_lease_and_revoke_after_handoff()
         .await
         .expect("proxy actor should obtain a lease from CoreActor");
     assert!(ws.same_instance(&proxy));
-    assert_eq!(ws.instance_id(), Some("local-before-handoff"));
+    assert_eq!(ws.instance_id(), "local-before-handoff");
 
     core.change_host_from(service, false).await.unwrap();
 
@@ -1530,7 +1530,7 @@ async fn streams_and_proxies_share_ref_core_api_lease_and_revoke_after_handoff()
         .api_client()
         .await
         .expect("streams should reacquire the Service capability");
-    assert_eq!(next.instance_id(), Some("service-after-handoff"));
+    assert_eq!(next.instance_id(), "service-after-handoff");
     assert!(!next.same_instance(&proxy));
     core.finish_shutdown().await;
 }

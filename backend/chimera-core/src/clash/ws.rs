@@ -24,6 +24,8 @@ use crate::{
     },
 };
 
+/// How long one connection-detail query keeps the frames coming for the next one.
+const DETAILS_LEASE: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS_HISTORY: usize = 32;
 const MAX_MEMORY_HISTORY: usize = 32;
 const MAX_TRAFFIC_HISTORY: usize = 32;
@@ -259,6 +261,8 @@ enum Message {
     LifecycleChanged,
     SubscribeDetails(RpcReplyPort<watch::Receiver<Option<Arc<ClashConnectionDetails>>>>),
     DetailsClosed,
+    QueryDetails(RpcReplyPort<Option<Arc<ClashConnectionDetails>>>),
+    DetailsLeaseExpired,
     Snapshot(RpcReplyPort<ClashWsSnapshot>),
     Recording(ClashWsKind, bool, RpcReplyPort<ClashWsRecording>),
     Clear(ClashWsKind, RpcReplyPort<Result<()>>),
@@ -277,6 +281,17 @@ struct Args {
     frames: watch::Sender<Option<Arc<ClashConnectionsFrame>>>,
 }
 struct StreamsActor;
+/// The demand of callers that poll details instead of holding a receiver.
+struct DetailsLease {
+    _demand: watch::Receiver<Option<Arc<ClashConnectionDetails>>>,
+    until: tokio::time::Instant,
+    timer: JoinHandle<()>,
+}
+impl Drop for DetailsLease {
+    fn drop(&mut self) {
+        self.timer.abort();
+    }
+}
 struct State {
     args: Args,
     task: Option<JoinHandle<()>>,
@@ -292,6 +307,9 @@ struct State {
     previous: Option<ConnectionCounters>,
     rate_scratch: ConnectionRateScratch,
     details_closed: Option<JoinHandle<()>>,
+    details_lease: Option<DetailsLease>,
+    /// The sequence of the latest `ConnectionsUpdated`, which the raw frame belongs to.
+    connections_sequence: u64,
     capture_prefix: String,
 }
 impl Drop for State {
@@ -354,13 +372,39 @@ impl State {
             update: ClashWsUpdate::Reset(Box::new(self.snapshot())),
         });
     }
+    /// The current detail frame, keeping the demand alive for [`DETAILS_LEASE`]. The first
+    /// query has no frame yet, so it is answered from the latest sample without rates.
+    fn query_details(&mut self, actor: &ActorRef<Message>) -> Option<Arc<ClashConnectionDetails>> {
+        self.details_lease = Some(DetailsLease {
+            _demand: self.args.details.subscribe(),
+            until: tokio::time::Instant::now() + DETAILS_LEASE,
+            timer: tokio::spawn({
+                let owner = actor.clone();
+                async move {
+                    tokio::time::sleep(DETAILS_LEASE).await;
+                    let _ = owner.cast(Message::DetailsLeaseExpired);
+                }
+            }),
+        });
+        if self.args.details.borrow().is_none() {
+            let frame = self.args.frames.borrow().clone()?;
+            let _ = self
+                .args
+                .details
+                .send_replace(Some(Arc::new(ClashConnectionDetails {
+                    sequence: self.connections_sequence,
+                    connections: ConnectionDetails::without_rates(Arc::clone(&frame.snapshot)),
+                })));
+        }
+        self.args.details.borrow().clone()
+    }
     fn publish_frame(&self, snapshot: Arc<clash_api::ConnectionsSnapshot>) {
-        if let Some(instance_id) = self.api.as_ref().and_then(ApiClient::instance_id) {
+        if let Some(api) = &self.api {
             let _ = self
                 .args
                 .frames
                 .send_replace(Some(Arc::new(ClashConnectionsFrame {
-                    instance_id: instance_id.to_owned(),
+                    instance_id: api.instance_id().to_owned(),
                     snapshot,
                 })));
         }
@@ -437,6 +481,7 @@ impl State {
                     );
                 }
                 self.emit(ClashWsUpdate::ConnectionsUpdated(summary));
+                self.connections_sequence = self.sequence;
                 if let Some(connections) = derived.details {
                     let _ =
                         self.args
@@ -453,15 +498,17 @@ impl State {
             }
             Sample::Log(sample) => {
                 if self.recording.logs
-                    && let Some(instance_id) = self.api.as_ref().and_then(ApiClient::instance_id)
+                    && let Some(api) = &self.api
                 {
                     let projection = self.args.core.status();
                     let source = CoreLogSource {
                         capture: format!(
                             "{}:{:?}:{}",
-                            self.capture_prefix, projection.host, instance_id
+                            self.capture_prefix,
+                            projection.host,
+                            api.instance_id()
                         ),
-                        instance_id: instance_id.to_owned(),
+                        instance_id: api.instance_id().to_owned(),
                         core_kind: projection
                             .snapshot
                             .and_then(|s| s.applied_kind)
@@ -520,14 +567,21 @@ async fn deliver(actor: &ActorRef<Message>, delivery: Delivery) -> bool {
 }
 
 async fn run(actor: ActorRef<Message>, core: CoreClient) {
+    // A stopped core fails every retry; warn once per outage instead of once per second.
+    let mut outage_reported = false;
     loop {
         let api = match core.api_client().await {
-            Ok(api) => api,
+            Ok(api) => {
+                outage_reported = false;
+                api
+            }
             Err(error) => {
-                tracing::warn!(
-                    "failed to acquire the Clash stream API client: {:#}",
-                    anyhow::Error::new(error)
-                );
+                let error = anyhow::Error::new(error);
+                if std::mem::replace(&mut outage_reported, true) {
+                    tracing::debug!("failed to acquire the Clash stream API client: {error:#}");
+                } else {
+                    tracing::warn!("failed to acquire the Clash stream API client: {error:#}");
+                }
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 continue;
             }
@@ -693,6 +747,8 @@ impl Actor for StreamsActor {
             previous: None,
             rate_scratch: ConnectionRateScratch::default(),
             details_closed: None,
+            details_lease: None,
+            connections_sequence: 0,
             capture_prefix: uuid::Uuid::new_v4().to_string(),
         })
     }
@@ -777,6 +833,22 @@ impl Actor for StreamsActor {
                     let _ = state.args.details.send_replace(None);
                 }
             }
+            Message::QueryDetails(reply) => {
+                let _ = reply.send(state.query_details(&actor));
+            }
+            Message::DetailsLeaseExpired => {
+                // A renewal may overtake the message of the timer it replaced.
+                if state
+                    .details_lease
+                    .as_ref()
+                    .is_some_and(|lease| tokio::time::Instant::now() >= lease.until)
+                {
+                    state.details_lease = None;
+                    if state.args.details.receiver_count() == 0 {
+                        let _ = state.args.details.send_replace(None);
+                    }
+                }
+            }
             Message::Snapshot(reply) => {
                 let _ = reply.send(state.snapshot());
             }
@@ -802,7 +874,7 @@ impl Actor for StreamsActor {
                 if accepted {
                     match *delivery {
                         Delivery::Bind(api) => {
-                            accepted = !api.is_revoked() && api.instance_id().is_some();
+                            accepted = !api.is_revoked();
                             if accepted {
                                 if !state.accepts(&api) {
                                     state.reset();
@@ -812,7 +884,7 @@ impl Actor for StreamsActor {
                                 if let Err(error) = state
                                     .args
                                     .logs
-                                    .set_instance(api.instance_id().map(str::to_owned))
+                                    .set_instance(Some(api.instance_id().to_owned()))
                                     .await
                                 {
                                     tracing::warn!(%error, "Core log session reset failed");
@@ -936,15 +1008,15 @@ impl StreamsClient {
     pub async fn start(&self) -> Result<()> {
         self.call(Message::Start).await
     }
+    pub fn core_logs(&self) -> &CoreLogsClient {
+        &self.0.logs
+    }
     pub async fn stop(&self) -> Result<()> {
         self.call(Message::Stop).await
     }
     /// Returns once the logs socket follows `level`.
     pub async fn set_log_level(&self, level: LogLevel) -> Result<()> {
         self.call(|reply| Message::SetLogLevel(level, reply)).await
-    }
-    pub fn core_logs(&self) -> &CoreLogsClient {
-        &self.0.logs
     }
     pub async fn snapshot(&self) -> Result<ClashWsSnapshot> {
         self.call(Message::Snapshot).await
@@ -974,6 +1046,11 @@ impl StreamsClient {
         &self,
     ) -> Result<watch::Receiver<Option<Arc<ClashConnectionDetails>>>> {
         self.call(Message::SubscribeDetails).await
+    }
+    /// The latest connection-detail frame for a caller that polls instead of subscribing.
+    /// Every query keeps the frames coming for [`DETAILS_LEASE`]; `None` until the first sample.
+    pub async fn connection_details(&self) -> Result<Option<Arc<ClashConnectionDetails>>> {
+        self.call(Message::QueryDetails).await
     }
     /// The latest raw connections snapshot of every accepted sample,
     /// independent of recording flags and detail subscribers; `None` until
@@ -1409,6 +1486,67 @@ mod tests {
         let subscribed = client.subscribe_connection_details().await.unwrap();
         assert!(subscribed.borrow().is_none());
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn polled_details_start_from_the_latest_sample_and_lapse_without_queries() {
+        let (url, server) = server(Router::new().route("/connections", get(idle))).await;
+        let core = CoreClient::spawn(endpoint(url)).await.unwrap();
+        let client = StreamsClient::spawn(
+            core.clone(),
+            crate::logs::test_support::test_client().await,
+            LogLevel::Debug,
+            CancellationToken::new(),
+            &TaskTracker::new(),
+        )
+        .await
+        .unwrap();
+        let mut events = client.subscribe_ws();
+        client.start().await.unwrap();
+        connected(&mut events).await;
+        assert!(client.connection_details().await.unwrap().is_none());
+        let api = core.api_client().await.unwrap();
+        tokio::time::pause();
+        lapse_details(&client).await;
+
+        // Nobody asked while this sample arrived, yet the first query is answered from it.
+        assert!(deliver(&client.0.actor, Delivery::Sample(api.clone(), sample(100))).await);
+        let cold = client.connection_details().await.unwrap().unwrap();
+        let updated = events_sequence(&mut events).await;
+        assert_eq!(cold.sequence, updated);
+
+        // A renewal outlives the timer of the query before it.
+        tokio::time::advance(DETAILS_LEASE / 2).await;
+        client.connection_details().await.unwrap().unwrap();
+        tokio::time::advance(DETAILS_LEASE * 3 / 4).await;
+        assert!(deliver(&client.0.actor, Delivery::Sample(api, sample(200))).await);
+        let next = client.connection_details().await.unwrap().unwrap();
+        assert!(next.sequence > cold.sequence);
+
+        let retained = Arc::downgrade(&next);
+        drop(next);
+        lapse_details(&client).await;
+        assert!(retained.upgrade().is_none());
+        server.abort();
+    }
+
+    /// Lets the lease expire and waits until the owner has handled it.
+    async fn lapse_details(client: &StreamsClient) {
+        tokio::time::advance(DETAILS_LEASE + Duration::from_secs(1)).await;
+        for _ in 0..16 {
+            tokio::task::yield_now().await;
+        }
+        client.snapshot().await.unwrap();
+    }
+
+    /// The sequence of the next `ConnectionsUpdated`.
+    async fn events_sequence(events: &mut broadcast::Receiver<ClashWsPacket>) -> u64 {
+        loop {
+            let event = events.recv().await.unwrap();
+            if matches!(event.update, ClashWsUpdate::ConnectionsUpdated(_)) {
+                return event.sequence;
+            }
+        }
     }
 
     #[tokio::test]
