@@ -85,6 +85,7 @@ fn request() -> CoreSubmission {
             operation_id: OperationId::generate(),
             command: CoreCommand::Reconcile(Box::new(ReconcileRequest {
                 core: CoreSpec {
+                    execution_guard: None,
                     kind: CoreKind::Mihomo,
                     binary_path: camino::Utf8PathBuf::from("mihomo"),
                     version: None,

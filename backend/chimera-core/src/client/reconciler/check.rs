@@ -200,7 +200,11 @@ impl CandidateCheck {
         if domain == ConfigDomain::Profiles {
             tracing::warn!(target: "chimera::e2e_profile", stage = "candidate_prepared", "Profile RuntimeGate stage");
         }
-        let core_spec = match self.preparation.core_spec(&prepared.snapshot.target_core) {
+        let core_spec = match self
+            .preparation
+            .core_spec(&prepared.snapshot.target_core)
+            .await
+        {
             Ok(spec) => spec,
             Err(binary_error) => {
                 return Err(Arc::new(
@@ -279,7 +283,11 @@ impl CandidateCheck {
             prepared.target.as_deref() == Some(target.as_str()),
             "Profile Try candidate target changed during preparation"
         );
-        let spec = match self.preparation.core_spec(&prepared.snapshot.target_core) {
+        let spec = match self
+            .preparation
+            .core_spec(&prepared.snapshot.target_core)
+            .await
+        {
             Ok(spec) => spec,
             Err(source) => {
                 return Err(self
@@ -639,7 +647,7 @@ mod tests {
             FrozenProfileContent::default()
         }
 
-        fn core_spec(&self, core: &ClashCore) -> Result<CoreSpec, CoreSpecError> {
+        async fn core_spec(&self, core: &ClashCore) -> Result<CoreSpec, CoreSpecError> {
             if self.reject_core_spec.load(Ordering::Relaxed) {
                 return Err(CoreSpecError::FindCoreBinary {
                     core: *core,
@@ -647,6 +655,7 @@ mod tests {
                 });
             }
             Ok(CoreSpec {
+                execution_guard: None,
                 kind: CoreKind::Mihomo,
                 binary_path: camino::Utf8PathBuf::from("/tmp/ref-test-mihomo"),
                 version: None,

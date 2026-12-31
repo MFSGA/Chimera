@@ -436,6 +436,7 @@ mod tests {
                 version: Cow::Borrowed(crate::service::compat::REQUIRED_SERVICE_MIN),
                 status: *self.status.lock().unwrap(),
                 server: Some(StatusResBody {
+                    core_compat_sha256: None,
                     logs: None,
                     log_query_version: None,
                     version: Cow::Borrowed(crate::service::compat::REQUIRED_SERVICE_MIN),

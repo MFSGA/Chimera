@@ -73,6 +73,7 @@ fn startup_recovery_evidence_detects_same_generation_probe_recovery() {
             version: std::borrow::Cow::Borrowed("1.0.0"),
             status: chimera_ipc::types::ServiceStatus::Running,
             server: Some(chimera_ipc::api::status::StatusResBody {
+                core_compat_sha256: None,
                 logs: None,
                 log_query_version: None,
                 version: std::borrow::Cow::Borrowed(
@@ -210,6 +211,7 @@ fn service_followup_retains_generation_owner_core_and_policy_transitions() {
     use chimera_ipc::types::ServiceStatus;
     current.status = ServiceStatus::Running;
     current.server = Some(StatusResBody {
+        core_compat_sha256: None,
         logs: None,
         log_query_version: None,
         version: std::borrow::Cow::Borrowed("test"),
@@ -2394,6 +2396,7 @@ impl ServiceLifecyclePort for StartupServiceProbe {
             ),
             status: chimera_ipc::types::ServiceStatus::Running,
             server: Some(chimera_ipc::api::status::StatusResBody {
+                core_compat_sha256: None,
                 logs: None,
                 log_query_version: None,
                 version: std::borrow::Cow::Borrowed(
@@ -2860,6 +2863,7 @@ impl ServiceLifecyclePort for MutableStartupServiceProbe {
             ),
             status: chimera_ipc::types::ServiceStatus::Running,
             server: Some(chimera_ipc::api::status::StatusResBody {
+                core_compat_sha256: None,
                 logs: None,
                 log_query_version: None,
                 version: std::borrow::Cow::Borrowed(
@@ -2929,6 +2933,7 @@ impl ServiceLifecyclePort for ToggleStartupServiceProbe {
                 chimera_ipc::types::ServiceStatus::Stopped
             },
             server: ready.then(|| chimera_ipc::api::status::StatusResBody {
+                core_compat_sha256: None,
                 logs: None,
                 log_query_version: None,
                 version: std::borrow::Cow::Borrowed(
@@ -11212,12 +11217,12 @@ impl crate::client::reconciler::ports::RuntimeBuildPort for PreparedProfilesBuil
         Default::default()
     }
 
-    fn core_spec(
+    async fn core_spec(
         &self,
         core: &ClashCore,
     ) -> Result<chimera_core_manager::CoreSpec, chimera_core::client::core_spec::CoreSpecError>
     {
-        PreparedLocalBuild.core_spec(core)
+        PreparedLocalBuild.core_spec(core).await
     }
 
     async fn build(
@@ -11270,12 +11275,13 @@ impl crate::client::reconciler::ports::RuntimeBuildPort for PreparedLocalBuild {
         Default::default()
     }
 
-    fn core_spec(
+    async fn core_spec(
         &self,
         _: &ClashCore,
     ) -> Result<chimera_core_manager::CoreSpec, chimera_core::client::core_spec::CoreSpecError>
     {
         Ok(chimera_core_manager::CoreSpec {
+            execution_guard: None,
             kind: chimera_core_manager::CoreKind::Mihomo,
             binary_path: "/tmp/prepared-local-core".into(),
             version: None,

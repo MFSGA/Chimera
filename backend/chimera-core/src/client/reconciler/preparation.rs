@@ -260,11 +260,11 @@ impl RuntimePreparationPort for RuntimePreparation {
         self.builder.publish(snapshot).await
     }
 
-    fn core_spec(
+    async fn core_spec(
         &self,
         core: &chimera_config::application::ClashCore,
     ) -> Result<CoreSpec, CoreSpecError> {
-        self.builder.core_spec(core)
+        self.builder.core_spec(core).await
     }
 }
 
@@ -295,7 +295,10 @@ mod tests {
             FrozenProfileContent::default()
         }
 
-        fn core_spec(&self, core: &ClashCore) -> std::result::Result<CoreSpec, CoreSpecError> {
+        async fn core_spec(
+            &self,
+            core: &ClashCore,
+        ) -> std::result::Result<CoreSpec, CoreSpecError> {
             crate::client::core_spec::resolve_with(core, |_, _| {
                 Ok(std::path::PathBuf::from("/tmp/chimera-fixture-core"))
             })

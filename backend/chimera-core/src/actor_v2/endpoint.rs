@@ -617,18 +617,26 @@ impl ControlEndpoint for ServiceEndpoint {
             };
         };
         CheckSupport::Ran(
-            self.client
-                .check_config(&chimera_ipc::api::core::check::CoreCheckReq {
-                    core_type: Cow::Owned(submission.core_type),
-                    config_file: Cow::Owned(path.into_std_path_buf()),
-                })
-                .await
-                .map_err(map_client_error),
+            self.check_stored(
+                submission.core_type,
+                &submission.core_spec,
+                path.into_std_path_buf(),
+            )
+            .await,
         )
     }
 
     async fn submit(&self, submission: CoreSubmission) -> Result<OperationInfo, CoreError> {
         let request = wire_submit_request(&submission, self.owner_dirs.as_ref())?;
+        if let CoreCommandInfo::Reconcile {
+            core_type,
+            binary_sha256: Some(hash),
+            ..
+        } = &request.command
+            && self.require_store().await?
+        {
+            self.match_current(core_type, hash.0.into()).await?;
+        }
         self.client
             .submit_core(&request)
             .await
@@ -715,6 +723,11 @@ fn wire_submit_request(
                 )
             })?;
             CoreCommandInfo::Reconcile {
+                binary_sha256: request
+                    .core
+                    .execution_guard
+                    .as_ref()
+                    .and_then(|guard| guard.expected_digest()),
                 local_ipc: request.options.local_ipc.map(|settings| {
                     chimera_ipc::api::core::v2::LocalIpcSettingsInfo {
                         policy: match settings.policy {
@@ -855,6 +868,7 @@ mod service_tests {
                 operation_id: "0011223344556677-8899aabb-ccddeeff".parse().unwrap(),
                 command: CoreCommand::Reconcile(Box::new(ReconcileRequest {
                     core: CoreSpec {
+                        execution_guard: None,
                         kind: CoreKind::ChimeraClient,
                         binary_path: Utf8PathBuf::from("/opt/chimera/chimera-client-alpha"),
                         version: None,
@@ -896,6 +910,7 @@ mod service_tests {
                 operation_id: chimera_core_manager::OperationId::generate(),
                 command: CoreCommand::Reconcile(Box::new(ReconcileRequest {
                     core: CoreSpec {
+                        execution_guard: None,
                         kind: CoreKind::Mihomo,
                         binary_path: Utf8PathBuf::from("mihomo-alpha"),
                         version: None,
@@ -1119,3 +1134,5 @@ mod controller_tests {
         ));
     }
 }
+
+mod store;

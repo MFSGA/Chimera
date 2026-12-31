@@ -88,3 +88,95 @@ pub fn configured_core_kind(paths: &PathResolver) -> Result<Option<CoreKind>, Er
         path: config_path.as_path(),
     })
 }
+
+use chimera_config::application::ClashCore;
+use chimera_contracts::core_spec::CoreSpecError;
+use chimera_core_manager::CoreSpec;
+/// Resolves the process specification for the selected core using shell-provided paths.
+pub type CoreSpecResolver = dyn Fn(
+        &chimera_config::application::ClashCore,
+    ) -> futures_util::future::BoxFuture<
+        'static,
+        Result<chimera_core_manager::CoreSpec, CoreSpecError>,
+    > + Send
+    + Sync;
+
+/// Resolve the effective program each time a candidate is checked or submitted.
+pub fn resolver(
+    sidecar: Arc<crate::client::core_spec::CoreSpecResolver>,
+    reader: Arc<dyn chimera_contracts::core_version::CoreVersionReader>,
+) -> Arc<CoreSpecResolver> {
+    Arc::new(move |&core| {
+        let sidecar = Arc::clone(&sidecar);
+        let reader = Arc::clone(&reader);
+        Box::pin(async move {
+            if !core.has_compatibility_policy() {
+                return sidecar(&core);
+            }
+            let program = reader
+                .resolve(core)
+                .await
+                .map_err(|reason| CoreSpecError::CoreBlock { core, reason })?;
+            admitted_spec(core, program.path, &program.identity)
+        })
+    })
+}
+
+fn admitted_spec(
+    core: ClashCore,
+    path: std::path::PathBuf,
+    identity: &chimera_contracts::core_compat::CoreIdentity,
+) -> Result<CoreSpec, CoreSpecError> {
+    let blocked = |reason| CoreSpecError::CoreBlock { core, reason };
+    use chimera_contracts::core_compat::{BlockReason, CorePolicy, POLICY_BYTES};
+    let policy: CorePolicy =
+        serde_json::from_slice(POLICY_BYTES).map_err(|_| blocked(BlockReason::InvalidPolicy))?;
+    if identity.slot() != core {
+        return Err(blocked(BlockReason::InvalidRecord));
+    }
+    policy.check(identity).map_err(blocked)?;
+    let mut spec = crate::client::core_spec::resolve_with(&core, |_, _| Ok(path))?;
+    spec.version = Some(identity.version().to_owned());
+    spec.execution_guard = Some(Arc::new(ProgramGuard(identity.binary_sha256())));
+    Ok(spec)
+}
+
+/// Supervisor restarts reuse the admitted spec, so re-read its bytes on each execution.
+#[derive(Debug)]
+struct ProgramGuard(chimera_contracts::core_compat::BinarySha256);
+
+impl chimera_core_manager::spec::ExecutionGuard for ProgramGuard {
+    fn expected_digest(&self) -> Option<chimera_core_metadata::Sha256Hex> {
+        Some(self.0.digest())
+    }
+    fn acquire(&self, path: &camino::Utf8Path) -> std::io::Result<Box<dyn Send + Sync>> {
+        let file = std::fs::File::open(path)?;
+        if chimera_contracts::core_compat::BinarySha256::read(&file)? != self.0 {
+            return Err(std::io::Error::other(
+                "core executable changed since admission",
+            ));
+        }
+        Ok(Box::new(file))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn supervisor_refuses_a_program_changed_since_admission() {
+        use chimera_contracts::core_compat::{BinarySha256, CoreIdentity};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("core");
+        std::fs::write(&path, b"verified").unwrap();
+        let digest = BinarySha256::read(&b"verified"[..]).unwrap();
+        let core = ClashCore::Mihomo;
+        let id = CoreIdentity::from_banner(core, digest, "Mihomo Meta v1.19.33", None).unwrap();
+        let spec = admitted_spec(core, path.clone(), &id).unwrap();
+        let guard = spec.execution_guard.unwrap();
+        assert!(guard.acquire(&spec.binary_path).is_ok());
+        std::fs::write(&path, b"replaced").unwrap();
+        assert!(guard.acquire(&spec.binary_path).is_err());
+        assert!(admitted_spec(ClashCore::ClashRs, path, &id).is_err());
+    }
+}

@@ -6736,6 +6736,9 @@ export type ServiceStatusSummary = {
 
 export type ServiceStatusSummaryChangedEvent = ServiceStatusSummary;
 
+/**  The digest of the executable, independent of its packaging. */
+export type Sha256Hex = string;
+
 /**  An agent with a known skill folder; the CLI's `--agent` values. */
 export type SkillAgent =
   /**  Claude Code: `~/.claude/skills`. */
@@ -6943,6 +6946,7 @@ export type StatisticWidgetVariant = 'large' | 'small';
 export type StatusResBody = StatusResBody_Serialize | StatusResBody_Deserialize;
 
 export type StatusResBody_Deserialize = {
+  core_compat_sha256?: Sha256Hex | null;
   log_query_version?: number | null;
   version: string;
   core_infos: CoreInfos_Deserialize;
@@ -6951,6 +6955,7 @@ export type StatusResBody_Deserialize = {
 };
 
 export type StatusResBody_Serialize = {
+  core_compat_sha256?: Sha256Hex | null;
   log_query_version?: number | null;
   version: string;
   core_infos: CoreInfos_Serialize;

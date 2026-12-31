@@ -214,7 +214,7 @@ pub async fn prepare_candidate(
         Some(prepared) => prepared,
         None => preparation.prepare_inputs(inputs).await?,
     };
-    let spec = match preparation.core_spec(&runtime.snapshot.target_core) {
+    let spec = match preparation.core_spec(&runtime.snapshot.target_core).await {
         Ok(spec) => spec,
         Err(source) => {
             return Err(preparation
@@ -1266,7 +1266,7 @@ mod desktop_regression_tests {
         ) -> super::super::inputs::FrozenProfileContent {
             Default::default()
         }
-        fn core_spec(
+        async fn core_spec(
             &self,
             core: &ClashCore,
         ) -> Result<chimera_core_manager::CoreSpec, crate::client::core_spec::CoreSpecError>

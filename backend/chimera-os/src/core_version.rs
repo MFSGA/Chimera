@@ -110,21 +110,25 @@ impl CoreVersionReader for CorePrograms {
                 provenance: Some(record.provenance),
             });
         }
-        self.sidecar.resolve(core).await
+        let executable = format!("{}{}", core.binary_name(), std::env::consts::EXE_SUFFIX);
+        let path = self
+            .paths
+            .find_binary_path(&executable)
+            .map_err(|_| BlockReason::Missing)?;
+        Self::probe(core, path.into_std_path_buf()).await
     }
 
     async fn read(&self, core: ClashCore) -> Result<String, CoreVersionError> {
         if !core.has_compatibility_policy() {
             return self.sidecar.read(core).await;
         }
-        match self.managed.current(core).await {
-            Ok(Some(record)) => Ok(record.identity.version().to_owned()),
-            Ok(None) => self.sidecar.read(core).await,
-            Err(source) => Err(CoreVersionError::RunCoreVersion {
+        self.resolve(core)
+            .await
+            .map(|program| program.identity.version().to_owned())
+            .map_err(|source| CoreVersionError::RunCoreVersion {
                 core,
                 source: source.into(),
-            }),
-        }
+            })
     }
 }
 

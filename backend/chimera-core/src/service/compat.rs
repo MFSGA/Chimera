@@ -80,6 +80,7 @@ mod tests {
 
     fn status(status: ServiceStatus, server_version: Option<&str>) -> StatusInfo<'static> {
         let server = server_version.map(|version| StatusResBody {
+            core_compat_sha256: None,
             logs: None,
             log_query_version: None,
             version: Cow::Owned(version.to_owned()),
@@ -205,4 +206,16 @@ mod tests {
         assert!(required_service_min() <= bundled);
         assert_eq!(bundled.major, REQUIRED_SERVICE_MAJOR);
     }
+}
+
+use chimera_core_metadata::Sha256Hex;
+pub fn policy_digest() -> Sha256Hex {
+    use sha2::{Digest as _, Sha256};
+    Sha256Hex(Sha256::digest(chimera_contracts::core_compat::POLICY_BYTES).into())
+}
+pub(crate) fn supports_store(server: &chimera_ipc::api::status::StatusResBody<'_>) -> bool {
+    server.core_compat_sha256 == Some(policy_digest())
+        && parse_service_version(&server.version).is_some_and(|version| {
+            version.major == REQUIRED_SERVICE_MAJOR && version >= required_service_min()
+        })
 }

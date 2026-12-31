@@ -1114,6 +1114,7 @@ mod tests {
                 version: Cow::Borrowed("test"),
                 status: ServiceStatus::Running,
                 server: Some(StatusResBody {
+                    core_compat_sha256: None,
                     logs: None,
                     log_query_version: None,
                     version: Cow::Borrowed(crate::service::compat::REQUIRED_SERVICE_MIN),
@@ -1218,6 +1219,7 @@ mod tests {
         wait_for_snapshot(&facade.core).await;
         let document = serde_yaml_ng::from_str("mode: rule\n").unwrap();
         let spec = CoreSpec {
+            execution_guard: None,
             kind: CoreKind::Mihomo,
             binary_path: Utf8PathBuf::from("fake-mihomo"),
             version: None,
@@ -1266,6 +1268,7 @@ mod tests {
         wait_for_snapshot(&facade.core).await;
         let document = serde_yaml_ng::from_str("mode: rule\n").unwrap();
         let spec = CoreSpec {
+            execution_guard: None,
             kind: CoreKind::Mihomo,
             binary_path: Utf8PathBuf::from("fake-mihomo"),
             version: None,
@@ -1313,6 +1316,7 @@ mod tests {
         wait_for_snapshot(&facade.core).await;
         let document = serde_yaml_ng::from_str("mode: rule\n").unwrap();
         let spec = CoreSpec {
+            execution_guard: None,
             kind: CoreKind::Mihomo,
             binary_path: Utf8PathBuf::from("fake-mihomo"),
             version: None,
@@ -1348,6 +1352,7 @@ mod tests {
         wait_for_snapshot(&facade.core).await;
         let document = serde_yaml_ng::from_str("mode: rule\n").unwrap();
         let spec = CoreSpec {
+            execution_guard: None,
             kind: CoreKind::Mihomo,
             binary_path: Utf8PathBuf::from("fake-mihomo"),
             version: None,
@@ -1398,6 +1403,7 @@ mod tests {
         wait_for_snapshot(&facade.core).await;
         let document = serde_yaml_ng::from_str("mode: rule\n").unwrap();
         let spec = CoreSpec {
+            execution_guard: None,
             kind: CoreKind::Mihomo,
             binary_path: Utf8PathBuf::from("fake-mihomo"),
             version: None,
@@ -1422,6 +1428,7 @@ mod tests {
         wait_for_snapshot(&facade.core).await;
         let document = serde_yaml_ng::from_str("mode: rule\n").unwrap();
         let spec = CoreSpec {
+            execution_guard: None,
             kind: CoreKind::Mihomo,
             binary_path: Utf8PathBuf::from("fake-mihomo"),
             version: None,
@@ -1467,6 +1474,7 @@ mod tests {
 
     fn fake_spec() -> CoreSpec {
         CoreSpec {
+            execution_guard: None,
             kind: CoreKind::Mihomo,
             binary_path: Utf8PathBuf::from("fake-mihomo"),
             version: None,

@@ -129,6 +129,7 @@ impl ServiceProcessControl for FakeDaemon {
         let detail = self.core_detail.lock().unwrap().clone();
         let blind = self.probe_blind.load(Ordering::SeqCst);
         let server = (installed && running && !blind).then(|| StatusResBody {
+            core_compat_sha256: None,
             logs: None,
             log_query_version: None,
             version: Cow::Owned(version.clone()),

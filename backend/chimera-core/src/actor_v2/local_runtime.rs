@@ -2054,6 +2054,7 @@ mod tests {
             config_text,
             target_core,
             core_spec: chimera_core_manager::CoreSpec {
+                execution_guard: None,
                 kind: CoreKind::Mihomo,
                 binary_path: camino::Utf8PathBuf::from("/test/mihomo"),
                 version: None,
@@ -2995,6 +2996,7 @@ mod tests {
             config_digest: chimera_core_manager::payload_digest(config_bytes),
             target_core,
             core_spec: chimera_core_manager::CoreSpec {
+                execution_guard: None,
                 kind: CoreKind::Mihomo,
                 binary_path: camino::Utf8PathBuf::from("/test/mihomo"),
                 version: None,

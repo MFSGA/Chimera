@@ -305,6 +305,7 @@ pub fn test_runtime_receipt(ports: CandidatePortBindings) -> super::runtime::Run
         config_digest: String::new(),
         target_core: ClashCore::Mihomo,
         core_spec: chimera_core_manager::CoreSpec {
+            execution_guard: None,
             kind: chimera_core_manager::CoreKind::Mihomo,
             binary_path: camino::Utf8PathBuf::from("/test/mihomo"),
             version: None,

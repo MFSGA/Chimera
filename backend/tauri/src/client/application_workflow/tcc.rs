@@ -1648,6 +1648,7 @@ mod tests {
             config_digest: chimera_core_manager::payload_digest(config_text.as_bytes()),
             target_core: crate::config::chimera::ClashCore::Mihomo,
             core_spec: chimera_core_manager::CoreSpec {
+                execution_guard: None,
                 kind: chimera_core_manager::CoreKind::Mihomo,
                 binary_path: Utf8PathBuf::from("/test/mihomo"),
                 version: None,

@@ -182,7 +182,7 @@ use chimera_contracts::publish::PublishRuntimeError;
 pub trait RuntimePreparationPort: Send + Sync {
     async fn publish(&self, snapshot: &runtime::RuntimeSnapshot)
     -> Result<(), PublishRuntimeError>;
-    fn core_spec(
+    async fn core_spec(
         &self,
         core: &chimera_config::application::ClashCore,
     ) -> Result<chimera_core_manager::CoreSpec, CoreSpecError>;

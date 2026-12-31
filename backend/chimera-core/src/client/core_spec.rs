@@ -47,6 +47,7 @@ pub fn resolve_with(
     let binary_path = Utf8PathBuf::from_path_buf(binary_path)
         .map_err(|path| CoreSpecError::InvalidPath { path })?;
     Ok(CoreSpec {
+        execution_guard: None,
         kind,
         binary_path,
         version: None,

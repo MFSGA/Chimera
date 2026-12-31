@@ -3,7 +3,6 @@
 mod identity;
 mod policy;
 mod record;
-mod release_identity;
 #[cfg(test)]
 mod tests;
 

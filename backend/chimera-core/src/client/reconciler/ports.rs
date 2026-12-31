@@ -61,7 +61,7 @@ pub trait RuntimeBuildPort: Send + Sync + 'static {
         &self,
         profiles: &chimera_config::profile::Profiles,
     ) -> super::inputs::FrozenProfileContent;
-    fn core_spec(
+    async fn core_spec(
         &self,
         core: &chimera_config::application::ClashCore,
     ) -> Result<chimera_core_manager::CoreSpec, CoreSpecError>;

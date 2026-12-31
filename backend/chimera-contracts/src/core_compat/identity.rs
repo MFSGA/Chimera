@@ -6,9 +6,9 @@ use std::{
     str::FromStr,
 };
 
-use super::release_identity::CoreIdentity as ReleaseIdentity;
 use chimera_config::application::ClashCore;
 use chimera_core_metadata::ClashCoreKind;
+use chimera_core_metadata::CoreIdentity as ReleaseIdentity;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -34,6 +34,9 @@ pub enum IdentityError {
 pub struct BinarySha256([u8; 32]);
 
 impl BinarySha256 {
+    pub fn digest(self) -> chimera_core_metadata::Sha256Hex {
+        chimera_core_metadata::Sha256Hex(self.0)
+    }
     /// Hash a program from its current stream position to EOF. Blocking I/O.
     pub fn read(mut input: impl Read) -> io::Result<Self> {
         let mut digest = Sha256::new();

@@ -9,6 +9,12 @@ use snafu::Snafu;
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[snafu(visibility(pub))]
 pub enum CoreSpecError {
+    #[snafu(display("cannot use {core}: {reason}"))]
+    CoreBlock {
+        #[specta(type = String)]
+        core: ClashCore,
+        reason: crate::core_compat::BlockReason,
+    },
     #[snafu(display("could not find the {core} core binary: {source}"))]
     FindCoreBinary {
         #[specta(type = String)]

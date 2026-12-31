@@ -34,7 +34,7 @@ pub type CoreSpecResolver = crate::client::core_spec::CoreSpecResolver;
 /// Builds application runtime snapshots using injected content and script execution ports.
 pub struct RuntimeBuildService {
     content: Arc<dyn ProfileContentSource + Send + Sync>,
-    core_specs: Arc<CoreSpecResolver>,
+    core_specs: Arc<crate::actor_v2::local_host::CoreSpecResolver>,
     pub(crate) candidates: Arc<CandidateStore>,
     paths: runtime::RuntimePaths,
     scripts: Arc<ScriptRunnerFactory>,
@@ -127,6 +127,15 @@ fn transform_uid_of(tag: &chimera_config::runtime::snapshot::OperatorTag) -> Opt
 }
 
 impl RuntimeBuildService {
+    #[must_use]
+    pub fn with_core_resolver(
+        mut self,
+        resolver: Arc<crate::actor_v2::local_host::CoreSpecResolver>,
+    ) -> Self {
+        self.core_specs = resolver;
+        self
+    }
+
     pub fn content_source(&self) -> Arc<dyn ProfileContentSource + Send + Sync> {
         self.content.clone()
     }
@@ -166,7 +175,7 @@ impl RuntimeBuildService {
         ))));
         Self {
             content,
-            core_specs,
+            core_specs: Arc::new(move |core| Box::pin(std::future::ready(core_specs(core)))),
             candidates,
             paths,
             scripts,
@@ -277,11 +286,11 @@ impl RuntimeBuildPort for RuntimeBuildService {
         )
     }
 
-    fn core_spec(
+    async fn core_spec(
         &self,
         core: &chimera_config::application::ClashCore,
     ) -> Result<chimera_core_manager::CoreSpec, CoreSpecError> {
-        (self.core_specs)(core)
+        (self.core_specs)(core).await
     }
 
     async fn build(
@@ -593,7 +602,10 @@ mod tests {
                 .0
                 .is_empty()
         );
-        let spec = builder.core_spec(&ClashCore::ChimeraClientAlpha).unwrap();
+        let spec = builder
+            .core_spec(&ClashCore::ChimeraClientAlpha)
+            .await
+            .unwrap();
         assert_eq!(spec.kind, chimera_core_manager::CoreKind::ChimeraClient);
     }
 }

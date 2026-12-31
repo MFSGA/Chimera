@@ -423,6 +423,15 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
             )?))
         })
     };
+    let core_versions = Arc::new(chimera_os::core_version::CorePrograms::filesystem(
+        chimera_os::core_version::SidecarCoreVersionReader::new(Arc::new(
+            crate::adapters::core_version::TauriCoreVersionExecutableSource,
+        )),
+        paths.clone(),
+    ));
+    let sidecar = crate::client::reconciler::composition::host_core_spec_resolver();
+    let resolver =
+        chimera_core::actor_v2::local_host::resolver(sidecar.clone(), core_versions.clone());
     let runtime_build = Arc::new(
         chimera_core::client::runtime_build::RuntimeBuildService::new(
             Arc::new(
@@ -430,10 +439,11 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
                     paths.app_profiles_dir().into_std_path_buf(),
                 ),
             ),
-            crate::client::reconciler::composition::host_core_spec_resolver(),
+            sidecar,
             runtime_paths.clone(),
             scripts,
-        ),
+        )
+        .with_core_resolver(resolver),
     );
     let core_facade = Arc::new(crate::core::actor_v2::CoreFacade::new_local_with_control(
         control,
@@ -500,12 +510,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         ),
         icon_fetcher: network.clone(),
         network_diagnostics: network,
-        core_versions: Arc::new(chimera_os::core_version::CorePrograms::filesystem(
-            chimera_os::core_version::SidecarCoreVersionReader::new(Arc::new(
-                crate::adapters::core_version::TauriCoreVersionExecutableSource,
-            )),
-            paths.clone(),
-        )),
+        core_versions,
 
         profile_files: {
             let paths = paths.clone();

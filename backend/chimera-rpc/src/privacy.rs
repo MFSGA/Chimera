@@ -466,7 +466,8 @@ pub(crate) fn project_runtime_error(error: &RuntimeError) -> PublicRuntimeError 
         },
         RuntimeError::ResolveCoreBinary { source, .. } => {
             let core = match source {
-                chimera_contracts::core_spec::CoreSpecError::FindCoreBinary { core, .. } => *core,
+                chimera_contracts::core_spec::CoreSpecError::CoreBlock { core, .. }
+                | chimera_contracts::core_spec::CoreSpecError::FindCoreBinary { core, .. } => *core,
                 chimera_contracts::core_spec::CoreSpecError::InvalidPath { .. } => {
                     return PublicRuntimeError::InvalidCorePath;
                 }
