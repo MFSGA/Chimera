@@ -27,9 +27,9 @@ mod operations;
 #[derive(Clone, Copy)]
 pub enum ServiceOperation {
     Install,
-    Start(std::time::Duration),
+    Start,
     Stop,
-    Restart(std::time::Duration),
+    Restart,
     Update,
     Uninstall,
 }

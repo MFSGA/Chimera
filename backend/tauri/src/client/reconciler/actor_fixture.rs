@@ -1588,19 +1588,12 @@ impl RuntimeReconcilerClient {
         self.execute_service_command(ServiceOperation::Update).await
     }
 
-    pub(in crate::client) async fn start_service(
-        &self,
-        ready_timeout: Duration,
-    ) -> anyhow::Result<()> {
-        self.execute_service_command(ServiceOperation::Start(ready_timeout))
-            .await
+    pub(in crate::client) async fn start_service(&self) -> anyhow::Result<()> {
+        self.execute_service_command(ServiceOperation::Start).await
     }
 
-    pub(in crate::client) async fn restart_service(
-        &self,
-        ready_timeout: Duration,
-    ) -> anyhow::Result<()> {
-        self.execute_service_command(ServiceOperation::Restart(ready_timeout))
+    pub(in crate::client) async fn restart_service(&self) -> anyhow::Result<()> {
+        self.execute_service_command(ServiceOperation::Restart)
             .await
     }
 
@@ -1669,10 +1662,10 @@ impl chimera_core::client::reconciler::facade::RuntimeReconciler for RuntimeReco
             }
             Command::ReplaceCoreBinary(artifact) => self.replace_core_binary(artifact).await?,
             Command::InstallService => self.execute_service_command(ServiceOperation::Install).await?,
-            Command::StartService(timeout) => self.execute_service_command(ServiceOperation::Start(timeout)).await?,
+            Command::StartService => self.execute_service_command(ServiceOperation::Start).await?,
             Command::StopService => self.execute_service_command(ServiceOperation::Stop).await?,
-            Command::RestartService(timeout) => {
-                self.execute_service_command(ServiceOperation::Restart(timeout)).await?
+            Command::RestartService => {
+                self.execute_service_command(ServiceOperation::Restart).await?
             }
             Command::UpdateService => self.execute_service_command(ServiceOperation::Update).await?,
             Command::UninstallService => self.execute_service_command(ServiceOperation::Uninstall).await?,

@@ -1049,9 +1049,6 @@ impl ChimeraClient {
     pub fn core_api(&self) -> &Option<CoreClientV2> {
         self.inner.reconciler.core_api()
     }
-    pub fn ref_facade(&self) -> &Option<crate::actor_v2::facade::CoreFacade> {
-        self.inner.reconciler.ref_facade()
-    }
     pub fn core(&self) -> &Arc<dyn CoreLifecyclePort> {
         self.inner.reconciler.core_port()
     }
@@ -1087,12 +1084,6 @@ impl ChimeraClient {
             .replace_service(value);
     }
     #[cfg(feature = "test-support")]
-    pub fn test_set_ref_facade(&mut self, value: Option<crate::actor_v2::facade::CoreFacade>) {
-        Arc::get_mut(&mut self.inner)
-            .expect("one shared fixture owner")
-            .reconciler
-            .replace_facade(value);
-    }
     #[cfg(feature = "test-support")]
     pub fn test_set_typed_profiles(&mut self, value: profiles::ProfilesClient) {
         Arc::get_mut(&mut self.inner)
@@ -1358,14 +1349,14 @@ impl ChimeraClient {
     pub async fn install_service(&self) -> anyhow::Result<()> {
         self.inner.reconciler.install_service().await
     }
-    pub async fn start_service(&self, ready_timeout: std::time::Duration) -> anyhow::Result<()> {
-        self.inner.reconciler.start_service(ready_timeout).await
+    pub async fn start_service(&self) -> anyhow::Result<()> {
+        self.inner.reconciler.start_service().await
     }
     pub async fn stop_service(&self) -> anyhow::Result<()> {
         self.inner.reconciler.stop_service().await
     }
-    pub async fn restart_service(&self, ready_timeout: std::time::Duration) -> anyhow::Result<()> {
-        self.inner.reconciler.restart_service(ready_timeout).await
+    pub async fn restart_service(&self) -> anyhow::Result<()> {
+        self.inner.reconciler.restart_service().await
     }
     pub async fn update_service(&self) -> anyhow::Result<()> {
         self.inner.reconciler.update_service().await
@@ -1574,9 +1565,6 @@ impl ChimeraClient {
     pub async fn refreshed_routed_core_status(
         &self,
     ) -> Result<crate::actor_v2::router::CoreStatusProjection> {
-        if let Some(facade) = self.inner.reconciler.ref_facade() {
-            return Ok(facade.refresh_status().await?);
-        }
         let core = self
             .core_api()
             .as_ref()

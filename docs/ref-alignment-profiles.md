@@ -971,3 +971,9 @@ together.
 ### Lifecycle publication (L2, ref 14b32ed5)
 
 Follow ref runtime build publication for initial apply and retry through one build service and one product path. Remove desktop path injection. Rewriting on retry also repairs a missing disk product. Retain staged byte verification and readback before confirming the receipt because desktop recovery and the legacy projection consume that file. Keep the serialized host boundary. No persisted format or IPC change. Local runtime, build and preparation fixtures passed (30). Revert this batch together to restore separate path wiring.
+
+### Core routing and Service commands (L2, ref 14b32ed5)
+
+Map nyanpasu-core client/mod.rs, reconciler/{mod,workflow}.rs and core_lifecycle to chimera-core client and desktop callers. Read the Core actor directly, retaining the Service receiver as upstream does. Remove the second facade and its fixture injection. Explicit desktop controller requests still need fresh stop evidence, so share that check on CoreClient until callers no longer require it. Unknown status still attempts the binding.
+
+StartService and RestartService now take no duration throughout the Rust command path. Keep the existing eight-second desktop readiness budget inside workflow execution while the desktop health monitor needs its host handoff. No UI, agent, IPC, host policy or storage format change. Router and Service filters passed (6 plus 3), including readiness ordering and explicit stop. No daemon mutation. Roll back the Rust callers and command variants together.

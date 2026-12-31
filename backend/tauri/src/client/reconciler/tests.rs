@@ -4536,13 +4536,9 @@ async fn service_owner_refuses_update_and_uninstall_before_daemon_mutation() {
         let _handoff = client.handoff().try_write_owned().unwrap();
         for result in [
             client.install_service().await,
-            client
-                .start_service(std::time::Duration::from_secs(1))
-                .await,
+            client.start_service().await,
             client.stop_service().await,
-            client
-                .restart_service(std::time::Duration::from_secs(1))
-                .await,
+            client.restart_service().await,
             client.update_service().await,
             client.uninstall_service().await,
         ] {
@@ -4622,11 +4618,8 @@ async fn service_control_commands_share_the_lifecycle_actor() {
 
     client.install_service().await.unwrap();
     client.update_service().await.unwrap();
-    client.start_service(Duration::from_secs(1)).await.unwrap();
-    client
-        .restart_service(Duration::from_secs(1))
-        .await
-        .unwrap();
+    client.start_service().await.unwrap();
+    client.restart_service().await.unwrap();
     client.uninstall_service().await.unwrap();
     client.stop_service().await.unwrap();
 
@@ -4777,11 +4770,8 @@ async fn desktop_service_commands_share_the_lifecycle_mailbox() {
     client
         .configure_test_inner(|inner| inner.shared.test_set_reconciler(reconciler.shared_handle()));
     client.install_service().await.unwrap();
-    client.start_service(Duration::from_secs(1)).await.unwrap();
-    client
-        .restart_service(Duration::from_secs(1))
-        .await
-        .unwrap();
+    client.start_service().await.unwrap();
+    client.restart_service().await.unwrap();
     client.stop_service().await.unwrap();
     client.update_service().await.unwrap();
     client.uninstall_service().await.unwrap();
@@ -4834,11 +4824,8 @@ async fn start_and_restart_service_confirm_ready_before_returning() {
     .await
     .unwrap();
 
-    client.start_service(Duration::from_secs(1)).await.unwrap();
-    client
-        .restart_service(Duration::from_secs(1))
-        .await
-        .unwrap();
+    client.start_service().await.unwrap();
+    client.restart_service().await.unwrap();
 
     assert_eq!(
         events.lock().unwrap().as_slice(),
@@ -6069,11 +6056,8 @@ async fn service_readiness_does_not_restart_core_after_explicit_stop() {
             .any(|event| *event == "rebuild-service"),
         "stopped intent must prohibit a Service Core restart"
     );
-    client.start_service(Duration::from_secs(1)).await.unwrap();
-    client
-        .restart_service(Duration::from_secs(1))
-        .await
-        .unwrap();
+    client.start_service().await.unwrap();
+    client.restart_service().await.unwrap();
     client.stop_service().await.unwrap();
     client.uninstall_service().await.unwrap();
     assert_eq!(core.reconciles.load(AtomicOrdering::SeqCst), before);
@@ -8065,8 +8049,7 @@ async fn startup_holds_service_transition_before_entering_lifecycle_actor() {
         .expect("startup should reach its Service probe while holding the lease");
 
     let service_client = client.clone();
-    let service_command =
-        tokio::spawn(async move { service_client.start_service(Duration::from_secs(1)).await });
+    let service_command = tokio::spawn(async move { service_client.start_service().await });
     tokio::time::timeout(Duration::from_secs(1), async {
         while service.transition_attempts.load(AtomicOrdering::Acquire) < 2 {
             tokio::task::yield_now().await;

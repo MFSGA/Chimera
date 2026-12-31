@@ -242,13 +242,13 @@ impl CoreLifecycleWorkflow {
         }
         match command {
             ServiceOperation::Install => transition.install_daemon().await,
-            ServiceOperation::Start(timeout) | ServiceOperation::Restart(timeout) => {
+            ServiceOperation::Start | ServiceOperation::Restart => {
                 super::service::start_service(
                     self,
                     operation_id,
                     transition,
-                    matches!(command, ServiceOperation::Restart(_)),
-                    timeout,
+                    matches!(command, ServiceOperation::Restart),
+                    std::time::Duration::from_secs(8),
                 )
                 .await
             }

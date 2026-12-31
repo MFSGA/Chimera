@@ -407,20 +407,7 @@ impl CoreFacade {
     pub async fn api_client_if_running(
         &self,
     ) -> Result<Option<super::api::ApiClient>, super::api::ApiError> {
-        let status = self
-            .core
-            .refresh_status()
-            .await
-            .map_err(|error| super::api::ApiError::Unavailable(error.to_string()))?;
-        // Only an authoritative Stopped state proves there were no source connections.
-        // Unknown state must still try the binding instead of silently skipping policy.
-        if matches!(
-            status.snapshot.and_then(|s| s.state),
-            Some(chimera_ipc::api::status::CoreStateDetail::Stopped { .. })
-        ) {
-            return Ok(None);
-        }
-        self.core.api_client().await.map(Some)
+        self.core.api_client_if_running().await
     }
 
     /// Submits `intent` to the core. The bytes are the caller's, built once
@@ -1638,5 +1625,25 @@ mod tests {
             facade.action_evidence().await,
             Some(ActionEvidence::Pending(_))
         ));
+    }
+}
+
+impl super::CoreClient {
+    pub async fn api_client_if_running(
+        &self,
+    ) -> Result<Option<super::api::ApiClient>, super::api::ApiError> {
+        let status = self
+            .refresh_status()
+            .await
+            .map_err(|error| super::api::ApiError::Unavailable(error.to_string()))?;
+        // Only an authoritative Stopped state proves there were no source connections.
+        // Unknown state must still try the binding instead of silently skipping policy.
+        if matches!(
+            status.snapshot.and_then(|s| s.state),
+            Some(chimera_ipc::api::status::CoreStateDetail::Stopped { .. })
+        ) {
+            return Ok(None);
+        }
+        self.api_client().await.map(Some)
     }
 }

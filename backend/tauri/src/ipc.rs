@@ -1128,7 +1128,7 @@ pub mod service {
     #[tauri::command]
     #[specta::specta]
     pub async fn start_service(client: State<'_, ChimeraClient>) -> Result {
-        service::start_service_and_converge(&client, std::time::Duration::from_secs(8)).await?;
+        service::start_service_and_converge(&client).await?;
         Ok(())
     }
     #[tauri::command]
@@ -1141,7 +1141,7 @@ pub mod service {
     #[tauri::command]
     #[specta::specta]
     pub async fn restart_service(client: State<'_, ChimeraClient>) -> Result {
-        service::restart_service_and_converge(&client, std::time::Duration::from_secs(8)).await?;
+        service::restart_service_and_converge(&client).await?;
         Ok(())
     }
 }

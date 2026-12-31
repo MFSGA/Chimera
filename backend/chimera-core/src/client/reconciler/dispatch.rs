@@ -281,8 +281,8 @@ pub fn prepare_round<P>(
     let service_phase = match &request.command {
         Command::Service { operation, .. } => match operation {
             ServiceOperation::Install => Some(ServicePhase::Installing),
-            ServiceOperation::Start(_) => Some(ServicePhase::StartingDaemon),
-            ServiceOperation::Restart(_) => Some(ServicePhase::Restarting),
+            ServiceOperation::Start => Some(ServicePhase::StartingDaemon),
+            ServiceOperation::Restart => Some(ServicePhase::Restarting),
             ServiceOperation::Uninstall => Some(ServicePhase::Uninstalling),
             ServiceOperation::Update | ServiceOperation::Stop => None,
         },

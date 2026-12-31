@@ -3450,7 +3450,7 @@ pub(crate) mod tests {
     /// same typed actors and reject a stopped Core before acquiring an API
     /// lease; an injected legacy Core status must not substitute for either.
     #[tokio::test]
-    async fn production_ref_facade_fences_stopped_core_api_and_projects_both_actors() {
+    async fn production_router_fences_stopped_core_api_and_projects_both_actors() {
         use chimera_core::actor_v2::{
             endpoint::{EndpointHandle, ExecutionHost},
             service_endpoint_factory::IpcServiceEndpointFactory,
@@ -3476,15 +3476,13 @@ pub(crate) mod tests {
         );
         client.configure_test_inner(|inner| {
             inner.shared.test_set_service_actor(service.clone());
-            inner.shared.test_set_ref_facade(Some(
-                chimera_core::actor_v2::facade::CoreFacade::new(core.clone(), service.clone()),
-            ));
+            inner.shared.test_set_core_api(Some(core.clone()));
         });
 
         assert_eq!(
             client
                 .routed_core_status()
-                .expect("ref facade provides core projection")
+                .expect("router provides core projection")
                 .host,
             ExecutionHost::Local
         );

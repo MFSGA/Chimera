@@ -185,10 +185,9 @@ async fn retire_health_check_before_service_transition() -> u64 {
 /// lifecycle actor owns the actual host-transition lock for the Service command.
 pub(crate) async fn start_service_and_converge(
     client: &crate::client::ChimeraClient,
-    ready_timeout: std::time::Duration,
 ) -> anyhow::Result<()> {
     let expected_epoch = retire_health_check_before_service_transition().await;
-    let result = client.start_service(ready_timeout).await;
+    let result = client.start_service().await;
     if result.is_ok() {
         ipc::ensure_health_check_for_epoch(client.clone(), expected_epoch).await;
     } else {
@@ -203,10 +202,9 @@ pub(crate) async fn start_service_and_converge(
 /// core with a still-enabled Windows TUN configuration.
 pub(crate) async fn restart_service_and_converge(
     client: &crate::client::ChimeraClient,
-    ready_timeout: std::time::Duration,
 ) -> anyhow::Result<()> {
     let expected_epoch = retire_health_check_before_service_transition().await;
-    let result = client.restart_service(ready_timeout).await;
+    let result = client.restart_service().await;
     if result.is_ok() {
         ipc::ensure_health_check_for_epoch(client.clone(), expected_epoch).await;
     } else {

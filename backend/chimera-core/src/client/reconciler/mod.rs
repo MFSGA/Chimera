@@ -85,9 +85,7 @@ pub mod facade;
 
 pub mod legacy_check;
 
-use crate::actor_v2::{
-    CoreClient, facade::CoreFacade, router::CoreStatusProjection, service_actor::ServiceClient,
-};
+use crate::actor_v2::{CoreClient, router::CoreStatusProjection, service_actor::ServiceClient};
 use chimera_core_manager::OperationId;
 use chimera_runtime_values::core_status::ServiceHostStatus;
 use std::sync::Arc;
@@ -100,9 +98,9 @@ pub enum Command {
     StopCore,
     ReplaceCoreBinary(super::core_lifecycle::ports::PreparedCoreBinary),
     InstallService,
-    StartService(std::time::Duration),
+    StartService,
     StopService,
-    RestartService(std::time::Duration),
+    RestartService,
     UpdateService,
     UninstallService,
     InterruptConnections,
@@ -131,7 +129,6 @@ struct ClientInner {
     handoff: Arc<tokio::sync::RwLock<()>>,
     core_port: Arc<dyn super::CoreLifecyclePort>,
     core: Option<CoreClient>,
-    ref_facade: Option<CoreFacade>,
     service_status: watch::Receiver<ServiceHostStatus>,
     _service: ServiceClient,
     lifecycle: Option<Arc<dyn facade::RuntimeReconciler>>,
@@ -152,9 +149,6 @@ impl RuntimeReconcilerClient {
                 .as_ref()
                 .map(|runtime| runtime.handoff())
                 .unwrap_or_default(),
-            ref_facade: core
-                .as_ref()
-                .map(|core| CoreFacade::new(core.clone(), service.clone())),
             core_port,
             core,
             service_status: service.subscribe(),
@@ -183,18 +177,9 @@ impl RuntimeReconcilerClient {
     pub(super) fn core_api(&self) -> &Option<CoreClient> {
         &self.0.core
     }
-    pub(super) fn ref_facade(&self) -> &Option<CoreFacade> {
-        &self.0.ref_facade
-    }
     #[cfg(feature = "test-support")]
     pub(super) fn replace_core(&mut self, core: Option<CoreClient>) {
         Arc::get_mut(&mut self.0).expect("one fixture owner").core = core;
-    }
-    #[cfg(feature = "test-support")]
-    pub(super) fn replace_facade(&mut self, facade: Option<CoreFacade>) {
-        Arc::get_mut(&mut self.0)
-            .expect("one fixture owner")
-            .ref_facade = facade;
     }
     pub(super) fn core_port(&self) -> &Arc<dyn super::CoreLifecyclePort> {
         &self.0.core_port
@@ -215,9 +200,6 @@ impl RuntimeReconcilerClient {
     }
 
     pub fn core_status(&self) -> Option<CoreStatusProjection> {
-        if let Some(facade) = self.ref_facade() {
-            return Some(facade.core_status());
-        }
         self.0.core.as_ref().map(CoreClient::status)
     }
     pub fn core_events(&self) -> Option<tokio::sync::broadcast::Receiver<CoreStatusProjection>> {
@@ -380,14 +362,14 @@ impl RuntimeReconcilerClient {
     pub async fn install_service(&self) -> anyhow::Result<()> {
         self.unit(Command::InstallService).await
     }
-    pub async fn start_service(&self, ready_timeout: std::time::Duration) -> anyhow::Result<()> {
-        self.unit(Command::StartService(ready_timeout)).await
+    pub async fn start_service(&self) -> anyhow::Result<()> {
+        self.unit(Command::StartService).await
     }
     pub async fn stop_service(&self) -> anyhow::Result<()> {
         self.unit(Command::StopService).await
     }
-    pub async fn restart_service(&self, ready_timeout: std::time::Duration) -> anyhow::Result<()> {
-        self.unit(Command::RestartService(ready_timeout)).await
+    pub async fn restart_service(&self) -> anyhow::Result<()> {
+        self.unit(Command::RestartService).await
     }
     pub async fn update_service(&self) -> anyhow::Result<()> {
         self.unit(Command::UpdateService).await

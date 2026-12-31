@@ -753,18 +753,7 @@ impl CoreLifecyclePort for CoreFacade {
                 .map(Some)
                 .map_err(|error| ApiError::Unavailable(error.to_string()));
         };
-        let status = router.refresh_status().await.map_err(|error| {
-            chimera_core::actor_v2::api::ApiError::Unavailable(error.to_string())
-        })?;
-        // Only an authoritative Stopped state proves there were no source connections.
-        // Unknown state must still try the binding instead of silently skipping policy.
-        if matches!(
-            status.snapshot.and_then(|s| s.state),
-            Some(chimera_ipc::api::status::CoreStateDetail::Stopped { .. })
-        ) {
-            return Ok(None);
-        }
-        router.api_client().await.map(Some)
+        router.api_client_if_running().await
     }
     async fn clash_api_client(&self) -> anyhow::Result<ApiClient> {
         if self.local_runtime.is_none() {

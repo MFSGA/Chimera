@@ -109,15 +109,9 @@ impl<W: Send + 'static> RuntimeReconciler for ActorClient<W, ProxyHandle> {
                     .await?
             }
             Command::InstallService => self.service_as(id, ServiceOperation::Install).await?,
-            Command::StartService(timeout) => {
-                self.service_as(id, ServiceOperation::Start(timeout))
-                    .await?
-            }
+            Command::StartService => self.service_as(id, ServiceOperation::Start).await?,
             Command::StopService => self.service_as(id, ServiceOperation::Stop).await?,
-            Command::RestartService(timeout) => {
-                self.service_as(id, ServiceOperation::Restart(timeout))
-                    .await?
-            }
+            Command::RestartService => self.service_as(id, ServiceOperation::Restart).await?,
             Command::UpdateService => self.service_as(id, ServiceOperation::Update).await?,
             Command::UninstallService => self.service_as(id, ServiceOperation::Uninstall).await?,
         }

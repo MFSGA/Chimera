@@ -15,7 +15,7 @@ pub use chimera_core::client::app_lifecycle::CompletedLifecycleOperation;
 pub use chimera_core::client::reconciler::mailbox::{
     CoreLifecycleOperationResult, CoreLifecycleStatus,
 };
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 #[cfg(not(test))]
@@ -220,11 +220,11 @@ impl ChimeraClient {
         self.inner.shared.update_service().await
     }
 
-    pub(crate) async fn start_service(&self, ready_timeout: Duration) -> anyhow::Result<()> {
-        self.inner.shared.start_service(ready_timeout).await
+    pub(crate) async fn start_service(&self) -> anyhow::Result<()> {
+        self.inner.shared.start_service().await
     }
 
-    pub(crate) async fn restart_service(&self, ready_timeout: Duration) -> anyhow::Result<()> {
-        self.inner.shared.restart_service(ready_timeout).await
+    pub(crate) async fn restart_service(&self) -> anyhow::Result<()> {
+        self.inner.shared.restart_service().await
     }
 }
