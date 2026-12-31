@@ -292,7 +292,8 @@ mod tests {
         };
 
         let json = serialized(&config);
-        for private in ["sentinel", "aa:bb:cc", "ssid", "gateway", "rules"] {
+        // `section_open.rules` is the rules page's choice; the rules are a list.
+        for private in ["sentinel", "aa:bb:cc", "ssid", "gateway", "\"rules\":["] {
             assert!(!json.contains(private), "{private}: {json}");
         }
         assert!(ApplicationSettings::from(&config).network_automation_enabled);

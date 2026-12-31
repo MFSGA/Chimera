@@ -1769,3 +1769,8 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - `f626f868` 的 [Windows 后端单测](https://github.com/MFSGA/Chimera/actions/runs/52992588066/job/164079690241) 在 `core_binary_workflow_copies_through_upstream_os_installer_without_elevation` 已验证文件替换成功，但事件实际为 `rebuild → finished`，断言多要求了一次 `restarting`。这是 Rust 单测，没有桌面失败画面。
 - ref `14b32ed5` 仅在 `RestartIntent::Owed` 时报告重启。保留旧文件被新内容替换、运行中先停后重启、显式停止不启动、拒绝复制保持原文件的检查。修复后在 macOS 运行 `cargo test --offline --locked -p chimera --lib -- core_binary_workflow_copies binary_replacement_ refused_os_core_copy`，4 项通过，Windows 以远端复验为准。
+
+### 网络规则脱敏检查区分导航选项与规则数组
+
+- [master a95b9f94 的 CI](https://github.com/MFSGA/Chimera/actions/runs/52997384053) 中 Windows 和 Ubuntu 的 chimera-config 均为 438 通过、1 失败。network_rules_are_reduced_to_a_flag 匹配到了 section_open.rules 的 inherit 值。Rust 单测无窗口截图。
+- 按 ref 14b32ed5 仅匹配序列化的规则数组，继续检查规则标记、SSID、网关和启用标志。macOS 执行 cargo test --offline --locked -p chimera-config --lib -- application::settings_view::，4 项通过。双平台结果以推送后的运行记录为准。
