@@ -268,3 +268,73 @@ Checks used CARGO_PROFILE_DEV_DEBUG=0 from backend, locked and offline. The focu
 - cargo test --locked --offline -p chimera-core --lib -- state::mutation::tests state::mutation::ports::tests client::effects::tests::the_shutdown client::reconciler::apply::submission_tests candidate_inspection::tests::waiting_candidate candidate_inspection::tests::the_reconciler_holds state::profiles::actor::tests::failed_materialization state::profiles::actor::tests::refused_precommit sync_boundary (16 passed)
 - cargo test --locked --offline -p chimera-core -p chimera-rpc --lib -- configuration_conflict_keeps client::effects::plan::tests client::reconciler::workflow::tests client::reconciler::apply::submission_tests state::mutation::tests candidate_inspection::tests::waiting_candidate state::profiles::actor::tests::source_write (48 core and one RPC passed)
 - No desktop E2E, live host handoff, agent session, Windows/Linux run or remote CI. No claim of a dedicated concurrent receipt-replacement test.
+
+## Desktop composition from run through the shared client
+
+L2, partial. Read-only baseline `ref` at `beddab47874580f81b70664d37dd92d0a626d428`.
+The goal was a single async client construction boundary with the same production owners
+used by both UIs and the agent. Acceptance required ordered setup, installation of the
+candidate gate before mutation admission, scoped cancellation and at least 100 newly
+matching production functions. No UI redesign, new remote command, host network change,
+release or persisted format change. Changing authorization or replacing the remaining
+shared ownership boundaries requires separate review.
+
+- Traced `tauri/src/lib.rs::run` through builder setup. Kept Chimera startup failure reports,
+  abort on failed config initialization, legacy routes and the E2E plugin. Continuing with
+  failed configuration or dropping those entry points would change established behavior.
+- `tauri/src/setup.rs` injects the direct route, node resolver, geography source and sync
+  adapters. One block_on constructs the desktop client. The shared
+  `nyanpasu-core/src/client/mod.rs` maps to `chimera-core/src/client/mod.rs`.
+  The constructor cleans candidate files older than 24 hours before loading typed owners,
+  loads profiles, starts observers, installs the gate, connects mutations, creates updater,
+  proxies, geography and node probe, prepares traffic and initializes sync. Geography now
+  honors geodata_dir independently of recording and uses cache/geodata. Failure to spawn
+  the index actor propagates to setup. An absent database can still yield unknown country.
+- The desktop wrapper passes a reconciler factory and receives its typed gate back.
+  Elevation consent, the legacy Clash mirror and window callbacks still live in Tauri.
+  This keeps core free of desktop dependencies. Retire the factory when the shared
+  reconciler can consume those ports directly. The host mutation adapter attaches its
+  weak reference before the client is published. Traffic recording still starts with
+  desktop connection frames. The geo receiver retains the core instance identity for
+  lease checks. Node diagnostics read the contained index. Missing test owners report
+  unavailable. Existing public RPC maps unknown nodes to proxies unavailable until the
+  node contract is exposed. No new public node RPC or UI was added.
+- Shared paths retain the ref names under chimera-net, chimera-contracts and chimera-core.
+  Node YAML parsing uses the existing serde_yaml_ng dependency. The provider enumeration
+  test uses the existing ALL list. The local direct-egress result and consent/version
+  checks stay in place to preserve wire shape and reject stale results.
+- Roll back this batch together, including the RPC icon caller and new modules, preserving
+  the earlier worktree. A code rollback cannot restore expired temporary candidates.
+  Independent static review found no blocking issue, including the final lifecycle changes.
+
+### Production function comparison
+
+The starting worktree tree was `3a06c159183b349b0170b37b7c5e050d8bc00327`.
+Counted exact signature and body matches absent from the corresponding starting file,
+after Nyanpasu to Chimera branding. Excluded tests, test helpers and adapted constructors.
+The following 100 matches include the owners reached from setup and their operations.
+
+- `chimera-contracts/src/node_probe.rs` (2) — `of`, `classify`
+- `chimera-core/src/clash/node_inspect.rs` (30) — `inspect_node`, `extract_server_endpoint`, `is_group_proxy_type`, `is_builtin_proxy`, `resolve_node_config`, `lookup_in_provider`, `resolve_confined_provider_path`, `normalize_lexical_path`, `find_named_proxy`, `extract_protocol_spec`, `extract_transport_spec`, `extract_security_spec`, `extract_smux_spec`, `extract_extra_fields`, `get_str`, `get_scalar_string`, `value_to_scalar_string`, `get_bool`, `get_u16`, `get_u32`, `get_i64`, `get_string_list`, `get_joined_strings`, `get_header_host`, `render_redacted_yaml`, `redact_yaml_value`, `normalize_key`, `is_sensitive_key`, `strip_url_credentials`, `has_valid_scheme_prefix`
+- `chimera-core/src/client/clash_api.rs` (3) — `read_proxies`, `proxy_group_icons`, `proxy_providers`
+- `chimera-core/src/client/mod.rs` (1) — `test_stun_server`
+- `chimera-core/src/client/node_probe/actor.rs` (10) — `pre_start`, `handle`, `post_stop`, `resolve_via_core_dns`, `collect_dns_response_ips`, `is_fake_ip`, `is_usable_entry_ip`, `filter_usable_ips`, `probe_sort_key`, `now_unix_ms`
+- `chimera-core/src/client/node_probe/mod.rs` (4) — `drop`, `snapshot`, `run_probe`, `inspect_proxy_node`
+- `chimera-core/src/client/session_state.rs` (3) — `window_geometry`, `main_window_geometry`, `main_window_geometry`
+- `chimera-core/src/client/traffic.rs` (1) — `captures_local_traffic`
+- `chimera-net/src/direct_egress/doh.rs` (6) — `build_direct_http_client`, `resolve_doh_ips`, `query_doh_endpoint`, `parse_doh_ips`, `read_capped_body`, `fetch`
+- `chimera-net/src/direct_egress/mod.rs` (27) — `dns_record_type`, `dns_type_code`, `supports_transport`, `is_fake_ip`, `is_public`, `entry`, `at_port`, `allows_stun`, `allows_lookup`, `with_target_cache`, `default`, `classify_dns_addresses`, `resolve_host`, `resolve_hostname_ips`, `resolve_doh_ips`, `resolve_fallback_doh`, `ask_stun`, `ask_stun_resolved`, `exchange_any`, `probe_stun_phase`, `spawn_next_permitted`, `spawn_stun_target`, `test_family`, `echo`, `unwrap_probe_join`, `probe`, `test_stun_server`
+- `chimera-net/src/direct_egress/stun.rs` (2) — `mapped_address`, `decode_address`
+- `chimera-net/src/direct_egress/transport.rs` (8) — `is_unroutable_error`, `is_family_routable`, `is_udp_msgsize`, `is_transient_udp_recv_error`, `accept_mapped_address`, `exchange_udp`, `exchange_tcp`, `exchange_tcp_once`
+- `chimera-net/src/node_probe.rs` (3) — `is_usable_entry_ip`, `default`, `resolve_doh`
+
+### Focused checks from backend
+
+With CARGO_PROFILE_DEV_DEBUG=0 and CARGO_PROFILE_TEST_DEBUG=0 as applicable.
+
+- `cargo check --locked --offline --tests -p chimera-net -p chimera-contracts -p chimera-core -p chimera` passed with warnings.
+- `cargo test --locked --offline -p chimera-core --lib -- client::composition:: client::direct_egress:: clash::node_inspect:: client::node_probe:: stale_cleanup_removes_only_old_candidate_files candidate_directory_preserves_symlink_and_its_target one_stale_candidate_removal_failure_is_skipped` passed 22 on macOS. The held-file test is Windows only and did not run.
+- `cargo test --locked --offline -p chimera-net --lib -- a_server_the_permission_no_longer_allows_is_not_asked mid_probe_permission_revocation_stops_fallback_doh_and_retry` passed 2.
+- `cargo test --locked --offline -p chimera --lib -- composed_client_shutdown_cancels_setup_owned_siblings actor_owners_follow_ref_spawn_order_and_drain_on_failed_setup` passed 2.
+- Changed Rust file formatting and diff whitespace checks passed. These are isolated checks.
+  No full desktop launch, UI or agent flow, external probe, Windows/Linux run or remote CI.

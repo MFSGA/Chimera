@@ -3,6 +3,7 @@ use super::{application::ApplicationClient, clash_config::ClashConfigClient};
 use crate::traffic::{
     Clock, LocalSourceIps, LocalSourceLocation, ProfileSelection, RetentionPolicy,
 };
+use chimera_config::{application::ChimeraAppConfig, clash::config::ClashConfig};
 use chimera_contracts::net::DirectEgress;
 use std::{
     sync::Arc,
@@ -85,22 +86,21 @@ impl LocalSourceCache {
     pub fn set(&self, result: &DirectEgress, started_at: (u64, u64)) {
         let (app, app_version) = self.application.committed_runtime_source();
         let (clash, clash_version) = self.clash.committed_runtime_source();
-        let observed = if (app_version, clash_version) == started_at
-            && super::direct_egress::blocked(&app, &clash).is_none()
-        {
-            match result {
-                DirectEgress::Probed { ipv4, ipv6 } => Some(LocalSourceObservation {
-                    addresses: LocalSourceIps {
-                        ipv4: ipv4.as_ref().and_then(|egress| egress.address.parse().ok()),
-                        ipv6: ipv6.as_ref().and_then(|egress| egress.address.parse().ok()),
-                    },
-                    source_versions: started_at,
-                }),
-                _ => None,
-            }
-        } else {
-            None
-        };
+        let observed =
+            if (app_version, clash_version) == started_at && blocked(&app, &clash).is_none() {
+                match result {
+                    DirectEgress::Probed { ipv4, ipv6 } => Some(LocalSourceObservation {
+                        addresses: LocalSourceIps {
+                            ipv4: ipv4.as_ref().and_then(|egress| egress.address.parse().ok()),
+                            ipv6: ipv6.as_ref().and_then(|egress| egress.address.parse().ok()),
+                        },
+                        source_versions: started_at,
+                    }),
+                    _ => None,
+                }
+            } else {
+                None
+            };
         *self.observed.write() = observed;
     }
 }
@@ -112,7 +112,7 @@ impl LocalSourceLocation for LocalSourceCache {
         // Fail closed until another explicitly requested direct-egress probe.
         let (app, app_version) = self.application.committed_runtime_source();
         let (clash, clash_version) = self.clash.committed_runtime_source();
-        if super::direct_egress::blocked(&app, &clash).is_some() {
+        if blocked(&app, &clash).is_some() {
             return LocalSourceIps::default();
         }
         self.observed
@@ -127,20 +127,17 @@ impl chimera_contracts::net::ProbePermission for LocalSourceCache {
     fn allows_stun(&self, server: &chimera_config::application::StunServer) -> bool {
         let (app, _) = self.application.committed_runtime_source();
         let (clash, _) = self.clash.committed_runtime_source();
-        super::direct_egress::blocked(&app, &clash).is_none()
-            && server.enabled
-            && app.stun_servers.contains(server)
+        blocked(&app, &clash).is_none() && server.enabled && app.stun_servers.contains(server)
     }
     fn allows_lookup(&self, provider: chimera_config::application::IpLookupProvider) -> bool {
         let (app, _) = self.application.committed_runtime_source();
         let (clash, _) = self.clash.committed_runtime_source();
-        super::direct_egress::blocked(&app, &clash).is_none()
-            && app.ip_lookup_providers.contains(&provider)
+        blocked(&app, &clash).is_none() && app.ip_lookup_providers.contains(&provider)
     }
 }
 impl LocalSourceCache {
     pub fn blocked(&self) -> Option<DirectEgress> {
-        super::direct_egress::blocked(&self.application.get_typed(), &self.clash.get_typed())
+        blocked(&self.application.get_typed(), &self.clash.get_typed())
     }
     pub fn probe_sources(self: &Arc<Self>) -> chimera_contracts::net::ProbeSources {
         chimera_contracts::net::ProbeSources::from_config(
@@ -159,5 +156,23 @@ impl Clock for SystemClock {
             .map_or(0, |elapsed| {
                 i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
             })
+    }
+}
+
+fn captures_local_traffic(config: &chimera_config::clash::config::ClashConfig) -> bool {
+    config.transparent_proxy.local
+        && config.transparent_proxy.mode
+            != chimera_config::clash::config::TransparentProxyMode::Disabled
+}
+
+pub fn blocked(app: &ChimeraAppConfig, clash: &ClashConfig) -> Option<DirectEgress> {
+    if !app.enable_local_ip_probe {
+        Some(DirectEgress::Disabled)
+    } else if clash.enable_tun_mode {
+        Some(DirectEgress::TunEnabled)
+    } else if captures_local_traffic(clash) {
+        Some(DirectEgress::TransparentProxyEnabled)
+    } else {
+        None
     }
 }

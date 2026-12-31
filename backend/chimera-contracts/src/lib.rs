@@ -33,3 +33,5 @@ pub mod storage;
 pub mod logs;
 
 pub mod local_networks;
+
+pub mod node_probe;

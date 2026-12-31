@@ -38,5 +38,5 @@ pub async fn clear_proxy_fixed(
 pub async fn get_proxy_group_icons(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<indexmap::IndexMap<clash_api::ProxyName, String>> {
-    Ok(client.clash_proxy_group_icons().await?)
+    Ok(client.proxy_group_icons().await?)
 }

@@ -37,14 +37,10 @@ use chimera_config::profile::{
     FolderId, NewProfileRequest, ProfileDefinition, ProfileId, ProfileLayout, ProfileMetadataPatch,
     RemoteProfileOptionsPatch, TransformKind,
 };
-use chimera_contracts::{
-    bundle_metadata::BundleMetadata,
-    net::{ChangelogHttp, NetworkDiagnostics},
-    system_dns::SystemDnsCache,
-};
+use chimera_contracts::{bundle_metadata::BundleMetadata, system_dns::SystemDnsCache};
 use chimera_core::{
     actor_v2::{CoreClient as CoreClientV2, service_actor::ServiceClient},
-    client::app_update::{self, AppUpdateClient},
+    client::app_update,
 };
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -55,7 +51,6 @@ pub use self::runtime::{Degradation, DegradationPhase, MutationOutcome};
 use self::{
     application::ApplicationClient, clash_config::ClashConfigClient,
     core_lifecycle::CoreLifecyclePort, event_sink::UiEventSink,
-    reconciler::RuntimeReconcilerClient, session_state::SessionStateClient,
 };
 #[allow(unused_imports)]
 pub(crate) use self::{
@@ -65,17 +60,27 @@ pub(crate) use self::{
 };
 
 #[cfg(test)]
+use self::{reconciler::RuntimeReconcilerClient, session_state::SessionStateClient};
+#[cfg(test)]
 use crate::service::profile_file::ProfileFileService;
 #[cfg(test)]
 use crate::state::profiles::ProfilesError;
 #[cfg(test)]
 use crate::utils::path::PathResolver;
+#[cfg(test)]
+use chimera_contracts::net::{ChangelogHttp, NetworkDiagnostics};
+#[cfg(test)]
+use chimera_core::client::app_update::AppUpdateClient;
 
 pub use runtime::RuntimePaths;
 
 pub(crate) use chimera_core::client::composition::LegacyBridgeSet;
 
 pub(crate) struct ClientSetupArgs {
+    pub(crate) direct_egress: Arc<dyn chimera_contracts::net::DirectEgressProbe>,
+    pub(crate) geo_index: Arc<dyn chimera_core::geo::CountryIndexSource>,
+    pub(crate) node_entry_resolver: Arc<dyn chimera_contracts::node_probe::NodeEntryResolver>,
+    pub(crate) sync_adapters: chimera_core::client::sync::SyncAdapters,
     pub(crate) logging: chimera_core::client::logs::LoggingSetup,
     pub(crate) storage: chimera_core::storage::Storage,
     pub(crate) script_storage: Option<Arc<chimera_core::script_storage::ScriptStorage>>,
@@ -116,6 +121,7 @@ pub(crate) struct ChimeraClient {
     inner: Arc<ChimeraClientInner>,
 }
 
+#[cfg(test)]
 struct TypedConfigClients {
     application: ApplicationClient,
     session_state: SessionStateClient,
@@ -166,25 +172,14 @@ impl ChimeraClientInner {
     }
 }
 
-struct DesktopConfigurationMutations(
-    #[cfg(not(test))] std::sync::Weak<ChimeraClientInner>,
-    #[cfg(test)] parking_lot::Mutex<std::sync::Weak<ChimeraClientInner>>,
-);
+struct DesktopConfigurationMutations(parking_lot::Mutex<std::sync::Weak<ChimeraClientInner>>);
 
 impl DesktopConfigurationMutations {
     fn new(host: std::sync::Weak<ChimeraClientInner>) -> Self {
-        Self(
-            #[cfg(not(test))]
-            host,
-            #[cfg(test)]
-            parking_lot::Mutex::new(host),
-        )
+        Self(parking_lot::Mutex::new(host))
     }
 
     fn client(&self) -> anyhow::Result<ChimeraClient> {
-        #[cfg(not(test))]
-        let host = &self.0;
-        #[cfg(test)]
         let host = self.0.lock();
         Ok(ChimeraClient {
             inner: host
@@ -353,7 +348,7 @@ impl chimera_contracts::net::SelfProxyPortSource for NoSelfProxyPort {
 }
 
 impl ChimeraClient {
-    pub(crate) fn try_new_with_args(args: ClientSetupArgs) -> anyhow::Result<Self> {
+    pub(crate) async fn try_new(args: ClientSetupArgs) -> anyhow::Result<Self> {
         let ClientSetupArgs {
             logging,
             storage,
@@ -374,11 +369,15 @@ impl ChimeraClient {
             system_dns,
             traffic_store,
             jobs,
+            direct_egress,
+            geo_index,
+            node_entry_resolver,
+            sync_adapters,
             shutdown,
             tasks,
             ui_sink,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                effects: effects_port,
+            effects,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             system_proxy,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -386,180 +385,132 @@ impl ChimeraClient {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             window,
         } = args;
-        let mutations = chimera_core::state::mutation::MutationCoordinator::pending();
-        let typed = tauri::async_runtime::block_on(
-            chimera_core::client::composition::new_typed_config_clients(
-                &paths,
-                &bridges,
-                bundle_metadata.release_channel,
-                mutations.clone(),
-                shutdown.clone(),
-            ),
-        )?;
-        let typed = TypedConfigClients {
-            application: typed.application,
-            session_state: typed.session_state,
-            clash_config: ClashConfigClient::from_shared(typed.clash_config),
-        };
-        let file_ports = (host_adapters.profile_files)(self_proxy_port.clone());
-        let activity = tauri::async_runtime::block_on(
-            chimera_core::client::activity::ActivityLogClient::spawn_local(&shutdown, &tasks),
-        )?;
-        let observers = tauri::async_runtime::block_on(
-            chimera_core::client::composition::spawn_runtime_observers(
-                logging,
-                &typed.application.get_typed(),
-                &typed.clash_config.get()?,
-                core_v2.clone(),
-                shutdown.clone(),
-                &tasks,
-                #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                effects_port,
-            ),
-        )?;
-        let streams_shutdown = observers.streams_shutdown;
-        let streams = observers.streams;
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let effects = observers.effects;
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let commit_notifications: Arc<dyn effects::ports::CommitNotifications> = Arc::new((
-            effects.clone(),
-            event_sink::UiCommitNotifications(ui_sink.clone()),
-        ));
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        let commit_notifications: Arc<dyn effects::ports::CommitNotifications> =
-            Arc::new(event_sink::UiCommitNotifications(ui_sink.clone()));
-        let sync_adapters = crate::setup::build_sync_adapters(&paths, bundle_metadata.clone());
-        let sync_dirty = chimera_core::sync::SyncDirty::default();
-        let commit_notifications = Arc::new(chimera_core::sync::DirtyCommitNotifications::new(
-            commit_notifications,
-            sync_dirty.clone(),
-        ));
-        let typed_profiles =
-            tauri::async_runtime::block_on(profiles::ProfilesClient::new_with_jobs(
-                Arc::new(mutations.clone()),
-                paths.profiles_path(),
-                jobs.clone(),
-                file_ports.fs.clone(),
-                file_ports.fetcher,
-                file_ports.materialization,
-                shutdown.clone(),
-                &tasks,
-            ))?;
-        let content_reader = typed_profiles.content_reader().with_script_storage_revision(
+
+        let configuration_mutations =
+            Arc::new(DesktopConfigurationMutations::new(std::sync::Weak::new()));
+        let resolved_paths = paths.clone();
+        let spawn_reconciler = {
+            let runtime_paths = runtime_paths.clone();
+            let core = core.clone();
+            let core_v2 = core_v2.clone();
+            let runtime_build = runtime_build.clone();
+            let script_storage = script_storage.clone();
+            let shutdown = shutdown.clone();
+            let tasks = tasks.clone();
+            move |application: ApplicationClient,
+                  clash: chimera_core::client::clash_config::ClashConfigClient,
+                  typed_profiles: profiles::ProfilesClient| async move {
+                let clash_config = ClashConfigClient::from_shared(clash);
+                let content_reader = typed_profiles.content_reader().with_script_storage_revision(
             chimera_core::client::reconciler::preparation::ScriptStorageRevisionReader::from_storage(script_storage.as_ref()),
         );
-        let profile_content_source = runtime_build.content_source();
-        let core_lifecycle =
-            tauri::async_runtime::block_on(reconciler::spawn_with_profiles_and_content(
-                core.clone(),
-                typed.application.clone(),
-                typed.clash_config.clone(),
-                Some(typed_profiles.snapshot_handle()),
-                Some(content_reader.clone()),
-                Some(profile_content_source.clone()),
-                runtime_paths.clone(),
-                Arc::new(chimera_os::core_install::FsBinaryInstaller::new(Arc::new(
-                    crate::adapters::elevation::InteractiveElevationConsent,
-                ))),
-                service,
-                shutdown.clone(),
-                &tasks,
-            ))?;
-        let profile_gate = Arc::new(reconciler::composition::prepare_production_gate(
-            &typed.application,
-            &typed.clash_config,
-            content_reader,
-            runtime_build.clone(),
-            &core_v2,
-            &core_lifecycle,
-        )?);
-        // Both Application and Clash legacy postcommit paths validate via
-        // the exact Profiles production checker. Install it in the sole
-        // CoreLifecycle workflow before opening Profile mutation admission.
-        tauri::async_runtime::block_on(
-            core_lifecycle.install_candidate_gate(profile_gate.clone()),
-        )?;
-        mutations.connect(commit_notifications, profile_gate.clone());
-        let owners = tauri::async_runtime::block_on(
-            chimera_core::client::composition::spawn_application_observers(
-                core_v2.clone(),
-                &typed.application.get_typed(),
-                bundle_metadata.clone(),
+                let profile_content_source = runtime_build.content_source();
+                let core_lifecycle = reconciler::spawn_with_profiles_and_content(
+                    core.clone(),
+                    application.clone(),
+                    clash_config.clone(),
+                    Some(typed_profiles.snapshot_handle()),
+                    Some(content_reader.clone()),
+                    Some(profile_content_source.clone()),
+                    runtime_paths.clone(),
+                    Arc::new(chimera_os::core_install::FsBinaryInstaller::new(Arc::new(
+                        crate::adapters::elevation::InteractiveElevationConsent,
+                    ))),
+                    service,
+                    shutdown.clone(),
+                    &tasks,
+                )
+                .await?;
+                let profile_gate = Arc::new(reconciler::composition::prepare_production_gate(
+                    &application,
+                    &clash_config,
+                    content_reader,
+                    runtime_build.clone(),
+                    &core_v2,
+                    &core_lifecycle,
+                )?);
+                // Both Application and Clash legacy postcommit paths validate via
+                // the exact Profiles production checker. Install it in the sole
+                // CoreLifecycle workflow before opening Profile mutation admission.
+                core_lifecycle
+                    .install_candidate_gate(profile_gate.clone())
+                    .await?;
+                Ok((
+                    core_lifecycle.shared_handle(),
+                    profile_gate.clone()
+                        as Arc<dyn chimera_core::state::mutation::ports::RuntimeGate>,
+                    (clash_config, profile_gate),
+                ))
+            }
+        };
+        let (shared, (clash_config, profile_gate)) =
+            chimera_core::client::ChimeraClient::try_new(chimera_core::client::ClientSetupArgs {
+                runtime_paths,
+                logging,
+                script_storage,
+                paths,
+                bundle_metadata,
                 app_update_backend,
                 app_update_events,
-                shutdown.clone(),
-                &tasks,
-            ),
-        )?;
-        let proxies = owners.proxies;
-        let app_updater = owners.app_updater;
-        let changelog_http = (host_adapters.changelog_http)(self_proxy_port);
-        let icons = chimera_core::service::icon::IconService::new(
-            paths.clone(),
-            host_adapters.icon_fetcher,
-        );
-        let client = Self::with_parts_and_typed_config(
-            activity,
+                runtime_build,
+                host_adapters,
+                self_proxy_port,
+                bridges,
+                core_v2,
+                service_v2,
+                core,
+                system_dns,
+                traffic_store,
+                jobs,
+                shutdown,
+                tasks,
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                effects,
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                window,
+                configuration_mutations: configuration_mutations.clone(),
+                ui_sink: Arc::new(event_sink::SharedUiEventSink(ui_sink.clone())),
+                notifications: event_sink::UiCommitNotifications(ui_sink.clone()),
+                spawn_reconciler,
+                sync_adapters,
+                direct_egress,
+                geo_index,
+                node_entry_resolver,
+            })
+            .await?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let effects = shared.desktop_effects()?.clone();
+        let inner = Arc::new(ChimeraClientInner {
+            resolved_paths,
             storage,
-            script_storage,
-            Some(runtime_build),
-            paths.clone(),
-            typed,
-            core_lifecycle,
-            core,
-            Some(core_v2),
-            service_v2,
-            observers.app_logs,
-            observers.service_logs,
-            observers.frontend_log,
-            streams,
-            streams_shutdown,
-            proxies,
-            file_ports.fs,
-            chimera_profile_io::fs_service::ProfileFileService::new(paths.clone()),
-            Some(typed_profiles),
-            Some(profile_gate),
-            system_dns,
+            rpc: std::sync::OnceLock::new(),
+            shared,
+            clash_config,
+            checked_gate: Some(profile_gate),
             ui_sink,
-            Some(app_updater),
-            Some(changelog_http),
-            host_adapters.network_diagnostics,
-            host_adapters.core_versions,
-            host_adapters.rule_provider_files,
-            icons,
-            Some(bundle_metadata),
-            shutdown.clone(),
-            tasks.clone(),
-            #[cfg(test)]
-            None,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             effects,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            Some(system_proxy),
+            system_proxy: Some(system_proxy),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            hotkey_mutation: tokio::sync::Mutex::new(()),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            system_proxy_mutation: tokio::sync::Mutex::new(()),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             accelerators,
-            window,
-        );
-        tauri::async_runtime::block_on(client.inner.shared.initialize_sync(
-            jobs,
-            sync_dirty,
-            Some(sync_adapters),
-        ))?;
-        tauri::async_runtime::block_on(client.inner.shared.initialize_traffic(
-            traffic_store,
-            paths.app_data_dir().as_std_path().to_path_buf(),
-            paths.cache_dir().into_std_path_buf(),
-        ))?;
-        // ref's CoreActor publishes host/instance changes independently of
-        // application configuration commits. Subscribe once from the Tauri
-        // reactor after the complete Client exists; a sync setup-thread spawn
-        // here would panic without an entered Tokio runtime.
+            #[cfg(test)]
+            test_configuration_mutations: configuration_mutations.clone(),
+            #[cfg(test)]
+            _test_profile_dir: None,
+        });
+        *configuration_mutations.0.lock() = Arc::downgrade(&inner);
+        let client = Self { inner };
         anyhow::ensure!(
-            tauri::async_runtime::block_on(async { client.start_core_status_observer() }),
+            client.start_core_status_observer(),
             "client shutdown began before its CoreActor observer was registered"
         );
         anyhow::ensure!(
-            tauri::async_runtime::block_on(async { client.start_configuration_status_observer() }),
+            client.start_configuration_status_observer(),
             "client shutdown began before its configuration observer was registered"
         );
         Ok(client)
@@ -749,6 +700,7 @@ impl ChimeraClient {
         )
     }
 
+    #[cfg(test)]
     fn with_parts_and_typed_config(
         activity: chimera_core::client::activity::ActivityLogClient,
         storage: chimera_core::storage::Storage,
@@ -799,6 +751,9 @@ impl ChimeraClient {
                 Arc::new(DesktopConfigurationMutations::new(weak.clone()));
             let shared = chimera_core::client::ChimeraClient::with_parts(
                 chimera_core::client::ClientParts {
+                    geo_index: None,
+                    node_probe: None,
+                    traffic_store: None,
                     paths: resolved_paths.clone(),
                     activity,
                     configuration_mutations: Some(configuration_mutations.clone()),

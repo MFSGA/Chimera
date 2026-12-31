@@ -1,6 +1,7 @@
 //! Explicit, consent-gated direct-egress discovery using the shared probe port.
 use super::traffic::LocalSourceCache;
 use crate::geo::GeoIndexClient;
+#[cfg(test)]
 use chimera_config::{
     application::ChimeraAppConfig,
     clash::config::{ClashConfig, TransparentProxyMode},
@@ -8,19 +9,7 @@ use chimera_config::{
 use chimera_contracts::net::{DirectEgress, DirectEgressProbe, EgressAddress, EgressAnswer};
 use std::{net::IpAddr, sync::Arc};
 
-pub fn blocked(app: &ChimeraAppConfig, clash: &ClashConfig) -> Option<DirectEgress> {
-    if !app.enable_local_ip_probe {
-        Some(DirectEgress::Disabled)
-    } else if clash.enable_tun_mode {
-        Some(DirectEgress::TunEnabled)
-    } else if clash.transparent_proxy.local
-        && clash.transparent_proxy.mode != TransparentProxyMode::Disabled
-    {
-        Some(DirectEgress::TransparentProxyEnabled)
-    } else {
-        None
-    }
-}
+pub use super::traffic::blocked;
 
 fn locate(geo: Option<&GeoIndexClient>, answer: EgressAnswer<impl Into<IpAddr>>) -> EgressAddress {
     let ip = answer.address.into();

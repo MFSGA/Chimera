@@ -9,3 +9,5 @@ pub mod subscription;
 pub mod subscription_http;
 
 pub mod direct_egress;
+
+pub mod node_probe;

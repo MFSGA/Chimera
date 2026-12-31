@@ -12,7 +12,8 @@ use crate::{
     },
 };
 use anyhow::Result;
-use clash_api::{DelayQuery, ExpectedStatus};
+use clash_api::{DelayQuery, ExpectedStatus, ProviderName, ProxyName};
+use indexmap::IndexMap;
 use std::time::Duration;
 
 /// Used only if neither the caller nor the app supplies a test URL.
@@ -170,16 +171,18 @@ impl ChimeraClient {
     /// Separate icon URLs from ordinary native proxy graph reads. This app's
     /// existing desktop IPC currently has no ref-style per-scope permissions;
     /// adding an icon command does not itself establish an authorization gate.
-    pub async fn clash_proxy_group_icons(
-        &self,
-    ) -> Result<indexmap::IndexMap<clash_api::ProxyName, String>> {
-        Ok(self.proxies().get(false).await?.group_icons())
+    pub async fn proxy_group_icons(&self) -> Result<IndexMap<ProxyName, String>> {
+        Ok(self.inner.proxies.get(false).await?.group_icons())
     }
 
     pub async fn proxy_providers(
         &self,
-    ) -> Result<indexmap::IndexMap<clash_api::ProviderName, ProxyProviderSummary>> {
-        self.proxies().providers().await
+    ) -> Result<IndexMap<ProviderName, ProxyProviderSummary>, ClashReadError> {
+        self.inner
+            .proxies
+            .providers()
+            .await
+            .map_err(|_| ClashReadError::ProxyProvidersUnavailable)
     }
 
     pub async fn select_proxy(
@@ -316,22 +319,20 @@ impl ChimeraClient {
         self.read_proxies(true).await
     }
 
-    async fn read_proxies(&self, force: bool) -> Result<Proxies, ClashReadError> {
-        let proxies = self
-            .proxies()
-            .get(force)
-            .await
-            .map_err(|_| ClashReadError::ProxiesUnavailable)?;
-        let url = self
-            .get_app_config()
-            .map_err(|_| ClashReadError::ProxiesUnavailable)?
-            .default_latency_test;
-        let default_url = if url.is_empty() {
-            FALLBACK_LATENCY_TEST_URL
+    async fn default_latency_test_url(&self) -> Result<String> {
+        let url = self.get_app_config()?.default_latency_test;
+        Ok(if url.is_empty() {
+            FALLBACK_LATENCY_TEST_URL.into()
         } else {
-            &url
-        };
-        Ok(proxies.trim_for_frontend(default_url))
+            url
+        })
+    }
+
+    async fn read_proxies(&self, force: bool) -> Result<Proxies, ClashReadError> {
+        let unavailable = |_| ClashReadError::ProxiesUnavailable;
+        let proxies = self.inner.proxies.get(force).await.map_err(unavailable)?;
+        let default_url = self.default_latency_test_url().await.map_err(unavailable)?;
+        Ok(proxies.trim_for_frontend(&default_url))
     }
 }
 

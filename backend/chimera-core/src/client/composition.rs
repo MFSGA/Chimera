@@ -107,7 +107,6 @@ pub async fn spawn_application_observers(
     shutdown: CancellationToken,
     tasks: &TaskTracker,
 ) -> anyhow::Result<ApplicationObservers> {
-    let proxies = ProxiesClient::spawn(core, shutdown.clone(), tasks).await?;
     let channel = bundle_metadata.release_channel.resolve(app.release_channel);
     let app_updater = AppUpdateClient::spawn(
         AppUpdateArgs {
@@ -133,6 +132,7 @@ pub async fn spawn_application_observers(
         tasks,
     )
     .await?;
+    let proxies = ProxiesClient::spawn(core, shutdown.child_token(), tasks).await?;
     Ok(ApplicationObservers {
         proxies,
         app_updater,

@@ -30,7 +30,7 @@ use chimera_config::{
 };
 use chimera_contracts::{
     bundle_metadata::BundleMetadata,
-    net::{ChangelogHttp, DirectEgress, DirectEgressProbe, NetworkDiagnostics},
+    net::{ChangelogHttp, DirectEgress, DirectEgressProbe, NetworkDiagnostics, StunServerTest},
     system_dns::SystemDnsCache,
 };
 use chimera_runtime_values::runtime_error::RuntimeError;
@@ -143,7 +143,45 @@ pub mod remote_access;
 mod profile_operations;
 pub use profile_operations::auto_activation_failure_degradation;
 
+pub struct ClientSetupArgs<N, F> {
+    pub runtime_paths: runtime::RuntimePaths,
+    pub logging: crate::client::logs::LoggingSetup,
+    pub script_storage: Option<Arc<crate::script_storage::ScriptStorage>>,
+    pub paths: chimera_paths::PathResolver,
+    pub bundle_metadata: BundleMetadata,
+    pub app_update_backend: Arc<dyn app_update::AppUpdateBackend>,
+    pub app_update_events: Arc<dyn app_update::AppUpdateEventSink>,
+    pub runtime_build: Arc<crate::client::runtime_build::RuntimeBuildService>,
+    pub host_adapters: crate::client::host_adapters::ClientHostAdapters,
+    pub self_proxy_port: Arc<dyn chimera_contracts::net::SelfProxyPortSource>,
+    pub bridges: composition::LegacyBridgeSet,
+    pub core_v2: CoreClientV2,
+    pub service_v2: ServiceClient,
+    pub core: Arc<dyn CoreLifecyclePort>,
+    pub system_dns: Arc<dyn SystemDnsCache>,
+    pub traffic_store: Option<Arc<dyn crate::traffic::TrafficOwnerFactory>>,
+    pub jobs: chimera_jobs::JobsClient,
+    pub shutdown: tokio_util::sync::CancellationToken,
+    pub tasks: tokio_util::task::TaskTracker,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub effects: Arc<dyn effects::ports::ApplicationEffectsPort>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub window: Arc<dyn hotkey::ports::WindowControl>,
+
+    pub ui_sink: Arc<dyn UiEventSink>,
+    pub configuration_mutations: Arc<dyn configuration_mutations::ConfigurationMutations>,
+    pub notifications: N,
+    pub spawn_reconciler: F,
+    pub sync_adapters: sync::SyncAdapters,
+    pub direct_egress: Arc<dyn chimera_contracts::net::DirectEgressProbe>,
+    pub geo_index: Arc<dyn crate::geo::CountryIndexSource>,
+    pub node_entry_resolver: Arc<dyn chimera_contracts::node_probe::NodeEntryResolver>,
+}
+
 pub struct ClientParts {
+    pub geo_index: Option<GeoIndexClient>,
+    pub node_probe: Option<node_probe::NodeProbeClient>,
+    pub traffic_store: Option<Arc<dyn crate::traffic::TrafficOwnerFactory>>,
     pub paths: chimera_paths::PathResolver,
     pub activity: activity::ActivityLogClient,
     pub configuration_mutations: Option<Arc<dyn configuration_mutations::ConfigurationMutations>>,
@@ -242,7 +280,8 @@ struct ChimeraClientInner {
     traffic_store: parking_lot::Mutex<Option<Arc<dyn crate::traffic::TrafficOwnerFactory>>>,
     traffic: parking_lot::RwLock<Option<crate::traffic::TrafficClient>>,
     local_source: Arc<traffic::LocalSourceCache>,
-    geo_index: parking_lot::RwLock<Option<crate::geo::GeoIndexClient>>,
+    node_probe: Option<node_probe::NodeProbeClient>,
+    geo_index: Option<GeoIndexClient>,
     clash_config: ClashConfigClient,
     direct_egress: Arc<dyn DirectEgressProbe>,
 }
@@ -250,6 +289,189 @@ struct ChimeraClientInner {
 impl Drop for ChimeraClientInner {
     fn drop(&mut self) {
         self.streams_shutdown.cancel();
+    }
+}
+
+impl ChimeraClient {
+    pub async fn try_new<N, F, Fut, T>(args: ClientSetupArgs<N, F>) -> Result<(Self, T)>
+    where
+        N: effects::ports::CommitNotifications,
+        F: FnOnce(ApplicationClient, ClashConfigClient, profiles::ProfilesClient) -> Fut,
+        Fut: std::future::Future<
+                Output = Result<(
+                    Arc<dyn reconciler::facade::RuntimeReconciler>,
+                    Arc<dyn crate::state::mutation::ports::RuntimeGate>,
+                    T,
+                )>,
+            >,
+    {
+        let ClientSetupArgs {
+            runtime_paths,
+            logging,
+            script_storage,
+            paths,
+            bundle_metadata,
+            app_update_backend,
+            app_update_events,
+            runtime_build,
+            host_adapters,
+            self_proxy_port,
+            bridges,
+            core_v2,
+            service_v2,
+            core,
+            system_dns,
+            traffic_store,
+            jobs,
+            shutdown,
+            tasks,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            effects,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            window,
+            ui_sink,
+            configuration_mutations,
+            notifications,
+            spawn_reconciler,
+            sync_adapters,
+            direct_egress,
+            geo_index,
+            node_entry_resolver,
+        } = args;
+        let mutations = crate::state::mutation::MutationCoordinator::pending();
+        runtime_paths
+            .cleanup_stale_candidates(std::time::Duration::from_secs(24 * 60 * 60))
+            .await
+            .context("clean up stale runtime candidates")?;
+        let typed = composition::new_typed_config_clients(
+            &paths,
+            &bridges,
+            bundle_metadata.release_channel,
+            mutations.clone(),
+            shutdown.clone(),
+        )
+        .await?;
+        let file_ports = (host_adapters.profile_files)(self_proxy_port.clone());
+        let typed_profiles = profiles::ProfilesClient::new_with_jobs(
+            Arc::new(mutations.clone()),
+            paths.profiles_path(),
+            jobs.clone(),
+            file_ports.fs.clone(),
+            file_ports.fetcher,
+            file_ports.materialization,
+            shutdown.child_token(),
+            &tasks,
+        )
+        .await?;
+        let activity = activity::ActivityLogClient::spawn_local(&shutdown, &tasks).await?;
+        let observers = composition::spawn_runtime_observers(
+            logging,
+            &typed.application.get_typed(),
+            &typed.clash_config.get()?,
+            core_v2.clone(),
+            shutdown.clone(),
+            &tasks,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            effects,
+        )
+        .await?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let notifications = (observers.effects.clone(), notifications);
+        let sync_dirty = crate::sync::SyncDirty::default();
+        let commit_notifications = Arc::new(crate::sync::DirtyCommitNotifications::new(
+            Arc::new(notifications),
+            sync_dirty.clone(),
+        ));
+        // The host installs the candidate checker before returning the gate.
+        let (reconciler, gate, host) = spawn_reconciler(
+            typed.application.clone(),
+            typed.clash_config.clone(),
+            typed_profiles.clone(),
+        )
+        .await?;
+        mutations.connect(commit_notifications, gate);
+        let owners = composition::spawn_application_observers(
+            core_v2.clone(),
+            &typed.application.get_typed(),
+            bundle_metadata.clone(),
+            app_update_backend,
+            app_update_events,
+            shutdown.clone(),
+            &tasks,
+        )
+        .await?;
+        let geo_index = GeoIndexClient::spawn(
+            crate::geo::GeoIndexArgs {
+                source: geo_index,
+                mode_source: Arc::new(ActiveCoreGeodataMode(core_v2.clone())),
+            },
+            shutdown.child_token(),
+            &tasks,
+        )
+        .await
+        .context("start geography index")?;
+        let node_probe = node_probe::NodeProbeClient::spawn(
+            core_v2.clone(),
+            node_entry_resolver,
+            geo_index.subscribe(),
+            shutdown.child_token(),
+            &tasks,
+        )
+        .await
+        .context("start node probe")?;
+        let client = Self::with_parts(ClientParts {
+            geo_index: Some(geo_index),
+            node_probe: Some(node_probe),
+            traffic_store,
+            paths: paths.clone(),
+            activity,
+            configuration_mutations: Some(configuration_mutations),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            window: Some(window),
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            window: None,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            effects: Some(observers.effects),
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            effects: None,
+            reconciler: Some(reconciler),
+            script_storage,
+            runtime_build: Some(runtime_build),
+            profile_fs: file_ports.fs,
+            profile_paths: chimera_profile_io::fs_service::ProfileFileService::new(paths.clone()),
+            ui_sink,
+            application: typed.application,
+            session_state: typed.session_state,
+            clash_config: typed.clash_config,
+            app_updater: Some(owners.app_updater),
+            changelog_http: Some((host_adapters.changelog_http)(self_proxy_port)),
+            network_diagnostics: host_adapters.network_diagnostics,
+            core_versions: host_adapters.core_versions,
+            rule_provider_files: host_adapters.rule_provider_files,
+            icons: crate::service::icon::IconService::new(
+                paths.clone(),
+                host_adapters.icon_fetcher,
+            ),
+            bundle_metadata: Some(bundle_metadata),
+            core_api: Some(core_v2.clone()),
+            service: service_v2,
+            core,
+            shutdown: shutdown.clone(),
+            tasks: tasks.clone(),
+            app_logs: observers.app_logs,
+            service_logs: observers.service_logs,
+            frontend_log: observers.frontend_log,
+            streams: observers.streams,
+            streams_shutdown: observers.streams_shutdown,
+            proxies: owners.proxies,
+            typed_profiles: Some(typed_profiles),
+            system_dns,
+            direct_egress,
+        });
+        client
+            .initialize_sync(jobs, sync_dirty, Some(sync_adapters))
+            .await?;
+        Ok((client, host))
     }
 }
 
@@ -348,9 +570,10 @@ impl ChimeraClient {
                 direct_egress: parts.direct_egress,
                 ref_facade,
                 local_source,
-                traffic_store: parking_lot::Mutex::new(None),
+                traffic_store: parking_lot::Mutex::new(parts.traffic_store),
                 traffic: parking_lot::RwLock::new(None),
-                geo_index: parking_lot::RwLock::new(None),
+                node_probe: parts.node_probe,
+                geo_index: parts.geo_index,
             }),
         }
     }
@@ -555,43 +778,6 @@ impl ChimeraClient {
             inner.clash_config.clone(),
         ));
         inner.application = value;
-    }
-
-    /// Optional geography owner is started before the traffic observer; failure
-    /// leaves geography unknown instead of preventing the client from starting.
-    pub async fn initialize_traffic(
-        &self,
-        store: Option<Arc<dyn crate::traffic::TrafficOwnerFactory>>,
-        data_dir: std::path::PathBuf,
-        cache_dir: std::path::PathBuf,
-    ) -> Result<()> {
-        let enabled = store.is_some();
-        *self.inner.traffic_store.lock() = store;
-        if enabled {
-            let core = self
-                .inner
-                .core_api
-                .as_ref()
-                .context("production geodata needs the ref CoreActor")?
-                .clone();
-            let geo = GeoIndexClient::spawn(
-                crate::geo::GeoIndexArgs {
-                    source: Arc::new(crate::geo::FsCountryIndexSource::new(
-                        data_dir,
-                        cache_dir.join("geodata-index"),
-                    )),
-                    mode_source: Arc::new(ActiveCoreGeodataMode(core)),
-                },
-                self.inner.shutdown.clone(),
-                &self.inner.tasks,
-            )
-            .await;
-            match geo {
-                Ok(index) => *self.inner.geo_index.write() = Some(index),
-                Err(error) => tracing::warn!(%error, "traffic geography index is unavailable"),
-            }
-        }
-        Ok(())
     }
 
     pub async fn url_delay_test(&self, url: &str, expected_status: u16) -> Option<u64> {
@@ -1053,8 +1239,18 @@ impl ChimeraClient {
             .context("system DNS cache flush task failed")??;
         Ok(())
     }
+    pub fn desktop_effects(&self) -> Result<&effects::actor::EffectsClient> {
+        self.inner
+            .effects
+            .as_ref()
+            .context("effects owner is not connected")
+    }
+    pub async fn test_stun_server(&self, host: &str, port: u16) -> StunServerTest {
+        self.inner.direct_egress.test_stun_server(host, port).await
+    }
+
     pub async fn probe_direct_egress(&self) -> anyhow::Result<DirectEgress> {
-        let geo = self.inner.geo_index.read().clone();
+        let geo = self.inner.geo_index.clone();
         Ok(crate::client::direct_egress::probe(
             &self.inner.local_source,
             self.inner.direct_egress.as_ref(),
@@ -1074,7 +1270,7 @@ impl ChimeraClient {
             .profiles_client()
             .context("traffic recording needs committed profiles")?
             .clone();
-        let geo_index = self.inner.geo_index.read().clone();
+        let geo_index = self.inner.geo_index.clone();
         let geo = geo_index
             .as_ref()
             .map(GeoIndexClient::subscribe)
@@ -1415,6 +1611,9 @@ mod tests {
         .unwrap();
         service.drain_on_shutdown(&tasks, shutdown.child_token());
         let client = ChimeraClient::with_parts(ClientParts {
+            geo_index: None,
+            node_probe: None,
+            traffic_store: None,
             paths: paths.clone(),
             activity: crate::client::activity::ActivityLogClient::spawn_local(&shutdown, &tasks)
                 .await
@@ -1552,3 +1751,5 @@ mod tests {
         core.finish_shutdown().await;
     }
 }
+
+pub mod node_probe;

@@ -15,7 +15,7 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use crate::{
     bridge::{clash::LegacyClashBridge, verge::LegacyVergeBridge, window::LegacyWindowBridge},
     client::{ChimeraClient, ClientSetupArgs, LegacyBridgeSet, RuntimePaths, TauriUiEventSink},
-    utils::{init, path::PathResolver as LegacyPathResolver},
+    utils::init,
 };
 
 const RESTART_BUDGET: u8 = 3;
@@ -65,6 +65,9 @@ use chimera_os::{
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use chimera_runtime_values::hotkey::HotkeyAction;
+
+#[cfg(test)]
+use crate::utils::path::PathResolver as LegacyPathResolver;
 
 #[cfg(test)]
 fn migrate_before_legacy_defaults(
@@ -530,7 +533,14 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     };
     let ui_sink: Arc<dyn chimera_core::client::UiEventSink> =
         Arc::new(chimera_rpc::events::BusUiEventSink::new(rpc_events.clone()));
-    let client = ChimeraClient::try_new_with_args(ClientSetupArgs {
+    let client = tauri::async_runtime::block_on(ChimeraClient::try_new(ClientSetupArgs {
+        direct_egress: Arc::new(chimera_net::direct_egress::NetworkDirectEgressProbe::default()),
+        geo_index: Arc::new(chimera_core::geo::FsCountryIndexSource::new(
+            paths.geodata_dir().into_std_path_buf(),
+            paths.cache_dir().join("geodata").into_std_path_buf(),
+        )),
+        node_entry_resolver: Arc::new(chimera_net::node_probe::NetworkNodeEntryResolver::default()),
+        sync_adapters: build_sync_adapters(&paths, bundle_metadata.clone()),
         logging: chimera_core::client::logs::LoggingSetup {
             core: match chimera_core::logs::RedbCoreLogStore::open(
                 paths.app_logs_dir().join("core").into_std_path_buf(),
@@ -590,7 +600,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         accelerators,
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         window,
-    })
+    }))
     .context(BuildClientSnafu)?;
     // The tray menu and the first window render with the process locale, so
     // the configured language replaces the system default before either exists.

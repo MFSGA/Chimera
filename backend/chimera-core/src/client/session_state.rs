@@ -1,3 +1,4 @@
+use chimera_contracts::bundle_metadata::BundleMetadata;
 use std::{sync::Arc, time::Duration};
 
 use anyhow::Context as _;
@@ -102,10 +103,15 @@ impl SessionStateClient {
     /// Read the actor-owned window geometry without consulting the legacy
     /// Verge mirror. A valid typed state (including an empty one) is final.
     pub fn window_geometry(&self, label: &str) -> Option<WindowState> {
-        self.get_typed()
+        self.snapshot()
+            .state
             .window_state
             .get(&WindowLabel(label.into()))
             .cloned()
+    }
+
+    pub fn main_window_geometry(&self, metadata: &BundleMetadata) -> Option<WindowState> {
+        main_window_geometry(&self.snapshot().state, metadata)
     }
 
     /// Synchronous acknowledgement from the same actor that accepts queued
@@ -299,6 +305,13 @@ impl SessionStateClient {
             }
         }
     }
+}
+
+fn main_window_geometry(state: &PersistentState, metadata: &BundleMetadata) -> Option<WindowState> {
+    state
+        .window_state
+        .get(&WindowLabel(metadata.main_window_label.into()))
+        .cloned()
 }
 
 impl Drop for SessionStateClientInner {
