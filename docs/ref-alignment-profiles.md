@@ -891,3 +891,16 @@ desktop transition lease until OS daemon commands move to the shared actor,
 and the unbound manager path for fixtures. No IPC, UI or privilege changes.
 Nine selected desktop tests passed, including stopped API and local operation
 fencing. Revert this batch as a unit to restore the two bridges.
+
+### Instance-bound controller reads and writes (L2, same pinned ref)
+
+Port client/clash_api.rs calls to the CoreClient lease. Normal requests now
+go straight to the actor without a separate status round trip. The desktop
+running-client request still checks for a stopped core. RuntimeReconcilerClient
+holds the existing optional router and injected fixture port together, so
+the receiver is inner.reconciler instead of ref's mandatory inner.core_api.
+Remove that difference when all fixtures supply the actor. Retain the desktop
+version DTO, delay options and connection identifier contract. No host or
+wire changes. Ran 19 shared projection/selection tests and 10 desktop checks
+(including the stopped controller after review). Revert the client batch to
+restore the previous acquisition route.

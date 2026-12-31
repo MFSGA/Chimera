@@ -115,29 +115,25 @@ pub fn rule_provider_item(provider: clash_api::RuleProvider) -> Result<RuleProvi
 
 impl ChimeraClient {
     pub async fn clash_api_client(&self) -> Result<ApiClient> {
+        // Desktop callers explicitly requesting a running controller need a
+        // fresh stop check. Ordinary operations use the actor lease directly.
         if let Some(facade) = self.ref_facade() {
-            let client = facade.api_client_if_running().await?.ok_or_else(|| {
+            return facade.api_client_if_running().await?.ok_or_else(|| {
                 anyhow::anyhow!("the ref Core Facade confirmed the core is stopped")
-            })?;
-            return Ok(client);
+            });
         }
-        if let Some(core) = self.core_api() {
-            // Test fixtures can inject CoreActor without a ServiceActor;
-            // production always constructs the shared ref Facade above.
-            return Ok(core.api_client().await?);
-        }
-        // Only test fixtures constructed from injected legacy ports take this
-        // fallback. The production Client always receives ref CoreClient.
-        self.core().clash_api_client().await
+        Ok(self.inner.reconciler.api_client().await?)
     }
 
     pub async fn clash_configs(&self) -> Result<ClashApiConfig> {
-        config_item(self.clash_api_client().await?.configs().await?)
+        config_item(self.inner.reconciler.api_client().await?.configs().await?)
     }
 
     pub async fn clash_version(&self) -> Result<ClashVersion, ClashReadError> {
         let version = self
-            .clash_api_client()
+            .inner
+            .reconciler
+            .api_client()
             .await
             .map_err(|_| ClashReadError::VersionUnavailable)?
             .version()
@@ -152,16 +148,32 @@ impl ChimeraClient {
 
     pub async fn query_core_dns(&self, name: String, record_type: String) -> Result<DnsResponse> {
         let query = DnsQuery::new(name, DnsRecordType::new(record_type)?)?;
-        Ok(self.clash_api_client().await?.dns_query(&query).await?)
+        Ok(self
+            .inner
+            .reconciler
+            .api_client()
+            .await?
+            .dns_query(&query)
+            .await?)
     }
 
     pub async fn flush_core_fake_ip_cache(&self) -> Result<()> {
-        self.clash_api_client().await?.flush_fake_ip_cache().await?;
+        self.inner
+            .reconciler
+            .api_client()
+            .await?
+            .flush_fake_ip_cache()
+            .await?;
         Ok(())
     }
 
     pub async fn flush_core_dns_cache(&self) -> Result<()> {
-        self.clash_api_client().await?.flush_dns_cache().await?;
+        self.inner
+            .reconciler
+            .api_client()
+            .await?
+            .flush_dns_cache()
+            .await?;
         Ok(())
     }
 
@@ -170,9 +182,11 @@ impl ChimeraClient {
             read_failure("/rules", ClashReadError::RulesUnavailable, error.into())
         };
         let rules = self
-            .clash_api_client()
+            .inner
+            .reconciler
+            .api_client()
             .await
-            .map_err(|error| read_failure("/rules", ClashReadError::RulesUnavailable, error))?
+            .map_err(unavailable)?
             .rules()
             .await
             .map_err(unavailable)?;
@@ -196,9 +210,11 @@ impl ChimeraClient {
                 error,
             )
         };
-        self.clash_api_client()
+        self.inner
+            .reconciler
+            .api_client()
             .await
-            .map_err(unavailable)?
+            .map_err(|error| unavailable(error.into()))?
             .rule_providers()
             .await
             .map_err(|error| unavailable(error.into()))
@@ -216,7 +232,9 @@ impl ChimeraClient {
     }
 
     pub async fn update_clash_rule_provider(&self, name: String) -> Result<()> {
-        self.clash_api_client()
+        self.inner
+            .reconciler
+            .api_client()
             .await?
             .update_rule_provider(&clash_api::RuleProviderName::new(name))
             .await?;
@@ -304,7 +322,9 @@ impl ChimeraClient {
             .filter(|value| !value.is_empty())
             .map(clash_api::ProviderName::new);
         Ok(self
-            .clash_api_client()
+            .inner
+            .reconciler
+            .api_client()
             .await?
             .proxy_delay(&clash_api::ProxyName::new(name), provider.as_ref(), &query)
             .await?)
@@ -323,7 +343,9 @@ impl ChimeraClient {
             Duration::from_secs(10),
         )?;
         Ok(self
-            .clash_api_client()
+            .inner
+            .reconciler
+            .api_client()
             .await?
             .group_delay(&clash_api::ProxyName::new(group), &query)
             .await?)
@@ -332,7 +354,7 @@ impl ChimeraClient {
     /// Native UI names a member, not its potentially private test URL.
     pub async fn test_native_proxy_node_delay(&self, group: String, name: String) -> Result<u16> {
         let default_url = self.get_app_config()?.default_latency_test;
-        let api = self.clash_api_client().await?;
+        let api = self.inner.reconciler.api_client().await?;
         let result = crate::proxies::test_group_node_delay(
             &api,
             &group,
@@ -350,7 +372,7 @@ impl ChimeraClient {
         group: String,
     ) -> Result<indexmap::IndexMap<clash_api::ProxyName, u16>> {
         let default_url = self.get_app_config()?.default_latency_test;
-        let api = self.clash_api_client().await?;
+        let api = self.inner.reconciler.api_client().await?;
         crate::proxies::test_group_delay(
             &api,
             &clash_api::ProxyName::new(group),
@@ -362,7 +384,9 @@ impl ChimeraClient {
 
     pub async fn close_clash_connections(&self, id: Option<String>) -> Result<()> {
         Ok(self
-            .clash_api_client()
+            .inner
+            .reconciler
+            .api_client()
             .await?
             .delete_connections(id.as_deref())
             .await?)

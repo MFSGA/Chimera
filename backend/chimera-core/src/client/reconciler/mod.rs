@@ -129,6 +129,7 @@ struct ClientInner {
     runtime: Option<Arc<super::runtime::RuntimeSnapshotStore>>,
     reconciler: Option<watch::Receiver<ReconcilerStatus>>,
     handoff: Arc<tokio::sync::RwLock<()>>,
+    core_port: Arc<dyn super::CoreLifecyclePort>,
     core: Option<CoreClient>,
     ref_facade: Option<CoreFacade>,
     service_status: watch::Receiver<ServiceHostStatus>,
@@ -137,6 +138,7 @@ struct ClientInner {
 }
 impl RuntimeReconcilerClient {
     pub(super) fn new(
+        core_port: Arc<dyn super::CoreLifecyclePort>,
         core: Option<CoreClient>,
         service: ServiceClient,
         lifecycle: Option<Arc<dyn facade::RuntimeReconciler>>,
@@ -153,6 +155,7 @@ impl RuntimeReconcilerClient {
             ref_facade: core
                 .as_ref()
                 .map(|core| CoreFacade::new(core.clone(), service.clone())),
+            core_port,
             core,
             service_status: service.subscribe(),
             _service: service,
@@ -193,6 +196,24 @@ impl RuntimeReconcilerClient {
             .expect("one fixture owner")
             .ref_facade = facade;
     }
+    pub(super) fn core_port(&self) -> &Arc<dyn super::CoreLifecyclePort> {
+        &self.0.core_port
+    }
+
+    pub(super) async fn api_client(
+        &self,
+    ) -> Result<crate::actor_v2::api::ApiClient, crate::actor_v2::api::ApiError> {
+        use crate::actor_v2::api::ApiError;
+        // Isolated fixtures may inject the router without Service or just a port.
+        if let Some(core) = self.core_api() {
+            return core.api_client().await;
+        }
+        self.core_port()
+            .clash_api_client()
+            .await
+            .map_err(|_| ApiError::Unavailable("core API unavailable".into()))
+    }
+
     pub fn core_status(&self) -> Option<CoreStatusProjection> {
         if let Some(facade) = self.ref_facade() {
             return Some(facade.core_status());

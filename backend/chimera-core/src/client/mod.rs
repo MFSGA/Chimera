@@ -285,7 +285,6 @@ struct ChimeraClientInner {
     icons: crate::service::icon::IconService,
     bundle_metadata: Option<BundleMetadata>,
 
-    core: Arc<dyn CoreLifecyclePort>,
     shutdown: tokio_util::sync::CancellationToken,
     tasks: tokio_util::task::TaskTracker,
     app_logs: chimera_logging::LogsClient,
@@ -781,7 +780,12 @@ impl ChimeraClient {
                 configuration_mutations: parts.configuration_mutations,
                 window: parts.window,
                 effects: parts.effects,
+                ports: parts
+                    .core
+                    .runtime_preparation_session()
+                    .map(|session| session.ports),
                 reconciler: reconciler::RuntimeReconcilerClient::new(
+                    parts.core,
                     parts.core_api,
                     parts.service,
                     parts.reconciler,
@@ -804,11 +808,6 @@ impl ChimeraClient {
                 icons: parts.icons,
                 bundle_metadata: parts.bundle_metadata,
 
-                ports: parts
-                    .core
-                    .runtime_preparation_session()
-                    .map(|session| session.ports),
-                core: parts.core,
                 activity: parts.activity,
                 updater: parts.updater,
                 product_progress: Default::default(),
@@ -1054,7 +1053,7 @@ impl ChimeraClient {
         self.inner.reconciler.ref_facade()
     }
     pub fn core(&self) -> &Arc<dyn CoreLifecyclePort> {
-        &self.inner.core
+        self.inner.reconciler.core_port()
     }
     pub fn shutdown(&self) -> &tokio_util::sync::CancellationToken {
         &self.inner.shutdown
@@ -1421,7 +1420,7 @@ impl ChimeraClient {
             return Ok(core.transparent_proxy_status().await?);
         }
         // Test-only legacy lifecycle injection.
-        self.inner.core.transparent_proxy_status().await
+        self.core().transparent_proxy_status().await
     }
 
     pub fn get_app_config(&self) -> Result<ChimeraAppConfig> {
@@ -1561,7 +1560,7 @@ impl ChimeraClient {
 
     pub fn clash_info(&self) -> ClashInfo {
         if self.inner.ports.is_none() {
-            return self.inner.core.effective_clash_info();
+            return self.core().effective_clash_info();
         }
         ClashInfo::derive(
             self.session_ports().as_ref(),
