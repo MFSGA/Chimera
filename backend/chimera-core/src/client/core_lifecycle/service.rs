@@ -128,18 +128,52 @@ impl CoreLifecycleWorkflow {
         Ok(())
     }
 }
-use crate::{
-    actor_v2::service_status::ServiceHostStatus,
-    client::reconciler::service_evidence::ServiceEvidence,
-};
+#[cfg(any(test, feature = "test-support"))]
+use crate::actor_v2::service_status::ServiceHostStatus;
+use crate::client::reconciler::service_evidence::ServiceEvidence;
 
 impl CoreLifecycleWorkflow {
     pub async fn service_evidence(&self) -> (ServiceEvidence, u64) {
         let service = self.service.as_ref();
+        if let Some(actor) = service.service_client() {
+            // Phase, ownership and generation must refer to the same probe.
+            return match actor.probe().await {
+                Ok(status) => {
+                    let evidence =
+                        crate::client::reconciler::service_observer::project_service_status(
+                            service, &status,
+                        );
+                    (
+                        ServiceEvidence::from_status(&evidence),
+                        status.ready_generation,
+                    )
+                }
+                Err(_) => (
+                    ServiceEvidence::Unreadable {
+                        phase: crate::actor_v2::service_policy::ServicePhase::Unknown,
+                    },
+                    actor.status().ready_generation,
+                ),
+            };
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        return (
+            ServiceEvidence::Unreadable {
+                phase: crate::actor_v2::service_policy::ServicePhase::Unknown,
+            },
+            0,
+        );
+        #[cfg(any(test, feature = "test-support"))]
+        self.fixture_service_evidence().await
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    async fn fixture_service_evidence(&self) -> (ServiceEvidence, u64) {
+        let service = self.service.as_ref();
         let legacy_status = self.service_status.as_ref();
         let probe = service.probe().await;
         if let Some(status) = service.actor_status() {
-            // Production uses ref ServiceActor for both the ownership evidence
+            // Actor-backed fixtures use ServiceActor for both the ownership evidence
             // and the readiness generation. Do NOT derive another generation
             // from CoreLifecycle's independent probe cache; it can disagree
             // across a daemon handoff or failed startup attempt.

@@ -29,3 +29,29 @@ pub struct CoreStatusSnapshot {
     pub run_type: RunType,
     pub instance_id: Option<String>,
 }
+
+impl CoreStatusSnapshot {
+    pub fn from_projection(status: crate::actor_v2::CoreStatusProjection) -> anyhow::Result<Self> {
+        use crate::actor_v2::{endpoint::ExecutionHost, host_operations::project_service_status};
+        use chimera_ipc::api::status::CoreStateDetail;
+        let run_type = match status.host {
+            ExecutionHost::Local => RunType::Normal,
+            ExecutionHost::Service => RunType::Service,
+        };
+        let snapshot = status
+            .snapshot
+            .ok_or_else(|| anyhow::anyhow!("Core has not published a status"))?;
+        if !matches!(
+            snapshot.state,
+            Some(CoreStateDetail::Running { .. } | CoreStateDetail::Stopped { .. })
+        ) {
+            return Err(
+                crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
+                    "Core status has not settled",
+                )
+                .into(),
+            );
+        }
+        Ok(project_service_status(snapshot, run_type))
+    }
+}

@@ -229,24 +229,40 @@ pub use chimera_contracts::core_install::BinaryInstaller;
 
 #[async_trait]
 pub trait ServiceLifecyclePort: Send + Sync + 'static {
-    async fn probe(&self) -> anyhow::Result<chimera_ipc::types::StatusInfo<'static>>;
-
-    fn set_service_health_check(&self, _enabled: bool) {}
-
-    /// Ref ServiceActor is the authoritative readiness-generation source.
-    /// Legacy test ports have no ref actor and return None.
-    fn actor_status(&self) -> Option<crate::actor_v2::service_status::ServiceHostStatus> {
+    /// Injected lifecycle tests may have no daemon actor.
+    fn service_client(&self) -> Option<&crate::actor_v2::service_actor::ServiceClient> {
         None
     }
 
-    /// The actor's watch is used for production startup-recovery wakeups,
-    /// rather than treating CoreLifecycle's compatibility watch as another
-    /// readiness-generation publisher.
+    async fn probe(&self) -> anyhow::Result<chimera_ipc::types::StatusInfo<'static>> {
+        let service = self
+            .service_client()
+            .ok_or_else(|| anyhow::anyhow!("Service actor unavailable"))?;
+        let status = service.probe().await?;
+        Ok(chimera_ipc::types::StatusInfo {
+            name: status.name,
+            version: status.version,
+            status: status.status,
+            server: status.server,
+        })
+    }
+
+    fn set_service_health_check(&self, enabled: bool) {
+        if let Some(service) = self.service_client() {
+            service.set_health_check(enabled);
+        }
+    }
+
+    fn actor_status(&self) -> Option<crate::actor_v2::service_status::ServiceHostStatus> {
+        let status = self.service_client()?.status();
+        Some(crate::client::reconciler::service_observer::project_service_status(self, &status))
+    }
+
     fn actor_status_updates(
         &self,
     ) -> Option<tokio::sync::watch::Receiver<crate::actor_v2::service_router::ServiceHostStatus>>
     {
-        None
+        Some(self.service_client()?.subscribe())
     }
 
     /// Actual instance ownership must be supplied by the host. No global
@@ -255,7 +271,10 @@ pub trait ServiceLifecyclePort: Send + Sync + 'static {
     /// Whether a Service command from an earlier transition has reached a
     /// terminal state. Startup must not make an owner decision while it runs.
     async fn command_settled(&self) -> bool {
-        true
+        let Some(service) = self.service_client() else {
+            return true;
+        };
+        service.command_settled().await.unwrap_or(false)
     }
     async fn report_endpoint_down(
         &self,
@@ -264,9 +283,12 @@ pub trait ServiceLifecyclePort: Send + Sync + 'static {
         transition.report_endpoint_down().await
     }
     fn restart_policy(&self) -> crate::actor_v2::service_policy::ServiceRestartPolicySnapshot {
+        let status = self.service_client().map(|service| service.status());
         crate::actor_v2::service_policy::ServiceRestartPolicySnapshot {
-            attempts: 0,
-            exhausted: false,
+            attempts: status.as_ref().map_or(0, |s| s.restart_attempts),
+            exhausted: status.is_some_and(|s| {
+                s.phase == crate::actor_v2::service_router::ServicePhase::Exhausted
+            }),
         }
     }
     async fn begin_transition(&self) -> anyhow::Result<Box<dyn ServiceTransitionLease>>;
@@ -610,12 +632,17 @@ pub trait CoreLifecyclePort: Send + Sync {
         Ok(())
     }
     async fn change_core(&self, clash_core: ClashCore) -> anyhow::Result<()>;
-    async fn status(&self) -> anyhow::Result<CoreStatusSnapshot>;
+    async fn status(&self) -> anyhow::Result<CoreStatusSnapshot> {
+        let router = self
+            .core_router()
+            .ok_or_else(|| anyhow::anyhow!("Core router is unavailable"))?;
+        CoreStatusSnapshot::from_projection(router.refresh_status().await?)
+    }
     /// Only injected managers lack a Core actor and its serialized facade.
     fn local_operations(
         &self,
     ) -> Option<(
-        &crate::actor_v2::local_operations::LocalOperationRegistry,
+        Arc<crate::actor_v2::local_operations::LocalOperationRegistry>,
         Arc<std::sync::atomic::AtomicBool>,
     )> {
         None

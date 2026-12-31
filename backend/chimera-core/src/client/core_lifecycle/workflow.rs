@@ -38,6 +38,10 @@ pub struct CoreLifecycleWorkflow {
     pub source_authority:
         Option<Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>>,
     pub core: Arc<dyn CoreLifecyclePort>,
+    operations: Option<(
+        Arc<crate::actor_v2::local_operations::LocalOperationRegistry>,
+        Arc<AtomicBool>,
+    )>,
     pub(in crate::client) runtime_host:
         Option<Arc<crate::actor_v2::local_runtime::LocalRuntimeHost>>,
     pub(super) router: Option<crate::actor_v2::CoreClient>,
@@ -158,7 +162,6 @@ impl CoreLifecycleWorkflow {
         prepared: super::ports::PreparedRuntime,
         spec: chimera_core_manager::CoreSpec,
     ) -> anyhow::Result<RuntimeSubmission> {
-        let core = &self.core;
         let baseline = self
             .runtime
             .as_ref()
@@ -167,7 +170,7 @@ impl CoreLifecycleWorkflow {
         // The new instance may already own the same port numbers. Neither a
         // lost reply nor an unobservable terminal proves the old binding.
         if (matches!(result, Ok(RuntimeSubmission::Unknown(_)))
-            || result.is_err() && core.outcome_uncertain())
+            || result.is_err() && self.outcome_uncertain())
             && let Some((store, receipt)) = baseline
         {
             store.invalidate_if_current(&receipt);
@@ -187,7 +190,7 @@ impl CoreLifecycleWorkflow {
             &self.runtime_host,
             &self.router,
             &self.shared_core,
-            self.core.local_operations(),
+            self.operations.as_ref(),
         ) else {
             #[cfg(any(test, feature = "test-support"))]
             return self
@@ -230,7 +233,7 @@ impl CoreLifecycleWorkflow {
         let fence = uncertain.clone();
         operations
             .run(
-                &uncertain,
+                uncertain,
                 || self.outcome_uncertain(),
                 || host.invalidate_ports(),
                 "checked runtime reconcile",
@@ -469,6 +472,7 @@ impl CoreLifecycleWorkflow {
             progress: parking_lot::Mutex::new(RuntimeProgress::default()),
             source_authority: None,
             runtime_host,
+            operations: core.local_operations(),
             router: core.core_router(),
             shared_core: core.shared_core(),
             candidates,
@@ -631,7 +635,7 @@ impl CoreLifecycleWorkflow {
     pub fn outcome_uncertain(&self) -> bool {
         let (Some(shared), Some((_, uncertain)), Some(host)) = (
             &self.shared_core,
-            self.core.local_operations(),
+            self.operations.as_ref(),
             &self.runtime_host,
         ) else {
             return self.core.outcome_uncertain();
@@ -648,33 +652,13 @@ impl CoreLifecycleWorkflow {
     pub(in crate::client) async fn core_status(
         &self,
     ) -> anyhow::Result<super::status::CoreStatusSnapshot> {
-        use crate::actor_v2::host_operations::project_service_status;
-        use chimera_ipc::api::status::CoreStateDetail;
         let Some(status) = self.refresh_status().await? else {
             #[cfg(any(test, feature = "test-support"))]
             return self.core.status().await;
             #[cfg(not(any(test, feature = "test-support")))]
             anyhow::bail!("Core router is unavailable");
         };
-        let run_type = match status.host {
-            ExecutionHost::Local => super::status::RunType::Normal,
-            ExecutionHost::Service => super::status::RunType::Service,
-        };
-        let snapshot = status
-            .snapshot
-            .ok_or_else(|| anyhow::anyhow!("Core has not published a status"))?;
-        if !matches!(
-            snapshot.state,
-            Some(CoreStateDetail::Running { .. } | CoreStateDetail::Stopped { .. })
-        ) {
-            return Err(
-                crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
-                    "Core status has not settled",
-                )
-                .into(),
-            );
-        }
-        Ok(project_service_status(snapshot, run_type))
+        super::status::CoreStatusSnapshot::from_projection(status)
     }
 
     pub fn pending_runtime_product_target(&self) -> Option<String> {
@@ -829,7 +813,7 @@ impl CoreLifecycleWorkflow {
         let (Some(runtime), Some(router), Some((operations, uncertain))) = (
             self.runtime_host.clone(),
             self.router.clone(),
-            self.core.local_operations(),
+            self.operations.as_ref(),
         ) else {
             #[cfg(any(test, feature = "test-support"))]
             return self
@@ -841,7 +825,7 @@ impl CoreLifecycleWorkflow {
         };
         operations
             .run(
-                &uncertain,
+                uncertain,
                 || self.outcome_uncertain(),
                 || {
                     if let Some(ports) = &self.ports {
@@ -876,7 +860,7 @@ impl CoreLifecycleWorkflow {
         let (Some(shared), Some(local_runtime), Some((operations, uncertain))) = (
             self.shared_core.clone(),
             self.runtime_host.clone(),
-            self.core.local_operations(),
+            self.operations.as_ref(),
         ) else {
             #[cfg(any(test, feature = "test-support"))]
             {
@@ -889,7 +873,7 @@ impl CoreLifecycleWorkflow {
         };
         operations
             .run(
-                &uncertain,
+                uncertain,
                 || self.outcome_uncertain(),
                 || {
                     if let Some(ports) = &self.ports {

@@ -19,39 +19,14 @@ impl ServiceLifecyclePort for CoreFacade {
         crate::core::service::is_service_runtime_owned(info)
     }
 
-    fn actor_status(&self) -> Option<chimera_core::actor_v2::service_status::ServiceHostStatus> {
-        let service = &self.service;
+    fn service_client(&self) -> Option<&chimera_core::actor_v2::service_actor::ServiceClient> {
         #[cfg(test)]
-        let Some(service) = service else {
-            return None;
-        };
-        Some(crate::client::service_status::project_actor_service_status(
-            &service.status(),
-        ))
+        return self.service.as_ref();
+        #[cfg(not(test))]
+        Some(&self.service)
     }
 
-    fn set_service_health_check(&self, enabled: bool) {
-        let service = &self.service;
-        #[cfg(test)]
-        let Some(service) = service else {
-            return;
-        };
-        service.set_health_check(enabled)
-    }
-
-    fn actor_status_updates(
-        &self,
-    ) -> Option<
-        tokio::sync::watch::Receiver<chimera_core::actor_v2::service_router::ServiceHostStatus>,
-    > {
-        let service = &self.service;
-        #[cfg(test)]
-        let Some(service) = service else {
-            return None;
-        };
-        Some(service.subscribe())
-    }
-
+    #[cfg(test)]
     async fn probe(&self) -> anyhow::Result<chimera_ipc::types::StatusInfo<'static>> {
         let service = &self.service;
         #[cfg(test)]
@@ -67,6 +42,7 @@ impl ServiceLifecyclePort for CoreFacade {
         })
     }
 
+    #[cfg(test)]
     async fn command_settled(&self) -> bool {
         let service = &self.service;
         #[cfg(test)]
@@ -76,6 +52,7 @@ impl ServiceLifecyclePort for CoreFacade {
         service.command_settled().await.unwrap_or(false)
     }
 
+    #[cfg(test)]
     fn restart_policy(
         &self,
     ) -> chimera_core::actor_v2::service_policy::ServiceRestartPolicySnapshot {

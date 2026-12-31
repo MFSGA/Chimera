@@ -1169,3 +1169,41 @@ until the kernel supports the standard handshake. Reject empty instance IDs.
 Four isolated tests passed (polled_details, same_instance, revoked_lease,
 api_lease filters). Static review found no blockers. No live core or UI test.
 Revert this batch atomically to restore the optional identity contract.
+
+### Committed reads at lifecycle boundaries (L2, same ref)
+
+Map ref client/reconciler/startup, core_lifecycle and traffic StateSnapshot
+reads to the corresponding Chimera clients. Load the actor's immutable
+VersionedState once per sample. Preserve version checks before publication
+and local-source probe consent. Owned inputs still need a copy. The write
+clients also supply read handles here because they still implement staged
+commits. Remove the two load helpers when workflow construction passes
+separate StateSnapshot handles throughout. Fixtures reconstruct a matching
+pair from their own snapshot. Settings DTO access keeps ref's snapshot API.
+No persistence, UI, permissions or host changes. Revert the snapshot batch
+to restore owned reads. Independent review found no blocking issue.
+Five focused tests passed with cargo test --offline --locked -p chimera-core
+--lib -- authoritative_target_covers ref_recovery_budget confirmed_daemon_stop
+polled_details same_instance. This covers fixtures, not live Service behavior.
+
+### Actor evidence and Service release (L2, ref 14b32ed5)
+
+The local split of 70973da4 retains its controller and snapshot changes.
+The second commit also includes exactly the seven previously pending file
+edits, including required rustfmt changes. The starting worktree tree ID
+was 32b66f23138e6f7af2939bcbe6497c43c717a8f4. Recovery ref
+refs/recovery/round29-70973da4 preserves the original commit.
+
+Map ref client/core_lifecycle/workflow and reconciler/committed to the
+workflow, operations and service modules. Take readiness and generation
+from one ServiceClient probe. Only injected tests may supply legacy evidence.
+Keep installation ownership checks as the current desktop daemon can serve
+a different data directory. Keep the transition lease around release until
+the actor alone admits desktop daemon commands. Registry handles now belong
+to the workflow and status projection has one fallible implementation.
+No public IPC, host, UI or persistent changes. Static review passed. Ran
+cargo check --offline --locked -p chimera --lib and --tests --all-features,
+and cargo test --offline --locked -p chimera --lib -- ref_service_actor_generation
+startup_service_evidence_keeps ref_service_actor_does_not_publish
+service_handoff_lease_failure stop_service_hands_core_back (5 passed).
+No live Service test. Revert the batch to undo the ownership changes.

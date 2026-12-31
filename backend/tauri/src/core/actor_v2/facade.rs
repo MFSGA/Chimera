@@ -7,7 +7,7 @@
 
 use chimera_core::actor_v2::endpoint::ControlEndpoint;
 use chimera_core::actor_v2::host_operations::{
-    project_service_status, recover_service_core, select_routed_host, stop_service_core,
+    recover_service_core, select_routed_host, stop_service_core,
 };
 use chimera_core::actor_v2::local_operations::LocalOperationRegistry;
 #[cfg(test)]
@@ -36,6 +36,7 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 #[cfg(test)]
 use super::api::ApiClient;
+#[cfg(test)]
 use super::endpoint::CoreStatusSnapshot;
 #[cfg(test)]
 use crate::{
@@ -46,6 +47,8 @@ use crate::{
     core::clash::core::{CoreManager, RunType},
     log_err,
 };
+#[cfg(test)]
+use chimera_core::actor_v2::host_operations::project_service_status;
 #[cfg(test)]
 use chimera_core::actor_v2::host_operations::service_clash_info;
 
@@ -142,8 +145,11 @@ impl CoreLifecyclePort for CoreFacade {
                 .as_ref()
                 .is_some_and(|runtime| runtime.outcome_uncertain())
     }
-    fn local_operations(&self) -> Option<(&LocalOperationRegistry, Arc<AtomicBool>)> {
-        Some((&self.local_operations, self.outcome_uncertain.clone()))
+    fn local_operations(&self) -> Option<(Arc<LocalOperationRegistry>, Arc<AtomicBool>)> {
+        Some((
+            self.local_operations.clone(),
+            self.outcome_uncertain.clone(),
+        ))
     }
     #[cfg(test)]
     async fn reconcile(
@@ -884,7 +890,11 @@ impl CoreLifecyclePort for CoreFacade {
         self.reconcile_transparent_proxy(request.clone()).await
     }
 
+    #[cfg(test)]
     async fn status(&self) -> anyhow::Result<CoreStatusSnapshot> {
+        if let Some(router) = self.core_router.as_ref() {
+            return CoreStatusSnapshot::from_projection(router.refresh_status().await?);
+        }
         Ok(self.status().await)
     }
 
@@ -1113,6 +1123,7 @@ impl CoreFacade {
             .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn status(&self) -> CoreStatusSnapshot {
         if let Some(local_runtime) = self.local_runtime.as_ref() {
             match local_runtime.run_type() {

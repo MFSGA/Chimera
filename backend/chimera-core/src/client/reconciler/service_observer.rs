@@ -18,6 +18,22 @@ use std::sync::{
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+pub(crate) fn project_service_status(
+    service: &(impl ServiceLifecyclePort + ?Sized),
+    actor: &ActorServiceStatus,
+) -> ServiceHostStatus {
+    let info = chimera_ipc::types::StatusInfo {
+        name: actor.name.clone(),
+        version: actor.version.clone(),
+        status: actor.status,
+        server: actor.server.clone(),
+    };
+    let owned = actor.status == chimera_ipc::types::ServiceStatus::Running
+        && info.server.is_some()
+        && service.runtime_owned(&info);
+    project_actor_service_status_with_ownership(actor, owned)
+}
+
 pub fn project_actor_service_status_with_ownership(
     actor: &ActorServiceStatus,
     runtime_owned: bool,
