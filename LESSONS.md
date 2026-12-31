@@ -1764,3 +1764,8 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - `f626f868` 的 [Ubuntu 前端单测](https://github.com/MFSGA/Chimera/actions/runs/52992588066/job/164079690302) 中 949 项通过、6 项失败。5 个 Modal 夹具未提供 ref 新增的 back-gesture 模块，另一个 DOM 测试找不到主界面菜单定位属性。此处为 Vitest 夹具，无真实窗口截图。
 - 保持未声明依赖报错，显式注入手势、动效偏好和布局钩子。菜单表面恢复默认定位属性并允许调用方覆盖。运行 `pnpm exec vitest run frontend/ui/tests/ref-modal-layout.test.js frontend/ui/tests/ref-ui-behavior-dom.test.ts`，9 项通过。手势替身不证明真实手势行为。
+
+### 2026-12-31 · Windows 内核替换测试区分待启动和重启
+
+- `f626f868` 的 [Windows 后端单测](https://github.com/MFSGA/Chimera/actions/runs/52992588066/job/164079690241) 在 `core_binary_workflow_copies_through_upstream_os_installer_without_elevation` 已验证文件替换成功，但事件实际为 `rebuild → finished`，断言多要求了一次 `restarting`。这是 Rust 单测，没有桌面失败画面。
+- ref `14b32ed5` 仅在 `RestartIntent::Owed` 时报告重启。保留旧文件被新内容替换、运行中先停后重启、显式停止不启动、拒绝复制保持原文件的检查。修复后在 macOS 运行 `cargo test --offline --locked -p chimera --lib -- core_binary_workflow_copies binary_replacement_ refused_os_core_copy`，4 项通过，Windows 以远端复验为准。
