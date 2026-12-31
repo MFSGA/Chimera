@@ -271,18 +271,12 @@ pub struct ProfilesSourceAdvanced {
 pub fn desired_host(
     application: &chimera_config::application::ChimeraAppConfig,
     service: &ServiceEvidence,
-    generation: u64,
-    failed_generation: Option<u64>,
+    readiness: Option<bool>,
     owner: ExecutionHost,
 ) -> ExecutionHost {
     if matches!(service, ServiceEvidence::ForeignCore { .. }) {
         return ExecutionHost::Local;
     }
-    let readiness = crate::client::core_lifecycle::workflow::service_usable(
-        service.phase(),
-        generation,
-        failed_generation,
-    );
     effective_host(application, readiness, owner)
 }
 
@@ -481,6 +475,22 @@ mod tests {
 
     #[test]
     fn ref_effective_host_keeps_unknown_owner_and_respects_generation_fence() {
+        let desired_host = |app: &chimera_config::application::ChimeraAppConfig,
+                            service: &ServiceEvidence,
+                            generation,
+                            failed,
+                            owner| {
+            super::desired_host(
+                app,
+                service,
+                crate::client::core_lifecycle::workflow::service_usable(
+                    service.phase(),
+                    generation,
+                    failed,
+                ),
+                owner,
+            )
+        };
         let enabled = chimera_config::application::ChimeraAppConfig {
             enable_service_mode: true,
             ..Default::default()

@@ -6,7 +6,7 @@ use super::{
     plan::Trigger,
     proof::host_for,
     startup::{CommittedRound, uses_committed_convergence},
-    workflow::{ProfilesSourceAdvanced, desired_host},
+    workflow::ProfilesSourceAdvanced,
 };
 use crate::client::core_lifecycle::status::RunType;
 use chimera_contracts::execution_host::ExecutionHost;
@@ -26,12 +26,10 @@ impl CoreLifecycleWorkflow {
                 ))
             })?;
             let (service, generation) = self.service_evidence().await;
-            let failed = *self.service_failed.borrow();
-            let host = desired_host(
+            let host = self.desired_host(
                 application,
                 &service,
                 generation,
-                failed,
                 host_for(observed.run_type),
             );
             return Ok(match host {
@@ -40,6 +38,19 @@ impl CoreLifecycleWorkflow {
             });
         }
 
+        if self.service.service_client().is_some() {
+            let owner = host_for(self.core_status().await?.run_type);
+            return Ok(
+                match crate::client::core_lifecycle::workflow::effective_host(
+                    application,
+                    self.service_usable_now(),
+                    owner,
+                ) {
+                    ExecutionHost::Local => RunType::Normal,
+                    ExecutionHost::Service => RunType::Service,
+                },
+            );
+        }
         let preferred = RunType::classify(
             application.enable_service_mode,
             (self.legacy_service_connected)(),
@@ -47,7 +58,7 @@ impl CoreLifecycleWorkflow {
         if preferred != RunType::Service {
             return Ok(preferred);
         }
-        let Some(failed_generation) = *self.service_failed.borrow() else {
+        let Some(failed_generation) = *self.service_failures().borrow() else {
             return Ok(preferred);
         };
         let (_, current_generation) = self.service_evidence().await;
@@ -361,7 +372,7 @@ impl CoreLifecycleWorkflow {
         // release has been proved. A failed or unknown release MUST NOT make
         // an ordinary Local start eligible.
         if generation != 0 {
-            self.service_failed.send_replace(Some(generation));
+            self.record_service_failure(Some(generation));
         }
         if !self
             .startup_target_identity()

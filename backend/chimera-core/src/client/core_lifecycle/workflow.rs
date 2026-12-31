@@ -52,7 +52,7 @@ pub struct CoreLifecycleWorkflow {
     pub installer: Arc<dyn BinaryInstaller>,
     pub service: Arc<dyn ServiceLifecyclePort>,
     startup_owner_unproven: Arc<AtomicBool>,
-    pub(in crate::client) service_failed: watch::Sender<Option<u64>>,
+    service_failed: watch::Sender<Option<u64>>,
     pub service_status: Option<watch::Receiver<ServiceHostStatus>>,
     pub recovery: parking_lot::Mutex<ServiceRecovery>,
     pub closing: CancellationToken,
@@ -678,6 +678,44 @@ impl CoreLifecycleWorkflow {
         &self,
     ) -> crate::actor_v2::service_policy::ServiceRestartPolicySnapshot {
         self.service.restart_policy()
+    }
+
+    pub fn service_usable(&self, phase: ServicePhase, generation: u64) -> Option<bool> {
+        service_usable(phase, generation, *self.service_failed.borrow())
+    }
+
+    pub fn service_usable_now(&self) -> Option<bool> {
+        let status = self.service.actor_status()?;
+        if matches!(
+            ServiceEvidence::from_status(&status),
+            ServiceEvidence::ForeignCore { .. }
+        ) {
+            return Some(false);
+        }
+        self.service_usable(status.phase, status.ready_generation)
+    }
+
+    pub(in crate::client) fn service_failures(&self) -> watch::Receiver<Option<u64>> {
+        self.service_failed.subscribe()
+    }
+
+    pub(in crate::client) fn record_service_failure(&self, generation: Option<u64>) {
+        self.service_failed.send_replace(generation);
+    }
+
+    pub(in crate::client) fn desired_host(
+        &self,
+        application: &chimera_config::application::ChimeraAppConfig,
+        service: &ServiceEvidence,
+        generation: u64,
+        owner: ExecutionHost,
+    ) -> ExecutionHost {
+        crate::client::reconciler::workflow::desired_host(
+            application,
+            service,
+            self.service_usable(service.phase(), generation),
+            owner,
+        )
     }
 
     fn follow_host(&self, host: ExecutionHost) {

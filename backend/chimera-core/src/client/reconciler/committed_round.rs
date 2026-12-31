@@ -177,11 +177,10 @@ impl CoreLifecycleWorkflow {
                 )));
             }
             if canonical_session {
-                let desired = super::workflow::desired_host(
+                let desired = self.desired_host(
                     &self.application.load().state,
                     &service,
                     service_generation,
-                    *self.service_failed.borrow(),
                     super::proof::host_for(observed.run_type),
                 );
                 if desired != host {

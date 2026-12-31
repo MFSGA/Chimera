@@ -1256,3 +1256,18 @@ From b8b4ccb3 the Rust syntax comparison counted 109 changed production
 function bodies, including integration changes. Ten match ref by name
 and body tokens after branding, nine in corresponding files. This does
 not establish full parity for the remaining functions.
+
+### Service readiness and prepared runtime admission (L2, 47bfdf00)
+
+Use pinned ref 14b32ed567f3f9768c01167e67f9758da279625b, runtime 2845e427.
+Map client/core_lifecycle/workflow.rs and reconciler/startup.rs to the
+shared workflow, startup_executor, committed_round and convergence_executor.
+Goal: select the same eligible host for startup, failure reporting and
+recovery. Keep the existing single watch for startup observers. A foreign
+runtime must never count as available to this instance. No UI, IPC,
+persistent format, privilege or network changes. Roll back signed batches
+in reverse order. Native and fixture compilation and focused Rust tests
+are the acceptance checks, without starting the system service.
+Independent review found no blocker. Offline locked all-feature test
+compilation and chimera-core --lib filters ref_recovery_budget,
+failed_generation_does_not_convert and ref_effective_host passed (3).

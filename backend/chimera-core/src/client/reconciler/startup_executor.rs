@@ -80,7 +80,12 @@ impl CoreLifecycleWorkflow {
                 return self.startup_owner_failure_report(
                     operation_id,
                     StartupObservation {
-                        desired: effective_host(app, service.phase().readiness(), initial_owner),
+                        desired: lifecycle.desired_host(
+                            app,
+                            &service,
+                            service_ready_generation,
+                            initial_owner,
+                        ),
                         service: Some(service),
                         runtime,
                     },
@@ -94,7 +99,12 @@ impl CoreLifecycleWorkflow {
                 return StartupReport {
                     operation_id,
                     observation: Some(StartupObservation {
-                        desired: effective_host(app, service.phase().readiness(), initial_owner),
+                        desired: lifecycle.desired_host(
+                            app,
+                            &service,
+                            service_ready_generation,
+                            initial_owner,
+                        ),
                         service: Some(service),
                         runtime: None,
                     }),
@@ -107,13 +117,8 @@ impl CoreLifecycleWorkflow {
         };
         let initial_owner = host_for_run_type(current.run_type);
         let runtime = Some(runtime_evidence(&current));
-        let desired = crate::client::reconciler::workflow::desired_host(
-            app,
-            &service,
-            service_ready_generation,
-            *lifecycle.service_failed.borrow(),
-            initial_owner,
-        );
+        let desired =
+            lifecycle.desired_host(app, &service, service_ready_generation, initial_owner);
 
         // The legacy Core status projection uses timestamp zero when the
         // selected Service endpoint could not answer. Do not read its
@@ -670,9 +675,7 @@ impl CoreLifecycleWorkflow {
                 }
                 match lifecycle.release_service_owner().await {
                     Ok(fresh_service) => {
-                        lifecycle
-                            .service_failed
-                            .send_replace(Some(service_ready_generation));
+                        lifecycle.record_service_failure(Some(service_ready_generation));
                         self.mark_owner_proven();
                         result = lifecycle
                             .startup_reconcile_application_after_service_release(
@@ -762,7 +765,7 @@ impl CoreLifecycleWorkflow {
             && (observation.desired == crate::actor_v2::endpoint::ExecutionHost::Service
                 || !lifecycle.application.load().state.enable_service_mode)
         {
-            lifecycle.service_failed.send_replace(None);
+            lifecycle.record_service_failure(None);
         }
         StartupReport {
             operation_id,
@@ -859,13 +862,7 @@ impl CoreLifecycleWorkflow {
         {
             return false;
         }
-        let desired = crate::client::reconciler::workflow::desired_host(
-            app,
-            &service,
-            generation,
-            *lifecycle.service_failed.borrow(),
-            owner,
-        );
+        let desired = lifecycle.desired_host(app, &service, generation, owner);
         owner_followup_required(desired, owner, &service, recovering)
     }
 }

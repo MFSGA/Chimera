@@ -224,7 +224,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
         let service = lifecycle.service.clone();
         let source_authority = lifecycle.source_authority.clone();
         let startup_owner_unproven = lifecycle.startup_owner_unproven_handle();
-        let service_failed_generation = lifecycle.service_failed.subscribe();
+        let service_failed_generation = lifecycle.service_failures();
         let ports = lifecycle.ports.clone();
         let recovery_notify = lifecycle
             .runtime_host
