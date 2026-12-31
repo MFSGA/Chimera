@@ -114,7 +114,7 @@ pub enum Trigger {
     Mutation,
 }
 impl Trigger {
-    pub fn forced(self) -> bool {
+    pub(super) fn forced(self) -> bool {
         matches!(
             self,
             Self::Start | Self::Retry | Self::BinaryReplaced { restart: true }
@@ -361,7 +361,7 @@ pub enum OwnerPlan {
     },
 }
 
-pub fn plan_owner(
+pub(crate) fn plan_owner(
     desired: ExecutionHost,
     owner: ExecutionHost,
     service: &ServiceEvidence,

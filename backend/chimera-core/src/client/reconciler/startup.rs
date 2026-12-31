@@ -42,7 +42,7 @@ impl StartupOutcome {
             | Self::Unsettled { reason } => Some(reason),
         }
     }
-    pub fn from_conclusion(conclusion: &Conclusion) -> Self {
+    pub(super) fn from_conclusion(conclusion: &Conclusion) -> Self {
         match conclusion {
             Conclusion::Converged | Conclusion::Inactive => Self::Ready,
             Conclusion::Waiting { cause } => Self::ReadyDegraded {

@@ -152,3 +152,6 @@ impl RuntimeReconcilerClient {
         self.commands()?.uninstall_service().await
     }
 }
+
+pub use plan::Conclusion;
+pub use status::ReconcilerStatus;

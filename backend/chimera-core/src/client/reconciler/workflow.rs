@@ -1,5 +1,9 @@
 //! Shared serialized runtime intent, source admission and host preference.
 use crate::actor_v2::endpoint::ExecutionHost;
+use crate::client::{candidate_inspection::CandidateStore, runtime::RuntimeApplyReceipt};
+use chimera_contracts::runtime_error::RuntimeError;
+use chimera_runtime_values::candidate::CandidateSnapshotId;
+use std::sync::Arc;
 
 pub fn effective_host(
     enable_service_mode: bool,
@@ -262,6 +266,104 @@ pub fn desired_host(
     effective_host(enabled, readiness, owner)
 }
 
+pub enum WaitEvidence {
+    /// The wait had no build to keep; a later one with a build keeps it.
+    Nothing,
+    /// The build was kept under this ID.
+    Kept(CandidateSnapshotId),
+    /// The build could not be kept, such as one too large; its later waits
+    /// do not try again.
+    Unkept,
+}
+
+/// `cause`, naming the candidate `id` when one was kept. A cause shared
+/// elsewhere stays as it is.
+pub(super) fn naming(
+    cause: Arc<RuntimeError>,
+    id: Option<CandidateSnapshotId>,
+) -> Arc<RuntimeError> {
+    let Some(id) = id else {
+        return cause;
+    };
+    match Arc::try_unwrap(cause) {
+        Ok(error) => Arc::new(error.with_candidate_snapshot_id(id)),
+        Err(shared) => shared,
+    }
+}
+
+impl std::fmt::Debug for RuntimeReconciler {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RuntimeReconciler").finish_non_exhaustive()
+    }
+}
+/// One session keeps candidate evidence across workers. The lifecycle owner
+/// supplies the settled attempt and the receipt for the unpublished product.
+pub(crate) struct RuntimeReconciler {
+    pub(super) candidates: Arc<CandidateStore>,
+    pub(super) waiting_candidate: Option<(String, WaitEvidence)>,
+    pub(super) pending_product: Option<(
+        Arc<super::super::runtime::RuntimeSnapshot>,
+        Arc<RuntimeApplyReceipt>,
+        Option<CandidateSnapshotId>,
+    )>,
+    pub(super) attempt: Option<super::plan::Attempt>,
+}
+impl RuntimeReconciler {
+    pub(crate) fn new(candidates: Arc<CandidateStore>) -> Self {
+        Self {
+            candidates,
+            waiting_candidate: None,
+            pending_product: None,
+            attempt: None,
+        }
+    }
+
+    pub(super) fn maintenance_candidate(&self) -> Option<CandidateSnapshotId> {
+        self.pending_product
+            .as_ref()
+            .and_then(|(_, _, kept)| kept.clone())
+    }
+
+    /// Every candidate a later round can report without keeping it again:
+    /// the ones `conclusion` and the pending publication name, the failed
+    /// attempt a round can replay, and the one a waiting target names again.
+    pub(super) fn reportable_candidates(
+        &self,
+        conclusion: &super::Conclusion,
+    ) -> Vec<CandidateSnapshotId> {
+        use super::Conclusion;
+        let reported = match conclusion {
+            Conclusion::Waiting { cause }
+            | Conclusion::NotInEffect { cause }
+            | Conclusion::Unknown { cause } => cause.candidate_snapshot_id(),
+            Conclusion::Converged | Conclusion::Inactive | Conclusion::Closed => None,
+        };
+        let attempt = self
+            .attempt
+            .as_ref()
+            .and_then(|attempt| match &attempt.outcome {
+                super::plan::AttemptOutcome::Refused(cause)
+                | super::plan::AttemptOutcome::Unknown(cause) => cause.candidate_snapshot_id(),
+                super::plan::AttemptOutcome::Applied => None,
+            });
+        let waiting = match &self.waiting_candidate {
+            Some((_, WaitEvidence::Kept(id))) => Some(id),
+            _ => None,
+        };
+        let product = self
+            .pending_product
+            .as_ref()
+            .and_then(|(_, _, kept)| kept.as_ref());
+        let mut ids: Vec<CandidateSnapshotId> = Vec::new();
+        for id in [reported, product, attempt, waiting].into_iter().flatten() {
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        ids
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,67 +488,5 @@ mod tests {
             desired_host(false, &ready, 7, 0, ExecutionHost::Service),
             ExecutionHost::Local
         );
-    }
-}
-
-use chimera_contracts::runtime_error::RuntimeError;
-use chimera_runtime_values::candidate::CandidateSnapshotId;
-use std::sync::Arc;
-pub enum WaitEvidence {
-    /// The wait had no build to keep; a later one with a build keeps it.
-    Nothing,
-    /// The build was kept under this ID.
-    Kept(CandidateSnapshotId),
-    /// The build could not be kept, such as one too large; its later waits
-    /// do not try again.
-    Unkept,
-}
-
-/// `cause`, naming the candidate `id` when one was kept. A cause shared
-/// elsewhere stays as it is.
-pub(super) fn naming(
-    cause: Arc<RuntimeError>,
-    id: Option<CandidateSnapshotId>,
-) -> Arc<RuntimeError> {
-    let Some(id) = id else {
-        return cause;
-    };
-    match Arc::try_unwrap(cause) {
-        Ok(error) => Arc::new(error.with_candidate_snapshot_id(id)),
-        Err(shared) => shared,
-    }
-}
-
-impl super::apply::CandidateAttempts {
-    /// Every candidate a later round can report without keeping it again:
-    /// the ones `conclusion` and the pending publication name, the failed
-    /// attempt a round can replay, and the one a waiting target names again.
-    pub(super) fn reportable_candidates(
-        &self,
-        conclusion: &super::plan::Conclusion,
-    ) -> Vec<CandidateSnapshotId> {
-        use super::plan::Conclusion;
-        let reported = match conclusion {
-            Conclusion::Waiting { cause }
-            | Conclusion::NotInEffect { cause }
-            | Conclusion::Unknown { cause } => cause.candidate_snapshot_id(),
-            Conclusion::Converged | Conclusion::Inactive | Conclusion::Closed => None,
-        };
-        let attempt = self.attempt.as_ref();
-        let waiting = match &self.waiting_candidate {
-            Some((_, WaitEvidence::Kept(id))) => Some(id),
-            _ => None,
-        };
-        let product = self
-            .pending_product
-            .as_ref()
-            .and_then(|(_, kept)| kept.as_ref());
-        let mut ids: Vec<CandidateSnapshotId> = Vec::new();
-        for id in [reported, product, attempt, waiting].into_iter().flatten() {
-            if !ids.contains(id) {
-                ids.push(id.clone());
-            }
-        }
-        ids
     }
 }

@@ -49,7 +49,7 @@ impl ChimeraClient {
     ) -> anyhow::Result<()> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
-            self.inner.effects.retry_now(kind)
+            self.inner.effects.retry_now(kind).map_err(Into::into)
         }
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {

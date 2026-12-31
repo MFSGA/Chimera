@@ -20,3 +20,6 @@ impl ChimeraClient {
         .tray_view()
     }
 }
+
+#[cfg(test)]
+mod tests;

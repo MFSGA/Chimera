@@ -1,5 +1,6 @@
 //! Typed client for the ProfilesActor. Committed reads come from the state
 //! snapshot handle; writes go through the actor with no RPC timeout.
+use crate::state::profiles::sources::SourcesSnapshot;
 
 use crate::state::mutation::{ProfileContentLock, ProfileContentReader, ProfileMutationPort};
 
@@ -207,7 +208,7 @@ impl ProfilesClient {
     }
 
     /// Latest background source receipt per profile, read without actor RPC.
-    pub fn sources(&self) -> crate::state::profiles::sources::SourcesSnapshot {
+    pub fn sources(&self) -> SourcesSnapshot {
         self.inner.sources.borrow().clone()
     }
 

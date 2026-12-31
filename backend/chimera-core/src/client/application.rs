@@ -309,10 +309,15 @@ impl ApplicationClient {
         use crate::state::mutation::{DomainChange, RuntimeCandidate, ports::CheckedReceipt};
         self.mutations.ensure_ready()?;
         let before = self.snapshot();
-        anyhow::ensure!(
-            before.version == expected_version,
-            "source version changed before candidate admission"
-        );
+        if before.version != expected_version {
+            return Err(crate::state::config_error::ConfigError::VersionConflict {
+                domain: chimera_contracts::mutation::ConfigDomain::Application,
+                expected: expected_version,
+                actual: before.version,
+                candidate_snapshot_id: None,
+            }
+            .into());
+        }
         let prepared = self.prepare_replace(candidate).await?;
         let reaches_runtime =
             crate::state::mutation::impact::reaches_runtime(&before.state, prepared.state(), &[]);

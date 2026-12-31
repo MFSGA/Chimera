@@ -52,7 +52,7 @@ impl ProfileContentReader {
     /// Runs `read` on the committed document. No profile write replaces a file
     /// or publishes a document until the returned future completes, so `read`
     /// must stay local: it holds every profile write back.
-    pub async fn committed<T, Fut>(
+    pub(crate) async fn committed<T, Fut>(
         &self,
         read: impl FnOnce(Arc<VersionedState<Profiles>>) -> Fut,
     ) -> T
@@ -65,7 +65,7 @@ impl ProfileContentReader {
 
     /// Reads the files a candidate document refers to, under the same guarantee.
     /// The caller brings the candidate; the committed document is not involved.
-    pub async fn candidate<T>(&self, read: impl Future<Output = T>) -> T {
+    pub(crate) async fn candidate<T>(&self, read: impl Future<Output = T>) -> T {
         let _guard = self.lock.0.read().await;
         read.await
     }

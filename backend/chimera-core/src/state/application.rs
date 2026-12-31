@@ -202,11 +202,12 @@ impl ApplicationActor {
         );
         let current = state.manager.snapshot_handle().load();
         if *current.version.as_ref() != expected_version {
-            let error = anyhow::anyhow!(
-                "application config version conflict: expected {}, actual {}",
-                expected_version,
-                current.version.as_ref()
-            );
+            let error = crate::state::config_error::ConfigError::VersionConflict {
+                domain: ConfigDomain::Application,
+                expected: expected_version,
+                actual: *current.version.as_ref(),
+                candidate_snapshot_id: None,
+            };
             drop(current);
             return Err(CheckedReceipt::failed(receipt, error).await);
         }
@@ -249,13 +250,18 @@ impl ApplicationActor {
             }
             result => {
                 let error = match result {
-                    Ok(ReplaceIfVersionResult::Conflict { actual_version }) => anyhow::anyhow!(
-                        "application config version conflict: expected {}, actual {}",
-                        expected_version,
-                        actual_version.as_ref()
+                    Ok(ReplaceIfVersionResult::Conflict { actual_version }) => {
+                        crate::state::config_error::ConfigError::VersionConflict {
+                            domain: ConfigDomain::Application,
+                            expected: expected_version,
+                            actual: *actual_version.as_ref(),
+                            candidate_snapshot_id: None,
+                        }
+                    }
+                    Err(error) => crate::state::config_error::ConfigError::commit_failure(
+                        ConfigDomain::Application,
+                        error,
                     ),
-                    Err(error) => anyhow::Error::new(error)
-                        .context("failed to persist checked application config"),
                     Ok(ReplaceIfVersionResult::Replaced) => unreachable!(),
                 };
                 Err(CheckedReceipt::failed(receipt, error).await)

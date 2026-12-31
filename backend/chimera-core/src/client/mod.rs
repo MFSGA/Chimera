@@ -445,6 +445,7 @@ impl ChimeraClient {
             .as_ref()
             .context("effects owner is not connected")?
             .request_tray_refresh()
+            .map_err(Into::into)
     }
 
     /// Notify the presentation owner after a widget icon write.
@@ -455,6 +456,7 @@ impl ChimeraClient {
             .as_ref()
             .context("effects owner is not connected")?
             .request_widget_logo_refresh()
+            .map_err(Into::into)
     }
 
     pub async fn retry_configuration_runtime(&self) -> Result<()> {

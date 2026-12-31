@@ -8,13 +8,11 @@ use super::{
     plan::Trigger,
     preparation::RuntimePreparation,
 };
-use crate::client::runtime_error::core_failure;
+use crate::client::runtime_error::{self, core_failure};
 use crate::{
     actor_v2::facade::{ReconcileReport, ReconcileResult},
     client::{
-        core_lifecycle::ports::{
-            CoreLifecyclePort, PreparedCoreSettlement, PreparedRuntime, RuntimePreparationPort,
-        },
+        core_lifecycle::ports::{CoreLifecyclePort, PreparedRuntime, RuntimePreparationPort},
         runtime::RuntimeSnapshot,
     },
 };
@@ -25,19 +23,23 @@ use std::{future::Future, sync::Arc};
 
 use super::workflow::{WaitEvidence, naming};
 use crate::client::{
-    candidate_inspection::{CandidateEvidence, CandidateStore, Retention},
+    candidate_inspection::{CandidateEvidence, Retention},
     runtime::{RuntimeApplyReceipt, RuntimeSnapshotStore},
-    runtime_build::RuntimeBuildService,
     runtime_inspection::CandidateStage,
 };
 use chimera_runtime_values::candidate::CandidateSnapshotId;
 pub struct CandidateContext {
-    pub(crate) build: Arc<RuntimeBuildService>,
+    pub(crate) workflow: Arc<tokio::sync::Mutex<RuntimeReconciler>>,
     pub(crate) lifecycle: Arc<RuntimeSnapshotStore>,
 }
 impl CandidateContext {
-    pub(super) async fn hold_reportable(&self, conclusion: &super::plan::Conclusion) {
-        let attempts = self.build.attempts.lock().await;
+    pub(super) async fn hold_reportable(
+        &self,
+        conclusion: &super::Conclusion,
+        attempt: Option<super::plan::Attempt>,
+    ) {
+        let mut attempts = self.workflow.lock().await;
+        attempts.attempt = attempt;
         attempts
             .candidates
             .hold(&attempts.reportable_candidates(conclusion));
@@ -45,36 +47,30 @@ impl CandidateContext {
     pub(super) async fn pending_publication(
         &self,
     ) -> (Option<String>, Option<CandidateSnapshotId>) {
-        let mut attempts = self.build.attempts.lock().await;
+        let mut attempts = self.workflow.lock().await;
         let pending = self.lifecycle.pending_confirmed_product();
         attempts.observe_pending(pending).await;
         let current = self.lifecycle.pending_confirmed_product();
-        if !attempts.matches_pending(current.as_ref().map(|(r, _)| r)) {
+        if !attempts.matches_pending(current.as_ref()) {
             attempts.pending_product = None;
         }
 
+        // The owner can advance while evidence is written. Report the live
+        // target even when the old evidence no longer belongs to it.
         let target = current.and_then(|(receipt, _)| receipt.target.clone());
         (target, attempts.maintenance_candidate())
     }
 }
-pub(in crate::client) struct CandidateAttempts {
-    candidates: Arc<CandidateStore>,
-    pub(super) waiting_candidate: Option<(String, WaitEvidence)>,
-    pub(super) pending_product: Option<(Arc<RuntimeApplyReceipt>, Option<CandidateSnapshotId>)>,
-    pub(super) attempt: Option<CandidateSnapshotId>,
-}
-impl CandidateAttempts {
-    pub(in crate::client) fn new(candidates: Arc<CandidateStore>) -> Self {
-        Self {
-            candidates,
-            waiting_candidate: None,
-            pending_product: None,
-            attempt: None,
-        }
-    }
-    fn matches_pending(&self, receipt: Option<&Arc<RuntimeApplyReceipt>>) -> bool {
+use super::workflow::RuntimeReconciler;
+impl RuntimeReconciler {
+    fn matches_pending(
+        &self,
+        receipt: Option<&(Arc<RuntimeApplyReceipt>, Arc<RuntimeSnapshot>)>,
+    ) -> bool {
         match (&self.pending_product, receipt) {
-            (Some((previous, _)), Some(current)) => Arc::ptr_eq(previous, current),
+            (Some((product, previous, _)), Some((current, snapshot))) => {
+                Arc::ptr_eq(previous, current) && Arc::ptr_eq(product, snapshot)
+            }
             (None, None) => true,
             _ => false,
         }
@@ -83,7 +79,7 @@ impl CandidateAttempts {
         &mut self,
         pending: Option<(Arc<RuntimeApplyReceipt>, Arc<RuntimeSnapshot>)>,
     ) {
-        if self.matches_pending(pending.as_ref().map(|(r, _)| r))
+        if self.matches_pending(pending.as_ref())
             && self
                 .maintenance_candidate()
                 .is_none_or(|id| self.candidates.holds(&id))
@@ -95,13 +91,10 @@ impl CandidateAttempts {
                 let evidence =
                     CandidateEvidence::of_snapshot(&product).at(CandidateStage::AppliedUnpublished);
                 let id = self.candidates.keep(evidence, Retention::Pinned).await;
-                Some((receipt, id))
+                Some((product, receipt, id))
             }
             None => None,
         };
-    }
-    fn maintenance_candidate(&self) -> Option<CandidateSnapshotId> {
-        self.pending_product.as_ref().and_then(|(_, id)| id.clone())
     }
     pub(super) async fn name_attempt(
         &mut self,
@@ -109,7 +102,6 @@ impl CandidateAttempts {
         outcome: ApplyOutcome,
         candidate: Option<CandidateEvidence>,
     ) -> ApplyOutcome {
-        self.attempt = None;
         match outcome {
             ApplyOutcome::Applied(_) => {
                 self.waiting_candidate = None;
@@ -118,7 +110,6 @@ impl CandidateAttempts {
             ApplyOutcome::Refused { cause } => {
                 self.waiting_candidate = None;
                 let kept = self.keep_attempt(&cause, candidate).await;
-                self.attempt = kept.clone();
                 ApplyOutcome::Refused {
                     cause: naming(cause, kept),
                 }
@@ -126,7 +117,6 @@ impl CandidateAttempts {
             ApplyOutcome::Unknown(cause) => {
                 self.waiting_candidate = None;
                 let kept = self.keep_attempt(&cause, candidate).await;
-                self.attempt = kept.clone();
                 ApplyOutcome::Unknown(naming(cause, kept))
             }
             ApplyOutcome::Waiting(cause) => {
@@ -460,7 +450,7 @@ pub async fn submit_prepared(
     };
     let outcome = match (outcome, core.candidate_context(), target) {
         (Some(outcome), Some(context), Some(target)) => {
-            let mut attempts = context.build.attempts.lock().await;
+            let mut attempts = context.workflow.lock().await;
             Some(
                 attempts
                     .name_attempt(
@@ -508,7 +498,7 @@ pub fn settle_prepared_submission(
 
 // Pinned ref/client/reconciler/apply.rs::not_submitted_outcome.
 // Only four dependency kinds are waiting, regardless of retryable hint.
-pub fn not_submitted_outcome(error: CoreError) -> ApplyOutcome {
+fn not_submitted_outcome(error: chimera_core_manager::CoreError) -> ApplyOutcome {
     let waiting = matches!(
         error.kind,
         Some(
@@ -519,8 +509,8 @@ pub fn not_submitted_outcome(error: CoreError) -> ApplyOutcome {
         )
     );
     let error = Arc::new(RuntimeError::ApplyRuntime {
+        failure: runtime_error::core_failure(error),
         candidate_snapshot_id: None,
-        failure: core_failure(error),
     });
     if waiting {
         ApplyOutcome::Waiting(error)
@@ -1366,5 +1356,98 @@ mod desktop_regression_tests {
             stale.is_some(),
             "mismatched checked document must not be consumed"
         );
+    }
+}
+
+#[cfg(test)]
+mod submission_tests {
+    use std::error::Error as _;
+
+    use chimera_core_manager::CoreErrorKind;
+    use chimera_core_manager::{CoreError, OperationId};
+
+    use crate::client::runtime_error;
+    use chimera_runtime_values::runtime_error::{CoreFailure, RuntimeError};
+
+    // Guards classifying only these four kinds as dependencies, regardless of the retryable hint.
+    #[test]
+    fn not_submitted_waits_only_for_conflicts_and_unavailable_dependencies() {
+        for kind in [
+            None,
+            Some(CoreErrorKind::Internal),
+            Some(CoreErrorKind::ConfigCheckFailed),
+            Some(CoreErrorKind::ShuttingDown),
+            Some(CoreErrorKind::RevisionConflict),
+            Some(CoreErrorKind::OperationConflict),
+            Some(CoreErrorKind::QueueFull),
+            Some(CoreErrorKind::BackendUnavailable),
+        ] {
+            for retryable in [false, true] {
+                let outcome = super::not_submitted_outcome(CoreError {
+                    kind,
+                    message: "refusal".into(),
+                    retryable,
+                    operation_id: None,
+                });
+                let waiting = matches!(
+                    kind,
+                    Some(
+                        CoreErrorKind::RevisionConflict
+                            | CoreErrorKind::OperationConflict
+                            | CoreErrorKind::QueueFull
+                            | CoreErrorKind::BackendUnavailable
+                    )
+                );
+                match outcome {
+                    super::ApplyOutcome::Waiting(cause) => {
+                        assert!(waiting, "{kind:?}");
+                        assert_eq!(cause.core_kind(), kind);
+                    }
+                    super::ApplyOutcome::Refused { cause } => {
+                        assert!(!waiting, "{kind:?}");
+                        assert_eq!(cause.core_kind(), kind);
+                    }
+                    outcome => panic!("unexpected classification: {outcome:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn runtime_core_failure_conversion_preserves_kind_retryability_and_operation_id() {
+        for kind in [
+            None,
+            Some(CoreErrorKind::ApplyFailed),
+            Some(CoreErrorKind::BackendUnavailable),
+        ] {
+            for retryable in [false, true] {
+                for operation_id in [None, Some(OperationId::generate())] {
+                    let error = CoreError {
+                        kind,
+                        message: "original failure".into(),
+                        retryable,
+                        operation_id,
+                    };
+                    let expected = CoreFailure {
+                        kind,
+                        message: error.message.clone(),
+                        retryable,
+                        operation_id: operation_id.map(|id| id.to_string()),
+                    };
+                    let runtime = RuntimeError::ApplyRuntime {
+                        failure: runtime_error::core_failure(error.clone()),
+                        candidate_snapshot_id: None,
+                    };
+                    assert_eq!(
+                        runtime.source().unwrap().downcast_ref::<CoreFailure>(),
+                        Some(&expected)
+                    );
+                    assert_eq!(
+                        runtime.to_string(),
+                        format!("could not apply the runtime configuration: {}", error)
+                    );
+                }
+            }
+        }
     }
 }

@@ -46,6 +46,7 @@ enum Connection {
     Ready {
         effects: Arc<dyn CommitNotifications>,
         runtime: Arc<dyn ports::RuntimeGate>,
+        outcomes: Arc<dyn ports::OutcomeRecord>,
     },
     #[cfg(any(test, feature = "test-support"))]
     Isolated,
@@ -69,12 +70,17 @@ impl MutationCoordinator {
             .downcast_ref::<Arc<chimera_contracts::runtime_error::RuntimeError>>()
             .map(Arc::as_ref)
             .or_else(|| error.downcast_ref::<chimera_contracts::runtime_error::RuntimeError>())
-            .and_then(|e| e.candidate_snapshot_id());
+            .and_then(|e| e.candidate_snapshot_id())
+            .or_else(|| {
+                error
+                    .downcast_ref::<crate::state::config_error::ConfigError>()
+                    .and_then(|e| e.candidate_snapshot_id())
+            });
         // Detailed status also feeds sensitive RPC events. Keep the original
         // error on the transaction, never copy nested paths or URLs into this row.
         let diagnostic = std::io::Error::other("background configuration change refused");
         self.2.lock().unwrap_or_else(|e| e.into_inner()).failed(
-            &self.1,
+            self.outcomes().as_ref(),
             ports::Attribution::current(),
             crate::state::Version::new(version),
             &diagnostic,
@@ -90,7 +96,7 @@ impl MutationCoordinator {
         version: u64,
     ) {
         self.2.lock().unwrap_or_else(|e| e.into_inner()).committed(
-            &self.1,
+            self.outcomes().as_ref(),
             by,
             settings,
             crate::state::Version::new(version),
@@ -111,7 +117,11 @@ impl MutationCoordinator {
         runtime: Arc<dyn ports::RuntimeGate>,
     ) {
         assert!(matches!(*self.0.borrow(), Connection::Pending));
-        self.0.send_replace(Connection::Ready { effects, runtime });
+        self.0.send_replace(Connection::Ready {
+            effects,
+            runtime,
+            outcomes: Arc::new(self.1.clone()),
+        });
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -137,25 +147,38 @@ impl MutationCoordinator {
         }
     }
 
+    pub(crate) fn runtime(&self) -> Arc<dyn ports::RuntimeGate> {
+        match &*self.0.borrow() {
+            Connection::Ready { runtime, .. } => runtime.clone(),
+            #[cfg(any(test, feature = "test-support"))]
+            Connection::Isolated => Arc::new(IsolatedRuntimeGate),
+            Connection::Pending => unreachable!("a source checks only once connected"),
+        }
+    }
+    pub(crate) fn outcomes(&self) -> Arc<dyn ports::OutcomeRecord> {
+        match &*self.0.borrow() {
+            Connection::Ready { outcomes, .. } => outcomes.clone(),
+            #[cfg(any(test, feature = "test-support"))]
+            Connection::Isolated => Arc::new(ports::NoOutcomes),
+            Connection::Pending => unreachable!("a source decides only once connected"),
+        }
+    }
     pub fn runtime_gate(
         &self,
     ) -> Result<Arc<dyn ports::RuntimeGate>, Arc<chimera_contracts::runtime_error::RuntimeError>>
     {
-        match &*self.0.borrow() {
-            Connection::Ready { runtime, .. } => Ok(runtime.clone()),
-            #[cfg(any(test, feature = "test-support"))]
-            Connection::Isolated => Ok(Arc::new(IsolatedRuntimeGate)),
-            Connection::Pending => Err(Arc::new(
+        self.ensure_ready().map_err(|_| {
+            Arc::new(
                 chimera_contracts::runtime_error::RuntimeError::CheckUnavailable {
                     candidate_snapshot_id: None,
                     reason: chimera_contracts::runtime_error::RuntimeCheckUnavailable::NotChecked {
                         reason: "the runtime reconciler is not ready".into(),
                     },
                 },
-            )),
-        }
+            )
+        })?;
+        Ok(self.runtime())
     }
-
     pub fn ensure_ready(&self) -> Result<(), NotReady> {
         ensure!(
             !matches!(*self.0.borrow(), Connection::Pending),
@@ -189,7 +212,7 @@ impl ProfileMutationPort for MutationCoordinator {
     ) {
         if let Some(error) = error {
             self.2.lock().unwrap_or_else(|e| e.into_inner()).failed(
-                &self.1,
+                self.outcomes().as_ref(),
                 by,
                 version,
                 &std::io::Error::other("profile synchronization refused"),
@@ -238,3 +261,6 @@ impl ProfileMutationPort for MutationCoordinator {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

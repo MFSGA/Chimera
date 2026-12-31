@@ -6,6 +6,46 @@ use chimera_rpc_protocol::{
     types::{PublicClashReadError, PublicFailure, PublicSystemDnsError},
 };
 
+use crate::privacy::project_runtime_error;
+use chimera_contracts::mutation::CommitAborted;
+use chimera_core::state::config_error::ConfigError;
+use chimera_rpc_protocol::types::{
+    PublicCommitAborted, PublicCommitAbortedKind, PublicConfigError, PublicEffectsError,
+};
+use chimera_runtime_values::effects::EffectsError;
+
+#[derive(serde::Serialize)]
+#[serde(tag = "domain", content = "error", rename_all = "snake_case")]
+enum SourceFailure<'a> {
+    Config(&'a ConfigError),
+    Effects(&'a EffectsError),
+}
+
+fn project_commit_aborted(commit: &CommitAborted) -> PublicCommitAborted {
+    match commit {
+        CommitAborted::WriteConfig { .. } => PublicCommitAborted {
+            kind: PublicCommitAbortedKind::WriteConfig,
+            runtime_causes: Vec::new(),
+        },
+        CommitAborted::RecoverAfterWriteFailure { .. } => PublicCommitAborted {
+            kind: PublicCommitAbortedKind::RecoverAfterWriteFailure,
+            runtime_causes: Vec::new(),
+        },
+        CommitAborted::RuntimeRefused { errors, .. } => PublicCommitAborted {
+            kind: PublicCommitAbortedKind::RuntimeRefused,
+            runtime_causes: errors.iter().map(|e| project_runtime_error(e)).collect(),
+        },
+        CommitAborted::RuntimeFailed { errors, .. } => PublicCommitAborted {
+            kind: PublicCommitAbortedKind::RuntimeFailed,
+            runtime_causes: errors.iter().map(|e| project_runtime_error(e)).collect(),
+        },
+    }
+}
+fn project_effects_error(error: &EffectsError) -> PublicEffectsError {
+    match error {
+        EffectsError::EffectsStopped => PublicEffectsError::EffectsStopped,
+    }
+}
 pub fn application_error_for(
     visibility: ResponseVisibility,
     error: impl Into<anyhow::Error>,
@@ -20,6 +60,46 @@ pub fn application_error_for(
     );
     // Walk real source errors before encoding. No formatted diagnostics enter public values.
     for cause in error.chain() {
+        if let Some(config) = error
+            .downcast_ref::<ConfigError>()
+            .or_else(|| cause.downcast_ref::<ConfigError>())
+        {
+            if let ConfigError::Commit {
+                source:
+                    CommitAborted::RuntimeRefused { errors, .. }
+                    | CommitAborted::RuntimeFailed { errors, .. },
+                ..
+            } = config
+                && let Some(failure) = errors.iter().find_map(|error| error.core_failure())
+            {
+                result.code = failure.kind.map(|kind| kind.to_string());
+                result.retryable = Some(failure.retryable);
+                result.operation_id = failure.operation_id.clone();
+            }
+            result.domain_error = match visibility {
+                ResponseVisibility::Full => encode(SourceFailure::Config(config)),
+                ResponseVisibility::Public => {
+                    let safe = match config {
+                        ConfigError::VersionConflict { .. } => PublicConfigError::VersionConflict,
+                        ConfigError::Commit { source, .. } => PublicConfigError::Commit {
+                            source: project_commit_aborted(source),
+                        },
+                        _ => break,
+                    };
+                    encode(PublicFailure::Config(safe))
+                }
+            };
+            break;
+        }
+        if let Some(effects) = cause.downcast_ref::<EffectsError>() {
+            result.domain_error = match visibility {
+                ResponseVisibility::Full => encode(SourceFailure::Effects(effects)),
+                ResponseVisibility::Public => {
+                    encode(PublicFailure::Effects(project_effects_error(effects)))
+                }
+            };
+            break;
+        }
         if let Some(runtime) = cause.downcast_ref::<RuntimeError>() {
             if let Some(failure) = runtime.core_failure() {
                 result.code = failure.kind.map(|kind| kind.to_string());
@@ -154,6 +234,39 @@ mod tests {
 
     use super::application_error_for;
 
+    #[test]
+    fn configuration_conflict_keeps_evidence_only_for_full_clients() {
+        let conflict = || super::ConfigError::VersionConflict {
+            domain: chimera_contracts::mutation::ConfigDomain::Application,
+            expected: 4,
+            actual: 5,
+            candidate_snapshot_id: Some(
+                chimera_runtime_values::candidate::CandidateSnapshotId::parse(
+                    "checkedcandidate00001",
+                )
+                .unwrap(),
+            ),
+        };
+        let full = application_error_for(ResponseVisibility::Full, conflict())
+            .domain_error
+            .unwrap()
+            .0;
+        assert_eq!(full["domain"], "config");
+        assert_eq!(full["error"]["expected"], 4);
+        assert_eq!(full["error"]["actual"], 5);
+        assert_eq!(
+            full["error"]["candidate_snapshot_id"],
+            "checkedcandidate00001"
+        );
+        let public = application_error_for(ResponseVisibility::Public, conflict())
+            .domain_error
+            .unwrap()
+            .0;
+        let expected = chimera_rpc_protocol::types::PublicFailure::Config(
+            super::PublicConfigError::VersionConflict,
+        );
+        assert_eq!(public, serde_json::to_value(expected).unwrap());
+    }
     #[test]
     fn public_sync_summary_failures_carry_only_the_reason() {
         use chimera_core::client::ProfileSyncReadError as E;

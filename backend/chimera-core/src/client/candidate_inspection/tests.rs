@@ -413,10 +413,10 @@ async fn the_reconciler_holds_what_it_can_still_report() {
 async fn waiting_candidate_is_reused_and_hidden_while_the_next_round_runs() {
     use crate::client::{
         configuration_status::runtime_convergence,
-        reconciler::{apply::CandidateAttempts, plan::Conclusion, status::ReconcilerStatus},
+        reconciler::{plan::Conclusion, status::ReconcilerStatus, workflow::RuntimeReconciler},
     };
     let store = CandidateStore::for_tests();
-    let mut attempts = CandidateAttempts::new(store.clone());
+    let mut attempts = RuntimeReconciler::new(store.clone());
     let cause = || Arc::new(RuntimeError::new("waiting"));
     let first = attempts.name_wait("a", cause(), Some(evidence())).await;
     let id = first.candidate_snapshot_id().unwrap().clone();

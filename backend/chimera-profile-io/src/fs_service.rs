@@ -13,6 +13,7 @@ use atomicwrites::{AtomicFile, OverwriteBehavior, replace_atomic};
 use chimera_config::profile::{ExternalProfilePath, ManagedProfilePath, Profiles};
 use serde::{Deserialize, Serialize};
 use snafu::{OptionExt, ResultExt, ensure};
+use strum::VariantArray;
 
 use crate::{materialization, materialization::MATERIALIZATION_ROOT};
 
@@ -50,18 +51,13 @@ const ABSENT_HASH: &str = "b7c03610089b9f660990ee7db3290cc8d8564161b079319c9c7ba
 
 /// Filesystem and materialization ports rooted at the injected application directories.
 pub struct ProfileFileService {
-    profiles_dir: PathBuf,
+    paths: PathResolver,
 }
 
 impl ProfileFileService {
     /// Uses the resolver for all managed profile and materialization paths.
     pub fn new(paths: PathResolver) -> Self {
-        Self::from_profiles_dir(paths.app_profiles_dir().into_std_path_buf())
-    }
-
-    /// Native-path boundary for existing desktop path discovery.
-    pub fn from_profiles_dir(profiles_dir: PathBuf) -> Self {
-        Self { profiles_dir }
+        Self { paths }
     }
 
     /// Resolve a managed path with the same containment checks as file IO.
@@ -77,13 +73,17 @@ impl ProfileFileService {
             ReservedPathSnafu { path }
         );
 
-        let full = self.profiles_dir.join(path.as_path());
+        let full = self
+            .paths
+            .app_profiles_dir()
+            .as_std_path()
+            .join(path.as_path());
         self.validate_existing_parent_chain(&full)?;
         Ok(full)
     }
 
     fn validate_existing_parent_chain(&self, full: &Path) -> Result<()> {
-        let root = self.profiles_dir.clone();
+        let root = self.paths.app_profiles_dir().into_std_path_buf();
         let relative = full
             .strip_prefix(&root)
             .ok()
@@ -171,7 +171,7 @@ impl ProfileFileService {
     }
 
     fn ensure_profiles_root(&self) -> Result<PathBuf> {
-        let root = self.profiles_dir.clone();
+        let root = self.paths.app_profiles_dir().into_std_path_buf();
         let config_dir = root
             .parent()
             .context(NoParentDirectorySnafu { path: &root })?;
@@ -303,7 +303,7 @@ struct MaterializationJournal {
     hash: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, VariantArray)]
 enum JournalLocation {
     StatePrepared,
     StatePromoting,
@@ -315,16 +315,6 @@ enum JournalLocation {
 }
 
 impl JournalLocation {
-    const ALL: [Self; 7] = [
-        Self::StatePrepared,
-        Self::StatePromoting,
-        Self::StateCompensating,
-        Self::FilePrepared,
-        Self::FilePromoting,
-        Self::FilePromoted,
-        Self::FileCompensating,
-    ];
-
     fn directory(self) -> &'static str {
         match self {
             Self::StatePrepared => "journal/state-first/prepared",
@@ -493,7 +483,10 @@ fn sync_directory(_path: &Path) -> Result<()> {
 impl ProfileFileService {
     #[allow(dead_code)]
     fn materialization_root(&self) -> PathBuf {
-        self.profiles_dir.join(MATERIALIZATION_ROOT)
+        self.paths
+            .app_profiles_dir()
+            .as_std_path()
+            .join(MATERIALIZATION_ROOT)
     }
 
     fn stage_file_path(root: &Path, operation_id: &str) -> PathBuf {
@@ -554,7 +547,7 @@ impl ProfileFileService {
     }
 
     fn write_journal_new(path: &Path, journal: &MaterializationJournal) -> Result<()> {
-        let content = serde_yaml::to_string(journal)
+        let content = yaml_serde::to_string(journal)
             .map_err(BoxedCause::from)
             .context(SerializeJournalSnafu)?;
         AtomicFile::new(path, OverwriteBehavior::DisallowOverwrite)
@@ -575,7 +568,7 @@ impl ProfileFileService {
             }
         );
         let content = std::fs::read_to_string(path).context(ReadFileSnafu { path })?;
-        let journal: MaterializationJournal = serde_yaml::from_str(&content)
+        let journal: MaterializationJournal = yaml_serde::from_str(&content)
             .map_err(BoxedCause::from)
             .context(ParseJournalSnafu { path })?;
         ensure!(
@@ -1041,7 +1034,7 @@ impl ProfileFileService {
         {
             return true;
         }
-        JournalLocation::ALL.iter().any(|location| {
+        JournalLocation::VARIANTS.iter().any(|location| {
             std::fs::symlink_metadata(Self::journal_path(root, *location, operation_id)).is_ok()
         })
     }
@@ -1102,7 +1095,7 @@ impl ProfileFileService {
             OperationIdInvalidSnafu
         );
         let mut found = Vec::new();
-        for location in JournalLocation::ALL {
+        for &location in JournalLocation::VARIANTS {
             let path = Self::journal_path(root, location, operation_id);
             match std::fs::symlink_metadata(&path) {
                 Ok(metadata) => {
@@ -1376,7 +1369,7 @@ impl ProfileFileService {
     }
 
     fn has_materialization_journal(root: &Path, operation_id: &str) -> bool {
-        JournalLocation::ALL.iter().any(|location| {
+        JournalLocation::VARIANTS.iter().any(|location| {
             std::fs::symlink_metadata(Self::journal_path(root, *location, operation_id)).is_ok()
         })
     }
@@ -1838,7 +1831,7 @@ impl ProfileMaterializationPort for ProfileFileService {
             ));
         }
 
-        for location in JournalLocation::ALL {
+        for &location in JournalLocation::VARIANTS {
             let operation_ids = match Self::list_operation_ids(&root.join(location.directory())) {
                 Ok(operation_ids) => operation_ids,
                 Err(error) => {
@@ -2204,7 +2197,7 @@ mod tests {
     #[test]
     fn write_atomic_rejects_parent_symlink_escape() {
         let (temp, service) = service();
-        let profiles_dir = service.profiles_dir.clone();
+        let profiles_dir = service.paths.app_profiles_dir().into_std_path_buf();
         std::fs::create_dir_all(&profiles_dir).unwrap();
         let outside = temp.path().join("outside");
         std::fs::create_dir_all(&outside).unwrap();
@@ -3130,7 +3123,7 @@ mod tests {
                 .revision,
             12
         );
-        let value: serde_yaml::Value = serde_yaml::from_str(&content).unwrap();
+        let value: yaml_serde::Value = yaml_serde::from_str(&content).unwrap();
         let mut keys = value
             .as_mapping()
             .unwrap()
@@ -3185,7 +3178,7 @@ mod tests {
     #[test]
     fn private_root_symlink_is_preserved_without_following() {
         let (temp, service) = service();
-        let profiles_dir = service.profiles_dir.clone();
+        let profiles_dir = service.paths.app_profiles_dir().into_std_path_buf();
         std::fs::create_dir_all(&profiles_dir).unwrap();
         let outside_dir = temp.path().join("outside-private");
         std::fs::create_dir_all(&outside_dir).unwrap();

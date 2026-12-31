@@ -35,8 +35,7 @@ pub type CoreSpecResolver = crate::client::core_spec::CoreSpecResolver;
 pub struct RuntimeBuildService {
     content: Arc<dyn ProfileContentSource + Send + Sync>,
     core_specs: Arc<CoreSpecResolver>,
-    pub(super) attempts: tokio::sync::Mutex<super::reconciler::apply::CandidateAttempts>,
-    pub(super) candidates: Arc<CandidateStore>,
+    pub(crate) candidates: Arc<CandidateStore>,
     paths: runtime::RuntimePaths,
     scripts: Arc<ScriptRunnerFactory>,
     final_artifact_policy: FinalArtifactPolicy,
@@ -168,9 +167,6 @@ impl RuntimeBuildService {
         Self {
             content,
             core_specs,
-            attempts: tokio::sync::Mutex::new(super::reconciler::apply::CandidateAttempts::new(
-                candidates.clone(),
-            )),
             candidates,
             paths,
             scripts,

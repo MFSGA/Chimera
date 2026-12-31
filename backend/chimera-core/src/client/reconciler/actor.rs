@@ -360,7 +360,15 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     );
                     if let Some(context) = context {
                         let conclusion = state.reconciler.borrow().conclusion.clone();
-                        context.hold_reportable(&conclusion).await;
+                        let attempt = state
+                            .workflow
+                            .as_ref()
+                            .expect("completed workflow was restored")
+                            .lifecycle()
+                            .progress()
+                            .lock()
+                            .attempt();
+                        context.hold_reportable(&conclusion, attempt).await;
                     }
                     if let Some((digest, next_attempt)) = super::completion::settle_deferred_retry(
                         state.workflow.as_mut().map(W::progress_mut),

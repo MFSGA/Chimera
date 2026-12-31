@@ -10,7 +10,7 @@ use chimera_config::{
         ProxiesSelectorMode, TrayLeftClickAction, TrayMenuMode, TrayNormalIconTone,
     },
     clash::config::{
-        ClashConfig, ClashControlChannel, TransparentProxyConfig, TransparentProxyMode,
+        ClashConfig, ClashControlChannel, TransparentProxyConfig,
         clash_strategy::port::{ExternalControllerStrategy, PortStrategy},
         overrides::{LogLevel, Mode},
         tun_stack::TunStack,
@@ -101,11 +101,11 @@ impl From<&ChimeraAppConfig> for ApplicationEffectFields {
             tray_menu_mode: app.tray_menu_mode,
             tray_left_click_action: app.tray_left_click_action,
             tray_normal_icon_tone: app.tray_normal_icon_tone,
-            core: app.core,
             enable_tray_text: app.enable_tray_text,
             enable_tray_traffic: app.enable_tray_traffic,
             network_statistic_widget: app.network_statistic_widget,
             network_statistic_widget_logo: app.network_statistic_widget_logo,
+            core: app.core,
         }
     }
 }
@@ -163,6 +163,20 @@ impl ApplicationEffectInputs {
             },
             core_log_level: self.clash.log_level,
             core_log_storage: app.core_logs,
+            transparent_proxy: TransparentProxyDesired {
+                config: self.clash.transparent_proxy.clone(),
+                port: self.ports.as_ref().and_then(|ports| {
+                    match self.clash.transparent_proxy.mode {
+                        chimera_config::clash::config::TransparentProxyMode::Disabled => None,
+                        chimera_config::clash::config::TransparentProxyMode::Redir => {
+                            ports.redir_port
+                        }
+                        chimera_config::clash::config::TransparentProxyMode::Tproxy => {
+                            ports.tproxy_port
+                        }
+                    }
+                }),
+            },
             auto_launch: app.enable_auto_launch,
             system_proxy: SystemProxyDesired {
                 enabled: app.enable_system_proxy,
@@ -173,18 +187,6 @@ impl ApplicationEffectInputs {
             proxy_guard: ProxyGuardDesired {
                 enabled: app.enable_proxy_guard,
                 interval: Duration::from_secs(app.proxy_guard_interval),
-            },
-            transparent_proxy: TransparentProxyDesired {
-                config: self.clash.transparent_proxy.clone(),
-                port: match self.clash.transparent_proxy.mode {
-                    TransparentProxyMode::Disabled => None,
-                    TransparentProxyMode::Redir => {
-                        self.ports.as_ref().and_then(|ports| ports.redir_port)
-                    }
-                    TransparentProxyMode::Tproxy => {
-                        self.ports.as_ref().and_then(|ports| ports.tproxy_port)
-                    }
-                },
             },
             hotkeys: app.hotkeys.clone(),
             widget: app.network_statistic_widget,
@@ -211,7 +213,7 @@ impl ApplicationEffectInputs {
                 system_proxy: app.enable_system_proxy,
                 tun: self.clash.enable_tun_mode,
                 transparent_proxy: self.clash.transparent_proxy.mode
-                    != TransparentProxyMode::Disabled,
+                    != chimera_config::clash::config::TransparentProxyMode::Disabled,
                 service_mode: app.enable_service_mode,
                 text: app.enable_tray_text,
                 traffic: app.enable_tray_traffic,
@@ -382,10 +384,10 @@ impl ApplicationEffect {
             Self::Logger(_) => EffectKind::Logger,
             Self::CoreLogLevel(_) => EffectKind::CoreLogLevel,
             Self::CoreLogStorage(_) => EffectKind::CoreLogStorage,
+            Self::TransparentProxy(_) => EffectKind::TransparentProxy,
             Self::AutoLaunch(_) => EffectKind::AutoLaunch,
             Self::SystemProxy(_) => EffectKind::SystemProxy,
             Self::ProxyGuard(_) => EffectKind::ProxyGuard,
-            Self::TransparentProxy(_) => EffectKind::TransparentProxy,
             Self::Hotkeys(_) => EffectKind::Hotkeys,
             Self::Widget(_) => EffectKind::Widget,
             Self::WidgetLogo(_) => EffectKind::WidgetLogo,
@@ -461,7 +463,7 @@ impl ApplicationEffectPlan {
 }
 
 impl ApplicationEffectPlan {
-    fn from_changes(changes: ApplicationDesiredChanges, view: TrayView) -> Self {
+    fn from_changes(changes: ApplicationDesiredChanges, tray: TrayView) -> Self {
         // Destructured without `..` on purpose: a new effect cannot be added to
         // `ApplicationDesired` without being mapped here.
         let ApplicationDesiredChanges {
@@ -469,10 +471,10 @@ impl ApplicationEffectPlan {
             logger,
             core_log_level,
             core_log_storage,
+            transparent_proxy,
             auto_launch,
             system_proxy,
             proxy_guard,
-            transparent_proxy,
             hotkeys,
             widget,
             widget_logo,
@@ -486,22 +488,22 @@ impl ApplicationEffectPlan {
         effects.extend(logger.map(ApplicationEffect::Logger));
         effects.extend(core_log_level.map(ApplicationEffect::CoreLogLevel));
         effects.extend(core_log_storage.map(ApplicationEffect::CoreLogStorage));
+        effects.extend(transparent_proxy.map(ApplicationEffect::TransparentProxy));
         effects.extend(auto_launch.map(ApplicationEffect::AutoLaunch));
         effects.extend(system_proxy.map(ApplicationEffect::SystemProxy));
         effects.extend(proxy_guard.map(ApplicationEffect::ProxyGuard));
-        effects.extend(transparent_proxy.map(ApplicationEffect::TransparentProxy));
         effects.extend(hotkeys.map(ApplicationEffect::Hotkeys));
         effects.extend(widget.map(ApplicationEffect::Widget));
         effects.extend(widget_logo.map(ApplicationEffect::WidgetLogo));
         // The menu is rendered with the locale, so a locale change is a menu
         // change. A full refresh rebuilds the menu and refreshes the parts on
         // its way out, so it subsumes a part refresh.
-        let tray = match (locale.is_some() || tray_menu.is_some(), tray_part.is_some()) {
+        let refresh = match (locale.is_some() || tray_menu.is_some(), tray_part.is_some()) {
             (true, _) => Some(TrayRefresh::Full),
             (false, true) => Some(TrayRefresh::Part),
             (false, false) => None,
         };
-        effects.extend(tray.map(|refresh| ApplicationEffect::Tray(refresh, view)));
+        effects.extend(refresh.map(|refresh| ApplicationEffect::Tray(refresh, tray)));
 
         Self { effects }
     }
@@ -605,6 +607,7 @@ pub fn runtime_apply_kind(
 mod tests {
     use super::*;
     use chimera_config::application::StatisticWidgetVariant;
+    use chimera_config::clash::config::TransparentProxyMode;
     use chimera_config::{
         application::{
             ChimeraAppConfig, ClashCore, CoreLogSettings, I18nLanguage, LoggingLevel,
@@ -675,7 +678,7 @@ mod tests {
         plan.effects().iter().map(ApplicationEffect::kind).collect()
     }
 
-    fn tray_effect(refresh: TrayRefresh, inputs: &ApplicationEffectInputs) -> ApplicationEffect {
+    fn tray(refresh: TrayRefresh, inputs: &ApplicationEffectInputs) -> ApplicationEffect {
         ApplicationEffect::Tray(refresh, inputs.tray_view())
     }
 
@@ -857,7 +860,7 @@ mod tests {
             plan.effects()[0],
             ApplicationEffect::Locale(I18nLanguage::SimplifiedChinese)
         );
-        assert_eq!(plan.effects()[1], tray_effect(TrayRefresh::Full, &after));
+        assert_eq!(plan.effects()[1], tray(TrayRefresh::Full, &after));
     }
 
     #[test]
@@ -872,7 +875,7 @@ mod tests {
             kinds(&plan),
             vec![EffectKind::SystemProxy, EffectKind::Tray]
         );
-        assert_eq!(plan.effects()[1], tray_effect(TrayRefresh::Part, &after));
+        assert_eq!(plan.effects()[1], tray(TrayRefresh::Part, &after));
     }
 
     #[test]
@@ -884,12 +887,12 @@ mod tests {
 
         let plan = ApplicationEffectPlan::diff(&before, &after);
 
-        let tray: Vec<_> = plan
+        let trays: Vec<_> = plan
             .effects()
             .iter()
             .filter(|effect| effect.kind() == EffectKind::Tray)
             .collect();
-        assert_eq!(tray, vec![&tray_effect(TrayRefresh::Full, &after)]);
+        assert_eq!(trays, vec![&tray(TrayRefresh::Full, &after)]);
     }
 
     #[test]
@@ -1079,10 +1082,10 @@ mod tests {
                 EffectKind::Logger,
                 EffectKind::CoreLogLevel,
                 EffectKind::CoreLogStorage,
+                EffectKind::TransparentProxy,
                 EffectKind::AutoLaunch,
                 EffectKind::SystemProxy,
                 EffectKind::ProxyGuard,
-                EffectKind::TransparentProxy,
                 EffectKind::Hotkeys,
                 EffectKind::Widget,
                 EffectKind::WidgetLogo,
@@ -1091,7 +1094,7 @@ mod tests {
         );
         assert_eq!(
             plan.effects().last(),
-            Some(&tray_effect(TrayRefresh::Full, &inputs))
+            Some(&tray(TrayRefresh::Full, &inputs))
         );
     }
 
@@ -1113,7 +1116,7 @@ mod tests {
             let expected: Vec<_> = expected
                 .iter()
                 .map(|effect| match effect {
-                    ApplicationEffect::Tray(refresh, _) => tray_effect(*refresh, &after),
+                    ApplicationEffect::Tray(refresh, _) => tray(*refresh, &after),
                     effect => effect.clone(),
                 })
                 .collect();
@@ -1291,7 +1294,7 @@ mod tests {
         let plan = ApplicationEffectPlan::diff(&before, &after);
 
         assert_eq!(kinds(&plan), vec![EffectKind::Tray]);
-        assert_eq!(plan.effects()[0], tray_effect(TrayRefresh::Full, &after));
+        assert_eq!(plan.effects()[0], tray(TrayRefresh::Full, &after));
     }
 
     #[test]
@@ -1302,7 +1305,7 @@ mod tests {
 
         let plan = ApplicationEffectPlan::diff(&before, &after);
 
-        assert_eq!(plan.effects(), [tray_effect(TrayRefresh::Part, &after)]);
+        assert_eq!(plan.effects(), [tray(TrayRefresh::Part, &after)]);
     }
 
     #[test]
@@ -1318,7 +1321,7 @@ mod tests {
 
         assert_eq!(
             plan.effects().last(),
-            Some(&tray_effect(TrayRefresh::Full, &after))
+            Some(&tray(TrayRefresh::Full, &after))
         );
     }
 
@@ -1331,7 +1334,7 @@ mod tests {
         let plan = ApplicationEffectPlan::diff(&before, &after);
 
         assert_eq!(kinds(&plan), vec![EffectKind::Tray]);
-        assert_eq!(plan.effects()[0], tray_effect(TrayRefresh::Part, &after));
+        assert_eq!(plan.effects()[0], tray(TrayRefresh::Part, &after));
         assert_eq!(
             runtime_apply_kind(&before, &after),
             RuntimeApplyKind::Rebuild
@@ -1401,7 +1404,7 @@ mod tests {
 
         assert_eq!(
             plan.effects().last(),
-            Some(&tray_effect(TrayRefresh::Part, &after))
+            Some(&tray(TrayRefresh::Part, &after))
         );
 
         let merged = plan.with_retries(&full, &BTreeSet::from([EffectKind::Tray]));
@@ -1412,7 +1415,7 @@ mod tests {
         );
         assert_eq!(
             merged.effects().last(),
-            Some(&tray_effect(TrayRefresh::Full, &after))
+            Some(&tray(TrayRefresh::Full, &after))
         );
     }
 
@@ -1475,17 +1478,14 @@ mod tests {
         after.clash.transparent_proxy.mode = TransparentProxyMode::Tproxy;
         after.app.enable_service_mode = true;
         let plan = ApplicationEffectPlan::diff(&before, &after);
-        assert!(
-            plan.effects()
-                .contains(&tray_effect(TrayRefresh::Part, &after))
-        );
+        assert!(plan.effects().contains(&tray(TrayRefresh::Part, &after)));
         assert!(after.tray_view().part.transparent_proxy);
         assert!(after.tray_view().part.service_mode);
         let mut service_only = before.clone();
         service_only.app.enable_service_mode = true;
         assert_eq!(
             ApplicationEffectPlan::diff(&before, &service_only).effects(),
-            [tray_effect(TrayRefresh::Part, &service_only)]
+            [tray(TrayRefresh::Part, &service_only)]
         );
     }
 
@@ -1509,7 +1509,7 @@ mod tests {
         assert_eq!(runtime_apply_kind(&before, &after), RuntimeApplyKind::None);
         assert_eq!(
             ApplicationEffectPlan::diff(&before, &after).effects(),
-            [tray_effect(TrayRefresh::Full, &after)],
+            [tray(TrayRefresh::Full, &after)],
             "the tray menu must receive the new core and service mode"
         );
     }

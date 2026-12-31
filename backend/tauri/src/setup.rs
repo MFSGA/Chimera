@@ -501,7 +501,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         )),
 
         profile_files: {
-            let paths = LegacyPathResolver::from(&paths);
+            let paths = paths.clone();
             let system_proxy_source = system_proxy_source.clone();
             Arc::new(move |proxy_port| {
                 let service = Arc::new(

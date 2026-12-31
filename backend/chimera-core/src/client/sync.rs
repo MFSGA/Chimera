@@ -172,7 +172,7 @@ impl PortableStatePort for OwnerStatePort {
         Ok(
             match self.application.replace_for(next, expected, by).await {
                 Ok(_) => ApplyOutcome::Committed { deferred: false },
-                Err(error) => outcome_from_config(&error),
+                Err(error) => outcome_from_owner(&error),
             },
         )
     }
@@ -196,7 +196,7 @@ impl PortableStatePort for OwnerStatePort {
         let by = Attribution::from(BackgroundChangeOrigin::SyncClash);
         Ok(match self.clash.replace_for(next, expected, by).await {
             Ok(_) => ApplyOutcome::Committed { deferred: false },
-            Err(error) => outcome_from_config(&error),
+            Err(error) => outcome_from_owner(&error),
         })
     }
 
@@ -316,7 +316,22 @@ impl SyncFilePort for ResolverFilePort {
 }
 
 /// A committed-versus-aborted outcome from an application or Clash owner.
-fn outcome_from_config(error: &anyhow::Error) -> ApplyOutcome {
+fn outcome_from_config(error: &crate::state::config_error::ConfigError) -> ApplyOutcome {
+    use crate::state::config_error::ConfigError;
+    match error {
+        ConfigError::VersionConflict { .. } => ApplyOutcome::VersionConflict,
+        ConfigError::Commit { source, .. } => outcome_from_aborted(source),
+        other => ApplyOutcome::Unavailable {
+            reason: other.to_string(),
+        },
+    }
+}
+
+fn outcome_from_owner(error: &anyhow::Error) -> ApplyOutcome {
+    if let Some(error) = error.downcast_ref::<crate::state::config_error::ConfigError>() {
+        return outcome_from_config(error);
+    }
+
     use chimera_contracts::runtime_error::RuntimeError;
     if error.is::<VersionConflict>() {
         return ApplyOutcome::VersionConflict;
@@ -354,8 +369,8 @@ fn outcome_from_profiles(error: &crate::state::profiles::ProfilesError) -> Apply
 
 /// A source that refused a candidate is not retried unchanged; one that could
 /// not be checked is transient.
-fn outcome_from_aborted(aborted: &chimera_contracts::mutation::CommitAborted) -> ApplyOutcome {
-    use chimera_contracts::mutation::CommitAborted;
+fn outcome_from_aborted(aborted: &chimera_runtime_values::mutation::CommitAborted) -> ApplyOutcome {
+    use chimera_runtime_values::mutation::CommitAborted;
     match aborted {
         CommitAborted::RuntimeRefused { .. } => ApplyOutcome::Refused {
             reason: aborted.to_string(),

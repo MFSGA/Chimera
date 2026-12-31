@@ -181,6 +181,7 @@ impl ProfilesError {
                 candidate_snapshot_id,
                 ..
             } => Some(candidate_snapshot_id),
+            Self::Commit { source } => source.candidate_slot(),
             _ => None,
         }
     }
@@ -204,13 +205,7 @@ impl ProfilesError {
                 candidate_snapshot_id,
                 ..
             } => candidate_snapshot_id.as_ref(),
-            Self::Commit {
-                source:
-                    CommitAborted::RuntimeFailed { errors, .. }
-                    | CommitAborted::RuntimeRefused { errors, .. },
-            } => errors
-                .iter()
-                .find_map(|error| error.candidate_snapshot_id()),
+            Self::Commit { source, .. } => source.candidate_snapshot_id(),
             _ => None,
         }
     }
@@ -230,6 +225,10 @@ impl ProfilesError {
                 | Self::ConflictCleanup { .. }
                 | Self::SourceTransaction { .. }
                 | Self::MaterializationFile { .. }
+                | Self::Commit {
+                    source: CommitAborted::WriteConfig { .. }
+                        | CommitAborted::RecoverAfterWriteFailure { .. }
+                }
         )
     }
 
@@ -865,6 +864,59 @@ impl ProfilesActor {
         }
     }
 
+    fn commit_failure(
+        source: crate::state::ReplaceIfVersionError,
+        cleanup_failures: Vec<anyhow::Error>,
+    ) -> ProfilesError {
+        if let crate::state::ReplaceIfVersionError::State(
+            crate::state::error::StateChangedError::StateCasMismatch { expected, actual },
+        ) = source
+        {
+            return Self::version_conflict(expected, actual, cleanup_failures);
+        }
+        ProfilesError::SourceTransaction {
+            candidate_snapshot_id: None,
+            reason: Self::commit_failure_reason(&source),
+            source,
+            cleanup: (!cleanup_failures.is_empty()).then(|| {
+                cleanup_failures
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            }),
+            cleanup_failures,
+        }
+    }
+
+    fn version_conflict(
+        expected: Version,
+        actual: Version,
+        cleanup_failures: Vec<anyhow::Error>,
+    ) -> ProfilesError {
+        let expected = *expected.as_ref();
+        let actual = *actual.as_ref();
+        if cleanup_failures.is_empty() {
+            ProfilesError::VersionConflict {
+                candidate_snapshot_id: None,
+                expected,
+                actual,
+            }
+        } else {
+            ProfilesError::ConflictCleanup {
+                candidate_snapshot_id: None,
+                expected,
+                actual,
+                cleanup: cleanup_failures
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; "),
+                cleanup_failures,
+            }
+        }
+    }
+
     /// Map exactly one independent candidate check to the ref pre-commit
     /// transaction outcome. Only an explicit Rejected verdict may produce
     /// RuntimeRefused; every unavailable, skipped, untyped or unchecked
@@ -938,39 +990,23 @@ impl ProfilesActor {
         drop(fence);
         #[cfg(feature = "e2e")]
         tracing::warn!(target: "chimera::e2e_profile", stage = "state_write_publish_finished", "Profile source transaction stage");
-        let outcome = match result {
-            Ok(ReplaceIfVersionResult::Replaced) => {
-                let version = *state.manager.snapshot_handle().load().version.as_ref();
-                let receipt = state.mutations.source_committed(
-                    version,
-                    reaches_runtime,
-                    reaches_runtime.then(OperationId::generate),
-                    Self::changed_files(before, &next, None),
-                );
-                Ok((Arc::new(next), (receipt, Vec::new())))
-            }
-            Ok(ReplaceIfVersionResult::Conflict { actual_version }) => {
-                Err(ProfilesError::VersionConflict {
-                    candidate_snapshot_id: None,
-                    expected: *expected_version.as_ref(),
-                    actual: *actual_version.as_ref(),
-                })
-            }
-            Err(crate::state::ReplaceIfVersionError::State(
-                crate::state::error::StateChangedError::StateCasMismatch { expected, actual },
-            )) => Err(ProfilesError::VersionConflict {
-                candidate_snapshot_id: None,
-                expected: *expected.as_ref(),
-                actual: *actual.as_ref(),
-            }),
-            Err(source) => Err(ProfilesError::SourceTransaction {
-                candidate_snapshot_id: None,
-                reason: Self::commit_failure_reason(&source),
-                source,
-                cleanup: None,
-                cleanup_failures: Vec::new(),
-            }),
-        };
+        let outcome =
+            match result {
+                Ok(ReplaceIfVersionResult::Replaced) => {
+                    let version = *state.manager.snapshot_handle().load().version.as_ref();
+                    let receipt = state.mutations.source_committed(
+                        version,
+                        reaches_runtime,
+                        reaches_runtime.then(OperationId::generate),
+                        Self::changed_files(before, &next, None),
+                    );
+                    Ok((Arc::new(next), (receipt, Vec::new())))
+                }
+                Ok(ReplaceIfVersionResult::Conflict { actual_version }) => Err(
+                    Self::version_conflict(expected_version, actual_version, Vec::new()),
+                ),
+                Err(source) => Err(Self::commit_failure(source, Vec::new())),
+            };
         match outcome {
             Ok(value) => Ok(value),
             Err(error) => Err(pass.keep_for(error).await),
@@ -1766,60 +1802,9 @@ impl ProfilesActor {
                     }
                     // Keep old human-readable cleanup output for the legacy UI,
                     // alongside the exact independent port/journal error objects.
-                    let cleanup_message = (!failures.is_empty()).then(|| {
-                        failures
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join("; ")
-                    });
                     return Err(match result {
-                        Err(crate::state::ReplaceIfVersionError::State(
-                            crate::state::error::StateChangedError::StateCasMismatch {
-                                expected,
-                                actual,
-                            },
-                        )) => {
-                            if failures.is_empty() {
-                                ProfilesError::VersionConflict {
-                                    candidate_snapshot_id: None,
-                                    expected: *expected.as_ref(),
-                                    actual: *actual.as_ref(),
-                                }
-                            } else {
-                                ProfilesError::ConflictCleanup {
-                                    candidate_snapshot_id: None,
-                                    expected: *expected.as_ref(),
-                                    actual: *actual.as_ref(),
-                                    cleanup: cleanup_message.clone().unwrap_or_default(),
-                                    cleanup_failures: failures,
-                                }
-                            }
-                        }
-                        Err(source) => ProfilesError::SourceTransaction {
-                            candidate_snapshot_id: None,
-                            reason: Self::commit_failure_reason(&source),
-                            source,
-                            cleanup: cleanup_message,
-                            cleanup_failures: failures,
-                        },
-                        Ok(ReplaceIfVersionResult::Conflict { actual_version }) => {
-                            if failures.is_empty() {
-                                ProfilesError::VersionConflict {
-                                    candidate_snapshot_id: None,
-                                    expected: *expected_version.as_ref(),
-                                    actual: *actual_version.as_ref(),
-                                }
-                            } else {
-                                ProfilesError::ConflictCleanup {
-                                    candidate_snapshot_id: None,
-                                    expected: *expected_version.as_ref(),
-                                    actual: *actual_version.as_ref(),
-                                    cleanup: cleanup_message.clone().unwrap_or_default(),
-                                    cleanup_failures: failures,
-                                }
-                            }
-                        }
+                        Err(source)=>Self::commit_failure(source,failures),
+                        Ok(ReplaceIfVersionResult::Conflict{actual_version})=>Self::version_conflict(expected_version,actual_version,failures),
                         Ok(ReplaceIfVersionResult::Replaced) => unreachable!(),
                     });
                 }
@@ -1923,7 +1908,7 @@ impl ProfilesActor {
             .map_err(|error| anyhow::anyhow!("materialization reconcile join failed: {error}"))?
     }
 
-    fn log_reconcile_report(report: &MaterializationReconcileReport) {
+    pub(crate) fn log_reconcile_report(report: &MaterializationReconcileReport) {
         for degradation in &report.degradations {
             tracing::warn!(
                 phase = ?degradation.phase,

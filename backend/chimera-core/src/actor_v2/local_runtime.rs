@@ -1499,7 +1499,17 @@ impl LocalRuntimeHost {
 
     pub fn candidate_context(&self) -> Option<crate::client::reconciler::apply::CandidateContext> {
         Some(crate::client::reconciler::apply::CandidateContext {
-            build: self.inputs.runtime_build.clone(),
+            workflow: self
+                .lifecycle
+                .workflow
+                .get_or_init(|| {
+                    Arc::new(tokio::sync::Mutex::new(
+                        crate::client::reconciler::workflow::RuntimeReconciler::new(
+                            self.inputs.runtime_build.candidates.clone(),
+                        ),
+                    ))
+                })
+                .clone(),
             lifecycle: self.lifecycle.clone(),
         })
     }

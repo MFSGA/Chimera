@@ -158,6 +158,7 @@ fn group(kind: EffectKind) -> usize {
         | EffectKind::Widget
         | EffectKind::WidgetLogo
         | EffectKind::Tray => 2,
+        // The client applies core log and transparent capture effects.
         EffectKind::CoreLogLevel | EffectKind::CoreLogStorage | EffectKind::TransparentProxy => 3,
     }
 }
@@ -823,32 +824,32 @@ impl EffectsClient {
         })
     }
 
-    pub fn retry_now(&self, kind: EffectKind) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            !self.shutdown.is_cancelled(),
-            "effects owner is shutting down"
-        );
+    #[cfg(test)]
+    pub(super) fn queue_retry(&self, kind: EffectKind) {
+        self.actor.cast(Message::RetryNow(kind)).unwrap();
+    }
+    pub fn retry_now(&self, kind: EffectKind) -> Result<(), EffectsError> {
+        if self.shutdown.is_cancelled() {
+            return Err(EffectsError::EffectsStopped);
+        }
         self.actor
             .cast(Message::RetryNow(kind))
-            .map_err(|error| anyhow::anyhow!("{error}"))
+            .ok()
+            .context(EffectsStoppedSnafu)
     }
 
     /// A tray icon file changed: the tray redraws, and the widget logo follows
     /// in case it shows the tray's icons.
-    pub fn request_tray_refresh(&self) -> anyhow::Result<()> {
+    pub fn request_tray_refresh(&self) -> Result<(), EffectsError> {
         self.publish_icons(true)
     }
 
     /// A widget icon file changed.
-    pub fn request_widget_logo_refresh(&self) -> anyhow::Result<()> {
+    pub fn request_widget_logo_refresh(&self) -> Result<(), EffectsError> {
         self.publish_icons(false)
     }
 
-    fn publish_icons(&self, refresh_tray: bool) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            !self.shutdown.is_cancelled(),
-            "effects owner is shutting down"
-        );
+    fn publish_icons(&self, refresh_tray: bool) -> Result<(), EffectsError> {
         self.actor
             .cast(Message::Publish {
                 slice: Slice::Icons,
@@ -856,9 +857,9 @@ impl EffectsClient {
                 full: false,
                 requested: Vec::new(),
             })
-            .map_err(|error| anyhow::anyhow!("{error}"))
+            .ok()
+            .context(EffectsStoppedSnafu)
     }
-
     pub async fn reconcile_hotkeys(&self, inputs: ApplicationEffectInputs) -> EffectStatus {
         match self
             .actor
@@ -949,11 +950,24 @@ impl EffectsClient {
         }
     }
     #[cfg(test)]
-    async fn retry_deadline(&self) -> Option<(tokio::time::Instant, tokio::task::Id)> {
+    pub async fn retry_deadline(&self) -> Option<tokio::time::Instant> {
         match self.actor.call(Message::RetryDeadline, None).await.unwrap() {
-            CallResult::Success(timer) => timer,
+            ractor::rpc::CallResult::Success(timer) => timer.map(|(at, _)| at),
             _ => panic!("retry deadline reply dropped"),
         }
+    }
+
+    #[cfg(test)]
+    pub async fn retry_timer_id(&self) -> tokio::task::Id {
+        match self.actor.call(Message::RetryDeadline, None).await.unwrap() {
+            ractor::rpc::CallResult::Success(Some((_, id))) => id,
+            _ => panic!("retry timer missing"),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn stale_tick(&self, at: tokio::time::Instant) {
+        self.actor.cast(Message::Tick(at)).unwrap();
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -962,7 +976,7 @@ impl EffectsClient {
             self.actor
                 .call(Message::Barrier, Some(Duration::from_secs(5)))
                 .await,
-            Ok(CallResult::Success(()))
+            Ok(ractor::rpc::CallResult::Success(()))
         ));
     }
 }
@@ -1179,7 +1193,7 @@ mod tests {
             .await
             .unwrap();
         client.barrier().await;
-        let first = client.retry_deadline().await.unwrap().0;
+        let first = client.retry_deadline().await.unwrap();
         tokio::time::advance(Duration::from_millis(500)).await;
         client.retry_now(EffectKind::Locale).unwrap();
         snapshots
@@ -1194,10 +1208,12 @@ mod tests {
             .unwrap();
         client.barrier().await;
         let replacement = client.retry_deadline().await.unwrap();
-        assert!(replacement.0 > first);
-        client.actor.cast(Message::Tick(first)).unwrap();
+        assert!(replacement > first);
+        let timer = client.retry_timer_id().await;
+        client.stale_tick(first);
         client.barrier().await;
         assert_eq!(client.retry_deadline().await, Some(replacement));
+        assert_eq!(client.retry_timer_id().await, timer);
         client.shutdown().await;
         assert_eq!(client.retry_deadline().await, None);
     }
@@ -1455,3 +1471,6 @@ impl EffectsClient {
         }
     }
 }
+
+use chimera_runtime_values::effects::{EffectsError, EffectsStoppedSnafu};
+use snafu::OptionExt as _;

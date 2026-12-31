@@ -3,7 +3,7 @@ use super::{
     configuration::*,
     convergence::ConvergenceHealth,
     effects::{actor::EffectsSnapshot, status::EffectHealth},
-    reconciler::{plan::Conclusion, status::ReconcilerStatus},
+    reconciler::status::ReconcilerStatus,
 };
 use crate::state::profiles::sources::SourcesSnapshot;
 
@@ -13,31 +13,33 @@ use chimera_runtime_values::candidate::CandidateSnapshotId;
 /// being published names that product's candidate. A round in progress
 /// reports neither the cause nor the candidate of the previous conclusion,
 /// which belong to an earlier operation.
-pub(in crate::client) fn runtime_convergence(status: &ReconcilerStatus) -> RuntimeConvergence {
+pub(in crate::client) fn runtime_convergence(
+    status: &super::reconciler::ReconcilerStatus,
+) -> RuntimeConvergence {
     let (health, message, candidate_snapshot_id) = match &status.conclusion {
-        Conclusion::Converged | Conclusion::Inactive => (
+        super::reconciler::Conclusion::Converged | super::reconciler::Conclusion::Inactive => (
             ConvergenceHealth::Healthy,
             None,
             status.maintenance_candidate.clone(),
         ),
-        Conclusion::Waiting { cause } => (
+        super::reconciler::Conclusion::Waiting { cause } => (
             ConvergenceHealth::WaitingDependency,
             Some(cause.to_string()),
             cause.candidate_snapshot_id().cloned(),
         ),
-        Conclusion::NotInEffect { cause } => (
+        super::reconciler::Conclusion::NotInEffect { cause } => (
             ConvergenceHealth::Blocked,
             Some(cause.to_string()),
             cause.candidate_snapshot_id().cloned(),
         ),
-        Conclusion::Unknown { cause } => (
+        super::reconciler::Conclusion::Unknown { cause } => (
             ConvergenceHealth::WaitingDependency,
             Some(cause.to_string()),
             cause.candidate_snapshot_id().cloned(),
         ),
-        Conclusion::Closed => (
+        super::reconciler::Conclusion::Closed => (
             ConvergenceHealth::WaitingDependency,
-            Some(chimera_contracts::runtime_error::RuntimeError::ShuttingDown.to_string()),
+            Some(chimera_runtime_values::runtime_error::RuntimeError::ShuttingDown.to_string()),
             None,
         ),
     };
@@ -212,6 +214,7 @@ pub async fn observe_configuration_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::reconciler::Conclusion;
     use crate::client::{
         configuration_observation::ConfigurationStatusSummary,
         effects::{

@@ -16,13 +16,10 @@ use chimera_net::{device_headers::DeviceHeaders, subscription_http::Subscription
 use chimera_profile_io::fs_service::ProfileFileService as FilesystemService;
 use url::Url;
 
-use crate::{
-    state::profiles::ports::{
-        CleanupOutcome, FetchedSubscription, MaterializationReconcileReport,
-        MaterializationResource, PreparedCleanup, PreparedMaterialization, ProfileFsPort,
-        ProfileMaterializationPort, SubscriptionFetcher,
-    },
-    utils::path::PathResolver,
+use crate::state::profiles::ports::{
+    CleanupOutcome, FetchedSubscription, MaterializationReconcileReport, MaterializationResource,
+    PreparedCleanup, PreparedMaterialization, ProfileFsPort, ProfileMaterializationPort,
+    SubscriptionFetcher,
 };
 
 // The old public path is retained for Legacy callers; its owner is contracts.
@@ -50,14 +47,14 @@ pub struct ProfileFileService {
 
 impl ProfileFileService {
     pub fn new_with_system_proxy(
-        paths: PathResolver,
+        paths: chimera_paths::PathResolver,
         self_proxy_port: Arc<dyn SelfProxyPortSource>,
         system_proxy: Arc<dyn SystemProxySource>,
         bundle_metadata: BundleMetadata,
         device_headers: DeviceHeaders,
     ) -> Self {
         Self {
-            files: FilesystemService::from_profiles_dir(paths.app_profiles_dir()),
+            files: FilesystemService::new(paths),
             self_proxy_port,
             system_proxy,
             bundle_metadata,
@@ -67,9 +64,23 @@ impl ProfileFileService {
     }
 
     #[cfg(test)]
-    pub fn new(paths: PathResolver, self_proxy_port: Arc<dyn SelfProxyPortSource>) -> Self {
+    pub fn new(
+        paths: crate::utils::path::PathResolver,
+        self_proxy_port: Arc<dyn SelfProxyPortSource>,
+    ) -> Self {
         Self::new_with_system_proxy(
-            paths,
+            chimera_paths::PathResolver::with_base_dirs(
+                paths
+                    .app_config_dir()
+                    .to_path_buf()
+                    .try_into()
+                    .expect("UTF-8 fixture config path"),
+                paths
+                    .app_data_dir()
+                    .to_path_buf()
+                    .try_into()
+                    .expect("UTF-8 fixture data path"),
+            ),
             self_proxy_port,
             Arc::new(NoSystemProxyForTests),
             BundleMetadata {

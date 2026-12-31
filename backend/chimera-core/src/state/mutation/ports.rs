@@ -111,7 +111,7 @@ impl OwnerOutcomes {
         record: &dyn OutcomeRecord,
         attribution: Attribution,
         settings: impl IntoIterator<Item = BackgroundChangeOrigin>,
-        version: crate::state::Version,
+        version: chimera_state_engine::Version,
     ) {
         let origins: Vec<_> = settings.into_iter().chain(attribution.concludes).collect();
         if !origins.is_empty() {
@@ -125,7 +125,7 @@ impl OwnerOutcomes {
         &mut self,
         record: &dyn OutcomeRecord,
         attribution: Attribution,
-        version: crate::state::Version,
+        version: chimera_state_engine::Version,
         error: &(dyn std::error::Error + 'static),
         candidate: Option<&CandidateSnapshotId>,
     ) {
@@ -226,6 +226,18 @@ impl CheckPass {
     }
 }
 
+impl CommitFailure for crate::state::config_error::ConfigError {
+    fn carries_candidate_snapshot_id(&self) -> bool {
+        self.carries_candidate_snapshot_id()
+    }
+    fn with_candidate_snapshot_id(
+        self,
+        id: chimera_runtime_values::candidate::CandidateSnapshotId,
+    ) -> Self {
+        self.with_candidate_snapshot_id(id)
+    }
+}
+
 impl CommitFailure for crate::state::profiles::ProfilesError {
     fn carries_candidate_snapshot_id(&self) -> bool {
         self.carries_candidate_snapshot_id()
@@ -235,6 +247,24 @@ impl CommitFailure for crate::state::profiles::ProfilesError {
         id: chimera_runtime_values::candidate::CandidateSnapshotId,
     ) -> Self {
         self.with_candidate_snapshot_id(id)
+    }
+}
+
+/// Reports nothing, for owners whose outcomes no one records.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) struct NoOutcomes;
+
+#[cfg(any(test, feature = "test-support"))]
+impl OutcomeRecord for NoOutcomes {
+    fn committed(&self, _: &[BackgroundChangeOrigin], _: u64) {}
+    fn refused(
+        &self,
+        _: BackgroundChangeOrigin,
+        _: u64,
+        _: u64,
+        _: String,
+        _: CandidateSnapshotId,
+    ) {
     }
 }
 
@@ -277,7 +307,7 @@ pub trait RuntimeGate: Send + Sync + 'static {
     fn committed_with_receipt(
         &self,
         _domain: chimera_contracts::mutation::ConfigDomain,
-        _version: crate::state::Version,
+        _version: chimera_state_engine::Version,
         _receipt: String,
     ) {
         unreachable!("a gate returning a receipt must implement settlement")
@@ -292,13 +322,13 @@ pub trait RuntimeGate: Send + Sync + 'static {
     fn source_only_committed(
         &self,
         _domain: chimera_contracts::mutation::ConfigDomain,
-        _version: crate::state::Version,
+        _version: chimera_state_engine::Version,
     ) {
     }
     fn committed(
         &self,
         domain: chimera_contracts::mutation::ConfigDomain,
-        version: crate::state::Version,
+        version: chimera_state_engine::Version,
     );
 }
 
@@ -329,7 +359,22 @@ impl CheckedReceipt {
         let (receipt, pass) = gate
             .check_pass_with_receipt(candidate, interrupt_mode)
             .await
-            .map_err(anyhow::Error::new)?;
+            .map_err(|error| {
+                use chimera_runtime_values::runtime_error::RuntimeError;
+                // A transport or shutdown failure is not a core refusal.
+                if matches!(
+                    error.as_ref(),
+                    RuntimeError::CoreRejectedConfig { .. } | RuntimeError::CheckUnavailable { .. }
+                ) {
+                    let failure = crate::state::config_error::ConfigError::runtime_check_failure(
+                        domain,
+                        error.clone(),
+                    );
+                    anyhow::Error::new(error).context(failure)
+                } else {
+                    anyhow::Error::new(error)
+                }
+            })?;
         Ok(Self {
             gate,
             domain,
@@ -338,22 +383,16 @@ impl CheckedReceipt {
         })
     }
 
-    pub(crate) async fn failed(receipt: Option<Self>, error: anyhow::Error) -> anyhow::Error {
+    pub(crate) async fn failed(
+        receipt: Option<Self>,
+        error: crate::state::config_error::ConfigError,
+    ) -> anyhow::Error {
         let Some(mut receipt) = receipt else {
-            return error;
+            return error.into();
         };
         let pass = std::mem::take(&mut receipt.pass);
         drop(receipt);
-        match pass.keep().await {
-            Some(id) => {
-                let reason = error.to_string();
-                error.context(
-                    chimera_contracts::runtime_error::RuntimeError::new(reason)
-                        .with_candidate_snapshot_id(id),
-                )
-            }
-            None => error,
-        }
+        pass.keep_for(error).await.into()
     }
 
     pub(crate) fn committed(mut self, version: crate::state::Version) {
