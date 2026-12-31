@@ -3,8 +3,8 @@ import { alpha, BaseCard, SwitchItem } from '@chimera/ui';
 import { Box, Button, List, ListItem, Paper, Typography } from '@mui/material';
 import { useLockFn } from 'ahooks';
 import { useSetAtom } from 'jotai';
+import appIcon from '@root/backend/tauri/icons/128x128@2x.png';
 import { version } from '@root/package.json';
-// import LogoSvg from '@/assets/image/logo.svg?react';
 import { useChimeraUpdate } from '@/components/providers/chimera-update-provider';
 import ChimeraUpdatePreferences from '@/components/setting/chimera-update-preferences';
 import * as m from '@/paraglide/messages';
@@ -73,7 +73,13 @@ export const SettingChimeraVersion = () => {
                 gap: 2,
               }}
             >
-              {/* <LogoSvg className="h-32 w-32" /> */}
+              <img
+                src={appIcon}
+                width={96}
+                height={96}
+                alt=""
+                draggable={false}
+              />
 
               <Typography noWrap sx={{ fontWeight: 700 }}>
                 {'Clash Chimera~(∠・ω< )⌒☆'}&nbsp;
