@@ -6,6 +6,8 @@ import {
   usePublish,
 } from '@/components/activity/activity-provider';
 import {
+  providerChildId,
+  providerGroupId,
   updateChild,
   updateProviders,
   type Kind,
@@ -25,15 +27,20 @@ export function ProviderActivity({ children }: PropsWithChildren) {
 export function useProviderGroup(kind: Kind) {
   const group = kind === 'retryProvider' ? 'proxies' : 'rules';
   const key = 'update-' + group + '-provider';
-  const id = 'provider.update_all:' + kind;
+  const profile = useCurrentProfileUid() ?? '';
+  const id = providerGroupId(kind, profile);
+  const projected = 'local/webview/' + id;
   const { tasks } = useActivity();
   const publish = usePublish();
-  const parent = tasks.find((task) => task.id === id);
+  const parent = tasks.find((task) => task.id === id || task.id === projected);
   const children = new Map(
-    tasks.filter((task) => task.parentId === id).map((task) => [task.id, task]),
+    tasks
+      .filter((task) => task.parentId === id || task.parentId === projected)
+      .map((task) => [task.id, task]),
   );
   const child = (name: string) =>
-    children.get('provider.update:' + kind + ':' + name);
+    children.get(providerChildId(kind, profile, name)) ??
+    children.get('local/webview/' + providerChildId(kind, profile, name));
   const task = useBlockTask(key, (work: () => Promise<void>) => work());
 
   // A refresh from the detail card also settles the corresponding list item.
@@ -42,7 +49,7 @@ export function useProviderGroup(kind: Kind) {
     const member = child(name);
     if (!member) return update();
     await task.execute(async () => {
-      await updateChild(kind, name, update, publish);
+      await updateChild(kind, name, update, publish, profile);
       if (
         [...children.values()].some(
           (other) => other !== member && other.status === 'failed',
@@ -60,6 +67,7 @@ export function useProviderBatch(
   names: string[],
   update: (name: string) => Promise<unknown>,
 ) {
+  const profile = useCurrentProfileUid() ?? '';
   const { group, key, parent, child, updateMember, task } =
     useProviderGroup(kind);
   const publish = usePublish();
@@ -76,7 +84,13 @@ export function useProviderBatch(
         return;
       }
       await task.execute(async () => {
-        const results = await updateProviders(kind, names, updateOne, publish);
+        const results = await updateProviders(
+          kind,
+          names,
+          updateOne,
+          publish,
+          profile,
+        );
         const failure = results?.find((result) => result.status === 'rejected');
         if (failure) throw failure.reason;
       });

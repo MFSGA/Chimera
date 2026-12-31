@@ -158,6 +158,7 @@ export const useCurrentProfileUidQuery = (enabled = true) => {
 export const useCurrentProfileUid = () => useCurrentProfileUidQuery().data;
 
 export const useProfile = (options?: {
+  enabled?: boolean;
   without_helper_fn?: boolean;
   /** Optional low-frequency refresh for dashboard subscription summaries. */
   refetchInterval?: number | false;
@@ -185,6 +186,7 @@ export const useProfile = (options?: {
     queryClient.invalidateQueries({ queryKey: profilesOptions.queryKey });
 
   const query = useQuery({
+    enabled: options?.enabled,
     queryKey: profilesOptions.queryKey,
     refetchInterval: options?.refetchInterval,
     queryFn: async () => {

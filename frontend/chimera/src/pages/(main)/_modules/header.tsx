@@ -1,4 +1,5 @@
 import type { ComponentProps } from 'react';
+import { ActivityEntry } from '@/components/activity/activity-entry';
 import {
   DefaultHeader,
   MacOSHeader,
@@ -29,6 +30,7 @@ export default function Header({ className, ...props }: ComponentProps<'div'>) {
         <HeaderMenu />
       </MacOSHeaderLeft>
       <Title />
+      <ActivityEntry />
     </MacOSHeader>
   ) : (
     <DefaultHeader
@@ -37,6 +39,7 @@ export default function Header({ className, ...props }: ComponentProps<'div'>) {
       {...props}
     >
       <Title />
+      <ActivityEntry />
       <HeaderMenu className="hidden md:flex" />
     </DefaultHeader>
   );

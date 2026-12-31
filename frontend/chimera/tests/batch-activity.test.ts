@@ -21,6 +21,7 @@ test('partial batch keeps the failed child retryable', async () => {
       if (n === '2') throw Error('offline');
     },
     publish,
+    'home',
   );
   expect(state.tasks.find((t) => !t.parentId)).toMatchObject({
     status: 'failed',
@@ -29,6 +30,7 @@ test('partial batch keeps the failed child retryable', async () => {
   expect(state.tasks.find((t) => t.action)?.action).toEqual({
     kind: 'retryRule',
     id: '2',
+    profile: 'home',
   });
   for (let i = 0; i < 105; i++) {
     publish({
@@ -46,8 +48,9 @@ test('partial batch keeps the failed child retryable', async () => {
   expect(state.tasks.find((t) => t.action)?.action).toEqual({
     kind: 'retryRule',
     id: '2',
+    profile: 'home',
   });
-  await updateChild('retryRule', '2', async () => {}, publish);
+  await updateChild('retryRule', '2', async () => {}, publish, 'home');
   expect(state.tasks.find((t) => !t.parentId)?.status).toBe('succeeded');
   expect(state.notices[0].state).toBe('history');
   publish({ type: 'clear' });

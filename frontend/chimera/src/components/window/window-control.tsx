@@ -8,6 +8,7 @@ import FilterNoneRounded from '~icons/material-symbols/filter-none-outline-round
 import HorizontalRuleRounded from '~icons/material-symbols/horizontal-rule-rounded';
 import PushPin from '~icons/material-symbols/push-pin';
 import PushPinOutline from '~icons/material-symbols/push-pin-outline';
+import { cva } from 'class-variance-authority';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, type ComponentProps } from 'react';
 import useWindowMaximized from '@/hooks/use-window-maximized';
@@ -134,3 +135,8 @@ export default function WindowControl({
     </div>
   );
 }
+
+export const ctrlButtonVariants = cva([
+  'text-on-primary-container/80 size-8',
+  'hover:bg-on-primary-container/10 hover:text-on-primary-container',
+]);

@@ -150,3 +150,5 @@ export {
   useConfigurationStatus,
   CONFIGURATION_STATUS_QUERY_KEY,
 } from './configuration-status-provider';
+
+export * from './activity-provider';

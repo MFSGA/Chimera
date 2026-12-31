@@ -5,7 +5,12 @@ import { StyledEngineProvider } from '@mui/material/styles';
 import { createFileRoute, useLocation } from '@tanstack/react-router';
 import { useAtom, useSetAtom } from 'jotai';
 import { PropsWithChildren, useEffect } from 'react';
+import { ActivityEntry } from '@/components/activity/activity-entry';
+import { ActivityHydrator } from '@/components/activity/activity-hydrator';
+import { ActivityProvider } from '@/components/activity/activity-provider';
+import { NoticeOverlay } from '@/components/activity/notice-overlay';
 import { AppContainer } from '@/components/app/app-container';
+import { ProviderCapabilities } from '@/components/auth/provider-capabilities';
 import NoticeProvider from '@/components/layout/notice-provider';
 import PageTransition from '@/components/layout/page-transition';
 import { ThemeModeProvider } from '@/components/layout/use-custom-theme';
@@ -49,20 +54,33 @@ function Layout() {
   return (
     <QueryLoaderProvider>
       <ChimeraUpdateProvider>
-        <StyledEngineProvider injectFirst>
-          <ThemeModeProvider>
-            <CssBaseline />
-            <NoticeProvider />
-            <UpdaterDialog />
-            <LegacyUpdaterAdapter />
+        <ProviderCapabilities>
+          <ActivityProvider>
+            <ActivityHydrator>
+              <NoticeOverlay />
+              <StyledEngineProvider injectFirst>
+                <ThemeModeProvider>
+                  <CssBaseline />
+                  <NoticeProvider />
+                  <UpdaterDialog />
+                  <LegacyUpdaterAdapter />
+                  <div className="fixed right-12 bottom-4 z-40">
+                    <ActivityEntry />
+                  </div>
 
-            <AppContainer isDrawer={isDrawer}>
-              <PageTransition
-                className={cn('absolute inset-4 top-10', !isDrawer && 'left-0')}
-              />
-            </AppContainer>
-          </ThemeModeProvider>
-        </StyledEngineProvider>
+                  <AppContainer isDrawer={isDrawer}>
+                    <PageTransition
+                      className={cn(
+                        'absolute inset-4 top-10',
+                        !isDrawer && 'left-0',
+                      )}
+                    />
+                  </AppContainer>
+                </ThemeModeProvider>
+              </StyledEngineProvider>
+            </ActivityHydrator>
+          </ActivityProvider>
+        </ProviderCapabilities>
       </ChimeraUpdateProvider>
     </QueryLoaderProvider>
   );

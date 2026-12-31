@@ -125,7 +125,10 @@ export function NavigationSidebarItem({
       const size = Math.max(rect.width, rect.height);
       const x = pointerInsideHost ? event.clientX - rect.left : rect.width / 2;
       const y = pointerInsideHost ? event.clientY - rect.top : rect.height / 2;
+      const startedAt = performance.now();
       const ripple: RippleConfig = {
+        startedAt,
+        releasedAt: startedAt,
         key: ++nextRipple.current,
         size,
         x: x - size / 2,

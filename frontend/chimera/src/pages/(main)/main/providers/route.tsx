@@ -16,7 +16,6 @@ import { AnimatedOutletPreset } from '@/components/router/animated-outlet';
 import { useLeafRouteLayout } from '@/components/router/route-layout';
 import { Sidebar, SidebarContent } from '@/components/ui/sidebar';
 import * as m from '@/paraglide/messages';
-import { ProviderActivity } from './_modules/provider-batch';
 
 export const Route = createFileRoute('/(main)/main/providers')({
   component: ProvidersLayout,
@@ -180,11 +179,9 @@ function ProvidersLayout() {
           className={providersContentVariants({ layout })}
           data-slot="providers-content"
         >
-          <ProviderActivity>
-            <AnimatedOutletPreset
-              className={providersOutletVariants({ layout })}
-            />
-          </ProviderActivity>
+          <AnimatedOutletPreset
+            className={providersOutletVariants({ layout })}
+          />
         </div>
       </AppContentScrollArea>
     </Sidebar>

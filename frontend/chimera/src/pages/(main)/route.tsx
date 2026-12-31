@@ -1,6 +1,10 @@
 import { cn } from '@chimera/utils';
 import { createFileRoute } from '@tanstack/react-router';
 import packageJson from '@root/package.json';
+import { ActivityHydrator } from '@/components/activity/activity-hydrator';
+import { ActivityProvider } from '@/components/activity/activity-provider';
+import { NoticeOverlay } from '@/components/activity/notice-overlay';
+import { ProviderCapabilities } from '@/components/auth/provider-capabilities';
 import ChimeraUpdateProvider from '@/components/providers/chimera-update-provider';
 import ContextMenuProvider from '@/components/providers/context-menu-provider';
 import { SectionWindowsProvider } from '@/components/providers/section-windows-provider';
@@ -36,52 +40,59 @@ function RouteComponent() {
 
   return (
     <ChimeraUpdateProvider>
-      <SectionWindowsProvider>
-        <ContextMenuProvider>
-          <div
-            className={cn(
-              'flex max-h-dvh min-h-dvh flex-col overflow-hidden',
-              'bg-mixed-background',
-            )}
-            data-slot="app-root"
-            data-app-version={packageJson.version}
-          >
-            <Header className="shrink-0" />
-
-            <div
-              className="flex min-h-0 flex-1 flex-col"
-              data-slot="app-content-container"
-            >
-              {!section && !isMobile && (
+      <ProviderCapabilities>
+        <ActivityProvider>
+          <ActivityHydrator>
+            <NoticeOverlay />
+            <SectionWindowsProvider>
+              <ContextMenuProvider>
                 <div
                   className={cn(
-                    'flex h-12 shrink-0 items-center gap-2 px-3',
-                    'bg-primary-container dark:bg-on-primary',
+                    'flex max-h-dvh min-h-dvh flex-col overflow-hidden',
+                    'bg-mixed-background',
                   )}
-                  data-slot="app-navbar"
+                  data-slot="app-root"
+                  data-app-version={packageJson.version}
                 >
-                  <DefaultNavbar />
-                  <LegacyNavbarButton />
-                </div>
-              )}
+                  <Header className="shrink-0" />
 
-              <AppContent />
+                  <div
+                    className="flex min-h-0 flex-1 flex-col"
+                    data-slot="app-content-container"
+                  >
+                    {!section && !isMobile && (
+                      <div
+                        className={cn(
+                          'flex h-12 shrink-0 items-center gap-2 px-3',
+                          'bg-primary-container dark:bg-on-primary',
+                        )}
+                        data-slot="app-navbar"
+                      >
+                        <DefaultNavbar />
+                        <LegacyNavbarButton />
+                      </div>
+                    )}
 
-              {!section && isMobile && (
-                <div
-                  className={cn(
-                    'flex h-16 shrink-0 items-center justify-between gap-2 px-3',
-                    'bg-primary-container dark:bg-scrim',
-                  )}
-                  data-slot="app-navbar-mobile"
-                >
-                  <MobileNavbar />
+                    <AppContent />
+
+                    {!section && isMobile && (
+                      <div
+                        className={cn(
+                          'flex h-16 shrink-0 items-center justify-between gap-2 px-3',
+                          'bg-primary-container dark:bg-scrim',
+                        )}
+                        data-slot="app-navbar-mobile"
+                      >
+                        <MobileNavbar />
+                      </div>
+                    )}
+                  </div>
                 </div>
-              )}
-            </div>
-          </div>
-        </ContextMenuProvider>
-      </SectionWindowsProvider>
+              </ContextMenuProvider>
+            </SectionWindowsProvider>
+          </ActivityHydrator>
+        </ActivityProvider>
+      </ProviderCapabilities>
     </ChimeraUpdateProvider>
   );
 }

@@ -1,5 +1,10 @@
 import type {
   AccessTokenSummary,
+  ActionReceipt_Serialize,
+  ActionRequest_Deserialize,
+  ActivityReceipt,
+  ActivitySnapshot_Serialize,
+  ActivitySummary,
   ApplicationPreferencesPatch_Deserialize,
   ApplicationSettings_Serialize,
   BrowserSessionSummary,
@@ -12,6 +17,8 @@ import type {
   ClashWsKind,
   ClashWsRecording,
   ClashWsSnapshot,
+  ClearReceipt,
+  ClearRequest,
   ClosedCursor,
   ClosedPage,
   CommitReceipt,
@@ -44,6 +51,7 @@ import type {
   LogSource,
   Metric,
   Mode,
+  NoticeVersion,
   OpenLogs,
   ProfileId,
   ProfileMetadataPatch_Deserialize,
@@ -54,11 +62,14 @@ import type {
   ProxyProviderSummary_Serialize,
   QueryLogs,
   QueryLogSummary,
+  ReadThrough,
   RemoteAccessCertificates,
   RemoteAccessConfig,
   RemoteAccessMutationResult,
   RemoteProfileOptionsPatch_Deserialize,
   ReportRequest,
+  RestoreReceipt,
+  RestoreRequest,
   RpcDescribeResponse,
   RuleProviderContentPage,
   RuleProviderContentQuery,
@@ -127,6 +138,20 @@ export function createRpcClient(transport: RpcTransport) {
     );
   };
   return {
+    getActivity: () => invoke<ActivitySnapshot_Serialize>('get_activity'),
+    getActivitySummary: () => invoke<ActivitySummary>('get_activity_summary'),
+    markActivityRead: (request: ReadThrough) =>
+      invoke<ActivityReceipt>('mark_activity_read', { request }),
+    dismissNotice: (request: NoticeVersion) =>
+      invoke<ActivityReceipt>('dismiss_notice', { request }),
+    clearActivityHistory: (request: ClearRequest) =>
+      invoke<ClearReceipt>('clear_activity_history', { request }),
+    restoreActivityHistory: (request: RestoreRequest) =>
+      invoke<RestoreReceipt>('restore_activity_history', { request }),
+    retryTask: (request: ActionRequest_Deserialize) =>
+      invoke<ActionReceipt_Serialize>('retry_task', { request }),
+    cancelTask: (request: ActionRequest_Deserialize) =>
+      invoke<ActionReceipt_Serialize>('cancel_task', { request }),
     async rpcDescribe() {
       const snapshot = await invoke<RpcDescribeResponse>('rpc_describe');
       if (
