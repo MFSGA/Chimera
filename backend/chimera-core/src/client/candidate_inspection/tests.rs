@@ -406,3 +406,32 @@ async fn the_reconciler_holds_what_it_can_still_report() {
     assert!(store.pinned().is_empty());
     assert_eq!(store.kept(), [second, first]);
 }
+
+// Repeated waits for one target should offer the same anonymous file.
+// Starting another round must not attribute the last failure to it.
+#[tokio::test]
+async fn waiting_candidate_is_reused_and_hidden_while_the_next_round_runs() {
+    use crate::client::{
+        configuration_status::runtime_convergence,
+        reconciler::{apply::CandidateAttempts, plan::Conclusion, status::ReconcilerStatus},
+    };
+    let store = CandidateStore::for_tests();
+    let mut attempts = CandidateAttempts::new(store.clone());
+    let cause = || Arc::new(RuntimeError::new("waiting"));
+    let first = attempts.name_wait("a", cause(), Some(evidence())).await;
+    let id = first.candidate_snapshot_id().unwrap().clone();
+    let repeated = attempts.name_wait("a", cause(), Some(evidence())).await;
+    assert_eq!(repeated.candidate_snapshot_id(), Some(&id));
+    assert_eq!(store.pinned(), [id.clone()]);
+    let mut status = ReconcilerStatus::default();
+    status.conclusion = Conclusion::Waiting { cause: repeated };
+    assert_eq!(
+        runtime_convergence(&status).candidate_snapshot_id,
+        Some(id.clone())
+    );
+    status.begin(chimera_core_manager::OperationId::generate());
+    let active = runtime_convergence(&status);
+    assert!(active.candidate_snapshot_id.is_none() && active.message.is_none());
+    let next = attempts.name_wait("b", cause(), Some(evidence())).await;
+    assert_ne!(next.candidate_snapshot_id().unwrap(), &id);
+}

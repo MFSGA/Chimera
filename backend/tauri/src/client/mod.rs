@@ -3810,6 +3810,7 @@ pub(crate) mod tests {
 
         let profile = ProfileId("created-profile".into());
         let error = ProfilesError::VersionConflict {
+            candidate_snapshot_id: None,
             expected: 2,
             actual: 3,
         };

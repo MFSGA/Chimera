@@ -640,6 +640,10 @@ pub trait CoreLifecyclePort: Send + Sync {
 
     /// Ref pending-product maintenance: no new Core submit is permitted.
     /// The production bridge checks the currently accepted runtime receipt.
+    fn candidate_context(&self) -> Option<crate::client::reconciler::apply::CandidateContext> {
+        None
+    }
+
     fn pending_runtime_product_target(&self) -> Option<String> {
         None
     }

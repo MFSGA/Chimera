@@ -62,6 +62,29 @@ pub trait CheckedCandidatePort: Send + Sync + 'static {
     fn abort_uncommitted_for_request(&self, domain: ConfigDomain, request: String);
 }
 
+use crate::{
+    client::{
+        candidate_inspection::{CandidateEvidence, CandidateStore},
+        runtime_inspection::CandidateStage,
+    },
+    state::mutation::ports::{CheckPass, KeepChecked},
+};
+/// A candidate the core accepted, kept only if its source then fails to
+/// commit it.
+struct Prechecked {
+    candidates: Arc<CandidateStore>,
+    candidate: CandidateEvidence,
+}
+
+#[async_trait::async_trait]
+impl KeepChecked for Prechecked {
+    async fn keep(
+        self: Box<Self>,
+    ) -> Option<chimera_runtime_values::candidate::CandidateSnapshotId> {
+        self.candidates.save(self.candidate).await
+    }
+}
+
 pub struct CandidateCheck {
     application: StateSnapshot<ChimeraAppConfig>,
     clash: StateSnapshot<ClashConfig>,
@@ -83,6 +106,16 @@ pub struct Args {
 }
 
 impl CandidateCheck {
+    fn prechecked(&self, prepared: &PreparedRuntime) -> CheckPass {
+        let Some(candidates) = self.preparation.candidates() else {
+            return CheckPass::default();
+        };
+        CheckPass::new(Prechecked {
+            candidates,
+            candidate: CandidateEvidence::of_snapshot(&prepared.snapshot)
+                .at(CandidateStage::Prechecked),
+        })
+    }
     pub fn new(args: Args) -> Self {
         let Args {
             application,
@@ -165,10 +198,22 @@ impl CandidateCheck {
         if domain == ConfigDomain::Profiles {
             tracing::warn!(target: "chimera::e2e_profile", stage = "candidate_prepared", "Profile RuntimeGate stage");
         }
-        let core_spec = self
-            .preparation
-            .core_spec(&prepared.snapshot.target_core)
-            .map_err(|source| Arc::new(RuntimeError::ResolveCoreBinary { source }))?;
+        let core_spec = match self.preparation.core_spec(&prepared.snapshot.target_core) {
+            Ok(spec) => spec,
+            Err(source) => {
+                return Err(Arc::new(
+                    self.preparation
+                        .keep(
+                            RuntimeError::ResolveCoreBinary {
+                                source,
+                                candidate_snapshot_id: None,
+                            },
+                            &prepared.snapshot,
+                        )
+                        .await,
+                ));
+            }
+        };
         #[cfg(feature = "e2e")]
         if domain == ConfigDomain::Profiles {
             tracing::warn!(target: "chimera::e2e_profile", stage = "candidate_validator_started", "Profile RuntimeGate stage");
@@ -188,15 +233,29 @@ impl CandidateCheck {
                 }
                 Ok((domain, prepared, core_spec))
             }
-            RuntimeCheckOutcome::Rejected { kind, message } => {
-                Err(Arc::new(RuntimeError::CoreRejectedConfig {
-                    core_kind: kind,
-                    message,
-                }))
-            }
-            RuntimeCheckOutcome::Unavailable(reason) => {
-                Err(Arc::new(RuntimeError::CheckUnavailable { reason }))
-            }
+            RuntimeCheckOutcome::Rejected { kind, message } => Err(Arc::new(
+                self.preparation
+                    .keep(
+                        RuntimeError::CoreRejectedConfig {
+                            core_kind: kind,
+                            message,
+                            candidate_snapshot_id: None,
+                        },
+                        &prepared.snapshot,
+                    )
+                    .await,
+            )),
+            RuntimeCheckOutcome::Unavailable(reason) => Err(Arc::new(
+                self.preparation
+                    .keep(
+                        RuntimeError::CheckUnavailable {
+                            reason,
+                            candidate_snapshot_id: None,
+                        },
+                        &prepared.snapshot,
+                    )
+                    .await,
+            )),
         }
     }
 
@@ -394,20 +453,32 @@ impl CandidateCheck {
         candidate: RuntimeCandidate,
         interrupt_mode: bool,
     ) -> Result<String, Arc<RuntimeError>> {
+        self.check_pass_with_receipt(candidate, interrupt_mode)
+            .await
+            .map(|(receipt, _)| receipt)
+    }
+
+    async fn checked_receipt(
+        &self,
+        candidate: RuntimeCandidate,
+        interrupt_mode: bool,
+    ) -> Result<(String, CheckPass), Arc<RuntimeError>> {
         let (domain, prepared, core_spec) = self.validate(candidate).await?;
         if interrupt_mode && domain != ConfigDomain::Clash {
             return Err(Arc::new(RuntimeError::CheckUnavailable {
+                candidate_snapshot_id: None,
                 reason: RuntimeCheckUnavailable::CandidateUnavailable {
                     reason: "mode interruption is only valid for a committed Clash source patch"
                         .into(),
                 },
             }));
         }
+        let pass = self.prechecked(&prepared);
         let request = chimera_core_manager::OperationId::generate().to_string();
         self.workflow
             .checked_for_request(domain, prepared, core_spec, request.clone(), interrupt_mode)
             .await?;
-        Ok(request)
+        Ok((request, pass))
     }
 
     pub fn committed_with_receipt(&self, domain: ConfigDomain, version: Version, request: String) {
@@ -431,17 +502,32 @@ impl CandidateCheck {
 #[async_trait::async_trait]
 impl RuntimeGate for CandidateCheck {
     async fn check(&self, candidate: RuntimeCandidate) -> Result<(), Arc<RuntimeError>> {
+        self.check_pass(candidate).await.map(drop)
+    }
+
+    async fn check_pass_with_receipt(
+        &self,
+        candidate: RuntimeCandidate,
+        interrupt_mode: bool,
+    ) -> Result<(String, CheckPass), Arc<RuntimeError>> {
+        self.checked_receipt(candidate, interrupt_mode).await
+    }
+    async fn check_pass(
+        &self,
+        candidate: RuntimeCandidate,
+    ) -> Result<CheckPass, Arc<RuntimeError>> {
         let (domain, prepared, core_spec) = self.validate(candidate).await?;
         #[cfg(feature = "e2e")]
         if domain == ConfigDomain::Profiles {
             tracing::warn!(target: "chimera::e2e_profile", stage = "candidate_checked_admission_start", "Profile RuntimeGate stage");
         }
+        let pass = self.prechecked(&prepared);
         let result = self.workflow.checked(domain, prepared, core_spec).await;
         #[cfg(feature = "e2e")]
         if domain == ConfigDomain::Profiles {
             tracing::warn!(target: "chimera::e2e_profile", stage = "candidate_checked_admission_finished", succeeded = result.is_ok(), "Profile RuntimeGate stage");
         }
-        result
+        result.map(|()| pass)
     }
 
     async fn check_with_receipt(
@@ -1280,7 +1366,8 @@ mod tests {
                         reason: RuntimeCheckUnavailable::Backend {
                             retryable: true,
                             ..
-                        }
+                        },
+                        ..
                     }
                 )),
                 RuntimeCheckOutcome::Passed => unreachable!(),

@@ -54,6 +54,9 @@ pub type ScriptRunnerFactory = dyn Fn() -> Result<Box<dyn ScriptRunner>, PortErr
 
 #[async_trait]
 pub trait RuntimeBuildPort: Send + Sync + 'static {
+    fn candidates(&self) -> Option<Arc<crate::client::candidate_inspection::CandidateStore>> {
+        None
+    }
     async fn capture_content(
         &self,
         profiles: &chimera_config::profile::Profiles,

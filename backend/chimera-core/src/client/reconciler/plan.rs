@@ -24,9 +24,15 @@ pub fn runtime_apply_error(error: &anyhow::Error, uncertain: bool) -> RuntimeErr
     if let Some(core_error) = error.downcast_ref::<CoreError>() {
         let failure = core_failure(core_error.clone());
         if uncertain {
-            RuntimeError::SubmissionUnobserved { failure }
+            RuntimeError::SubmissionUnobserved {
+                candidate_snapshot_id: None,
+                failure,
+            }
         } else {
-            RuntimeError::ApplyRuntime { failure }
+            RuntimeError::ApplyRuntime {
+                candidate_snapshot_id: None,
+                failure,
+            }
         }
     } else {
         RuntimeError::new(error.to_string())

@@ -164,7 +164,7 @@ impl Index {
 /// different owners, so a lock serializes the index. The lock guards
 /// publishing and eviction only: file IO and dropping evicted files happen
 /// outside it.
-pub(in crate::client) struct CandidateStore {
+pub struct CandidateStore {
     files: Arc<dyn CandidateFiles>,
     max_encoded_bytes: u64,
     index: Mutex<Index>,

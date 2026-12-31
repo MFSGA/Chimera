@@ -4219,6 +4219,7 @@ mod tests {
             );
             Err(Arc::new(
                 chimera_contracts::runtime_error::RuntimeError::CoreRejectedConfig {
+                    candidate_snapshot_id: None,
                     core_kind: Some(chimera_core_manager::CoreErrorKind::ConfigCheckFailed),
                     message: "Core rejected candidate".into(),
                 },
@@ -4290,6 +4291,7 @@ mod tests {
         ) -> Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>> {
             Err(Arc::new(
                 chimera_contracts::runtime_error::RuntimeError::CheckUnavailable {
+                    candidate_snapshot_id: None,
                     reason: chimera_contracts::runtime_error::RuntimeCheckUnavailable::Backend {
                         kind: Some(chimera_core_manager::CoreErrorKind::BackendUnavailable),
                         message: "core validation service is not reachable".into(),

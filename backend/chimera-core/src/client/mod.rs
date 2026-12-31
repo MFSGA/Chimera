@@ -609,6 +609,7 @@ impl ChimeraClient {
 
     /// Snapshot of the existing configuration owners for local RPC recovery.
     pub fn configuration_status_snapshot(&self) -> Result<configuration::ConfigurationStatus> {
+        let evictions = self.candidate_evictions();
         let status = self.runtime_reconciler()?.reconciler_status();
         let effects = self
             .inner
@@ -623,12 +624,36 @@ impl ChimeraClient {
             session: self.session_state().snapshot().version,
             profiles: profiles.snapshot().revision(),
         };
-        Ok(configuration_status::configuration_status(
+        let mut snapshot = configuration_status::configuration_status(
             &status,
             &effects,
             profiles.sources(),
             versions,
-        ))
+        );
+        self.filter_configuration_candidates(&mut snapshot, evictions);
+        Ok(snapshot)
+    }
+    pub fn candidate_evictions(&self) -> u64 {
+        self.inner
+            .runtime_build
+            .as_ref()
+            .map_or(0, |build| build.candidates.evictions())
+    }
+    pub fn subscribe_candidate_evictions(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        self.inner
+            .runtime_build
+            .as_ref()
+            .map(|build| build.candidates.subscribe_evictions())
+    }
+    pub fn filter_configuration_candidates(
+        &self,
+        snapshot: &mut configuration::ConfigurationStatus,
+        evictions: u64,
+    ) {
+        if let Some(build) = &self.inner.runtime_build {
+            configuration_status::filter_candidates(snapshot, &build.candidates);
+        }
+        snapshot.event_seq = snapshot.event_seq.saturating_add(evictions);
     }
 
     /// Install the authentication owner assembled from real host infrastructure.

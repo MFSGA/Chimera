@@ -7,29 +7,41 @@ use super::{
 };
 use crate::state::profiles::sources::SourcesSnapshot;
 
-pub fn configuration_status(
-    status: &ReconcilerStatus,
-    effects: &EffectsSnapshot,
-    sources: SourcesSnapshot,
-    source_versions: SourceVersions,
-) -> ConfigurationStatus {
-    let (health, message) = match &status.conclusion {
-        Conclusion::Converged | Conclusion::Inactive => (ConvergenceHealth::Healthy, None),
+use super::candidate_inspection::CandidateStore;
+use chimera_runtime_values::candidate::CandidateSnapshotId;
+/// The runtime row of the status. A converged runtime whose product is still
+/// being published names that product's candidate. A round in progress
+/// reports neither the cause nor the candidate of the previous conclusion,
+/// which belong to an earlier operation.
+pub(in crate::client) fn runtime_convergence(status: &ReconcilerStatus) -> RuntimeConvergence {
+    let (health, message, candidate_snapshot_id) = match &status.conclusion {
+        Conclusion::Converged | Conclusion::Inactive => (
+            ConvergenceHealth::Healthy,
+            None,
+            status.maintenance_candidate.clone(),
+        ),
         Conclusion::Waiting { cause } => (
             ConvergenceHealth::WaitingDependency,
             Some(cause.to_string()),
+            cause.candidate_snapshot_id().cloned(),
         ),
-        Conclusion::NotInEffect { cause } => (ConvergenceHealth::Blocked, Some(cause.to_string())),
+        Conclusion::NotInEffect { cause } => (
+            ConvergenceHealth::Blocked,
+            Some(cause.to_string()),
+            cause.candidate_snapshot_id().cloned(),
+        ),
         Conclusion::Unknown { cause } => (
             ConvergenceHealth::WaitingDependency,
             Some(cause.to_string()),
+            cause.candidate_snapshot_id().cloned(),
         ),
         Conclusion::Closed => (
             ConvergenceHealth::WaitingDependency,
             Some(chimera_contracts::runtime_error::RuntimeError::ShuttingDown.to_string()),
+            None,
         ),
     };
-    let runtime = RuntimeConvergence {
+    RuntimeConvergence {
         health: if status.active.is_some() {
             ConvergenceHealth::Pending
         } else {
@@ -39,8 +51,34 @@ pub fn configuration_status(
             .active
             .or_else(|| status.recent.back().map(|round| round.operation_id))
             .map(|id| id.to_string()),
-        message,
-    };
+        message: message.filter(|_| status.active.is_none()),
+        candidate_snapshot_id: candidate_snapshot_id.filter(|_| status.active.is_none()),
+    }
+}
+
+/// Drops `id` once the store no longer holds it: a row keeps its message
+/// but stops offering a candidate that can no longer be opened.
+fn held(
+    candidates: &CandidateStore,
+    id: Option<CandidateSnapshotId>,
+) -> Option<CandidateSnapshotId> {
+    id.filter(|id| candidates.holds(id))
+}
+
+pub(super) fn filter_candidates(status: &mut ConfigurationStatus, candidates: &CandidateStore) {
+    status.runtime.candidate_snapshot_id =
+        held(candidates, status.runtime.candidate_snapshot_id.take());
+    for row in &mut status.recent_operations {
+        row.candidate_snapshot_id = held(candidates, row.candidate_snapshot_id.take());
+    }
+}
+pub fn configuration_status(
+    status: &ReconcilerStatus,
+    effects: &EffectsSnapshot,
+    sources: SourcesSnapshot,
+    source_versions: SourceVersions,
+) -> ConfigurationStatus {
+    let runtime = runtime_convergence(status);
     ConfigurationStatus {
         maintenance: status.maintenance.clone(),
         event_seq: status.seq
@@ -82,6 +120,10 @@ pub fn configuration_status(
             .rev()
             .map(|round| OperationStatus {
                 operation_id: round.operation_id.to_string(),
+                candidate_snapshot_id: round
+                    .cause
+                    .as_ref()
+                    .and_then(|cause| cause.candidate_snapshot_id().cloned()),
                 domain: round.trigger.clone(),
                 outcome: round.conclusion.clone(),
                 message: round.cause.as_ref().map(ToString::to_string),
@@ -95,6 +137,7 @@ pub async fn observe_configuration_status(
     mut reconciler: tokio::sync::watch::Receiver<ReconcilerStatus>,
     mut sources: tokio::sync::watch::Receiver<SourcesSnapshot>,
     mut effects: Option<tokio::sync::watch::Receiver<EffectsSnapshot>>,
+    mut evictions: Option<tokio::sync::watch::Receiver<u64>>,
     shutdown: tokio_util::sync::CancellationToken,
     mut snapshot: impl FnMut() -> ConfigurationStatus,
     mut publish: impl FnMut(super::configuration_observation::ConfigurationStatusSummary),
@@ -107,6 +150,9 @@ pub async fn observe_configuration_status(
     if let Some(effects) = effects.as_mut() {
         effects.borrow_and_update();
     }
+    if let Some(rx) = evictions.as_mut() {
+        rx.borrow_and_update();
+    }
     publish(ConfigurationStatusSummary::from(&snapshot()));
     loop {
         let changed = tokio::select! {
@@ -114,6 +160,12 @@ pub async fn observe_configuration_status(
             () = shutdown.cancelled() => break,
             result = reconciler.changed() => result,
             result = sources.changed() => result,
+            result = async {
+                match evictions.as_mut() {
+                    Some(rx) => rx.changed().await,
+                    None => std::future::pending().await,
+                }
+            } => result,
             result = async {
                 match effects.as_mut() {
                     Some(effects) => effects.changed().await,

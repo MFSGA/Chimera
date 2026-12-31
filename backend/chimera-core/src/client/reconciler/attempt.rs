@@ -201,6 +201,7 @@ pub fn legacy_error_verdict(
         // The host completed an actual rollback. The requested candidate did
         // not take effect, while the previous Core revision kept running.
         LegacyApplyVerdict::Refused(Arc::new(RuntimeError::CoreRolledBack {
+            candidate_snapshot_id: None,
             reason: rolled_back.report.failed_apply.clone(),
         }))
     } else {
@@ -294,6 +295,7 @@ mod tests {
     fn prepared_refusal_and_unknown_keep_the_exact_cause_through_attempt_policy() {
         use super::super::mutation::ApplyOutcome;
         let rollback = Arc::new(RuntimeError::CoreRolledBack {
+            candidate_snapshot_id: None,
             reason: Some("old core revision restored".into()),
         });
         let verdict = ApplyOutcome::Refused {
@@ -328,6 +330,7 @@ mod tests {
 
         let id = chimera_core_manager::OperationId::generate();
         let unknown = Arc::new(RuntimeError::SubmissionUnobserved {
+            candidate_snapshot_id: None,
             failure: chimera_contracts::runtime_error::CoreFailure {
                 kind: Some(CoreErrorKind::BackendUnavailable),
                 message: "lost terminal".into(),
@@ -429,7 +432,7 @@ mod tests {
         .into());
         assert!(matches!(legacy_apply_verdict(&result, false, false),
             LegacyApplyVerdict::Refused(cause)
-            if matches!(cause.as_ref(), RuntimeError::CoreRolledBack {reason: Some(reason)} if reason == "bad candidate")));
+            if matches!(cause.as_ref(), RuntimeError::CoreRolledBack {reason: Some(reason), ..} if reason == "bad candidate")));
     }
 
     #[test]

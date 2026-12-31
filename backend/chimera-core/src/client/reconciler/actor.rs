@@ -288,10 +288,18 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     // This belongs to the existing LocalRuntimeHost. The
                     // status projection only records outstanding publication
                     // debt and cannot mutate or duplicate the runtime product.
+                    let candidate = match workflow.lifecycle().core().candidate_context() {
+                        Some(context) => context.maintenance_candidate().await,
+                        None => None,
+                    };
                     let pending_product =
                         workflow.lifecycle().core().pending_runtime_product_target();
                     state.reconciler.send_modify(|status| {
                         status.observe_product_publication(pending_product.as_deref());
+                        if pending_product.is_some() && status.maintenance_candidate != candidate {
+                            status.maintenance_candidate = candidate;
+                            status.seq = status.seq.saturating_add(1);
+                        }
                     });
                     state.publish_maintenance();
                     state.workflow = Some(workflow);

@@ -94,6 +94,7 @@ impl MutationCoordinator {
             Connection::Isolated => Ok(Arc::new(IsolatedRuntimeGate)),
             Connection::Pending => Err(Arc::new(
                 chimera_contracts::runtime_error::RuntimeError::CheckUnavailable {
+                    candidate_snapshot_id: None,
                     reason: chimera_contracts::runtime_error::RuntimeCheckUnavailable::NotChecked {
                         reason: "the runtime reconciler is not ready".into(),
                     },

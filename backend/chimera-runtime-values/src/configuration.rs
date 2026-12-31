@@ -24,6 +24,7 @@ pub struct SourceVersions {
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct RuntimeConvergence {
+    pub candidate_snapshot_id: Option<crate::candidate::CandidateSnapshotId>,
     pub health: ConvergenceHealth,
     pub operation_id: Option<String>,
     pub message: Option<String>,
@@ -43,6 +44,7 @@ pub struct EffectConvergence {
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct OperationStatus {
+    pub candidate_snapshot_id: Option<crate::candidate::CandidateSnapshotId>,
     pub operation_id: String,
     pub domain: String,
     pub outcome: String,

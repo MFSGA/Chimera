@@ -188,6 +188,7 @@ mod tests {
         use crate::client::reconciler::plan::{AttemptOutcome, Conclusion, RunIntent};
         let cause = Arc::new(
             crate::client::reconciler::plan::RuntimeError::CoreRolledBack {
+                candidate_snapshot_id: None,
                 reason: Some("Core restored the original revision".into()),
             },
         );
@@ -229,6 +230,7 @@ mod tests {
         use crate::client::reconciler::plan::{AttemptOutcome, Conclusion, RunIntent};
         let cause = Arc::new(
             crate::client::reconciler::plan::RuntimeError::SubmissionUnobserved {
+                candidate_snapshot_id: None,
                 failure: chimera_contracts::runtime_error::CoreFailure {
                     kind: Some(chimera_core_manager::CoreErrorKind::BackendUnavailable),
                     message: "Core operation terminal lost".into(),

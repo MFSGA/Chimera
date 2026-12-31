@@ -7,6 +7,7 @@ use chimera_core::client::{
 
 impl ChimeraClient {
     pub(crate) fn configuration_status(&self) -> ConfigurationStatus {
+        let evictions = self.inner.shared.candidate_evictions();
         let status = self.inner.reconciler().reconciler_status();
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let effects = self.inner.effects.snapshot();
@@ -31,7 +32,11 @@ impl ChimeraClient {
                 .map(|profiles| profiles.snapshot().revision())
                 .unwrap_or_default(),
         };
-        configuration_status(&status, &effects, sources, source_versions)
+        let mut snapshot = configuration_status(&status, &effects, sources, source_versions);
+        self.inner
+            .shared
+            .filter_configuration_candidates(&mut snapshot, evictions);
+        snapshot
     }
 
     pub(crate) async fn retry_configuration_runtime(&self) -> anyhow::Result<()> {
@@ -80,6 +85,7 @@ impl ChimeraClient {
                 reconciler,
                 sources,
                 effects,
+                client.inner.shared.subscribe_candidate_evictions(),
                 shutdown,
                 || {
                     let status = client.configuration_status();

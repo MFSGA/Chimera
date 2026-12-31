@@ -44,6 +44,7 @@ pub struct ReconcilerStatus {
     /// Ref pending_product's status projection, read from the one accepted
     /// LocalRuntimeHost receipt at Actor completion (never a second writer).
     pending_product_target: Option<String>,
+    pub maintenance_candidate: Option<chimera_runtime_values::candidate::CandidateSnapshotId>,
     pub recent: VecDeque<RoundRecord>,
 }
 
@@ -60,6 +61,7 @@ impl Default for ReconcilerStatus {
             degradations: Vec::new(),
             maintenance: None,
             pending_product_target: None,
+            maintenance_candidate: None,
             recent: VecDeque::new(),
         }
     }
@@ -229,6 +231,7 @@ impl ReconcilerStatus {
         if self.pending_product_target.as_deref() != target {
             self.seq = self.seq.saturating_add(1);
             self.pending_product_target = target.map(str::to_owned);
+            self.maintenance_candidate = None;
         }
         if let Some(target) = target {
             self.record_product_publication_pending(target);
@@ -452,6 +455,7 @@ mod tests {
         use super::super::mutation::ApplyOutcome;
         let mut status = ReconcilerStatus::default();
         let cause = Arc::new(RuntimeError::CoreRolledBack {
+            candidate_snapshot_id: None,
             reason: Some("Core restored original revision".into()),
         });
         let outcome = ApplyOutcome::Refused {
@@ -502,6 +506,7 @@ mod tests {
         assert!(matches!(status.conclusion, Conclusion::Waiting { .. }));
 
         let unknown = Arc::new(RuntimeError::SubmissionUnobserved {
+            candidate_snapshot_id: None,
             failure: chimera_contracts::runtime_error::CoreFailure {
                 kind: None,
                 message: "Core terminal lost".into(),

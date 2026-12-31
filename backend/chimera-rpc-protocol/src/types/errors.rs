@@ -11,6 +11,7 @@ use chimera_config::{
     profile::{ExternalProfilePath, ManagedProfilePath, ProfileId, ProfileValidationError},
     runtime::executor::{ScriptExecutionError, TransformFailure},
 };
+use chimera_contracts::candidate::CandidateSnapshotId;
 use chimera_contracts::{
     elevation::ElevationConsentError, profiles::error::ExpectedNode, service::ServiceCommand,
 };
@@ -41,6 +42,8 @@ pub enum RuntimeError {
         operation_id: String,
     },
     ApplyRuntime {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         failure: CoreFailure,
     },
     StopCore {
@@ -79,19 +82,27 @@ pub enum RuntimeError {
     ServiceHostsCore,
     /// The committed configuration is waiting or has not taken effect.
     ConfigurationNotInEffect {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         reason: String,
     },
     BuildRuntime {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         source: RuntimeBuildError,
     },
     AllocateRuntimeRevision {},
     PublishRuntime {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         source: PublishRuntimeError,
     },
     ResolvePort {
         source: PortResolveError,
     },
     ResolveCoreBinary {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         source: CoreSpecError,
     },
     InstallCoreBinary {
@@ -104,18 +115,26 @@ pub enum RuntimeError {
         source: CoreVersionError,
     },
     CoreRejectedConfig {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         core_kind: Option<CoreErrorKind>,
         message: String,
     },
     CheckUnavailable {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         reason: RuntimeCheckUnavailable,
     },
     /// The core restored its own previous configuration.
     CoreRolledBack {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         reason: Option<String>,
     },
     /// The submission ended unobserved, so it may have taken effect.
     SubmissionUnobserved {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<CandidateSnapshotId>,
         failure: CoreFailure,
     },
     /// No runtime configuration has been built yet.

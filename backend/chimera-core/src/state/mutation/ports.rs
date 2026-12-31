@@ -6,6 +6,76 @@ pub struct RuntimeCandidate {
     pub staged: std::collections::BTreeMap<String, String>,
 }
 
+/// What a passing check hands its source: the checked candidate, kept for
+/// inspection only when the source then fails to commit the change. It
+/// lives as long as that commit.
+#[must_use]
+#[derive(Default)]
+pub struct CheckPass {
+    checked: Option<Box<dyn KeepChecked>>,
+}
+
+/// Keeps the candidate a check passed; the check that built it implements it.
+#[async_trait::async_trait]
+pub(crate) trait KeepChecked: Send + Sync + 'static {
+    async fn keep(
+        self: Box<Self>,
+    ) -> Option<chimera_runtime_values::candidate::CandidateSnapshotId>;
+}
+
+/// A source's failure to commit a change, which can name the checked
+/// candidate.
+pub(crate) trait CommitFailure: Sized {
+    fn carries_candidate_snapshot_id(&self) -> bool;
+    fn with_candidate_snapshot_id(
+        self,
+        id: chimera_runtime_values::candidate::CandidateSnapshotId,
+    ) -> Self;
+}
+
+impl CheckPass {
+    pub(crate) fn new(checked: impl KeepChecked) -> Self {
+        Self {
+            checked: Some(Box::new(checked)),
+        }
+    }
+
+    /// Keeps the checked candidate, for a committed change whose completion
+    /// was deferred.
+    pub(crate) async fn keep(
+        self,
+    ) -> Option<chimera_runtime_values::candidate::CandidateSnapshotId> {
+        self.checked?.keep().await
+    }
+
+    /// `error`, naming the checked candidate when it is a failure to commit
+    /// the change: a version conflict, a write or a materialization failure.
+    pub(crate) async fn keep_for<E: CommitFailure>(self, error: E) -> E {
+        let Some(checked) = self
+            .checked
+            .filter(|_| error.carries_candidate_snapshot_id())
+        else {
+            return error;
+        };
+        match checked.keep().await {
+            Some(id) => error.with_candidate_snapshot_id(id),
+            None => error,
+        }
+    }
+}
+
+impl CommitFailure for crate::state::profiles::ProfilesError {
+    fn carries_candidate_snapshot_id(&self) -> bool {
+        self.carries_candidate_snapshot_id()
+    }
+    fn with_candidate_snapshot_id(
+        self,
+        id: chimera_runtime_values::candidate::CandidateSnapshotId,
+    ) -> Self {
+        self.with_candidate_snapshot_id(id)
+    }
+}
+
 /// Source-owned boundary for independent checks and committed-state notifications.
 #[async_trait::async_trait]
 pub trait RuntimeGate: Send + Sync + 'static {
@@ -13,6 +83,22 @@ pub trait RuntimeGate: Send + Sync + 'static {
         &self,
         candidate: RuntimeCandidate,
     ) -> Result<(), std::sync::Arc<chimera_contracts::runtime_error::RuntimeError>>;
+    async fn check_pass(
+        &self,
+        candidate: RuntimeCandidate,
+    ) -> Result<CheckPass, std::sync::Arc<chimera_contracts::runtime_error::RuntimeError>> {
+        self.check(candidate).await.map(|()| CheckPass::default())
+    }
+    async fn check_pass_with_receipt(
+        &self,
+        candidate: RuntimeCandidate,
+        interrupt_mode: bool,
+    ) -> Result<(String, CheckPass), std::sync::Arc<chimera_contracts::runtime_error::RuntimeError>>
+    {
+        self.check_with_receipt(candidate, interrupt_mode)
+            .await
+            .map(|receipt| (receipt, CheckPass::default()))
+    }
     async fn check_with_receipt(
         &self,
         _candidate: RuntimeCandidate,
@@ -20,6 +106,7 @@ pub trait RuntimeGate: Send + Sync + 'static {
     ) -> Result<String, std::sync::Arc<chimera_contracts::runtime_error::RuntimeError>> {
         use chimera_contracts::runtime_error::{RuntimeCheckUnavailable, RuntimeError};
         Err(std::sync::Arc::new(RuntimeError::CheckUnavailable {
+            candidate_snapshot_id: None,
             reason: RuntimeCheckUnavailable::NotChecked {
                 reason: "exact candidate receipts are unavailable".into(),
             },
@@ -59,6 +146,7 @@ pub struct CheckedReceipt {
     gate: std::sync::Arc<dyn RuntimeGate>,
     domain: chimera_contracts::mutation::ConfigDomain,
     receipt: Option<String>,
+    pass: CheckPass,
 }
 
 impl std::fmt::Debug for CheckedReceipt {
@@ -76,15 +164,34 @@ impl CheckedReceipt {
         candidate: RuntimeCandidate,
         interrupt_mode: bool,
     ) -> anyhow::Result<Self> {
-        let receipt = gate
-            .check_with_receipt(candidate, interrupt_mode)
+        let (receipt, pass) = gate
+            .check_pass_with_receipt(candidate, interrupt_mode)
             .await
             .map_err(anyhow::Error::new)?;
         Ok(Self {
             gate,
             domain,
             receipt: Some(receipt),
+            pass,
         })
+    }
+
+    pub(crate) async fn failed(receipt: Option<Self>, error: anyhow::Error) -> anyhow::Error {
+        let Some(mut receipt) = receipt else {
+            return error;
+        };
+        let pass = std::mem::take(&mut receipt.pass);
+        drop(receipt);
+        match pass.keep().await {
+            Some(id) => {
+                let reason = error.to_string();
+                error.context(
+                    chimera_contracts::runtime_error::RuntimeError::new(reason)
+                        .with_candidate_snapshot_id(id),
+                )
+            }
+            None => error,
+        }
     }
 
     pub(crate) fn committed(mut self, version: crate::state::Version) {

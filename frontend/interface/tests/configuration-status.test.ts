@@ -15,6 +15,7 @@ const status = (
   maintenance: null,
   runtime: {
     health,
+    candidate_snapshot_id: null,
     operation_id: null,
     message: null,
   },

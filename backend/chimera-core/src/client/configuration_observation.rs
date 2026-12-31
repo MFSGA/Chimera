@@ -54,6 +54,7 @@ mod tests {
                 profiles: 4,
             },
             runtime: RuntimeConvergence {
+                candidate_snapshot_id: None,
                 health: ConvergenceHealth::RetryScheduled,
                 operation_id: Some("op-1".into()),
                 message: Some(hostile()),
@@ -110,6 +111,7 @@ mod tests {
             ],
             active: Some("op-2".into()),
             recent_operations: vec![OperationStatus {
+                candidate_snapshot_id: None,
                 operation_id: "op-3".into(),
                 domain: "Profiles".into(),
                 outcome: "Rejected".into(),

@@ -2,6 +2,7 @@
 
 use chimera_core::client::ChimeraClient;
 use chimera_profile_transform::PostProcessingOutput;
+use chimera_runtime_values::candidate::CandidateSnapshotId;
 
 use crate::registry::RpcState;
 use anyhow::Result;
@@ -62,4 +63,25 @@ pub async fn inspect_runtime_node(
     node_id: u32,
 ) -> Result<chimera_core::client::runtime_inspection::RuntimeInspectionContent> {
     Ok(client.inspect_runtime_node(&snapshot_id, node_id).await?)
+}
+
+/// A candidate kept after a failed configuration change in this session. It
+/// holds content that was never committed and unredacted step logs, so only
+/// the desktop reaches it.
+#[chimera_rpc::rpc(query, expose = [], sensitive)]
+pub async fn inspect_candidate_runtime(
+    client: RpcState<'_, ChimeraClient>,
+    snapshot_id: CandidateSnapshotId,
+) -> Result<chimera_core::client::runtime_inspection::CandidateInspection> {
+    Ok(client.inspect_candidate_runtime(&snapshot_id).await?)
+}
+
+/// One node of a kept candidate; desktop only, like the candidate itself.
+#[chimera_rpc::rpc(query, expose = [], sensitive)]
+pub async fn inspect_candidate_node(
+    client: RpcState<'_, ChimeraClient>,
+    snapshot_id: CandidateSnapshotId,
+    node_id: u32,
+) -> Result<chimera_core::client::runtime_inspection::RuntimeInspectionContent> {
+    Ok(client.inspect_candidate_node(&snapshot_id, node_id).await?)
 }

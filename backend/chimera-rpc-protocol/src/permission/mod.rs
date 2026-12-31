@@ -155,6 +155,21 @@ mod tests {
     }
 
     #[test]
+    fn candidate_inspection_is_sensitive_desktop_read_only() {
+        for name in ["inspect_candidate_runtime", "inspect_candidate_node"] {
+            let row = RESOURCES.iter().find(|item| item.name == name).unwrap();
+            assert_eq!(row.targets, &[RpcTarget::Desktop], "{name}");
+            assert_eq!(row.effect, CommandEffect::Query, "{name}");
+            assert_eq!(
+                row.permission,
+                Permission::new(Resource::Profile, Access::Read),
+                "{name}"
+            );
+            assert!(row.sensitive, "{name}");
+        }
+    }
+
+    #[test]
     fn latency_measurements_require_proxy_write() {
         for name in [
             "clash_api_get_proxy_delay",
@@ -208,6 +223,8 @@ mod tests {
                 "get_transparent_proxy_diagnostics",
                 "get_transparent_proxy_status",
                 "inspect_applied_runtime",
+                "inspect_candidate_node",
+                "inspect_candidate_runtime",
                 "inspect_runtime",
                 "inspect_runtime_node",
                 "inspect_updater",

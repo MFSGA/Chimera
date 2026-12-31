@@ -130,6 +130,7 @@ impl From<&ConfigurationStatus> for ConfigurationStatusSummary {
 impl From<&RuntimeConvergence> for RuntimeConvergenceSummary {
     fn from(runtime: &RuntimeConvergence) -> Self {
         let RuntimeConvergence {
+            candidate_snapshot_id: _,
             health,
             operation_id,
             message,
@@ -170,6 +171,7 @@ impl From<&EffectConvergence> for EffectConvergenceSummary {
 impl From<&OperationStatus> for OperationSummary {
     fn from(operation: &OperationStatus) -> Self {
         let OperationStatus {
+            candidate_snapshot_id: _,
             operation_id,
             domain,
             outcome,
@@ -531,6 +533,7 @@ mod tests {
                 profiles: 4,
             },
             runtime: RuntimeConvergence {
+                candidate_snapshot_id: None,
                 health: ConvergenceHealth::RetryScheduled,
                 operation_id: Some("op-1".into()),
                 message: Some(hostile()),
@@ -587,6 +590,7 @@ mod tests {
             ],
             active: Some("op-2".into()),
             recent_operations: vec![OperationStatus {
+                candidate_snapshot_id: None,
                 operation_id: "op-3".into(),
                 domain: "Profiles".into(),
                 outcome: "Rejected".into(),

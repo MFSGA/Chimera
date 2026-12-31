@@ -100,6 +100,7 @@ pub enum ProfilesError {
     },
     #[error("profiles source transaction failed: {source}; staging cleanup: {cleanup:?}")]
     SourceTransaction {
+        candidate_snapshot_id: Option<chimera_runtime_values::candidate::CandidateSnapshotId>,
         #[source]
         source: crate::state::ReplaceIfVersionError,
         /// Derived from the actual conditional-write result, never a string
@@ -110,11 +111,16 @@ pub enum ProfilesError {
         cleanup_failures: Vec<anyhow::Error>,
     },
     #[error("profiles state version conflict: expected {expected}, actual {actual}")]
-    VersionConflict { expected: u64, actual: u64 },
+    VersionConflict {
+        candidate_snapshot_id: Option<chimera_runtime_values::candidate::CandidateSnapshotId>,
+        expected: u64,
+        actual: u64,
+    },
     #[error(
         "profiles state version conflict: expected {expected}, actual {actual}; staging cleanup failed: {cleanup}"
     )]
     ConflictCleanup {
+        candidate_snapshot_id: Option<chimera_runtime_values::candidate::CandidateSnapshotId>,
         expected: u64,
         actual: u64,
         cleanup: String,
@@ -129,6 +135,7 @@ pub enum ProfilesError {
     /// instead of discarding it when crossing spawn_blocking/anyhow.
     #[error("profile materialization failed: {context}: {source}")]
     MaterializationFile {
+        candidate_snapshot_id: Option<chimera_runtime_values::candidate::CandidateSnapshotId>,
         context: &'static str,
         operation: Option<MaterializationOperation>,
         #[source]
@@ -154,6 +161,78 @@ pub enum ProfilesError {
 }
 
 impl ProfilesError {
+    fn candidate_slot(
+        &mut self,
+    ) -> Option<&mut Option<chimera_runtime_values::candidate::CandidateSnapshotId>> {
+        match self {
+            Self::VersionConflict {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::ConflictCleanup {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::SourceTransaction {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::MaterializationFile {
+                candidate_snapshot_id,
+                ..
+            } => Some(candidate_snapshot_id),
+            _ => None,
+        }
+    }
+    pub fn candidate_snapshot_id(
+        &self,
+    ) -> Option<&chimera_runtime_values::candidate::CandidateSnapshotId> {
+        match self {
+            Self::VersionConflict {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::ConflictCleanup {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::SourceTransaction {
+                candidate_snapshot_id,
+                ..
+            }
+            | Self::MaterializationFile {
+                candidate_snapshot_id,
+                ..
+            } => candidate_snapshot_id.as_ref(),
+            Self::Commit {
+                source:
+                    CommitAborted::RuntimeFailed { errors, .. }
+                    | CommitAborted::RuntimeRefused { errors, .. },
+            } => errors
+                .iter()
+                .find_map(|error| error.candidate_snapshot_id()),
+            _ => None,
+        }
+    }
+    pub fn with_candidate_snapshot_id(
+        mut self,
+        id: chimera_runtime_values::candidate::CandidateSnapshotId,
+    ) -> Self {
+        if let Some(slot) = self.candidate_slot() {
+            *slot = Some(id);
+        }
+        self
+    }
+    pub fn carries_candidate_snapshot_id(&self) -> bool {
+        matches!(
+            self,
+            Self::VersionConflict { .. }
+                | Self::ConflictCleanup { .. }
+                | Self::SourceTransaction { .. }
+                | Self::MaterializationFile { .. }
+        )
+    }
+
     /// Project actual source categories and their available typed data.
     /// Legacy errors without a typed operational source retain only their
     /// actual owner category, never an invented filesystem or commit cause.
@@ -163,7 +242,9 @@ impl ProfilesError {
             Self::ValidationFailed(errors) => ProfileFailure::ValidationFailed {
                 errors: errors.clone(),
             },
-            Self::VersionConflict { expected, actual } => ProfileFailure::VersionConflict {
+            Self::VersionConflict {
+                expected, actual, ..
+            } => ProfileFailure::VersionConflict {
                 expected: *expected,
                 actual: *actual,
                 cleanup: None,
@@ -807,12 +888,12 @@ impl ProfilesActor {
         #[cfg(feature = "e2e")]
         tracing::warn!(target: "chimera::e2e_profile", stage = "state_write_ready", "Profile source transaction stage");
         let reaches_runtime = !Self::source_only_document_change(before, &next, &hints);
-        if reaches_runtime {
-            state
+        let pass = if reaches_runtime {
+            let pass = state
                 .mutations
                 .runtime_gate()
                 .map_err(Self::runtime_gate_failure)?
-                .check(crate::state::mutation::RuntimeCandidate {
+                .check_pass(crate::state::mutation::RuntimeCandidate {
                     change: crate::state::mutation::DomainChange::Profiles {
                         candidate: Arc::new(next.clone()),
                     },
@@ -822,7 +903,10 @@ impl ProfilesActor {
                 .map_err(Self::runtime_gate_failure)?;
             #[cfg(feature = "e2e")]
             tracing::warn!(target: "chimera::e2e_profile", stage = "state_write_gate_passed", "Profile source transaction stage");
-        }
+            pass
+        } else {
+            crate::state::mutation::ports::CheckPass::default()
+        };
         // Use the same publication fence as ref's Profile source actor.
         // A concurrent committed-content reader cannot observe a mixed
         // Profiles document and managed-file generation during the write.
@@ -836,7 +920,7 @@ impl ProfilesActor {
         drop(fence);
         #[cfg(feature = "e2e")]
         tracing::warn!(target: "chimera::e2e_profile", stage = "state_write_publish_finished", "Profile source transaction stage");
-        match result {
+        let outcome = match result {
             Ok(ReplaceIfVersionResult::Replaced) => {
                 let version = *state.manager.snapshot_handle().load().version.as_ref();
                 let receipt = state.mutations.source_committed(
@@ -849,6 +933,7 @@ impl ProfilesActor {
             }
             Ok(ReplaceIfVersionResult::Conflict { actual_version }) => {
                 Err(ProfilesError::VersionConflict {
+                    candidate_snapshot_id: None,
                     expected: *expected_version.as_ref(),
                     actual: *actual_version.as_ref(),
                 })
@@ -856,15 +941,21 @@ impl ProfilesActor {
             Err(crate::state::ReplaceIfVersionError::State(
                 crate::state::error::StateChangedError::StateCasMismatch { expected, actual },
             )) => Err(ProfilesError::VersionConflict {
+                candidate_snapshot_id: None,
                 expected: *expected.as_ref(),
                 actual: *actual.as_ref(),
             }),
             Err(source) => Err(ProfilesError::SourceTransaction {
+                candidate_snapshot_id: None,
                 reason: Self::commit_failure_reason(&source),
                 source,
                 cleanup: None,
                 cleanup_failures: Vec::new(),
             }),
+        };
+        match outcome {
+            Ok(value) => Ok(value),
+            Err(error) => Err(pass.keep_for(error).await),
         }
     }
 
@@ -1251,6 +1342,7 @@ impl ProfilesActor {
     ) -> ProfilesError {
         match error.into().downcast::<ProfileFileError>() {
             Ok(source) => ProfilesError::MaterializationFile {
+                candidate_snapshot_id: None,
                 context,
                 operation: match context {
                     "prepare materialization" => Some(MaterializationOperation::PrepareFileFirst),
@@ -1480,12 +1572,12 @@ impl ProfilesActor {
         // Complete the full candidate check before preparing a file/journal.
         let source_only =
             !hints.requested && !impact::reaches_runtime(&before, &candidate, &hints.touched);
-        if !source_only {
-            state
+        let pass = if !source_only {
+            let pass = state
                 .mutations
                 .runtime_gate()
                 .map_err(Self::runtime_gate_failure)?
-                .check(crate::state::mutation::RuntimeCandidate {
+                .check_pass(crate::state::mutation::RuntimeCandidate {
                     change: crate::state::mutation::DomainChange::Profiles {
                         candidate: Arc::new(candidate.clone()),
                     },
@@ -1493,255 +1585,269 @@ impl ProfilesActor {
                 })
                 .await
                 .map_err(Self::runtime_gate_failure)?;
-        }
-        let prepared = if let Some((path, resource)) = resource {
-            Some(
-                Self::materialization_call(state, move |port| {
-                    port.prepare_file_first(&path, resource, expected_revision)
+            pass
+        } else {
+            crate::state::mutation::ports::CheckPass::default()
+        };
+        let outcome = async {
+            let prepared = if let Some((path, resource)) = resource {
+                Some(
+                    Self::materialization_call(state, move |port| {
+                        port.prepare_file_first(&path, resource, expected_revision)
+                    })
+                    .await
+                    .map_err(|error| Self::materialization_error("prepare materialization", error))?,
+                )
+            } else {
+                None
+            };
+            let cleanup = if let Some(path) = cleanup_path {
+                match Self::materialization_call(state, move |port| {
+                    port.prepare_cleanup(&path, expected_revision)
                 })
                 .await
-                .map_err(|error| Self::materialization_error("prepare materialization", error))?,
-            )
-        } else {
-            None
-        };
-        let cleanup = if let Some(path) = cleanup_path {
-            match Self::materialization_call(state, move |port| {
-                port.prepare_cleanup(&path, expected_revision)
-            })
-            .await
-            {
-                Ok(cleanup) => Some(cleanup),
-                Err(error) => {
-                    if let Some(prepared) = prepared {
-                        Self::materialization_call(state, move |port| port.compensate(&prepared))
+                {
+                    Ok(cleanup) => Some(cleanup),
+                    Err(error) => {
+                        if let Some(prepared) = prepared {
+                            Self::materialization_call(state, move |port| port.compensate(&prepared))
+                                .await
+                                .map_err(|error| {
+                                    Self::materialization_error("discard staged resource", error)
+                                })?;
+                        }
+                        return Err(Self::materialization_error("prepare cleanup", error));
+                    }
+                }
+            } else {
+                None
+            };
+            // Ref Source Commit owns materialization, document publication and
+            // compensation. Runtime application is requested only *after* the
+            // durable version is visible, never as a transaction participant.
+            let write_lock = state.content_lock.clone();
+            // The source-owned local-write commits own file promotion, document
+            // publication and recovery under one fence. Keep
+            // the guard in the detached source owner if the waiting actor is dropped.
+            // Pre-write conflicts never promote any source file.
+            let fence = Arc::new(std::sync::Mutex::new(None));
+            let write_fence = Arc::clone(&fence);
+            // Retain the fence in the detached persistence owner even when the
+            // caller is cancelled. A dropped waiter must not free the fence while
+            // a file promotion or source publication is still in flight.
+            let recovery_fence = Arc::clone(&fence);
+            let write_port = state.materialization.clone();
+            let write_resource = prepared.clone();
+            let recover_port = state.materialization.clone();
+            let recover_resource = prepared.clone();
+            let recover_cleanup = cleanup.clone();
+            let write = move || async move {
+                let guard = write_lock.write().await;
+                *write_fence
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(guard);
+                tokio::task::spawn_blocking(move || {
+                    if let Some(prepared) = write_resource {
+                        write_port.promote(&prepared)?;
+                    }
+                    anyhow::Ok(())
+                })
+                .await?
+            };
+            let recover = move || async move {
+                let _owner_fence = recovery_fence;
+                tokio::task::spawn_blocking(move || {
+                    let resource = recover_resource
+                        .as_ref()
+                        .map(|p| recover_port.compensate(p))
+                        .transpose();
+                    let cleanup = recover_cleanup
+                        .as_ref()
+                        .map(|c| recover_port.cancel_cleanup(c))
+                        .transpose();
+                    match (resource, cleanup) {
+                        (Ok(_), Ok(_)) => Ok(()),
+                        (resource, cleanup) => {
+                            Err(anyhow::Error::new(MaterializationRecoveryFailure {
+                                resource: resource.err(),
+                                cleanup: cleanup.err(),
+                            }))
+                        }
+                    }
+                })
+                .await?
+            };
+            #[cfg(feature = "e2e")]
+            tracing::warn!(target: "chimera::e2e_profile", stage = "file_commit_publish_start", "Profile source transaction stage");
+            let result = state
+                .manager
+                .replace_if_version_with_local_write(
+                    expected_version,
+                    candidate.clone(),
+                    write,
+                    recover,
+                )
+                .await;
+            #[cfg(feature = "e2e")]
+            tracing::warn!(target: "chimera::e2e_profile", stage = "file_commit_publish_finished", "Profile source transaction stage");
+            // Publication or compensation settled in the source owner. Do not
+            // hold the file fence while reconciling source jobs or runtime.
+            drop(
+                fence
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take(),
+            );
+            match result {
+                Ok(ReplaceIfVersionResult::Replaced) => {}
+                result => {
+                    // Only a pre-persistence refusal leaves staging to discard here.
+                    // Once local_write starts, the source task exclusively owns
+                    // compensation and publishes its result before releasing admission.
+                    let before_write = matches!(
+                        &result,
+                        Ok(ReplaceIfVersionResult::Conflict { .. })
+                            | Err(crate::state::ReplaceIfVersionError::State(
+                                crate::state::error::StateChangedError::PrepareAck(_)
+                            ))
+                    );
+                    let mut failures = Vec::new();
+                    // A refused preflight never entered the manager's local write
+                    // step. Compensation can still touch staged resource journals,
+                    // so fence it against a simultaneous committed-content read.
+                    let _cleanup_guard = if before_write {
+                        Some(state.content_lock.write().await)
+                    } else {
+                        None
+                    };
+                    if before_write {
+                        if let Some(prepared) = prepared {
+                            if let Err(error) = Self::materialization_call(state, move |port| {
+                                port.compensate(&prepared)
+                            })
                             .await
-                            .map_err(|error| {
-                                Self::materialization_error("discard staged resource", error)
-                            })?;
-                    }
-                    return Err(Self::materialization_error("prepare cleanup", error));
-                }
-            }
-        } else {
-            None
-        };
-        // Ref Source Commit owns materialization, document publication and
-        // compensation. Runtime application is requested only *after* the
-        // durable version is visible, never as a transaction participant.
-        let write_lock = state.content_lock.clone();
-        // The source-owned local-write commits own file promotion, document
-        // publication and recovery under one fence. Keep
-        // the guard in the detached source owner if the waiting actor is dropped.
-        // Pre-write conflicts never promote any source file.
-        let fence = Arc::new(std::sync::Mutex::new(None));
-        let write_fence = Arc::clone(&fence);
-        // Retain the fence in the detached persistence owner even when the
-        // caller is cancelled. A dropped waiter must not free the fence while
-        // a file promotion or source publication is still in flight.
-        let recovery_fence = Arc::clone(&fence);
-        let write_port = state.materialization.clone();
-        let write_resource = prepared.clone();
-        let recover_port = state.materialization.clone();
-        let recover_resource = prepared.clone();
-        let recover_cleanup = cleanup.clone();
-        let write = move || async move {
-            let guard = write_lock.write().await;
-            *write_fence
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(guard);
-            tokio::task::spawn_blocking(move || {
-                if let Some(prepared) = write_resource {
-                    write_port.promote(&prepared)?;
-                }
-                anyhow::Ok(())
-            })
-            .await?
-        };
-        let recover = move || async move {
-            let _owner_fence = recovery_fence;
-            tokio::task::spawn_blocking(move || {
-                let resource = recover_resource
-                    .as_ref()
-                    .map(|p| recover_port.compensate(p))
-                    .transpose();
-                let cleanup = recover_cleanup
-                    .as_ref()
-                    .map(|c| recover_port.cancel_cleanup(c))
-                    .transpose();
-                match (resource, cleanup) {
-                    (Ok(_), Ok(_)) => Ok(()),
-                    (resource, cleanup) => {
-                        Err(anyhow::Error::new(MaterializationRecoveryFailure {
-                            resource: resource.err(),
-                            cleanup: cleanup.err(),
-                        }))
-                    }
-                }
-            })
-            .await?
-        };
-        #[cfg(feature = "e2e")]
-        tracing::warn!(target: "chimera::e2e_profile", stage = "file_commit_publish_start", "Profile source transaction stage");
-        let result = state
-            .manager
-            .replace_if_version_with_local_write(
-                expected_version,
-                candidate.clone(),
-                write,
-                recover,
-            )
-            .await;
-        #[cfg(feature = "e2e")]
-        tracing::warn!(target: "chimera::e2e_profile", stage = "file_commit_publish_finished", "Profile source transaction stage");
-        // Publication or compensation settled in the source owner. Do not
-        // hold the file fence while reconciling source jobs or runtime.
-        drop(
-            fence
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take(),
-        );
-        match result {
-            Ok(ReplaceIfVersionResult::Replaced) => {}
-            result => {
-                // Only a pre-persistence refusal leaves staging to discard here.
-                // Once local_write starts, the source task exclusively owns
-                // compensation and publishes its result before releasing admission.
-                let before_write = matches!(
-                    &result,
-                    Ok(ReplaceIfVersionResult::Conflict { .. })
-                        | Err(crate::state::ReplaceIfVersionError::State(
-                            crate::state::error::StateChangedError::PrepareAck(_)
-                        ))
-                );
-                let mut failures = Vec::new();
-                // A refused preflight never entered the manager's local write
-                // step. Compensation can still touch staged resource journals,
-                // so fence it against a simultaneous committed-content read.
-                let _cleanup_guard = if before_write {
-                    Some(state.content_lock.write().await)
-                } else {
-                    None
-                };
-                if before_write {
-                    if let Some(prepared) = prepared {
-                        if let Err(error) = Self::materialization_call(state, move |port| {
-                            port.compensate(&prepared)
-                        })
-                        .await
-                        {
-                            failures.push(error);
+                            {
+                                failures.push(error);
+                            }
+                        }
+                        if let Some(cleanup) = cleanup {
+                            if let Err(error) = Self::materialization_call(state, move |port| {
+                                port.cancel_cleanup(&cleanup)
+                            })
+                            .await
+                            {
+                                failures.push(error);
+                            }
                         }
                     }
-                    if let Some(cleanup) = cleanup {
-                        if let Err(error) = Self::materialization_call(state, move |port| {
-                            port.cancel_cleanup(&cleanup)
-                        })
-                        .await
-                        {
-                            failures.push(error);
+                    // Keep old human-readable cleanup output for the legacy UI,
+                    // alongside the exact independent port/journal error objects.
+                    let cleanup_message = (!failures.is_empty()).then(|| {
+                        failures
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    });
+                    return Err(match result {
+                        Err(crate::state::ReplaceIfVersionError::State(
+                            crate::state::error::StateChangedError::StateCasMismatch {
+                                expected,
+                                actual,
+                            },
+                        )) => {
+                            if failures.is_empty() {
+                                ProfilesError::VersionConflict {
+                                    candidate_snapshot_id: None,
+                                    expected: *expected.as_ref(),
+                                    actual: *actual.as_ref(),
+                                }
+                            } else {
+                                ProfilesError::ConflictCleanup {
+                                    candidate_snapshot_id: None,
+                                    expected: *expected.as_ref(),
+                                    actual: *actual.as_ref(),
+                                    cleanup: cleanup_message.clone().unwrap_or_default(),
+                                    cleanup_failures: failures,
+                                }
+                            }
                         }
-                    }
-                }
-                // Keep old human-readable cleanup output for the legacy UI,
-                // alongside the exact independent port/journal error objects.
-                let cleanup_message = (!failures.is_empty()).then(|| {
-                    failures
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                });
-                return Err(match result {
-                    Err(crate::state::ReplaceIfVersionError::State(
-                        crate::state::error::StateChangedError::StateCasMismatch {
-                            expected,
-                            actual,
+                        Err(source) => ProfilesError::SourceTransaction {
+                            candidate_snapshot_id: None,
+                            reason: Self::commit_failure_reason(&source),
+                            source,
+                            cleanup: cleanup_message,
+                            cleanup_failures: failures,
                         },
-                    )) => {
-                        if failures.is_empty() {
-                            ProfilesError::VersionConflict {
-                                expected: *expected.as_ref(),
-                                actual: *actual.as_ref(),
-                            }
-                        } else {
-                            ProfilesError::ConflictCleanup {
-                                expected: *expected.as_ref(),
-                                actual: *actual.as_ref(),
-                                cleanup: cleanup_message.clone().unwrap_or_default(),
-                                cleanup_failures: failures,
-                            }
-                        }
-                    }
-                    Err(source) => ProfilesError::SourceTransaction {
-                        reason: Self::commit_failure_reason(&source),
-                        source,
-                        cleanup: cleanup_message,
-                        cleanup_failures: failures,
-                    },
-                    Ok(ReplaceIfVersionResult::Conflict { actual_version }) => {
-                        if failures.is_empty() {
-                            ProfilesError::VersionConflict {
-                                expected: *expected_version.as_ref(),
-                                actual: *actual_version.as_ref(),
-                            }
-                        } else {
-                            ProfilesError::ConflictCleanup {
-                                expected: *expected_version.as_ref(),
-                                actual: *actual_version.as_ref(),
-                                cleanup: cleanup_message.clone().unwrap_or_default(),
-                                cleanup_failures: failures,
+                        Ok(ReplaceIfVersionResult::Conflict { actual_version }) => {
+                            if failures.is_empty() {
+                                ProfilesError::VersionConflict {
+                                    candidate_snapshot_id: None,
+                                    expected: *expected_version.as_ref(),
+                                    actual: *actual_version.as_ref(),
+                                }
+                            } else {
+                                ProfilesError::ConflictCleanup {
+                                    candidate_snapshot_id: None,
+                                    expected: *expected_version.as_ref(),
+                                    actual: *actual_version.as_ref(),
+                                    cleanup: cleanup_message.clone().unwrap_or_default(),
+                                    cleanup_failures: failures,
+                                }
                             }
                         }
-                    }
-                    Ok(ReplaceIfVersionResult::Replaced) => unreachable!(),
-                });
+                        Ok(ReplaceIfVersionResult::Replaced) => unreachable!(),
+                    });
+                }
             }
-        }
-        #[cfg(feature = "e2e")]
-        tracing::warn!(target: "chimera::e2e_profile", stage = "file_commit_source_published", "Profile source transaction stage");
-        let version = *state.manager.snapshot_handle().load().version.as_ref();
-        let touched = match &affects {
-            AffectsRule::Touched(uid) => Some(uid),
-            _ => created.as_ref(),
-        };
-        let receipt = state.mutations.source_committed(
-            version,
-            !source_only,
-            (!source_only).then_some(operation),
-            Self::changed_files(&before, &candidate, touched),
-        );
-        let runtime_degradations = Vec::new();
-        let snapshot = Arc::new(candidate);
-        #[cfg(feature = "e2e")]
-        tracing::warn!(target: "chimera::e2e_profile", stage = "file_commit_reconcile_start", "Profile source transaction stage");
-        Self::reconcile_committed(myself, state, &snapshot).await;
-        #[cfg(feature = "e2e")]
-        tracing::warn!(target: "chimera::e2e_profile", stage = "file_commit_reconcile_finished", "Profile source transaction stage");
-        let mut degradations = Vec::new();
-        if let Some(prepared) = prepared {
-            if let Err(error) =
-                Self::materialization_call(state, move |port| port.complete(&prepared)).await
-            {
-                degradations.push(ProfileDegradation {
-                    phase: ProfileDegradationPhase::Reconcile,
-                    code: ProfileDegradationCode::MaterializationDeferred,
-                    message: format!("materialization completion deferred: {error}"),
-                });
+            #[cfg(feature = "e2e")]
+            tracing::warn!(target: "chimera::e2e_profile", stage = "file_commit_source_published", "Profile source transaction stage");
+            let version = *state.manager.snapshot_handle().load().version.as_ref();
+            let touched = match &affects {
+                AffectsRule::Touched(uid) => Some(uid),
+                _ => created.as_ref(),
+            };
+            let receipt = state.mutations.source_committed(
+                version,
+                !source_only,
+                (!source_only).then_some(operation),
+                Self::changed_files(&before, &candidate, touched),
+            );
+            let runtime_degradations = Vec::new();
+            let snapshot = Arc::new(candidate);
+            #[cfg(feature = "e2e")]
+            tracing::warn!(target: "chimera::e2e_profile", stage = "file_commit_reconcile_start", "Profile source transaction stage");
+            Self::reconcile_committed(myself, state, &snapshot).await;
+            #[cfg(feature = "e2e")]
+            tracing::warn!(target: "chimera::e2e_profile", stage = "file_commit_reconcile_finished", "Profile source transaction stage");
+            let mut degradations = Vec::new();
+            if let Some(prepared) = prepared {
+                if let Err(error) =
+                    Self::materialization_call(state, move |port| port.complete(&prepared)).await
+                {
+                    degradations.push(ProfileDegradation {
+                        phase: ProfileDegradationPhase::Reconcile,
+                        code: ProfileDegradationCode::MaterializationDeferred,
+                        message: format!("materialization completion deferred: {error}"),
+                    });
+                }
             }
+            if let Some(cleanup) = cleanup {
+                degradations.extend(Self::finish_cleanup(state, cleanup, &snapshot).await);
+            }
+            Ok(CommitReport {
+                affects_current: Self::evaluate_affects(&affects, &before, &snapshot),
+                snapshot,
+                degradations,
+                receipt,
+                runtime_degradations,
+                created,
+            })
+        }.await;
+        match outcome {
+            Ok(value) => Ok(value),
+            Err(error) => Err(pass.keep_for(error).await),
         }
-        if let Some(cleanup) = cleanup {
-            degradations.extend(Self::finish_cleanup(state, cleanup, &snapshot).await);
-        }
-        Ok(CommitReport {
-            affects_current: Self::evaluate_affects(&affects, &before, &snapshot),
-            snapshot,
-            degradations,
-            receipt,
-            runtime_degradations,
-            created,
-        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2519,7 +2625,11 @@ impl Actor for ProfilesActor {
                 if let Some(expected) = expected_version
                     && expected != actual
                 {
-                    let _ = reply.send(Err(ProfilesError::VersionConflict { expected, actual }));
+                    let _ = reply.send(Err(ProfilesError::VersionConflict {
+                        candidate_snapshot_id: None,
+                        expected,
+                        actual,
+                    }));
                     return Ok(());
                 }
                 let current = Self::current_state(state);
@@ -3124,6 +3234,7 @@ mod tests {
         use chimera_core_manager::CoreErrorKind;
         let refusal =
             ProfilesActor::runtime_gate_failure(Arc::new(RuntimeError::CoreRejectedConfig {
+                candidate_snapshot_id: None,
                 core_kind: Some(CoreErrorKind::ConfigCheckFailed),
                 message: "invalid proposed YAML".into(),
             }));
@@ -3148,6 +3259,7 @@ mod tests {
 
         let unavailable =
             ProfilesActor::runtime_gate_failure(Arc::new(RuntimeError::CheckUnavailable {
+                candidate_snapshot_id: None,
                 reason: RuntimeCheckUnavailable::Backend {
                     kind: Some(CoreErrorKind::BackendUnavailable),
                     retryable: true,
@@ -3167,7 +3279,8 @@ mod tests {
                     kind: Some(CoreErrorKind::BackendUnavailable),
                     retryable: true,
                     ..
-                }
+                },
+                ..
             }
         ));
     }
@@ -3200,6 +3313,7 @@ mod tests {
     #[test]
     fn unknown_validator_error_does_not_forge_an_explicit_core_rejection() {
         let error = ProfilesActor::runtime_gate_failure(Arc::new(RuntimeError::CheckUnavailable {
+            candidate_snapshot_id: None,
             reason: RuntimeCheckUnavailable::Other {
                 reason: "candidate input resolver could not be reached".into(),
             },
@@ -3269,6 +3383,7 @@ mod tests {
             let reason = ProfilesActor::commit_failure_reason(&source);
             assert_eq!(reason, Some(expected));
             let failure = ProfilesError::SourceTransaction {
+                candidate_snapshot_id: None,
                 reason,
                 source,
                 cleanup: None,
@@ -3309,6 +3424,7 @@ mod tests {
         assert!(retained.resource.as_ref().unwrap().is::<ProfileFileError>());
         assert!(retained.cleanup.as_ref().unwrap().is::<ProfileFileError>());
         let refused = ProfilesError::SourceTransaction {
+            candidate_snapshot_id: None,
             source,
             reason,
             cleanup: None,
@@ -3336,6 +3452,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("; ");
         let conflict = ProfilesError::ConflictCleanup {
+            candidate_snapshot_id: None,
             expected: 3,
             actual: 4,
             cleanup: combined.clone(),
@@ -3371,6 +3488,7 @@ mod tests {
         assert_eq!(wire["errors"][0]["CurrentNotFound"], "missing");
 
         let conflict = ProfilesError::ConflictCleanup {
+            candidate_snapshot_id: None,
             expected: 10,
             actual: 11,
             cleanup: "staging recovery needs reconciliation".into(),
@@ -3401,6 +3519,7 @@ mod tests {
             context,
             operation,
             source,
+            ..
         } = &error
         else {
             panic!("typed ProfileFileError must survive the materialization boundary");

@@ -95,7 +95,11 @@ impl RuntimeGateVerdict {
                     },
                 ),
             };
-            RuntimeError::CoreRejectedConfig { core_kind, message }
+            RuntimeError::CoreRejectedConfig {
+                candidate_snapshot_id: None,
+                core_kind,
+                message,
+            }
         } else {
             let reason = match detailed.map(|failure| &failure.outcome) {
                 Some(RuntimeCheckOutcome::Unavailable(RuntimeCheckUnavailable::Backend {
@@ -137,7 +141,10 @@ impl RuntimeGateVerdict {
                     },
                 },
             };
-            RuntimeError::CheckUnavailable { reason }
+            RuntimeError::CheckUnavailable {
+                candidate_snapshot_id: None,
+                reason,
+            }
         }
     }
 }
@@ -443,7 +450,8 @@ mod tests {
                     retryable: true,
                     kind: Some(CoreErrorKind::BackendUnavailable),
                     ..
-                }
+                },
+                ..
             }
         ));
         for skipped in [

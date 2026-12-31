@@ -564,6 +564,12 @@ impl CoreLifecyclePort for LegacyCoreBridge {
         self.facade().promoted_runtime_snapshot()
     }
 
+    fn candidate_context(
+        &self,
+    ) -> Option<chimera_core::client::reconciler::apply::CandidateContext> {
+        self.facade().candidate_context()
+    }
+
     fn pending_runtime_product_target(&self) -> Option<String> {
         self.facade().pending_runtime_product_target()
     }

@@ -72,6 +72,7 @@ mod tests {
     fn runtime_refusal_and_missing_verdict_keep_distinct_ref_kinds() {
         let refused = CommitAborted::RuntimeRefused {
             errors: vec![Arc::new(RuntimeError::CoreRejectedConfig {
+                candidate_snapshot_id: None,
                 core_kind: None,
                 message: "candidate was rejected".into(),
             })],
@@ -84,6 +85,7 @@ mod tests {
 
         let failed = CommitAborted::RuntimeFailed {
             errors: vec![Arc::new(RuntimeError::CheckUnavailable {
+                candidate_snapshot_id: None,
                 reason: RuntimeCheckUnavailable::CandidateUnavailable {
                     reason: "profile file cannot be read".into(),
                 },

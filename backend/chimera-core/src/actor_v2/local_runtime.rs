@@ -1497,6 +1497,13 @@ impl LocalRuntimeHost {
         self.lifecycle.snapshot().promoted
     }
 
+    pub fn candidate_context(&self) -> Option<crate::client::reconciler::apply::CandidateContext> {
+        Some(crate::client::reconciler::apply::CandidateContext {
+            build: self.inputs.runtime_build.clone(),
+            lifecycle: self.lifecycle.clone(),
+        })
+    }
+
     pub fn pending_runtime_product_target(&self) -> Option<String> {
         let (receipt, _) = self.lifecycle.pending_confirmed_product()?;
         receipt.target.clone()

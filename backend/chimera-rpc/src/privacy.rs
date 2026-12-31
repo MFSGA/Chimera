@@ -348,7 +348,7 @@ pub(crate) fn project_runtime_error(error: &RuntimeError) -> PublicRuntimeError 
     match error {
         RuntimeError::ShuttingDown => PublicRuntimeError::ShuttingDown,
         RuntimeError::OwnerUnresponsive { .. } => PublicRuntimeError::OwnerUnresponsive,
-        RuntimeError::ApplyRuntime { failure } => PublicRuntimeError::ApplyRuntime {
+        RuntimeError::ApplyRuntime { failure, .. } => PublicRuntimeError::ApplyRuntime {
             core_kind: failure.kind,
         },
         RuntimeError::StopCore { failure } => PublicRuntimeError::StopCore {
@@ -396,7 +396,7 @@ pub(crate) fn project_runtime_error(error: &RuntimeError) -> PublicRuntimeError 
         RuntimeError::ResolvePort { source } => PublicRuntimeError::ResolvePort {
             source: project_port_resolve_error(source),
         },
-        RuntimeError::ResolveCoreBinary { source } => {
+        RuntimeError::ResolveCoreBinary { source, .. } => {
             let core = match source {
                 chimera_contracts::core_spec::CoreSpecError::FindCoreBinary { core, .. } => *core,
                 chimera_contracts::core_spec::CoreSpecError::InvalidPath { .. } => {
@@ -430,11 +430,11 @@ pub(crate) fn project_runtime_error(error: &RuntimeError) -> PublicRuntimeError 
                 core_kind: *core_kind,
             }
         }
-        RuntimeError::CheckUnavailable { reason } => PublicRuntimeError::CheckUnavailable {
+        RuntimeError::CheckUnavailable { reason, .. } => PublicRuntimeError::CheckUnavailable {
             reason: project_check_unavailable(reason),
         },
         RuntimeError::CoreRolledBack { .. } => PublicRuntimeError::CoreRolledBack,
-        RuntimeError::SubmissionUnobserved { failure } => {
+        RuntimeError::SubmissionUnobserved { failure, .. } => {
             PublicRuntimeError::SubmissionUnobserved {
                 core_kind: failure.kind,
             }
@@ -461,6 +461,7 @@ mod tests {
                     phase: DegradationPhase::RuntimeApply,
                     reason: DegradationReason::RuntimeDeferred {
                         cause: Arc::new(RuntimeError::ApplyRuntime {
+                            candidate_snapshot_id: None,
                             failure: CoreFailure {
                                 kind: None,
                                 message: "private-token".into(),
@@ -580,6 +581,7 @@ mod tests {
     #[test]
     fn public_error_uses_typed_cause_through_context_without_leaking_text() {
         let error = anyhow::Error::new(RuntimeError::CheckUnavailable {
+            candidate_snapshot_id: None,
             reason: RuntimeCheckUnavailable::NoEndpoint {
                 reason: "private-endpoint".into(),
             },

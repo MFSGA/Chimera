@@ -1114,6 +1114,14 @@ impl CoreFacade {
         self.manager.promoted_runtime_snapshot()
     }
 
+    pub(crate) fn candidate_context(
+        &self,
+    ) -> Option<chimera_core::client::reconciler::apply::CandidateContext> {
+        self.local_runtime
+            .as_ref()
+            .and_then(|runtime| runtime.candidate_context())
+    }
+
     pub(crate) fn pending_runtime_product_target(&self) -> Option<String> {
         self.local_runtime
             .as_ref()

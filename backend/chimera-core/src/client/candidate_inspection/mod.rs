@@ -20,8 +20,9 @@ use chimera_config::{
 use chimera_profile_transform::BuildCandidate;
 
 #[cfg(test)]
-pub(in crate::client) use store::{CandidateFiles, Retention};
-pub(in crate::client) use store::{CandidateStore, TempCandidateFiles};
+pub(in crate::client) use store::CandidateFiles;
+pub use store::CandidateStore;
+pub(in crate::client) use store::{Retention, TempCandidateFiles};
 
 use super::{
     runtime::{RuntimeRevision, RuntimeSnapshot},

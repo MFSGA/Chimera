@@ -7,7 +7,7 @@ use chimera_runtime_values::{candidate::CandidateSnapshotId, runtime_error::Runt
 use crate::actor_v2::CoreClient;
 use chimera_config::runtime::executor::PipelineHalt;
 /// A candidate kept after a failed change, as the inspection viewer shows it.
-#[derive(Debug, Clone, Serialize, specta::Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct CandidateInspection {
     /// `snapshot_id` is the candidate's ID; `final_id` is its built document,
     /// or the last step a stopped build completed.
@@ -19,7 +19,7 @@ pub struct CandidateInspection {
 }
 
 /// How far a kept candidate got; the error that names it says what failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum CandidateStage {
     /// The build of a change that did not take effect.

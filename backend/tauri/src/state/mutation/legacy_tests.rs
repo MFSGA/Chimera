@@ -116,6 +116,7 @@ impl MutationCoordinator {
     pub(crate) fn runtime_gate(&self) -> Result<Arc<dyn RuntimeGate>, Arc<RuntimeError>> {
         match self.connection.borrow().clone() {
             Connection::Pending => Err(Arc::new(RuntimeError::CheckUnavailable {
+                candidate_snapshot_id: None,
                 reason: RuntimeCheckUnavailable::NotChecked {
                     reason: "Profiles RuntimeGate is not ready".into(),
                 },
@@ -128,6 +129,7 @@ impl MutationCoordinator {
                 .unwrap_or_else(|| Arc::new(IsolatedRuntimeGate))),
             Connection::Ready(_) => self.runtime_gate.get().cloned().ok_or_else(|| {
                 Arc::new(RuntimeError::CheckUnavailable {
+                    candidate_snapshot_id: None,
                     reason: RuntimeCheckUnavailable::NotChecked {
                         reason: "Profiles RuntimeGate is unavailable".into(),
                     },

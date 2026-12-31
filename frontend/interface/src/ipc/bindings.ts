@@ -114,6 +114,14 @@ export const commands = {
     typedError<RuntimeInspectionContent, string>(
       __TAURI_INVOKE('inspect_runtime_node', { snapshotId, nodeId }),
     ),
+  inspectCandidateRuntime: (snapshotId: string) =>
+    typedError<CandidateInspection, string>(
+      __TAURI_INVOKE('inspect_candidate_runtime', { snapshotId }),
+    ),
+  inspectCandidateNode: (snapshotId: string, nodeId: number) =>
+    typedError<RuntimeInspectionContent, string>(
+      __TAURI_INVOKE('inspect_candidate_node', { snapshotId, nodeId }),
+    ),
   getPostprocessingOutput: () =>
     typedError<PostProcessingOutput, string>(
       __TAURI_INVOKE('get_postprocessing_output'),
@@ -1686,6 +1694,33 @@ export type Bytes = {
   upload: number;
   download: number;
 };
+
+/**  A candidate kept after a failed change, as the inspection viewer shows it. */
+export type CandidateInspection = {
+  /**
+   *  `snapshot_id` is the candidate's ID; `final_id` is its built document,
+   *  or the last step a stopped build completed.
+   */
+  inspection: RuntimeInspection;
+  /**
+   *  Which step a stopped build could not run, which has no node, and
+   *  why. `None` when the build finished.
+   */
+  halted: PipelineHalt | null;
+  stage: CandidateStage;
+};
+
+/**  How far a kept candidate got; the error that names it says what failed. */
+export type CandidateStage =
+  /**  The build of a change that did not take effect. */
+  | 'built'
+  /**
+   *  The core accepted it in a check, and then the source did not commit
+   *  the change.
+   */
+  | 'prechecked'
+  /**  It took effect, but the files derived from it were not published. */
+  | 'applied_unpublished';
 
 /**
  *  Typed application-owned subset of the legacy `verge.yaml` schema.
@@ -3813,6 +3848,21 @@ export type Grant =
       role?: never;
     });
 
+/**
+ *  The step a stopped pipeline could not complete. It has no node, so this
+ *  is what names it.
+ */
+export type HaltedStep =
+  /**
+   *  Reading a config profile: the selected one, or a composition's base
+   *  or member.
+   */
+  | { kind: 'profile'; profile_id: ProfileId }
+  /**  A transform profile, scoped to a profile or global. */
+  | { kind: 'transform'; profile_id: ProfileId }
+  /**  A built-in transform. */
+  | { kind: 'builtin_transform'; name: string };
+
 /**  HTTP listener settings. */
 export type HttpAccessConfig = {
   /**  Master switch. Off by default. */
@@ -4681,6 +4731,7 @@ export type OpenLogs = {
 };
 
 export type OperationStatus = {
+  candidate_snapshot_id: string | null;
   operation_id: string;
   domain: string;
   outcome: string;
@@ -4815,6 +4866,13 @@ export type PendingDeepLinkEntry = {
 export type Permission = {
   resource: Resource;
   access: Access;
+};
+
+/**  Where and why a stopped build stopped. */
+export type PipelineHalt = {
+  /**  `None` when no step can be named, such as for an internal error. */
+  step: HaltedStep | null;
+  reason: string;
 };
 
 export type PortStrategy = {
@@ -6010,6 +6068,7 @@ export type RuntimeCommitStatus =
   | 'recovery_required';
 
 export type RuntimeConvergence = {
+  candidate_snapshot_id: string | null;
   health: ConvergenceHealth;
   operation_id: string | null;
   message: string | null;

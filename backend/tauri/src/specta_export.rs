@@ -139,6 +139,8 @@ macro_rules! command_list {
             crate::ipc::inspect_runtime,
             crate::ipc::inspect_applied_runtime,
             crate::ipc::inspect_runtime_node,
+            crate::ipc::inspect_candidate_runtime,
+            crate::ipc::inspect_candidate_node,
             crate::ipc::get_postprocessing_output,
             crate::ipc::system::os::flush_system_dns_cache,
             crate::ipc::probe_network,

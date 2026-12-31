@@ -313,6 +313,39 @@ pub async fn inspect_runtime_node(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn inspect_candidate_runtime(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+    snapshot_id: chimera_runtime_values::candidate::CandidateSnapshotId,
+) -> Result<chimera_core::client::runtime_inspection::CandidateInspection> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "inspect_candidate_runtime",
+            serde_json::json!({"snapshotId": snapshot_id}),
+        )
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn inspect_candidate_node(
+    client: State<'_, ChimeraClient>,
+    window: tauri::Window,
+    snapshot_id: chimera_runtime_values::candidate::CandidateSnapshotId,
+    node_id: u32,
+) -> Result<RuntimeInspectionContent> {
+    Ok(client
+        .call_shared_rpc(
+            window.label(),
+            "inspect_candidate_node",
+            serde_json::json!({"snapshotId": snapshot_id, "nodeId": node_id}),
+        )
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn probe_network(request: NetworkProbeRequest) -> StdResult<NetworkProbeResult, String> {
     crate::network_probe::execute_user_target(request)
         .await

@@ -47,6 +47,29 @@ pub struct RuntimePreparation {
 }
 
 impl RuntimePreparation {
+    pub(super) fn candidates(
+        &self,
+    ) -> Option<Arc<crate::client::candidate_inspection::CandidateStore>> {
+        self.builder.candidates()
+    }
+    pub(super) async fn keep(
+        &self,
+        error: RuntimeError,
+        snapshot: &super::super::runtime::RuntimeSnapshot,
+    ) -> RuntimeError {
+        if !error.carries_candidate_snapshot_id() || error.candidate_snapshot_id().is_some() {
+            return error;
+        }
+        let Some(store) = self.candidates() else {
+            return error;
+        };
+        let evidence = super::super::candidate_inspection::CandidateEvidence::of_snapshot(snapshot);
+        match store.save(evidence).await {
+            Some(id) => error.with_candidate_snapshot_id(id),
+            None => error,
+        }
+    }
+
     /// Require one live Core-owned session at construction: there is no
     /// fall-back per-builder revision allocator or disconnected port cache.
     pub fn new(

@@ -199,12 +199,15 @@ impl ApplicationActor {
             "application owner is shutting down"
         );
         let current = state.manager.snapshot_handle().load();
-        anyhow::ensure!(
-            *current.version.as_ref() == expected_version,
-            "application config version conflict: expected {}, actual {}",
-            expected_version,
-            current.version.as_ref()
-        );
+        if *current.version.as_ref() != expected_version {
+            let error = anyhow::anyhow!(
+                "application config version conflict: expected {}, actual {}",
+                expected_version,
+                current.version.as_ref()
+            );
+            drop(current);
+            return Err(CheckedReceipt::failed(receipt, error).await);
+        }
         let (next, mirror) = prepared.into_parts();
         let reaches_runtime = impact::reaches_runtime(&current.state, &next, &[]);
         anyhow::ensure!(
@@ -237,19 +240,17 @@ impl ApplicationActor {
                 Ok(snapshot)
             }
             result => {
-                // Dropping the checked receipt cancels the precise proposal.
-                drop(receipt);
-                match result {
-                    Ok(ReplaceIfVersionResult::Conflict { actual_version }) => anyhow::bail!(
+                let error = match result {
+                    Ok(ReplaceIfVersionResult::Conflict { actual_version }) => anyhow::anyhow!(
                         "application config version conflict: expected {}, actual {}",
                         expected_version,
                         actual_version.as_ref()
                     ),
-                    Err(error) => {
-                        Err(error).context("failed to persist checked application config")
-                    }
+                    Err(error) => anyhow::Error::new(error)
+                        .context("failed to persist checked application config"),
                     Ok(ReplaceIfVersionResult::Replaced) => unreachable!(),
-                }
+                };
+                Err(CheckedReceipt::failed(receipt, error).await)
             }
         }
     }

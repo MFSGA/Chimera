@@ -35,6 +35,7 @@ pub type CoreSpecResolver = crate::client::core_spec::CoreSpecResolver;
 pub struct RuntimeBuildService {
     content: Arc<dyn ProfileContentSource + Send + Sync>,
     core_specs: Arc<CoreSpecResolver>,
+    pub(super) attempts: tokio::sync::Mutex<super::reconciler::apply::CandidateAttempts>,
     pub(super) candidates: Arc<CandidateStore>,
     paths: runtime::RuntimePaths,
     scripts: Arc<ScriptRunnerFactory>,
@@ -161,12 +162,16 @@ impl RuntimeBuildService {
         paths: runtime::RuntimePaths,
         scripts: Arc<ScriptRunnerFactory>,
     ) -> Self {
+        let candidates = Arc::new(CandidateStore::new(Arc::new(TempCandidateFiles::new(
+            &paths.inspection_cache,
+        ))));
         Self {
             content,
             core_specs,
-            candidates: Arc::new(CandidateStore::new(Arc::new(TempCandidateFiles::new(
-                &paths.inspection_cache,
-            )))),
+            attempts: tokio::sync::Mutex::new(super::reconciler::apply::CandidateAttempts::new(
+                candidates.clone(),
+            )),
+            candidates,
             paths,
             scripts,
             final_artifact_policy: FinalArtifactPolicy::default(),
@@ -261,6 +266,9 @@ impl RuntimeBuildService {
 
 #[async_trait]
 impl RuntimeBuildPort for RuntimeBuildService {
+    fn candidates(&self) -> Option<Arc<CandidateStore>> {
+        Some(self.candidates.clone())
+    }
     async fn capture_content(
         &self,
         profiles: &chimera_config::profile::Profiles,
