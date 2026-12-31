@@ -136,10 +136,9 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
                 | Command::ReconcileSource
                 | Command::ScriptStorageCommitted { .. }
                 | Command::RecoverCore
-                | Command::RetryDeferredProfiles { .. }
-                | Command::ReconcileProfiles { .. } => true,
+                | Command::RetryDeferredProfiles { .. } => true,
                 #[cfg(any(test, feature = "test-support"))]
-                Command::SelectCore(_) => true,
+                Command::SelectCore(_) | Command::ReconcileProfiles { .. } => true,
                 Command::PatchApplicationConfig {
                     patch,
                     service_connected,

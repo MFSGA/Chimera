@@ -78,6 +78,7 @@ impl CoreLifecycleWorkflow {
             .await?
         {
             ApplicationPatchCommit::Settled(result) => Ok(result),
+            #[cfg(any(test, feature = "test-support"))]
             ApplicationPatchCommit::LegacyFixture {
                 committed_version,
                 expected_sources,
@@ -167,28 +168,36 @@ impl CoreLifecycleWorkflow {
                 .map(|()| None)
                 .map_err(anyhow::Error::new);
         }
-        anyhow::ensure!(
-            self.allow_legacy_fixture,
-            "Application preflight requires the installed production CandidateCheck"
-        );
-        // Isolated legacy workflow tests have no canonical runtime session.
-        crate::client::reconciler::legacy_check::check_domain_candidate(
-            self.core.as_ref(),
-            self.application.snapshot().state,
-            self.clash.snapshot().state,
-            self.profiles
-                .as_ref()
-                .expect("checked Profiles availability"),
-            self.content_reader.as_ref(),
-            candidate,
-            service_connected,
-            self.profiles_dir.as_ref(),
-        )
-        .await
-        .map(|()| None)
-        .map_err(anyhow::Error::new)
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            anyhow::bail!("Application preflight requires the installed production CandidateCheck")
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            anyhow::ensure!(
+                self.allow_legacy_fixture,
+                "Application preflight requires the installed production CandidateCheck"
+            );
+            // Isolated legacy workflow tests have no canonical runtime session.
+            crate::client::reconciler::legacy_check::check_domain_candidate(
+                self.core.as_ref(),
+                self.application.snapshot().state,
+                self.clash.snapshot().state,
+                self.profiles
+                    .as_ref()
+                    .expect("checked Profiles availability"),
+                self.content_reader.as_ref(),
+                candidate,
+                service_connected,
+                self.profiles_dir.as_ref(),
+            )
+            .await
+            .map(|()| None)
+            .map_err(anyhow::Error::new)
+        }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn reconcile_application(
         &self,
         app: ChimeraAppConfig,
@@ -223,6 +232,7 @@ impl CoreLifecycleWorkflow {
             .await
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn legacy_retry_deferred_profiles(
         &self,
         inputs: RuntimeInputs,
@@ -356,9 +366,13 @@ impl CoreLifecycleWorkflow {
                 )
                 .into(),
             )
-        } else if self.allow_legacy_fixture {
-            self.reconcile_application(app, service_connected).await
         } else {
+            #[cfg(any(test, feature = "test-support"))]
+            if self.allow_legacy_fixture {
+                let result = self.reconcile_application(app, service_connected).await;
+                self.refresh_service_recovery_host().await;
+                return result;
+            }
             Err(
                 crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
                     "startup requires the installed Reconciler preparation session",

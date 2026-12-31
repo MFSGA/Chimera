@@ -64,11 +64,29 @@ impl CoreLifecycleWorkflow {
         }
 
         transition.confirm_ready(ready_timeout).await?;
-        if self.recovery_incomplete() {
-            self.adopt_ready_service().await?;
-        }
-        if self.progress.lock().stopped(app) {
+        let app = &self.application.load().state;
+        if !app.enable_service_mode || self.progress.lock().stopped(app) {
             return Ok(());
+        }
+        // A prepared apply never switches hosts. Complete the handoff under
+        // this daemon lease, without starting a second daemon operation.
+        let local = self.router.as_ref().is_some_and(|router| {
+            router.status().host == chimera_contracts::execution_host::ExecutionHost::Local
+        });
+        if local {
+            let (service, generation) = self.service_evidence().await;
+            anyhow::ensure!(
+                matches!(service, ServiceEvidence::CoreStopped { ready: true, .. })
+                    && self.service_usable(service.phase(), generation) == Some(true),
+                "Service handoff requires a ready daemon with a stopped Core"
+            );
+            let app = &self.application.load().state;
+            if !app.enable_service_mode || self.progress.lock().stopped(app) {
+                return Ok(());
+            }
+        }
+        if local || self.recovery_incomplete() {
+            self.adopt_ready_service().await?;
         }
         let before = self.core_status().await?;
         if !matches!(before.state, CoreState::Running) || before.run_type != RunType::Service {

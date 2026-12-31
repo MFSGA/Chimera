@@ -1271,3 +1271,19 @@ are the acceptance checks, without starting the system service.
 Independent review found no blocker. Offline locked all-feature test
 compilation and chimera-core --lib filters ref_recovery_budget,
 failed_generation_does_not_convert and ref_effective_host passed (3).
+
+### Prepared-only Core submissions
+
+Ref core_lifecycle/ports.rs has no inline profile apply. Restrict
+reconcile_with_profile_source, validate_profile_runtime, ReconcileProfiles
+and raw profile dispatch to fixtures in the shared ports, actor and Tauri
+facade. Production requires the checked gate and willing owner. An
+unavailable candidate remains waiting. During review the Local to Service
+path still depended on implicit selection in the old adapter. Start and
+Restart now check the ready generation and stopped Core and adopt under
+the transition lease before prepared apply, with a run-intent recheck.
+The separate lease remains until the desktop platform helper is retired.
+No change to the legacy UI. Re-review found no blocker. Native compilation
+passed. Four all-feature chimera --lib fixtures passed (service_startup_submits_one_prepared_core_only,
+desktop_service_commands_share, service_control_commands_share,
+service_handoff_lease_failure). No live daemon transition was exercised.

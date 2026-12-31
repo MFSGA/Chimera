@@ -84,6 +84,7 @@ impl CoreLifecycleWorkflow {
         }
         let clash = self.clash.snapshot().state;
         let app = self.application.snapshot().state;
+        #[cfg(any(test, feature = "test-support"))]
         let target_core = app.core;
         if let Some(before) = self.convergence_profiles_version() {
             // Capture both the authoritative committed document and its managed
@@ -149,21 +150,31 @@ impl CoreLifecycleWorkflow {
                             match route_committed_prepared(ref_apply, prepared) {
                                 CommittedPreparedDispatch::Observed(result) => result,
                                 CommittedPreparedDispatch::LegacyRecovery => {
-                                    // Only a missing/unproven legacy S3/S4
-                                    // plan may use inline Core reconciliation.
-                                    self.progress.lock().invalidate_selection();
-                                    let (app, clash, current, content) = inputs.into_parts()?;
-                                    self.core
-                                        .as_ref()
-                                        .reconcile_with_profile_source(
-                                            clash,
-                                            app.core,
-                                            run_type,
-                                            Some((current, app, content)),
-                                            Some(target.clone()),
-                                            false,
+                                    #[cfg(not(any(test, feature = "test-support")))]
+                                    {
+                                        Err(OwnershipTransitionPending::waiting(
+                                            "committed runtime requires a prepared candidate",
                                         )
-                                        .await
+                                        .into())
+                                    }
+                                    #[cfg(any(test, feature = "test-support"))]
+                                    {
+                                        // Only a missing/unproven legacy S3/S4
+                                        // plan may use inline Core reconciliation.
+                                        self.progress.lock().invalidate_selection();
+                                        let (app, clash, current, content) = inputs.into_parts()?;
+                                        self.core
+                                            .as_ref()
+                                            .reconcile_with_profile_source(
+                                                clash,
+                                                app.core,
+                                                run_type,
+                                                Some((current, app, content)),
+                                                Some(target.clone()),
+                                                false,
+                                            )
+                                            .await
+                                    }
                                 }
                             }
                         }
@@ -194,53 +205,63 @@ impl CoreLifecycleWorkflow {
             }
             applied
         } else {
-            let run_type = self.committed_run_type(&app, trigger).await?;
-            let target = self.startup_target_identity().await?;
-            let execution_host = match run_type {
-                RunType::Service => ExecutionHost::Service,
-                RunType::Normal | RunType::Elevated => ExecutionHost::Local,
-            };
-            let planned = self
-                .planned_committed_round(operation_id, &target, execution_host, trigger)
-                .await?;
-            let handled_by_plan = matches!(&planned, CommittedRound::Settled(_));
-            let result = match planned {
-                CommittedRound::Settled(result) => {
-                    self.progress.lock().invalidate_selection();
-                    result
-                }
-                CommittedRound::Apply | CommittedRound::LegacyRecovery => {
-                    let admitted = self.progress.lock().allow(&target, execution_host, trigger);
-                    match admitted {
-                        Ok(()) => {
-                            self.progress.lock().invalidate_selection();
-                            self.progress.lock().stage(target.clone(), execution_host);
-                            self.core
-                                .as_ref()
-                                .reconcile_with_profile_source(
-                                    clash,
-                                    target_core,
-                                    run_type,
-                                    None,
-                                    None,
-                                    false,
-                                )
+            #[cfg(not(any(test, feature = "test-support")))]
+            {
+                Err(OwnershipTransitionPending::waiting(
+                    "committed runtime requires the Profiles owner",
+                )
+                .into())
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                let run_type = self.committed_run_type(&app, trigger).await?;
+                let target = self.startup_target_identity().await?;
+                let execution_host = match run_type {
+                    RunType::Service => ExecutionHost::Service,
+                    RunType::Normal | RunType::Elevated => ExecutionHost::Local,
+                };
+                let planned = self
+                    .planned_committed_round(operation_id, &target, execution_host, trigger)
+                    .await?;
+                let handled_by_plan = matches!(&planned, CommittedRound::Settled(_));
+                let result = match planned {
+                    CommittedRound::Settled(result) => {
+                        self.progress.lock().invalidate_selection();
+                        result
+                    }
+                    CommittedRound::Apply | CommittedRound::LegacyRecovery => {
+                        let admitted = self.progress.lock().allow(&target, execution_host, trigger);
+                        match admitted {
+                            Ok(()) => {
+                                self.progress.lock().invalidate_selection();
+                                self.progress.lock().stage(target.clone(), execution_host);
+                                self.core
+                                    .as_ref()
+                                    .reconcile_with_profile_source(
+                                        clash,
+                                        target_core,
+                                        run_type,
+                                        None,
+                                        None,
+                                        false,
+                                    )
+                                    .await
+                            }
+                            Err(previous_refusal) => Err(previous_refusal.into()),
+                        }
+                    }
+                };
+                if execution_host == ExecutionHost::Service && !handled_by_plan {
+                    match result {
+                        Ok(()) => Ok(()),
+                        Err(refusal) => {
+                            self.fallback_after_service_refusal(operation_id, &target, refusal)
                                 .await
                         }
-                        Err(previous_refusal) => Err(previous_refusal.into()),
                     }
+                } else {
+                    result
                 }
-            };
-            if execution_host == ExecutionHost::Service && !handled_by_plan {
-                match result {
-                    Ok(()) => Ok(()),
-                    Err(refusal) => {
-                        self.fallback_after_service_refusal(operation_id, &target, refusal)
-                            .await
-                    }
-                }
-            } else {
-                result
             }
         }
     }
@@ -310,8 +331,18 @@ impl CoreLifecycleWorkflow {
             }?;
             return Ok(());
         }
-        self.legacy_retry_deferred_profiles(inputs, expected_digest)
-            .await
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            Err(OwnershipTransitionPending::waiting(
+                "deferred Profile retry requires the installed CandidateCheck",
+            )
+            .into())
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.legacy_retry_deferred_profiles(inputs, expected_digest)
+                .await
+        }
     }
 }
 

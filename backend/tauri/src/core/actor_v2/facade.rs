@@ -161,6 +161,7 @@ impl CoreLifecyclePort for CoreFacade {
         self.reconcile_with_profile_source(clash, target_core, run_type, None, None, false)
             .await
     }
+    #[cfg(test)]
     async fn reconcile_with_profile_source(
         &self,
         clash: ClashConfig,

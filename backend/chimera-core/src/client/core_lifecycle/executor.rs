@@ -101,6 +101,7 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
         Command::RetryDeferredProfiles { digest } => {
             host.retry_deferred_profiles(operation_id, &digest).await
         }
+        #[cfg(any(test, feature = "test-support"))]
         Command::ReconcileProfiles {
             profiles,
             staged_content,

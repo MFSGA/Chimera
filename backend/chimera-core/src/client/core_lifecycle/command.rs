@@ -90,6 +90,7 @@ pub enum Command<P> {
     RetryDeferredProfiles {
         digest: String,
     },
+    #[cfg(any(test, feature = "test-support"))]
     ReconcileProfiles {
         profiles: Arc<chimera_config::profile::Profiles>,
         staged_content: std::collections::BTreeMap<String, String>,
@@ -140,12 +141,13 @@ pub fn admission_command<P>(command: &Command<P>) -> AdmissionCommand {
         Command::Reconcile
         | Command::ReconcileSource
         | Command::ScriptStorageCommitted { .. }
-        | Command::ReconcileProfiles { .. }
         | Command::RetryDeferredProfiles { .. }
         | Command::RecoverCore
         | Command::RecoverStartup { .. }
         | Command::RetryStartup { .. }
         | Command::FollowService { .. } => AdmissionCommand::Automatic,
+        #[cfg(any(test, feature = "test-support"))]
+        Command::ReconcileProfiles { .. } => AdmissionCommand::Automatic,
         _ => AdmissionCommand::Other,
     }
 }

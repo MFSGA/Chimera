@@ -28,6 +28,7 @@ use crate::{
 /// Freeze the full candidate input *before* invoking the independent Core
 /// validator. An unavailable backend and an invalid candidate are both
 /// failures, never implicit approval.
+#[cfg(any(test, feature = "test-support"))]
 pub async fn check_candidate(
     core: &dyn CoreLifecyclePort,
     inputs: RuntimeInputs,
@@ -192,6 +193,7 @@ pub fn domain_name(change: &DomainChange) -> &'static str {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub async fn check_domain_candidate(
     core: &dyn CoreLifecyclePort,
     committed_app: ChimeraAppConfig,

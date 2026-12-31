@@ -14,6 +14,7 @@ use struct_patch::Patch;
 pub enum ApplicationPatchCommit {
     Settled(ApplicationPatchResult),
     /// Used only by the existing isolated compatibility tests.
+    #[cfg(any(test, feature = "test-support"))]
     LegacyFixture {
         committed_version: u64,
         expected_sources: SourceVersions,
@@ -49,6 +50,7 @@ impl CoreLifecycleWorkflow {
         // Unlike the old single-domain fence, ref reconciles the complete
         // committed runtime target. Track Clash and Profiles as well so an
         // overlapping domain commit cannot be claimed as a successful Apply.
+        #[cfg(any(test, feature = "test-support"))]
         let expected_sources = self
             .allow_legacy_fixture
             .then(|| self.committed_runtime_source_versions());
@@ -139,23 +141,31 @@ impl CoreLifecycleWorkflow {
             }));
         }
 
-        anyhow::ensure!(
-            self.allow_legacy_fixture,
-            "Application runtime commit requires the canonical Reconciler"
-        );
-        // The normal source notice is already gated by RunIntent. This
-        // compatibility path has an inline apply and must honor it too.
-        if self.progress.lock().stopped(&candidate) {
-            return Ok(ApplicationPatchCommit::Settled(ApplicationPatchResult {
-                degradations: Vec::new(),
-                notified_version: None,
-            }));
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            anyhow::bail!("Application runtime commit requires the canonical Reconciler")
         }
-        Ok(ApplicationPatchCommit::LegacyFixture {
-            committed_version: *committed_version,
-            expected_sources: expected_sources.expect("legacy fixture source fence was captured"),
-            candidate,
-        })
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            anyhow::ensure!(
+                self.allow_legacy_fixture,
+                "Application runtime commit requires the canonical Reconciler"
+            );
+            // The normal source notice is already gated by RunIntent. This
+            // compatibility path has an inline apply and must honor it too.
+            if self.progress.lock().stopped(&candidate) {
+                return Ok(ApplicationPatchCommit::Settled(ApplicationPatchResult {
+                    degradations: Vec::new(),
+                    notified_version: None,
+                }));
+            }
+            Ok(ApplicationPatchCommit::LegacyFixture {
+                committed_version: *committed_version,
+                expected_sources: expected_sources
+                    .expect("legacy fixture source fence was captured"),
+                candidate,
+            })
+        }
     }
 
     pub fn startup_source_identity(
@@ -280,6 +290,7 @@ impl CoreLifecycleWorkflow {
         self.startup_source_identity(None)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn reconcile_profiles(
         &self,
         profiles: Arc<chimera_config::profile::Profiles>,

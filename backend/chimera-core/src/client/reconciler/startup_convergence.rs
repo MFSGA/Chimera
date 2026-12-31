@@ -172,6 +172,7 @@ impl CoreLifecycleWorkflow {
             return Err(CommittedTargetAdvanced.into());
         }
         let clash = self.clash.snapshot().state;
+        #[cfg(any(test, feature = "test-support"))]
         if self.allow_legacy_fixture && self.profiles.is_none() {
             if let Some(target) = expected_target {
                 self.progress
@@ -249,23 +250,33 @@ impl CoreLifecycleWorkflow {
             .into());
         }
 
-        if !self.allow_legacy_fixture {
-            return Err(OwnershipTransitionPending::waiting(
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            Err(OwnershipTransitionPending::waiting(
                 "Service release requires prepared runtime admission",
             )
-            .into());
+            .into())
         }
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            if !self.allow_legacy_fixture {
+                return Err(OwnershipTransitionPending::waiting(
+                    "Service release requires prepared runtime admission",
+                )
+                .into());
+            }
 
-        let (app, clash, profiles, staged_content) = inputs.into_parts()?;
-        self.core
-            .reconcile_with_profile_source(
-                clash,
-                app.core,
-                crate::client::core_lifecycle::status::RunType::Normal,
-                Some((profiles, app, staged_content)),
-                Some(target),
-                true,
-            )
-            .await
+            let (app, clash, profiles, staged_content) = inputs.into_parts()?;
+            self.core
+                .reconcile_with_profile_source(
+                    clash,
+                    app.core,
+                    crate::client::core_lifecycle::status::RunType::Normal,
+                    Some((profiles, app, staged_content)),
+                    Some(target),
+                    true,
+                )
+                .await
+        }
     }
 }

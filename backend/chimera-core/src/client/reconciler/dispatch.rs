@@ -271,12 +271,15 @@ pub fn prepare_round<P>(
             | Command::RecoverStartup { .. }
             | Command::RetryStartup { .. }
             | Command::RetryDeferredProfiles { .. }
-            | Command::ReconcileProfiles { .. }
             | Command::RecoverCore
             | Command::ReplaceCoreBinary(..)
     ) || application_runtime_reconcile;
     #[cfg(any(test, feature = "test-support"))]
-    let reconciled = reconciled || matches!(&request.command, Command::SelectCore(_));
+    let reconciled = reconciled
+        || matches!(
+            &request.command,
+            Command::SelectCore(_) | Command::ReconcileProfiles { .. }
+        );
     use crate::client::core_lifecycle::ServiceOperation;
     let service_phase = match &request.command {
         Command::Service { operation, .. } => match operation {

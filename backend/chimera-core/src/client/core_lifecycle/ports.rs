@@ -383,20 +383,6 @@ pub trait CoreLifecyclePort: Send + Sync {
         )
     }
 
-    #[cfg(not(any(test, feature = "test-support")))]
-    async fn reconcile_with_profile_source(
-        &self,
-        clash: ClashConfig,
-        target_core: ClashCore,
-        run_type: RunType,
-        profile_source: Option<(
-            Arc<chimera_config::profile::Profiles>,
-            chimera_config::application::ChimeraAppConfig,
-            std::collections::BTreeMap<String, String>,
-        )>,
-        target: Option<String>,
-        service_owner_released: bool,
-    ) -> anyhow::Result<()>;
     #[cfg(any(test, feature = "test-support"))]
     async fn reconcile_with_profile_source(
         &self,
@@ -583,6 +569,7 @@ pub trait CoreLifecyclePort: Send + Sync {
         )
         .await
     }
+    #[cfg(any(test, feature = "test-support"))]
     async fn validate_profile_runtime(
         &self,
         _clash: ClashConfig,
