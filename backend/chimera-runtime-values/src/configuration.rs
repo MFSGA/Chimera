@@ -61,10 +61,12 @@ pub struct SourceVersions {
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct RuntimeConvergence {
-    pub candidate_snapshot_id: Option<crate::candidate::CandidateSnapshotId>,
     pub health: ConvergenceHealth,
     pub operation_id: Option<String>,
     pub message: Option<String>,
+    /// The candidate the current failure kept for inspection in this session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_snapshot_id: Option<CandidateSnapshotId>,
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct EffectConvergence {
@@ -284,4 +286,21 @@ pub struct SourceStatus {
     pub health: ConvergenceHealth,
     /// Unix milliseconds.
     pub at: i64,
+}
+
+#[test]
+fn runtime_candidate_preserves_the_optional_wire_contract() {
+    use serde_json::json;
+
+    let healthy = json!({"health":"healthy","operation_id":null,"message":null});
+    for mut value in [
+        healthy.clone(),
+        json!({"health":"healthy","operation_id":null,"message":null,"candidate_snapshot_id":null}),
+    ] {
+        let runtime: RuntimeConvergence = serde_json::from_value(value.take()).unwrap();
+        assert_eq!(serde_json::to_value(runtime).unwrap(), healthy);
+    }
+    let blocked = json!({"health":"blocked","operation_id":null,"message":null,"candidate_snapshot_id":"sentinelcandidate0001"});
+    let runtime: RuntimeConvergence = serde_json::from_value(blocked.clone()).unwrap();
+    assert_eq!(serde_json::to_value(runtime).unwrap(), blocked);
 }

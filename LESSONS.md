@@ -1749,3 +1749,8 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - 证据：`d163849f` 的 [Ubuntu Unit Test](https://github.com/MFSGA/Chimera/actions/runs/52972145670/job/164011429927) 在 `registry/tests.rs:197` 得到 143，旧清单只预期 141。首次启动新增的 `get_first_run_status` 与 `get_usage_notice_required` 均未列出。
 - 防复发：新增共享命令时同时核对实际链接数量、逐项命令名称和 Desktop、Local 目标。Local 测试原预期 49 项，实际 51 项，同样缺这两个命令。仅更新测试预期后，Local 权限断言已通过。进入 `backend/` 运行 `cargo test -p chimera-rpc-protocol --lib permission::` 和 `cargo test -p chimera-rpc --lib linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known`，仅生成权限表无法覆盖这个断言。
+
+### 2026-12-31 · 配置健康时省略空的候选诊断 ID
+
+- 在修正 Local 清单后的源码（`4eb871ec`）上运行协议测试，`operation_receivers_decode_existing_success_values` 的 `get_configuration_status` 健康响应比既有契约多了 `candidate_snapshot_id: null`。固定版 ref 的 `RuntimeConvergence` 对空值使用 `skip_serializing_if`。
+- 保留原契约断言，按 ref 省略空值。进入 `backend/` 执行 `cargo test -p chimera-rpc-protocol --lib` 和 `cargo test -p chimera-runtime-values --lib runtime_candidate_preserves`，核对缺失、显式空值和有效 ID。变更序列化规则时同步生成 TypeScript 绑定。

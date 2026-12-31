@@ -2853,7 +2853,7 @@ export type ConfigurationStatus_Deserialize = {
   event_seq: number;
   maintenance: string | null;
   source_versions: SourceVersions;
-  runtime: RuntimeConvergence;
+  runtime: RuntimeConvergence_Deserialize;
   effects: EffectConvergence[];
   /**  The latest background-source receipt per profile. */
   sources: SourceStatus_Deserialize[];
@@ -2871,7 +2871,7 @@ export type ConfigurationStatus_Serialize = {
   event_seq: number;
   maintenance: string | null;
   source_versions: SourceVersions;
-  runtime: RuntimeConvergence;
+  runtime: RuntimeConvergence_Serialize;
   effects: EffectConvergence[];
   /**  The latest background-source receipt per profile. */
   sources: SourceStatus_Serialize[];
@@ -6321,18 +6321,30 @@ export type RuntimeCommitStatus =
   /**  Chimera's durable recovery-required state. */
   | 'recovery_required';
 
-export type RuntimeConvergence = {
-  candidate_snapshot_id: string | null;
-  health: ConvergenceHealth;
-  operation_id: string | null;
-  message: string | null;
-};
+export type RuntimeConvergence =
+  RuntimeConvergence_Serialize | RuntimeConvergence_Deserialize;
 
 export type RuntimeConvergenceSummary = {
   health: ConvergenceHealth;
   operation_id: string | null;
   /**  The owner reported diagnostic text, available to protected callers. */
   has_diagnostic: boolean;
+};
+
+export type RuntimeConvergence_Deserialize = {
+  health: ConvergenceHealth;
+  operation_id: string | null;
+  message: string | null;
+  /**  The candidate the current failure kept for inspection in this session. */
+  candidate_snapshot_id?: string | null;
+};
+
+export type RuntimeConvergence_Serialize = {
+  health: ConvergenceHealth;
+  operation_id: string | null;
+  message: string | null;
+  /**  The candidate the current failure kept for inspection in this session. */
+  candidate_snapshot_id?: string | null;
 };
 
 export type RuntimeInfos = {
