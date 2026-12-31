@@ -228,6 +228,24 @@ impl ApplicationClient {
     }
 
     #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) fn load(
+        &self,
+    ) -> std::sync::Arc<chimera_state_engine::VersionedState<ChimeraAppConfig>> {
+        self.inner.snapshot.load()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn load(
+        &self,
+    ) -> std::sync::Arc<chimera_state_engine::VersionedState<ChimeraAppConfig>> {
+        let snapshot = self.snapshot();
+        std::sync::Arc::new(chimera_state_engine::VersionedState {
+            state: snapshot.state,
+            version: chimera_state_engine::Version::new(snapshot.version),
+        })
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
     pub fn snapshot(&self) -> ApplicationSnapshot {
         ApplicationSnapshot::from_versioned(&self.inner.snapshot.load())
     }

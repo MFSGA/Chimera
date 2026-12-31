@@ -101,7 +101,7 @@ impl State {
         configure_local: bool,
         mut outcome: MutationOutcome<()>,
     ) -> MutationOutcome<()> {
-        let config = self.application.snapshot().state.remote_access;
+        let config = self.application.load().state.remote_access.clone();
         if let Err(error) = config.validate() {
             tracing::warn!(%error, "the saved remote access settings are invalid");
             let mut degradations = Vec::new();
@@ -152,7 +152,7 @@ impl State {
             return outcome;
         };
         // Record the port the listener bound, on top of what is committed now.
-        let mut recorded = self.application.snapshot().state.remote_access;
+        let mut recorded = self.application.load().state.remote_access.clone();
         recorded.http.port = Some(port);
         match self.commit(recorded).await {
             Ok(recorded) => outcome = outcome.append_commit_result(recorded),
@@ -239,7 +239,7 @@ impl Actor for RemoteAccessActor {
                     if state.http.is_none() && state.local_socket.is_none() {
                         return Err(HttpServerControlError::ChangeUnsupported.into());
                     }
-                    let current = state.application.snapshot().state.remote_access;
+                    let current = state.application.load().state.remote_access.clone();
                     let http_changed = config.http != current.http;
                     let local_changed = config.local_socket != current.local_socket;
                     if state.http.is_none() && http_changed {

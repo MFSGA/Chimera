@@ -161,6 +161,20 @@ impl ClashConfigClient {
     }
 
     #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) fn load(&self) -> std::sync::Arc<chimera_state_engine::VersionedState<ClashConfig>> {
+        self.inner.snapshot.load()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn load(&self) -> std::sync::Arc<chimera_state_engine::VersionedState<ClashConfig>> {
+        let snapshot = self.snapshot();
+        std::sync::Arc::new(chimera_state_engine::VersionedState {
+            state: snapshot.state,
+            version: chimera_state_engine::Version::new(snapshot.version),
+        })
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
     pub fn snapshot(&self) -> ClashConfigSnapshot {
         ClashConfigSnapshot::from_versioned(&self.inner.snapshot.load())
     }

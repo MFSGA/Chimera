@@ -39,7 +39,7 @@ impl SettingsRetention {
 
 impl RetentionPolicy for SettingsRetention {
     fn retention(&self) -> Option<Duration> {
-        self.0.snapshot().state.traffic_retention.duration()
+        self.0.load().state.traffic_retention.duration()
     }
 }
 
@@ -74,24 +74,21 @@ impl LocalSourceCache {
     }
 
     pub fn source_versions(&self) -> (u64, u64) {
-        (
-            self.application.snapshot().version,
-            self.clash.snapshot().version,
-        )
+        (*self.application.load().version, *self.clash.load().version)
     }
 
     /// Store only a user's explicit, completed probe, if the opt-in and
     /// capture settings have not advanced while its network IO was pending.
     /// Parse by family rather than trusting remote echo text.
     pub fn set(&self, result: &DirectEgress, started_at: (u64, u64)) {
-        let app = self.application.snapshot();
-        let app_version = app.version;
-        let app = app.state;
-        let clash = self.clash.snapshot();
-        let clash_version = clash.version;
-        let clash = clash.state;
+        let app = self.application.load();
+        let app_version = *app.version;
+        let app = &app.state;
+        let clash = self.clash.load();
+        let clash_version = *clash.version;
+        let clash = &clash.state;
         let observed =
-            if (app_version, clash_version) == started_at && blocked(&app, &clash).is_none() {
+            if (app_version, clash_version) == started_at && blocked(app, clash).is_none() {
                 match result {
                     DirectEgress::Probed { ipv4, ipv6 } => Some(LocalSourceObservation {
                         addresses: LocalSourceIps {
@@ -114,13 +111,13 @@ impl LocalSourceLocation for LocalSourceCache {
         // A source ceases to be authoritative when consent, TUN, transparent
         // capture or *any* committed setting has changed since the probe.
         // Fail closed until another explicitly requested direct-egress probe.
-        let app = self.application.snapshot();
-        let app_version = app.version;
-        let app = app.state;
-        let clash = self.clash.snapshot();
-        let clash_version = clash.version;
-        let clash = clash.state;
-        if blocked(&app, &clash).is_some() {
+        let app = self.application.load();
+        let app_version = *app.version;
+        let app = &app.state;
+        let clash = self.clash.load();
+        let clash_version = *clash.version;
+        let clash = &clash.state;
+        if blocked(app, clash).is_some() {
             return LocalSourceIps::default();
         }
         self.observed
@@ -133,26 +130,23 @@ impl LocalSourceLocation for LocalSourceCache {
 
 impl chimera_contracts::net::ProbePermission for LocalSourceCache {
     fn allows_stun(&self, server: &chimera_config::application::StunServer) -> bool {
-        let app = self.application.snapshot().state;
-        let clash = self.clash.snapshot().state;
-        blocked(&app, &clash).is_none() && server.enabled && app.stun_servers.contains(server)
+        let app = &self.application.load().state;
+        let clash = &self.clash.load().state;
+        blocked(app, clash).is_none() && server.enabled && app.stun_servers.contains(server)
     }
     fn allows_lookup(&self, provider: chimera_config::application::IpLookupProvider) -> bool {
-        let app = self.application.snapshot().state;
-        let clash = self.clash.snapshot().state;
-        blocked(&app, &clash).is_none() && app.ip_lookup_providers.contains(&provider)
+        let app = &self.application.load().state;
+        let clash = &self.clash.load().state;
+        blocked(app, clash).is_none() && app.ip_lookup_providers.contains(&provider)
     }
 }
 impl LocalSourceCache {
     pub fn blocked(&self) -> Option<DirectEgress> {
-        blocked(
-            &self.application.snapshot().state,
-            &self.clash.snapshot().state,
-        )
+        blocked(&self.application.load().state, &self.clash.load().state)
     }
     pub fn probe_sources(self: &Arc<Self>) -> chimera_contracts::net::ProbeSources {
         chimera_contracts::net::ProbeSources::from_config(
-            &self.application.snapshot().state,
+            &self.application.load().state,
             self.clone(),
         )
     }

@@ -23,7 +23,7 @@ impl CoreRunIntentStore for ApplicationCoreRunIntentStore {
         &self,
         intent: chimera_config::application::CoreRunIntent,
     ) -> anyhow::Result<()> {
-        if self.application.snapshot().state.core_run_intent == intent {
+        if self.application.load().state.core_run_intent == intent {
             return Ok(());
         }
         let mut patch = chimera_config::application::ChimeraAppConfig::new_empty_patch();

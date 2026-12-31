@@ -94,7 +94,7 @@ impl CoreLifecycleWorkflow {
                     let degradation = crate::client::reconciler::committed::apply_committed(
                         "application",
                         committed_version,
-                        || async { anyhow::Ok(self.application.snapshot().version) },
+                        || async { anyhow::Ok(*self.application.load().version) },
                         || {
                             crate::client::reconciler::committed::apply_with_dependency_fence(
                                 crate::client::reconciler::committed::SourceDomain::Application,

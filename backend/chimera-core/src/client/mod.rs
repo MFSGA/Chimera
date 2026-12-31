@@ -454,8 +454,8 @@ impl ChimeraClient {
         let observers = composition::spawn_runtime_observers(
             activity.reporter(activity::Producer::Effects),
             logging,
-            &typed.application.snapshot().state,
-            &typed.clash_config.snapshot().state,
+            &typed.application.load().state,
+            &typed.clash_config.load().state,
             core_v2.clone(),
             shutdown.clone(),
             &tasks,
@@ -504,7 +504,7 @@ impl ChimeraClient {
             Arc::new(typed.session_state.clone()),
             activity.reporter(activity::Producer::AppUpdate),
             core_v2.clone(),
-            &typed.application.snapshot().state,
+            &typed.application.load().state,
             bundle_metadata.clone(),
             app_update_backend,
             app_update_events,
@@ -1255,8 +1255,8 @@ impl ChimeraClient {
             .unwrap_or_default();
         let profiles = self.profiles_client()?;
         let versions = configuration::SourceVersions {
-            application: self.application().snapshot().version,
-            clash: self.inner.clash_config.snapshot().version,
+            application: *self.application().load().version,
+            clash: *self.inner.clash_config.load().version,
             session: self.session_state().snapshot().version,
             profiles: profiles.snapshot().revision(),
         };
@@ -1674,7 +1674,7 @@ impl ChimeraClient {
         }
         ClashInfo::derive(
             self.session_ports().as_ref(),
-            &self.inner.clash_config.snapshot().state,
+            &self.inner.clash_config.load().state,
         )
     }
 

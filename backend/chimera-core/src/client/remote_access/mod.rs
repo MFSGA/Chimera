@@ -60,7 +60,7 @@ impl RemoteAccessClient {
 
     /// The committed settings.
     pub fn config(&self) -> RemoteAccessConfig {
-        self.application.snapshot().state.remote_access
+        self.application.load().state.remote_access.clone()
     }
 
     /// Commits `config`, then makes the listeners follow it.

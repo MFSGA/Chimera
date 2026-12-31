@@ -26,8 +26,8 @@ impl CoreLifecycleWorkflow {
             self.select_local_after_confirmed_service_release(Some(generation))
                 .await?;
         }
-        let app = self.application.snapshot().state;
-        if !app.enable_service_mode || self.progress.lock().stopped(&app) {
+        let app = &self.application.load().state;
+        if !app.enable_service_mode || self.progress.lock().stopped(app) {
             return Ok(());
         }
 
@@ -58,7 +58,7 @@ impl CoreLifecycleWorkflow {
             transition.start_daemon().await?;
         }
         self.recovery.lock().rearm();
-        let app = self.application.snapshot().state;
+        let app = &self.application.load().state;
         if !app.enable_service_mode {
             return Ok(());
         }
@@ -67,7 +67,7 @@ impl CoreLifecycleWorkflow {
         if self.recovery_incomplete() {
             self.adopt_ready_service().await?;
         }
-        if self.progress.lock().stopped(&app) {
+        if self.progress.lock().stopped(app) {
             return Ok(());
         }
         let before = self.core_status().await?;
@@ -109,8 +109,8 @@ impl CoreLifecycleWorkflow {
             self.select_local_after_confirmed_service_release(Some(generation))
                 .await?;
         }
-        let app = self.application.snapshot().state;
-        if !app.enable_service_mode || self.progress.lock().stopped(&app) {
+        let app = &self.application.load().state;
+        if !app.enable_service_mode || self.progress.lock().stopped(app) {
             return Ok(());
         }
 

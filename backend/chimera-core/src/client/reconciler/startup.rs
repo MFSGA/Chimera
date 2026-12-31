@@ -108,10 +108,10 @@ impl super::workflow::RuntimeReconciler {
         preparation: &super::preparation::RuntimePreparation,
     ) -> anyhow::Result<super::inputs::RuntimeInputs> {
         use super::attempt::{CommittedTargetAdvanced, OwnershipTransitionPending};
-        let application = lifecycle.application.snapshot();
-        let clash = lifecycle.clash.snapshot();
+        let application = lifecycle.application.load();
+        let clash = lifecycle.clash.load();
         let captured = preparation
-            .capture_committed_inputs(application.state, clash.state)
+            .capture_committed_inputs(application.state.clone(), clash.state.clone())
             .await;
         let (profiles, script_storage) = match &captured {
             Ok((version, inputs)) => (*version, inputs.script_storage_revision),
@@ -124,8 +124,8 @@ impl super::workflow::RuntimeReconciler {
             Ok((_, inputs)) => inputs,
             Err(error) => {
                 tracing::debug!(
-                    application = application.version,
-                    clash = clash.version,
+                    application = *application.version,
+                    clash = *clash.version,
                     profiles = *profiles,
                     script_storage,
                     "profile content unavailable at round start"
@@ -140,8 +140,8 @@ impl super::workflow::RuntimeReconciler {
                 .await
                 .map_err(OwnershipTransitionPending::waiting)?;
         }
-        if lifecycle.application.snapshot().version != application.version
-            || lifecycle.clash.snapshot().version != clash.version
+        if lifecycle.application.load().version != application.version
+            || lifecycle.clash.load().version != clash.version
             || preparation.source_versions() != (profiles, script_storage)
         {
             return Err(CommittedTargetAdvanced.into());

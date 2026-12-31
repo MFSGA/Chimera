@@ -34,7 +34,7 @@ impl StaleProxyAction<'_> {
         {
             return Err(crate::client::system_proxy::SystemProxyActionError::StateChanged);
         }
-        let clash = self.clash.snapshot().state;
+        let clash = &self.clash.load().state;
         let receipt = match self.core.runtime_host() {
             Some(host) => host.last_confirmed_runtime_receipt(),
             #[cfg(any(test, feature = "test-support"))]
@@ -43,7 +43,7 @@ impl StaleProxyAction<'_> {
             None => return Err(crate::client::system_proxy::SystemProxyActionError::StateChanged),
         };
         let effective_mixed_port =
-            crate::client::ports::effective_mixed_port(receipt.as_deref(), &clash);
+            crate::client::ports::effective_mixed_port(receipt.as_deref(), clash);
         if effective_mixed_port != Some(expected_port) {
             return Err(crate::client::system_proxy::SystemProxyActionError::StateChanged);
         }
@@ -70,7 +70,7 @@ impl StaleProxyAction<'_> {
 
         let mut candidate = previous.state.clone();
         candidate.enable_system_proxy = false;
-        let clash = self.clash.snapshot().state;
+        let clash = &self.clash.load().state;
         let prepared = match self.application.prepare_replace(candidate.clone()).await {
             Ok(prepared) => prepared,
             Err(error) => {
@@ -95,7 +95,7 @@ impl StaleProxyAction<'_> {
             Ok(crate::state::ConditionalReplaceResult::Replaced(_)) => {
                 let persist_error = persist_legacy_mirror().err();
                 let fields = crate::client::effects::plan::ApplicationEffectInputs::project(
-                    &candidate, &clash, None,
+                    &candidate, clash, None,
                 )
                 .app;
                 notifications.application_committed(
@@ -133,10 +133,10 @@ impl StaleProxyAction<'_> {
         notifications: &dyn crate::client::effects::ports::CommitNotifications,
     ) {
         let latest = self.application.snapshot();
-        let clash = self.clash.snapshot().state;
+        let clash = &self.clash.load().state;
         let fields = crate::client::effects::plan::ApplicationEffectInputs::project(
             &latest.state,
-            &clash,
+            clash,
             None,
         )
         .app;
@@ -155,7 +155,7 @@ impl StaleProxyAction<'_> {
         notifications: &dyn crate::client::effects::ports::CommitNotifications,
         error: crate::client::system_proxy::SystemProxyActionError,
     ) -> crate::client::system_proxy::SystemProxyActionError {
-        if self.application.snapshot().state.enable_system_proxy != desired_before {
+        if self.application.load().state.enable_system_proxy != desired_before {
             self.publish_latest_proxy_preference(notifications);
             return crate::client::system_proxy::SystemProxyActionError::StateChanged;
         }

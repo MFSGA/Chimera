@@ -56,7 +56,7 @@ pub struct CatalogSlot {
 impl ChimeraClient {
     /// Read only the selected slot for startup guidance, without changing run intent.
     pub async fn selected_core_block(&self) -> Option<BlockReason> {
-        let core = self.application().snapshot().state.core;
+        let core = self.application().load().state.core;
         if !core.has_compatibility_policy() {
             return self
                 .inner
@@ -80,7 +80,7 @@ impl ChimeraClient {
 
     pub async fn list_core_slots(&self) -> Result<Vec<CoreSlot>> {
         let policy: CorePolicy = serde_json::from_slice(POLICY_BYTES)?;
-        let selected = self.application().snapshot().state.core;
+        let selected = self.application().load().state.core;
         let mut out = Vec::new();
         for &core in ClashCore::VARIANTS {
             let mut installed_tags = BTreeSet::new();
@@ -151,7 +151,7 @@ impl ChimeraClient {
         };
         let current: CorePolicy = serde_json::from_slice(POLICY_BYTES)?;
         let target = self.app_updater()?.target_policy().await?;
-        let mut choices = self.inner.application.snapshot().state.core_variants;
+        let mut choices = self.inner.application.load().state.core_variants.clone();
 
         let mut slots = Vec::with_capacity(ClashCore::VARIANTS.len());
         for &core in ClashCore::VARIANTS {
@@ -231,7 +231,7 @@ impl ChimeraClient {
         catalog
             .resolve(core, Some(&tags))
             .map_err(anyhow::Error::from)?;
-        let mut choices = self.inner.application.snapshot().state.core_variants;
+        let mut choices = self.inner.application.load().state.core_variants.clone();
         choices.insert(core, tags);
         self.patch_app_config(chimera_config::application::ChimeraAppConfigPatch {
             core_variants: Some(choices),

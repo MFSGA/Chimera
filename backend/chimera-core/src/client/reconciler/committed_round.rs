@@ -178,7 +178,7 @@ impl CoreLifecycleWorkflow {
             }
             if canonical_session {
                 let desired = super::workflow::desired_host(
-                    &self.application.snapshot().state,
+                    &self.application.load().state,
                     &service,
                     service_generation,
                     *self.service_failed.borrow(),

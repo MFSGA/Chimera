@@ -24,7 +24,7 @@ impl CoreLifecycleWorkflow {
         let lifecycle = self;
         let core = lifecycle.core.as_ref();
         self.mark_owner_unproven();
-        let app = lifecycle.application.snapshot().state;
+        let app = &lifecycle.application.load().state;
         let current = match lifecycle.core_status().await {
             Ok(current) => current,
             Err(error) => {
@@ -45,7 +45,7 @@ impl CoreLifecycleWorkflow {
             return StartupReport {
                 operation_id,
                 observation: Some(StartupObservation {
-                    desired: effective_host(&app, None, initial_owner),
+                    desired: effective_host(app, None, initial_owner),
                     service: None,
                     runtime,
                 }),
@@ -59,7 +59,7 @@ impl CoreLifecycleWorkflow {
             return StartupReport {
                 operation_id,
                 observation: Some(StartupObservation {
-                    desired: effective_host(&app, None, initial_owner),
+                    desired: effective_host(app, None, initial_owner),
                     service: None,
                     runtime,
                 }),
@@ -80,7 +80,7 @@ impl CoreLifecycleWorkflow {
                 return self.startup_owner_failure_report(
                     operation_id,
                     StartupObservation {
-                        desired: effective_host(&app, service.phase().readiness(), initial_owner),
+                        desired: effective_host(app, service.phase().readiness(), initial_owner),
                         service: Some(service),
                         runtime,
                     },
@@ -94,7 +94,7 @@ impl CoreLifecycleWorkflow {
                 return StartupReport {
                     operation_id,
                     observation: Some(StartupObservation {
-                        desired: effective_host(&app, service.phase().readiness(), initial_owner),
+                        desired: effective_host(app, service.phase().readiness(), initial_owner),
                         service: Some(service),
                         runtime: None,
                     }),
@@ -108,7 +108,7 @@ impl CoreLifecycleWorkflow {
         let initial_owner = host_for_run_type(current.run_type);
         let runtime = Some(runtime_evidence(&current));
         let desired = crate::client::reconciler::workflow::desired_host(
-            &app,
+            app,
             &service,
             service_ready_generation,
             *lifecycle.service_failed.borrow(),
@@ -485,7 +485,7 @@ impl CoreLifecycleWorkflow {
         // A stopped intent still needs the normal Service/Local ownership
         // checks and retirement. Neither receipt reuse nor a fresh apply may
         // select the running target on this boot.
-        let stopped = lifecycle.progress.lock().stopped(&app);
+        let stopped = lifecycle.progress.lock().stopped(app);
         let allow_receipt_reuse = allow_receipt_reuse && !stopped;
         // Recovery uses the shared S3/S4 executor after S2 has proved
         // either selected owner. The existing Service handback branch below
@@ -760,7 +760,7 @@ impl CoreLifecycleWorkflow {
         };
         if outcome == StartupOutcome::Ready
             && (observation.desired == crate::actor_v2::endpoint::ExecutionHost::Service
-                || !lifecycle.application.snapshot().state.enable_service_mode)
+                || !lifecycle.application.load().state.enable_service_mode)
         {
             lifecycle.service_failed.send_replace(None);
         }
@@ -825,7 +825,7 @@ impl CoreLifecycleWorkflow {
         if lifecycle.outcome_uncertain() {
             return false;
         }
-        let app = lifecycle.application.snapshot().state;
+        let app = &lifecycle.application.load().state;
         let Ok(current) = lifecycle.core_status().await else {
             return false;
         };
@@ -860,7 +860,7 @@ impl CoreLifecycleWorkflow {
             return false;
         }
         let desired = crate::client::reconciler::workflow::desired_host(
-            &app,
+            app,
             &service,
             generation,
             *lifecycle.service_failed.borrow(),
