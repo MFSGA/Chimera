@@ -1988,7 +1988,7 @@ pub(crate) mod tests {
                 RpcTransport::TauriIpc,
                 "patch_system_settings",
                 owner,
-                serde_json::json!({"patch":{"network_automation":{"enabled":false}}})
+                serde_json::json!({"patch":{"network_automation":{"enabled":true}}})
             )
             .await
             .is_err()

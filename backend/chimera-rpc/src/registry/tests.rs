@@ -194,7 +194,7 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         .filter(|c| c.handler.is_some())
         .map(|c| c.metadata.name)
         .collect();
-    assert_eq!(linked.len(), 159);
+    assert_eq!(linked.len(), 162);
     for name in [
         "get_activity",
         "get_activity_summary",
@@ -259,6 +259,9 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         "get_hotkey_functions",
         "get_hotkeys",
         "get_local_socket_status",
+        "apply_network_automation",
+        "get_network_automation_status",
+        "request_wifi_name_access",
         "get_ip_lookup_providers",
         "get_postprocessing_output",
         "get_runtime_config",

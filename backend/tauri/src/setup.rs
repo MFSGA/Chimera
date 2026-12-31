@@ -544,6 +544,9 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
             chimera_profile_io::rule_provider_fs::FsRuleProviderFileReader::new(paths.clone()),
         ),
         icon_fetcher: network.clone(),
+        network_environment: Some(Arc::new(
+            chimera_os::network_environment::NetdevNetworkEnvironment::new(),
+        )),
         network_diagnostics: network,
         core_versions,
 

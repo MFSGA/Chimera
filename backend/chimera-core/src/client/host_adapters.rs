@@ -30,6 +30,8 @@ pub struct ClientHostAdapters {
     pub allow_external_profiles: bool,
     pub rule_provider_files: Arc<dyn chimera_contracts::rule_providers::RuleProviderFilePort>,
     pub icon_fetcher: Arc<dyn IconFetcher>,
+    pub network_environment:
+        Option<Arc<dyn chimera_contracts::network_environment::NetworkEnvironmentPort>>,
     pub network_diagnostics: Arc<dyn NetworkDiagnostics>,
     pub core_versions: Arc<dyn chimera_contracts::core_version::CoreVersionReader>,
     pub profile_files: Arc<ProfileFileFactory>,

@@ -1,9 +1,3 @@
-//! The ref capture-switch adapter, routed through Chimera's existing
-//! validated application/Clash commit owner instead of a second OS writer.
-//!
-//! This adapter is not yet installed in the production setup: the network
-//! policy is not persisted and the host observer is not wired to the actor.
-
 use chimera_config::{
     application::{ChimeraAppConfigPatch, MechanismAction, MechanismActions},
     clash::config::{
@@ -16,8 +10,12 @@ use chimera_contracts::network_automation::{MechanismOutcome, MechanismOutcomes}
 use super::ports::CaptureSwitches;
 use crate::client::ChimeraClient;
 
-pub(crate) struct ConfigCaptureSwitches {
-    pub(crate) client: ChimeraClient,
+pub struct ConfigCaptureSwitches {
+    pub client: super::super::WeakChimeraClient,
+}
+
+struct ActiveSwitches {
+    client: ChimeraClient,
 }
 
 #[async_trait::async_trait]
@@ -26,8 +24,16 @@ impl CaptureSwitches for ConfigCaptureSwitches {
         // Keep ref's order. A proxy preference goes through the same effects
         // owner as a manual settings edit; the two capture switches are one
         // validated Clash source commit, never separate writes.
-        let system_proxy = self.apply_system_proxy(actions.system_proxy).await;
-        let (tun, transparent_proxy) = self
+        let Some(client) = self.client.upgrade() else {
+            return MechanismOutcomes {
+                system_proxy: failed("client stopped"),
+                tun: failed("client stopped"),
+                transparent_proxy: failed("client stopped"),
+            };
+        };
+        let active = ActiveSwitches { client };
+        let system_proxy = active.apply_system_proxy(actions.system_proxy).await;
+        let (tun, transparent_proxy) = active
             .apply_capture(actions.tun, actions.transparent_proxy)
             .await;
 
@@ -39,7 +45,7 @@ impl CaptureSwitches for ConfigCaptureSwitches {
     }
 }
 
-impl ConfigCaptureSwitches {
+impl ActiveSwitches {
     async fn apply_system_proxy(&self, action: MechanismAction) -> MechanismOutcome {
         let enabled = match self.client.get_app_config() {
             Ok(config) => config.enable_system_proxy,
@@ -211,7 +217,7 @@ fn failed(error: impl std::fmt::Display) -> MechanismOutcome {
     }
 }
 
-fn uncertain_commit(degradations: &[crate::client::runtime::Degradation]) -> MechanismOutcome {
+fn uncertain_commit(degradations: &[chimera_contracts::runtime::Degradation]) -> MechanismOutcome {
     MechanismOutcome::Failed {
         message: format!(
             "configuration committed, but runtime/effect application is degraded: {}",
@@ -224,7 +230,10 @@ fn uncertain_commit(degradations: &[crate::client::runtime::Degradation]) -> Mec
     }
 }
 
-fn mutation_outcome(outcome: crate::client::MutationOutcome<()>, target: bool) -> MechanismOutcome {
+fn mutation_outcome(
+    outcome: chimera_contracts::runtime::MutationOutcome<()>,
+    target: bool,
+) -> MechanismOutcome {
     if outcome.degradations().is_empty() {
         switched(target)
     } else {
@@ -326,11 +335,13 @@ mod tests {
 
     #[test]
     fn a_degraded_commit_is_not_reported_as_an_applied_os_switch() {
-        let degraded = crate::client::MutationOutcome::from_parts(
+        let degraded = chimera_contracts::runtime::MutationOutcome::from_parts(
             (),
-            vec![crate::client::runtime::Degradation {
-                phase: crate::client::runtime::DegradationPhase::LegacyMirror,
-                code: "legacy_mirror_unavailable".into(),
+            vec![chimera_contracts::runtime::Degradation {
+                phase: chimera_contracts::runtime::DegradationPhase::LegacyMirror,
+                reason: chimera_contracts::runtime::DegradationReason::LegacyConfigurationFailure {
+                    legacy_code: "legacy_mirror_unavailable".into(),
+                },
                 message: "injected mirror error".into(),
                 retryable: true,
             }],

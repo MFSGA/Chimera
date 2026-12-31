@@ -124,6 +124,7 @@ impl Fixture {
         let switches = Arc::new(RecordingSwitches::default());
         let client = NetworkAutomationClient::spawn(
             NetworkAutomationArgs {
+                activity: None,
                 environment: environment.clone(),
                 switches: switches.clone(),
                 policy,

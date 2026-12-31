@@ -18,7 +18,7 @@ const PROXY_ON: MechanismActions = MechanismActions {
 async fn capture_switches_commit_system_proxy_through_chimera_owner() {
     let (client, _events) = super::super::tests::recording_client(false).await;
     let switches = super::switches::ConfigCaptureSwitches {
-        client: client.clone(),
+        client: client.downgrade(),
     };
     assert!(!client.get_app_config().unwrap().enable_system_proxy);
 
@@ -50,7 +50,7 @@ async fn capture_switches_commit_system_proxy_through_chimera_owner() {
 async fn unsupported_transparent_capture_does_not_commit_or_disable_tun() {
     let (client, events) = super::super::tests::recording_client(false).await;
     let switches = super::switches::ConfigCaptureSwitches {
-        client: client.clone(),
+        client: client.downgrade(),
     };
     let before = client.get_clash_config().unwrap();
 
@@ -78,7 +78,9 @@ async fn unsupported_transparent_capture_does_not_commit_or_disable_tun() {
 #[tokio::test]
 async fn keep_capture_actions_do_not_touch_config_owners() {
     let (client, events) = super::super::tests::recording_client(false).await;
-    let switches = super::switches::ConfigCaptureSwitches { client };
+    let switches = super::switches::ConfigCaptureSwitches {
+        client: client.downgrade(),
+    };
     let result = switches.apply(MechanismActions::default()).await;
     assert_eq!(result.system_proxy, MechanismOutcome::Unchanged);
     assert_eq!(result.tun, MechanismOutcome::Unchanged);

@@ -90,8 +90,6 @@ pub enum ApplicationActorMessage {
 pub struct ApplicationActor;
 
 /// Validate the entire policy at the source owner for Patch, Replace and CAS.
-/// Persisting disabled rules is safe. Until the observer and authorized RPC
-/// are wired, accepting an enabled policy would falsely promise automation.
 pub fn validate_network_automation_policy(candidate: &ChimeraAppConfig) -> anyhow::Result<()> {
     candidate
         .remote_access
@@ -106,10 +104,6 @@ pub fn validate_network_automation_policy(candidate: &ChimeraAppConfig) -> anyho
         .network_automation
         .validate()
         .map_err(|error| anyhow::anyhow!("invalid network automation policy: {error}"))?;
-    anyhow::ensure!(
-        !candidate.network_automation.enabled,
-        "network automation cannot be enabled without a production observer and authorized control RPC"
-    );
     Ok(())
 }
 
@@ -537,7 +531,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn invalid_or_enabled_network_policy_rejects_without_persisting_or_notifying() {
+    async fn enabled_policy_reaches_observer() {
+        let (actor, _dir, mut changes) =
+            spawn_actor_with_receiver(Arc::new(NoopVergeMirror), ReleaseChannel::Stable).await;
+        let mut enabled = disabled_home_policy();
+        enabled.enabled = true;
+        patch_network_policy(&actor, enabled.clone()).await.unwrap();
+        assert!(changes.has_changed().unwrap());
+        assert_eq!(changes.borrow_and_update().network_automation, enabled);
+    }
+
+    #[tokio::test]
+    async fn invalid_network_policy_rejects_without_persisting_or_notifying() {
         let (actor, dir, mut changes) =
             spawn_actor_with_receiver(Arc::new(NoopVergeMirror), ReleaseChannel::Stable).await;
         let valid = disabled_home_policy();
@@ -545,13 +550,6 @@ mod tests {
         changes.changed().await.unwrap();
         changes.borrow_and_update();
         let previous_bytes = std::fs::read(dir.path().join("config/application.yaml")).unwrap();
-
-        let mut enabled = valid.clone();
-        enabled.enabled = true;
-        let err = patch_network_policy(&actor, enabled)
-            .await
-            .expect_err("no production owner can activate network automation");
-        assert!(err.to_string().contains("cannot be enabled"));
 
         let mut unnamed = valid.clone();
         unnamed.rules[0].name.clear();

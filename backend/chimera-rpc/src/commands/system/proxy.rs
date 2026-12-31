@@ -31,12 +31,5 @@ pub async fn patch_system_settings(
     client: RpcState<'_, ChimeraClient>,
     patch: SystemSettingsPatch,
 ) -> Result<RpcUnitMutationOutcome> {
-    // Chimera has not installed the dedicated network-policy authorization flow.
-    if patch.network_automation.is_some() {
-        return Err(anyhow::anyhow!(
-            "network automation policy edits require the dedicated authorized settings command"
-        )
-        .into());
-    }
     Ok(client.patch_app_config(patch.into()).await?.into())
 }

@@ -5,6 +5,9 @@
 //! it through [`NetworkAutomationClient`] and never see a `ractor::ActorRef`.
 
 mod actor;
+mod switches;
+use super::ChimeraClient;
+pub use switches::ConfigCaptureSwitches;
 pub mod ports;
 
 #[cfg(test)]
@@ -83,5 +86,36 @@ impl NetworkAutomationClient {
     pub async fn poll(&self) {
         let _ = self.actor.cast(Message::Poll);
         let _ = self.status().await;
+    }
+}
+
+impl ChimeraClient {
+    /// The network this host is on and what the policy last did about it.
+    pub async fn get_network_automation_status(&self) -> NetworkAutomationStatus {
+        match self.inner.network_automation.get() {
+            Some(automation) => automation.status().await,
+            None => NetworkAutomationStatus::unsupported(),
+        }
+    }
+
+    /// Applies the enabled policy to the current network again, overwriting
+    /// manual switches made since. A disabled policy or an unsupported host
+    /// changes nothing and answers its status.
+    pub async fn apply_network_automation(&self) -> NetworkAutomationStatus {
+        match self.inner.network_automation.get() {
+            Some(automation) => automation.apply_now().await,
+            None => NetworkAutomationStatus::unsupported(),
+        }
+    }
+
+    /// Reads the Wi-Fi name once, which the polling does not do until a rule
+    /// matches on it. Where the platform gates the name behind location
+    /// access, this is what asks the user for it. The status holds that
+    /// reading, or why there is none.
+    pub async fn request_wifi_name_access(&self) -> NetworkAutomationStatus {
+        match self.inner.network_automation.get() {
+            Some(automation) => automation.request_wifi_name().await,
+            None => NetworkAutomationStatus::unsupported(),
+        }
     }
 }

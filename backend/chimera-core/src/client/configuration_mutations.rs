@@ -74,6 +74,14 @@ impl super::ChimeraClient {
         &self,
         patch: ChimeraAppConfigPatch,
     ) -> anyhow::Result<MutationOutcome<()>> {
+        if self.inner.network_automation.get().is_none()
+            && patch
+                .network_automation
+                .as_ref()
+                .is_some_and(|policy| policy.enabled)
+        {
+            anyhow::bail!("this host cannot observe its network");
+        }
         anyhow::ensure!(
             patch.first_run.is_none(),
             "usage notice edits require the dedicated acceptance command"

@@ -252,6 +252,7 @@ impl WeakChimeraClient {
 
 type ProductProgress = dyn Fn(usize) -> Option<chimera_updater::UpdaterSummary> + Send + Sync;
 struct ChimeraClientInner {
+    network_automation: std::sync::OnceLock<network_automation::NetworkAutomationClient>,
     product_progress: std::sync::OnceLock<Arc<ProductProgress>>,
     variant_write: tokio::sync::Mutex<()>,
     handoff: Arc<tokio::sync::RwLock<()>>,
@@ -651,7 +652,65 @@ impl ChimeraClient {
             sync,
             sync_status,
         );
+        if let Some(environment) = host_adapters.network_environment {
+            let automation = Self::spawn_network_automation(
+                client.activity_log().reporter(activity::Producer::Network),
+                environment,
+                client.application(),
+                client.downgrade(),
+                &shutdown,
+                &tasks,
+            )
+            .await?;
+            anyhow::ensure!(
+                client.inner.network_automation.set(automation).is_ok(),
+                "network automation already started"
+            );
+        }
         Ok((client, host))
+    }
+    async fn spawn_network_automation(
+        activity: activity::ActivityReporter,
+        environment: Arc<dyn chimera_contracts::network_environment::NetworkEnvironmentPort>,
+        application: &ApplicationClient,
+        client: WeakChimeraClient,
+        shutdown: &tokio_util::sync::CancellationToken,
+        tasks: &tokio_util::task::TaskTracker,
+    ) -> std::result::Result<network_automation::NetworkAutomationClient, network_automation::Error>
+    {
+        let mut settings = application.subscribe_settings_changes();
+        // The borrow guard is not `Send`, so it must not live across the spawn's await.
+        let policy = settings.borrow_and_update().network_automation.clone();
+        let automation = network_automation::NetworkAutomationClient::spawn(
+            network_automation::NetworkAutomationArgs {
+                activity: Some(activity),
+                environment,
+                switches: Arc::new(network_automation::ConfigCaptureSwitches { client }),
+                policy,
+                schedule_polls: true,
+                shutdown: shutdown.child_token(),
+            },
+            tasks,
+        )
+        .await?;
+
+        let (policies, token) = (automation.clone(), shutdown.child_token());
+        tasks.spawn(async move {
+            loop {
+                tokio::select! {
+                    () = token.cancelled() => break,
+                    changed = settings.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                        let policy = settings.borrow_and_update().network_automation.clone();
+                        policies.set_policy(policy);
+                    }
+                }
+            }
+        });
+
+        Ok(automation)
     }
 }
 
@@ -714,6 +773,7 @@ impl ChimeraClient {
     ) -> Self {
         Self {
             inner: Arc::new(ChimeraClientInner {
+                network_automation: Default::default(),
                 sync,
                 sync_status,
                 paths: parts.paths,
