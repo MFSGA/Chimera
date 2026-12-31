@@ -45,7 +45,7 @@ impl RuntimeReconcilerState {
         checked: CheckedRuntimeCandidate,
         facts: SourceDispatchFacts,
     ) -> Result<(), Arc<RuntimeError>> {
-        if facts.shutting_down || facts.uncertain {
+        if self.closing() || facts.shutting_down || facts.uncertain {
             Err(Arc::new(RuntimeError::ShuttingDown))
         } else {
             self.checked.accept(checked)
@@ -64,7 +64,10 @@ impl RuntimeReconcilerState {
     }
 
     fn running_and_available(&self, facts: SourceDispatchFacts) -> bool {
-        self.run_intent == RunIntent::Running && !facts.uncertain && !facts.shutting_down
+        !self.closing()
+            && self.run_intent == RunIntent::Running
+            && !facts.uncertain
+            && !facts.shutting_down
     }
 
     fn request_latest_source(

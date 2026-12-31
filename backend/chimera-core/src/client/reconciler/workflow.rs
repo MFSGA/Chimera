@@ -30,6 +30,10 @@ pub enum AdmissionCommand {
 /// Runtime-owned fields of the single production mailbox. Lower-host and
 /// source actors own neither its desired run intent nor its checked cache.
 pub struct RuntimeReconcilerState {
+    pub application: Option<crate::client::application::ApplicationClient>,
+    pub schedule_ticks: bool,
+    pub health_check: bool,
+    pub closing_token: tokio_util::sync::CancellationToken,
     pub dirty: bool,
     pub dirty_tick_scheduled: bool,
     pub source_dirty: bool,
@@ -46,6 +50,10 @@ pub struct RuntimeReconcilerState {
 impl Default for RuntimeReconcilerState {
     fn default() -> Self {
         Self {
+            application: None,
+            schedule_ticks: false,
+            health_check: false,
+            closing_token: Default::default(),
             dirty: false,
             dirty_tick_scheduled: false,
             source_dirty: false,
@@ -83,6 +91,26 @@ pub struct CheckedSourceNotice {
 }
 
 impl RuntimeReconcilerState {
+    pub(super) fn sync_health_check(
+        &mut self,
+        service: &dyn crate::client::core_lifecycle::ports::ServiceLifecyclePort,
+    ) {
+        let wanted = self.schedule_ticks
+            && !self.closing()
+            && self
+                .application
+                .as_ref()
+                .is_some_and(|application| application.service_mode());
+        if self.health_check != wanted {
+            self.health_check = wanted;
+            service.set_service_health_check(wanted);
+        }
+    }
+
+    pub(super) fn closing(&self) -> bool {
+        self.closing_token.is_cancelled()
+    }
+
     /// Admission uses the same immutable intent/checked-version facts as
     /// the native command dispatcher, without depending on host commands.
     pub fn admit(&mut self, command: AdmissionCommand) -> RuntimeAdmission {

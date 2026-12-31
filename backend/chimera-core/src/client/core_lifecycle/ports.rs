@@ -232,6 +232,8 @@ pub use chimera_contracts::core_install::BinaryInstaller;
 pub trait ServiceLifecyclePort: Send + Sync + 'static {
     async fn probe(&self) -> anyhow::Result<chimera_ipc::types::StatusInfo<'static>>;
 
+    fn set_service_health_check(&self, _enabled: bool) {}
+
     /// Ref ServiceActor is the authoritative readiness-generation source.
     /// Legacy test ports have no ref actor and return None.
     fn actor_status(&self) -> Option<crate::actor_v2::service_status::ServiceHostStatus> {

@@ -462,7 +462,7 @@ pub enum DirtyTick {
 
 impl RuntimeReconcilerState {
     pub fn request_dirty_tick(&mut self, uncertain: bool, closing: bool) -> bool {
-        if self.run_intent == RunIntent::Stopped || uncertain || closing {
+        if self.closing() || self.run_intent == RunIntent::Stopped || uncertain || closing {
             return false;
         }
         self.dirty = true;
@@ -481,7 +481,7 @@ impl RuntimeReconcilerState {
         queue_full: bool,
     ) -> DirtyTick {
         self.dirty_tick_scheduled = false;
-        if self.run_intent == RunIntent::Stopped || uncertain || closing {
+        if self.closing() || self.run_intent == RunIntent::Stopped || uncertain || closing {
             self.dirty = false;
         } else if owner_transition || queue_full {
             // The durable source intent remains latched until a later owner

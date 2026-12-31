@@ -244,6 +244,9 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
             None,
             super::actor::RuntimeReconcilerActor::<W, P>::new(),
             super::actor::RuntimeReconcilerArgs {
+                application: application.clone(),
+                schedule_ticks: observe_service,
+                closing_token: shutdown.child_token(),
                 intent_store: Arc::new(
                     crate::client::core_run_intent::ApplicationCoreRunIntentStore::new(application),
                 ),

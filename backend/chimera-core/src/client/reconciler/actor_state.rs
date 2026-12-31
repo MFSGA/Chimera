@@ -219,6 +219,9 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         digest: String,
         next_attempt: tokio::time::Instant,
     ) {
+        if self.runtime.closing() {
+            return;
+        }
         self.timers
             .at(myself, next_attempt, move || Message::DeferredRetry {
                 digest,
@@ -231,6 +234,9 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         digest: &str,
         delay: Duration,
     ) {
+        if self.runtime.closing() {
+            return;
+        }
         let next_attempt = self.workflow.as_mut().and_then(|workflow| {
             workflow
                 .progress_mut()
@@ -247,6 +253,9 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         identity: String,
         next_attempt: tokio::time::Instant,
     ) {
+        if self.runtime.closing() {
+            return;
+        }
         self.timers
             .at(myself, next_attempt, move || Message::StartupRetryDue {
                 identity,
@@ -254,6 +263,9 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
     }
 
     pub fn request_startup_recovery(&self, myself: &ActorRef<Message<W, P>>) {
+        if self.runtime.closing() {
+            return;
+        }
         let startup_owner_unproven = self.mailbox.startup_owner_unproven_shared.clone();
         schedule_startup_recovery(
             myself.clone(),
@@ -340,6 +352,9 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
     }
 
     pub async fn follow_service(&mut self) {
+        if self.runtime.closing() {
+            return;
+        }
         if super::dispatch::follow_service(
             &mut self.mailbox,
             &mut self.runtime,
@@ -394,6 +409,8 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
     }
 
     pub fn close(&mut self) {
+        self.runtime.closing_token.cancel();
+        self.runtime.sync_health_check(self.service.as_ref());
         self.timers.cancel();
         self.runtime.checked.clear();
         self.runtime.clear_dirty();

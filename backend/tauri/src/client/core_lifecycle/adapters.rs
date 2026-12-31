@@ -72,6 +72,14 @@ impl ServiceLifecyclePort for LegacyServiceBridge {
         }
     }
 
+    fn set_service_health_check(&self, enabled: bool) {
+        match &self.source {
+            ServiceSource::Actor(actor) => actor.set_health_check(enabled),
+            #[cfg(test)]
+            ServiceSource::ManagerFixture => {}
+        }
+    }
+
     fn actor_status_updates(
         &self,
     ) -> Option<

@@ -44,6 +44,9 @@ impl<W, P> Default for RuntimeReconcilerActor<W, P> {
 }
 
 pub struct RuntimeReconcilerArgs<W> {
+    pub application: crate::client::application::ApplicationClient,
+    pub schedule_ticks: bool,
+    pub closing_token: tokio_util::sync::CancellationToken,
     pub(in crate::client) intent_store: Arc<dyn super::ports::CoreRunIntentStore>,
     pub reconciler: tokio::sync::watch::Sender<ReconcilerStatus>,
     pub workflow: W,
@@ -108,6 +111,9 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
             chimera_config::application::CoreRunIntent::Stopped => RunIntent::Stopped,
         };
         let mut runtime = RuntimeReconcilerState {
+            application: Some(args.application),
+            schedule_ticks: args.schedule_ticks,
+            closing_token: args.closing_token,
             run_intent: initial_run,
             ..RuntimeReconcilerState::default()
         };
@@ -150,6 +156,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
             Message::Request(_) => "request",
             _ => "other",
         });
+        state.runtime.sync_health_check(state.service.as_ref());
         match message {
             Message::AbortChecked { domain, request } => {
                 let count = state
@@ -163,7 +170,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                 );
             }
             Message::InstallCandidateGate { gate, reply } => {
-                let result = if state.mailbox.shutting_down {
+                let result = if state.runtime.closing() || state.mailbox.shutting_down {
                     Err(anyhow::anyhow!("core lifecycle is shutting down"))
                 } else {
                     state
@@ -414,7 +421,11 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                             }
                         }
                     }
-                    if recover && failed && !state.mailbox.uncertain && !state.mailbox.shutting_down
+                    if !state.runtime.closing()
+                        && recover
+                        && failed
+                        && !state.mailbox.uncertain
+                        && !state.mailbox.shutting_down
                     {
                         tracing::error!("failed to recover core; scheduling retry");
                         state
@@ -473,7 +484,8 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                 state.schedule_service_release(false).await;
             }
             Message::ServiceRecoveryTick => {
-                let can_recover = !state.mailbox.uncertain
+                let can_recover = !state.runtime.closing()
+                    && !state.mailbox.uncertain
                     && !state.mailbox.shutting_down
                     && state.mailbox.idle()
                     && !state.service_recovery_inflight;
@@ -701,6 +713,8 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
         // it might still be mutating Core or committing a profile decision.
         // The outcome is unproven because its Completed message was not
         // handled; do not publish a successful runtime conclusion.
+        state.runtime.closing_token.cancel();
+        state.runtime.sync_health_check(state.service.as_ref());
         state.mailbox.join_lost_worker().await;
         state.runtime.checked.clear();
         state.reconciler.send_modify(ReconcilerStatus::close);

@@ -70,6 +70,19 @@ impl RuntimeReconcilerState {
         mut request: Request<Command<P>>,
         service_connected: bool,
     ) -> RequestAdmission<P> {
+        if self.closing()
+            && matches!(
+                &request.command,
+                Command::RecoverStartup { .. }
+                    | Command::RetryStartup { .. }
+                    | Command::ServiceEndpointDown(_)
+                    | Command::FollowService { .. }
+                    | Command::ReconcileSource
+                    | Command::Reconcile
+            )
+        {
+            return RequestAdmission::Reject(request, AdmissionFailure::Closing);
+        }
         if let Command::PatchApplicationConfig {
             service_connected: patch_service_connected,
             ..
@@ -360,7 +373,8 @@ impl<P> Mailbox<Command<P>> {
         runtime: &RuntimeReconcilerState,
         startup_recovery_pending: &AtomicBool,
     ) -> bool {
-        runtime.run_intent == RunIntent::Running
+        !runtime.closing()
+            && runtime.run_intent == RunIntent::Running
             && !self.uncertain
             && !self.shutting_down
             && !self.owner_unproven()
@@ -551,7 +565,11 @@ pub fn admit_startup_retry<P>(
     progress: Option<&mut super::workflow_progress::WorkflowProgress>,
     identity: &str,
 ) -> StartupRetryAdmission {
-    if runtime.run_intent != RunIntent::Running || mailbox.uncertain || mailbox.shutting_down {
+    if runtime.closing()
+        || runtime.run_intent != RunIntent::Running
+        || mailbox.uncertain
+        || mailbox.shutting_down
+    {
         return StartupRetryAdmission::Ignore;
     }
     let Some(progress) = progress else {
@@ -622,6 +640,26 @@ mod tests {
             },
             deferred_retry: None,
         }
+    }
+
+    #[test]
+    fn closing_refuses_recovery_but_retains_shutdown_admission() {
+        let mut mailbox = mailbox();
+        let mut runtime = RuntimeReconcilerState::default();
+        runtime.closing_token.cancel();
+        assert!(!mailbox.owner_followup_allowed(&runtime, &AtomicBool::new(false)));
+        assert!(matches!(
+            runtime.request(&mut mailbox, request(Command::Reconcile), false),
+            RequestAdmission::Reject(_, AdmissionFailure::Closing)
+        ));
+        assert!(matches!(
+            admit_startup_retry(&mailbox, &runtime, None, "target"),
+            StartupRetryAdmission::Ignore
+        ));
+        assert!(matches!(
+            runtime.request(&mut mailbox, request(Command::Shutdown), false),
+            RequestAdmission::Close
+        ));
     }
 
     #[test]

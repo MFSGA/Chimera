@@ -197,6 +197,16 @@ impl ApplicationClient {
         }
     }
 
+    pub(crate) fn service_mode(&self) -> bool {
+        match self.inner.as_ref() {
+            ApplicationClientInner::Actor { snapshot, .. } => {
+                snapshot.load().state.enable_service_mode
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            ApplicationClientInner::Static { state, .. } => state.read().0.enable_service_mode,
+        }
+    }
+
     pub fn get_typed(&self) -> ChimeraAppConfig {
         match self.inner.as_ref() {
             ApplicationClientInner::Actor { snapshot, .. } => snapshot.load().state.clone(),

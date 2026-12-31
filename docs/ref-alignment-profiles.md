@@ -854,3 +854,16 @@ as in ref 14b32ed5 actor_v2/facade.rs. Keep receipt and generation checks
 on both sides of the asynchronous observation. A diagnostic delay must not
 expire the mutation itself. No host effects. The desktop test targets compiled.
 Revert this correction separately from the original snapshot changes.
+
+### Reconciler closing and Service health (L2, ref 14b32ed5)
+
+Port reconciler/mod.rs closing and sync_health_check to the existing actor
+and its RuntimeReconcilerState. Parent cancellation gates background retries,
+checked admission and Service follow-ups before the Shutdown command arrives.
+Keep explicit shutdown waiters and worker cleanup. Read committed service mode
+without copying the application document. ServiceActor probes daemon readiness
+only while selected. The desktop IPC monitor still handles host transitions
+and connectivity. Its legacy projection cannot overwrite the actor watch.
+Remove this extra monitor when the remaining host-transition duties migrate.
+No real service commands were run. 19 mailbox, dispatch, source and simulated
+health checks passed. Revert the batch to undo the observation changes.
