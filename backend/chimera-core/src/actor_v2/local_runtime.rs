@@ -287,11 +287,11 @@ impl LocalRuntimeHost {
     }
 
     pub fn confirmed_runtime_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {
-        self.lifecycle.confirmed_receipt()
+        self.lifecycle.last_confirmed_runtime_receipt()
     }
 
     pub fn accepted_runtime_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {
-        self.lifecycle.accepted_confirmed_receipt()
+        self.lifecycle.accepted_binding()
     }
 
     /// Returns the real Core owner session, not a parallel preparation cache.
@@ -954,7 +954,7 @@ impl LocalRuntimeHost {
         );
         let confirmed = self
             .lifecycle
-            .accepted_confirmed_receipt()
+            .accepted_binding()
             .context("the prepared Profile runtime receipt is no longer confirmed")?;
         anyhow::ensure!(
             Arc::ptr_eq(&confirmed, &candidate.receipt),
@@ -2482,7 +2482,7 @@ mod tests {
             report.revision.generation, 2,
             "the restored revision remains running"
         );
-        assert!(host.lifecycle.confirmed_receipt().is_none());
+        assert!(host.lifecycle.last_confirmed_runtime_receipt().is_none());
         assert!(host.lifecycle.snapshot().applied.is_none());
         assert!(host.pending_runtime_product_target().is_none());
         assert!(!host.outcome_uncertain());
@@ -2656,7 +2656,7 @@ mod tests {
         assert!(cause.message.contains("outcome could not be observed"));
         assert_eq!(endpoint.submitted.lock().unwrap().len(), 1);
         assert!(host.outcome_uncertain());
-        assert!(host.lifecycle.confirmed_receipt().is_none());
+        assert!(host.lifecycle.last_confirmed_runtime_receipt().is_none());
         assert!(host.pending_runtime_product_target().is_none());
         host.shutdown().await.unwrap();
     }
@@ -2820,7 +2820,7 @@ mod tests {
             .unwrap_err();
         assert!(error.to_string().contains("could not be confirmed"));
         assert_eq!(endpoint.submitted.lock().unwrap().len(), 1);
-        assert!(host.lifecycle.accepted_confirmed_receipt().is_none());
+        assert!(host.lifecycle.accepted_binding().is_none());
         assert!(!paths.product().exists());
         assert!(host.outcome_uncertain());
         host.shutdown().await.unwrap();

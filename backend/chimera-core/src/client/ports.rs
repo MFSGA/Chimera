@@ -6,7 +6,11 @@ use chimera_config::{
     },
     runtime::executor::ResolvedPortBindings,
 };
-use chimera_contracts::ports::{PortField, PortResolveError};
+use chimera_contracts::{
+    net::SelfProxyPortSource,
+    ports::{PortField, PortResolveError, ResolvePortSnafu},
+};
+use snafu::ResultExt;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,16 +23,15 @@ pub struct PortsFingerprint {
     external: ExternalControllerStrategy,
 }
 
-impl PortsFingerprint {
-    pub fn of(clash: &ClashConfig) -> Self {
-        Self {
-            mixed: clash.mixed_port.clone(),
-            socks: clash.socks_port.clone(),
-            http: clash.http_port.clone(),
-            redir: clash.redir_port.clone(),
-            tproxy: clash.tproxy_port.clone(),
-            external: clash.external_controller.clone(),
-        }
+/// The port strategies of `clash`, which are all a resolution depends on.
+fn ports_fingerprint(clash: &ClashConfig) -> PortsFingerprint {
+    PortsFingerprint {
+        mixed: clash.mixed_port.clone(),
+        socks: clash.socks_port.clone(),
+        http: clash.http_port.clone(),
+        redir: clash.redir_port.clone(),
+        tproxy: clash.tproxy_port.clone(),
+        external: clash.external_controller.clone(),
     }
 }
 
@@ -49,7 +52,7 @@ impl Default for CandidatePortBindings {
     fn default() -> Self {
         let config = ClashConfig::default();
         Self {
-            fingerprint: PortsFingerprint::of(&config),
+            fingerprint: ports_fingerprint(&config),
             bindings: ResolvedPortBindings::default(),
         }
     }
@@ -73,37 +76,43 @@ impl RuntimePreparationSession {
     /// Both preparation and Reconciler observe the existing Core owner's
     /// store; the session never constructs a parallel runtime authority.
     pub fn snapshot_store(&self) -> Arc<super::runtime::RuntimeSnapshotStore> {
-        self.ports.lifecycle.clone()
+        self.ports.runtime()
     }
 }
 
 #[derive(Debug)]
 pub struct SessionPortResolver {
-    lifecycle: Arc<super::runtime::RuntimeLifecycle>,
+    runtime: Arc<super::runtime::RuntimeSnapshotStore>,
 }
 
 impl SessionPortResolver {
-    pub fn new(lifecycle: Arc<super::runtime::RuntimeLifecycle>) -> Self {
-        Self { lifecycle }
+    pub fn new(runtime: Arc<super::runtime::RuntimeSnapshotStore>) -> Self {
+        Self { runtime }
     }
 
-    pub(super) fn lifecycle(&self) -> &super::runtime::RuntimeLifecycle {
-        &self.lifecycle
+    pub(crate) fn runtime(&self) -> Arc<super::runtime::RuntimeSnapshotStore> {
+        self.runtime.clone()
     }
 
+    /// Resolves the ports a candidate runtime would bind. The baseline is the
+    /// confirmed binding, never an earlier candidate: re-probing a field the
+    /// running core still holds would make a Fixed strategy report its own
+    /// port as occupied and move an AllowFallback one off it. Writes nothing.
     pub fn resolve_candidate(
         &self,
         clash: &ClashConfig,
-    ) -> std::result::Result<CandidatePortBindings, PortResolveError> {
-        let fingerprint = PortsFingerprint::of(clash);
-        let previous = self.lifecycle.accepted_confirmed_receipt().map(|receipt| {
-            (
-                receipt.ports.fingerprint.clone(),
-                receipt.ports.bindings.clone(),
-            )
-        });
-        if let Some((previous, ports)) = previous.as_ref()
-            && *previous == fingerprint
+    ) -> Result<CandidatePortBindings, PortResolveError> {
+        let fingerprint = ports_fingerprint(clash);
+        let previous = self
+            .runtime
+            .confirmed()
+            .filter(|record| record.available)
+            .map(|record| {
+                let candidate = &record.receipt.ports;
+                (candidate.fingerprint.clone(), candidate.bindings.clone())
+            });
+        if let Some((confirmed, ports)) = previous.as_ref()
+            && *confirmed == fingerprint
         {
             return Ok(CandidatePortBindings {
                 fingerprint,
@@ -111,25 +120,25 @@ impl SessionPortResolver {
             });
         }
 
+        // Re-pick only the fields whose strategy actually changed.
         let unchanged = |same: bool| -> Option<&ResolvedPortBindings> {
             match previous.as_ref() {
                 Some((_, ports)) if same => Some(ports),
                 _ => None,
             }
         };
-
         let mixed_port = match unchanged(
             previous
                 .as_ref()
                 .is_some_and(|(prev, _)| prev.mixed == fingerprint.mixed),
         ) {
             Some(ports) => ports.mixed_port,
-            None => *clash.mixed_port.pick_and_try_port().map_err(|source| {
-                PortResolveError::ResolvePort {
+            None => *clash
+                .mixed_port
+                .pick_and_try_port()
+                .context(ResolvePortSnafu {
                     field: PortField::Mixed,
-                    source,
-                }
-            })?,
+                })?,
         };
         let port = match unchanged(
             previous
@@ -142,9 +151,8 @@ impl SessionPortResolver {
                 .as_ref()
                 .map(|strategy| strategy.pick_and_try_port())
                 .transpose()
-                .map_err(|source| PortResolveError::ResolvePort {
+                .context(ResolvePortSnafu {
                     field: PortField::Http,
-                    source,
                 })?
                 .map(|picked| *picked),
         };
@@ -159,13 +167,11 @@ impl SessionPortResolver {
                 .as_ref()
                 .map(|strategy| strategy.pick_and_try_port())
                 .transpose()
-                .map_err(|source| PortResolveError::ResolvePort {
+                .context(ResolvePortSnafu {
                     field: PortField::Socks,
-                    source,
                 })?
                 .map(|picked| *picked),
         };
-
         let redir_port = match unchanged(
             previous
                 .as_ref()
@@ -175,11 +181,10 @@ impl SessionPortResolver {
             None => clash
                 .redir_port
                 .as_ref()
-                .map(|strategy| strategy.pick_and_try_port())
+                .map(PortStrategy::pick_and_try_port)
                 .transpose()
-                .map_err(|source| PortResolveError::ResolvePort {
+                .context(ResolvePortSnafu {
                     field: PortField::Redir,
-                    source,
                 })?
                 .map(|picked| *picked),
         };
@@ -194,15 +199,14 @@ impl SessionPortResolver {
                 .as_ref()
                 .map(PortStrategy::pick_and_try_tcp_udp_port)
                 .transpose()
-                .map_err(|source| PortResolveError::ResolvePort {
+                .context(ResolvePortSnafu {
                     field: PortField::Tproxy,
-                    source,
                 })?
                 .map(|picked| *picked),
         };
-
-        // A host-only external-controller change keeps the picked port. Only
-        // a changed port strategy is allowed to probe a new listener.
+        // The external controller compares host and port strategy separately:
+        // a host-only change must keep the session port pick (re-probing it
+        // would race the running core exactly like the fields above).
         let external_port = match unchanged(
             previous
                 .as_ref()
@@ -215,17 +219,15 @@ impl SessionPortResolver {
                 .and_then(|raw| raw.parse::<u16>().ok()),
             None => None,
         };
-        let external_port = match external_port {
-            Some(port) => port,
-            None => *clash
-                .external_controller
-                .port
-                .pick_and_try_port()
-                .map_err(|source| PortResolveError::ResolvePort {
-                    field: PortField::ExternalController,
-                    source,
-                })?,
-        };
+        let external_port =
+            match external_port {
+                Some(port) => port,
+                None => *clash.external_controller.port.pick_and_try_port().context(
+                    ResolvePortSnafu {
+                        field: PortField::ExternalController,
+                    },
+                )?,
+            };
         let external_controller = Some(format!(
             "{}:{}",
             clash.external_controller.host, external_port
@@ -270,19 +272,24 @@ impl SessionPortResolver {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn confirm(&self, candidate: &CandidatePortBindings) {
-        self.lifecycle
+        self.runtime
             .publish_confirmed(Arc::new(test_runtime_receipt(candidate.clone())));
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub fn confirmed(&self) -> Option<ResolvedPortBindings> {
-        self.lifecycle
-            .accepted_confirmed_receipt()
+        self.runtime
+            .accepted_binding()
             .map(|receipt| receipt.ports.bindings.clone())
     }
 
     pub fn invalidate(&self) {
-        self.lifecycle.invalidate_confirmed();
+        self.runtime.invalidate();
+    }
+}
+
+impl SelfProxyPortSource for SessionPortResolver {
+    fn mixed_port(&self) -> Option<u16> {
+        self.confirmed().map(|ports| ports.mixed_port)
     }
 }
 
@@ -544,12 +551,20 @@ mod tests {
         assert_eq!(first.bindings().mixed_port, mixed);
 
         let _core = TcpListener::bind(("127.0.0.1", mixed)).unwrap();
+        assert_eq!(resolver.mixed_port(), Some(mixed));
+        resolver.runtime.begin_transition();
+        assert_eq!(resolver.mixed_port(), None);
         clash.socks_port = Some(fixed(socks));
         let second = resolver
             .resolve_candidate(&clash)
             .expect("unchanged mixed port must not be re-probed");
         assert_eq!(second.bindings().mixed_port, mixed);
         assert_eq!(second.bindings().socks_port, Some(socks));
+        assert_eq!(resolver.mixed_port(), None);
+        resolver.runtime.accept_transition();
+        assert_eq!(resolver.mixed_port(), Some(mixed));
+        resolver.invalidate();
+        assert_eq!(resolver.mixed_port(), None);
     }
 
     #[test]
@@ -608,7 +623,7 @@ mod tests {
         resolver.invalidate();
         assert_eq!(resolver.confirmed(), None);
         assert!(
-            resolver.lifecycle.confirmed_receipt().is_some(),
+            resolver.runtime.last_confirmed_runtime_receipt().is_some(),
             "invalidating the accepted binding must preserve the receipt for recovery"
         );
 

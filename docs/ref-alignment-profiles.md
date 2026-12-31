@@ -676,3 +676,9 @@ L2. Map ref 14b32ed567f3f9768c01167e67f9758da279625b nyanpasu-core/client/core_l
 Independent review identified the fixture's stale order. After correcting it the command below passed 6 desktop and 3 shared library tests in backend. No real daemon or OS mutation was exercised. Revert the lifecycle commit to roll back.
 
 `cargo test --offline --locked -p chimera -p chimera-core --lib -- service_owner_refuses_update service_control_commands_share desktop_service_commands_share start_and_restart_service_confirm ref_recovery_budget service_readiness_does_not_restart binary_replacement_respects_explicit_stop ref_effective_host service_mode_falls_back_on_settled`
+
+### Session ports and runtime receipts
+
+L2 on the same ref. Restore client/ports.rs, client/runtime.rs and client/mod.rs receipt semantics. Only an available confirmed receipt supplies candidate picks during transition. Only an accepted binding supplies SelfProxyPortSource. Tauri setup passes the Core host's own resolver to update, changelog and profile adapters instead of reading the legacy config port. Keep Arc around the existing watch store because the desktop preparation session owns it. Hosts without a session retain the injected info port until they implement the preparation session. No extra store, user configuration writes or network activation.
+
+Independent review found no blocker. In backend, cargo test --locked --offline -p chimera-core --lib -- client::ports::tests client::clash_info::tests host_transition_hides_binding actual_builder_and_shared_owner_session passed 17 checks. The occupied-listener test also checks transition, acceptance and invalidation. No live proxy request was made. Roll back this batch as one commit.

@@ -939,7 +939,7 @@ impl CoreLifecyclePort for PendingProductCore {
     }
 
     async fn stop(&self) -> anyhow::Result<()> {
-        self.lifecycle.invalidate_confirmed();
+        self.lifecycle.invalidate();
         *self.confirmed.lock().unwrap() = None;
         Ok(())
     }

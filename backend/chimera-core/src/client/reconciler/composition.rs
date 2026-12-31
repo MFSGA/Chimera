@@ -442,7 +442,7 @@ mod tests {
             "the actual checked candidate consumed the owner's shared revision counter"
         );
         assert!(
-            lifecycle.accepted_confirmed_receipt().is_none(),
+            lifecycle.accepted_binding().is_none(),
             "a passed precommit check cannot confirm the running session"
         );
         assert!(

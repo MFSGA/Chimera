@@ -207,7 +207,7 @@ impl RuntimePreparation {
                 }
                 if strict_transforms {
                     crate::client::runtime_build::publish_transform_failure(
-                        self.ports.lifecycle(),
+                        &self.ports.runtime(),
                         &failure.error,
                         &profiles,
                         revision,
@@ -436,7 +436,7 @@ mod tests {
             }],
         });
         assert!(preparation.prepare_candidate_inputs(inputs).await.is_err());
-        let state = preparation.ports.lifecycle().snapshot();
+        let state = preparation.ports.runtime().snapshot();
         let failure = state.last_transform_failure.unwrap();
         assert_eq!(failure.transform_uid, "overlay");
         assert_eq!(failure.message, "invalid overlay");

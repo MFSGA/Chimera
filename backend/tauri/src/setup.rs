@@ -83,18 +83,6 @@ fn migrate_before_legacy_defaults(
     Ok(backup)
 }
 
-struct LegacySelfProxyPort;
-
-impl chimera_contracts::net::SelfProxyPortSource for LegacySelfProxyPort {
-    fn mixed_port(&self) -> Option<u16> {
-        Some(
-            crate::config::core::Config::clash()
-                .latest()
-                .get_mixed_port(),
-        )
-    }
-}
-
 /// The composition root retains these owners even when construction stops early.
 #[derive(Clone, Default)]
 pub(crate) struct StartupOwners {
@@ -516,7 +504,11 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let window: Arc<dyn WindowControl> = Arc::new(TauriWindowControl::new(app_handle.clone()));
 
-    let update_proxy_port = Arc::new(LegacySelfProxyPort);
+    let update_proxy_port = core_facade
+        .preparation_session()
+        .ok_or_else(|| anyhow::anyhow!("desktop Core is missing its runtime preparation session"))
+        .context(BuildClientSnafu)?
+        .ports;
     let app_update_backend: Arc<dyn chimera_core::client::app_update::AppUpdateBackend> =
         Arc::new(crate::adapters::app_update::TauriAppUpdateBackend::new(
             app_handle.clone(),

@@ -366,12 +366,12 @@ pub enum InspectionState {
 }
 
 #[derive(Debug, Clone)]
-struct ConfirmedRuntime {
-    receipt: Arc<RuntimeApplyReceipt>,
+pub(in crate::client) struct ConfirmedRuntime {
+    pub receipt: Arc<RuntimeApplyReceipt>,
     artifact: Option<Arc<RuntimeSnapshot>>,
     inspection: InspectionState,
     effective: Option<Arc<RuntimeSnapshot>>,
-    available: bool,
+    pub available: bool,
 }
 
 impl ConfirmedRuntime {
@@ -526,7 +526,7 @@ impl RuntimeSnapshotStore {
         product: &Arc<RuntimeSnapshot>,
     ) -> Result<()> {
         anyhow::ensure!(
-            self.accepted_confirmed_receipt()
+            self.accepted_binding()
                 .is_some_and(|active| Arc::ptr_eq(&active, receipt)),
             "runtime product receipt is no longer the active confirmation"
         );
@@ -614,17 +614,21 @@ impl RuntimeSnapshotStore {
         self.generated_confirmed(receipt, product)
     }
 
-    pub fn confirmed_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {
-        self.state
-            .borrow()
-            .confirmed
-            .as_ref()
+    pub(in crate::client) fn confirmed(&self) -> Option<ConfirmedRuntime> {
+        self.state.borrow().confirmed.clone()
+    }
+
+    pub fn accepted_binding(&self) -> Option<Arc<RuntimeApplyReceipt>> {
+        let state = self.state.borrow();
+        (!state.transition)
+            .then(|| state.confirmed.as_ref())
+            .flatten()
+            .filter(|record| record.available)
             .map(|record| record.receipt.clone())
     }
 
-    pub fn accepted_confirmed_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {
-        let state = self.state.borrow();
-        state.accepted().map(|record| record.receipt.clone())
+    pub fn last_confirmed_runtime_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {
+        self.confirmed().map(|record| record.receipt)
     }
 
     /// Ref's transition fence: retain the recovery baseline, but do not
@@ -759,7 +763,7 @@ impl RuntimeSnapshotStore {
         .cloned()
     }
 
-    pub fn invalidate_confirmed(&self) {
+    pub fn invalidate(&self) {
         self.state.send_if_modified(|state| {
             let Some(record) = state.confirmed.as_mut() else {
                 return false;
@@ -947,13 +951,13 @@ mod tests {
         assert_eq!(clone.allocate_revision().unwrap().get(), 2);
         let receipt = Arc::new(test_runtime_receipt(Default::default()));
         store.publish_confirmed(receipt.clone());
+        assert!(Arc::ptr_eq(&receipt, &clone.accepted_binding().unwrap()));
+        clone.invalidate();
+        assert!(store.accepted_binding().is_none());
         assert!(Arc::ptr_eq(
             &receipt,
-            &clone.accepted_confirmed_receipt().unwrap()
+            &store.last_confirmed_runtime_receipt().unwrap()
         ));
-        clone.invalidate_confirmed();
-        assert!(store.accepted_confirmed_receipt().is_none());
-        assert!(Arc::ptr_eq(&receipt, &store.confirmed_receipt().unwrap()));
     }
 
     #[test]
@@ -1050,15 +1054,18 @@ mod tests {
         assert!(store.read().applied.is_none());
         store.accept_transition();
         assert!(store.read().applied.is_some());
-        store.invalidate_confirmed();
+        store.invalidate();
         assert!(store.read().applied.is_none());
         assert!(store.read().pending.is_none());
         let baseline = store.snapshot();
         assert!(Arc::ptr_eq(baseline.applied.as_ref().unwrap(), &product));
         store.restore(baseline);
         assert!(store.read().applied.is_none());
-        assert!(store.accepted_confirmed_receipt().is_none());
-        assert!(Arc::ptr_eq(&store.confirmed_receipt().unwrap(), &receipt));
+        assert!(store.accepted_binding().is_none());
+        assert!(Arc::ptr_eq(
+            &store.last_confirmed_runtime_receipt().unwrap(),
+            &receipt
+        ));
     }
 
     #[test]
@@ -1088,9 +1095,9 @@ mod tests {
         let state = store.snapshot();
         assert!(Arc::ptr_eq(state.promoted.as_ref().unwrap(), &product));
         assert!(Arc::ptr_eq(state.applied.as_ref().unwrap(), &product));
-        store.invalidate_confirmed();
+        store.invalidate();
         assert!(store.generated_confirmed(&receipt, product).is_err());
-        assert!(store.accepted_confirmed_receipt().is_none());
+        assert!(store.accepted_binding().is_none());
     }
 
     #[test]
@@ -1115,8 +1122,11 @@ mod tests {
         let receipt = Arc::new(receipt);
         store.record_confirmed_apply(receipt.clone());
         store.begin_transition();
-        assert!(store.accepted_confirmed_receipt().is_none());
-        assert!(Arc::ptr_eq(&store.confirmed_receipt().unwrap(), &receipt));
+        assert!(store.accepted_binding().is_none());
+        assert!(Arc::ptr_eq(
+            &store.last_confirmed_runtime_receipt().unwrap(),
+            &receipt
+        ));
         assert!(
             store
                 .reconfirm_observed_apply(&receipt, &observed)
@@ -1133,7 +1143,7 @@ mod tests {
         let mut wrong = observed.clone();
         wrong.instance_id = Some("other-instance".into());
         assert!(store.reconfirm_observed_apply(&rebound, &wrong).is_none());
-        store.invalidate_confirmed();
+        store.invalidate();
         assert!(
             store
                 .reconfirm_observed_apply(&rebound, &observed)
@@ -1156,7 +1166,7 @@ mod tests {
         receipt.artifact = Some(product.clone());
         store.publish_confirmed(Arc::new(receipt));
         store.publish_promoted(product.clone());
-        store.invalidate_confirmed();
+        store.invalidate();
         assert!(store.publish_applied(product).is_err());
         assert!(store.snapshot().applied.is_none());
     }

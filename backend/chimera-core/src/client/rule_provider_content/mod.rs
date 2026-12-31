@@ -650,7 +650,10 @@ impl ChimeraClient {
             .as_ref()
             .and_then(|snapshot| snapshot.applied_kind)
             .or_else(|| {
-                let receipt = self.reconciler()?.snapshot_store()?.confirmed_receipt()?;
+                let receipt = self
+                    .reconciler()?
+                    .snapshot_store()?
+                    .last_confirmed_runtime_receipt()?;
                 confirmed_apply_kind(&receipt, &ObservedRuntime::from_status(&status))
             })
     }

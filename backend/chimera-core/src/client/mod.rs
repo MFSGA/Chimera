@@ -69,6 +69,7 @@ pub mod core_spec;
 pub mod core_lifecycle;
 
 pub mod ports;
+pub use ports::SessionPortResolver;
 pub mod runtime;
 mod runtime_error;
 pub mod runtime_recovery;
@@ -252,6 +253,7 @@ impl WeakChimeraClient {
 
 type ProductProgress = dyn Fn(usize) -> Option<chimera_updater::UpdaterSummary> + Send + Sync;
 struct ChimeraClientInner {
+    ports: Option<Arc<SessionPortResolver>>,
     network_automation: std::sync::OnceLock<network_automation::NetworkAutomationClient>,
     product_progress: std::sync::OnceLock<Arc<ProductProgress>>,
     variant_write: tokio::sync::Mutex<()>,
@@ -806,6 +808,10 @@ impl ChimeraClient {
                 icons: parts.icons,
                 bundle_metadata: parts.bundle_metadata,
 
+                ports: parts
+                    .core
+                    .runtime_preparation_session()
+                    .map(|session| session.ports),
                 core: parts.core,
                 activity: parts.activity,
                 updater: parts.updater,
@@ -1558,8 +1564,18 @@ impl ChimeraClient {
         Ok((&self.inner.clash_config.snapshot().state).into())
     }
 
+    pub fn session_ports(&self) -> Option<chimera_config::runtime::executor::ResolvedPortBindings> {
+        self.inner.ports.as_ref()?.confirmed()
+    }
+
     pub fn clash_info(&self) -> ClashInfo {
-        self.inner.core.effective_clash_info()
+        if self.inner.ports.is_none() {
+            return self.inner.core.effective_clash_info();
+        }
+        ClashInfo::derive(
+            self.session_ports().as_ref(),
+            &self.inner.clash_config.snapshot().state,
+        )
     }
 
     /// A fresh ref CoreActor projection for diagnostics that must not trust

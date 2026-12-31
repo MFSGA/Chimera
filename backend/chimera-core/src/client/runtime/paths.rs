@@ -1033,7 +1033,7 @@ mod tests {
             lifecycle.pending_confirmed_product().is_none(),
             "a promoted product from another revision must not use an old receipt"
         );
-        lifecycle.invalidate_confirmed();
+        lifecycle.invalidate();
         assert!(lifecycle.pending_confirmed_product().is_none());
     }
 
