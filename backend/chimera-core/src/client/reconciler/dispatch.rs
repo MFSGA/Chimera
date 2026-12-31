@@ -231,6 +231,7 @@ pub fn prepare_round<P>(
         &request.command,
         Command::Reconcile
             | Command::ReconcileSource
+            | Command::ScriptStorageCommitted { .. }
             | Command::ApplyChecked { .. }
             | Command::StartCore
             | Command::StartupReconcile { .. }

@@ -6,8 +6,12 @@
 
 use std::sync::Arc;
 
+use chimera_config::runtime::executor::PartialArtifact;
+use chimera_config::runtime::policy::{
+    FinalArtifactPolicy, FinalArtifactViolation, validate_final_artifact,
+};
 use serde::Serialize;
-use snafu::{ResultExt, Snafu, ensure};
+use snafu::{IntoError, ResultExt, Snafu};
 
 use chimera_config::{
     application::{ChimeraAppConfig, ClashCore},
@@ -58,6 +62,12 @@ pub enum RuntimeBuildError {
         failures: Vec<TransformFailure>,
         logs: Vec<RuntimeBuildLog>,
     },
+    /// The final rendered config violated host security or storage policy.
+    #[snafu(display("the final runtime config violated host policy: {violations:?}"))]
+    PolicyViolation {
+        violations: Vec<FinalArtifactViolation>,
+    },
+
     // Chimera retains failures owned by its blocking build and snapshot projection.
     #[snafu(display("runtime build task did not complete: {source}"))]
     BuildWorker {
@@ -84,6 +94,42 @@ pub enum RuntimeBuildError {
     /// The profiles or transforms wrote values the selected core rejects.
     #[snafu(display("the selected core does not support {values:?}"))]
     UnsupportedConfigValues { values: Vec<UnsupportedConfigValue> },
+}
+
+/// A failed build, with the candidate it had produced when the failure came
+/// after the pipeline recorded any step.
+#[derive(Debug)]
+pub struct BuildFailure {
+    pub error: RuntimeBuildError,
+    pub candidate: Option<BuildCandidate>,
+}
+
+/// What a failed build had produced.
+#[derive(Debug)]
+pub enum BuildCandidate {
+    /// The pipeline finished and a later check refused its result.
+    Complete(Box<RuntimeArtifact>),
+    /// The pipeline stopped; these are the steps before the one that failed.
+    Partial(Box<PartialArtifact>),
+}
+
+impl From<RuntimeBuildError> for BuildFailure {
+    fn from(error: RuntimeBuildError) -> Self {
+        Self {
+            error,
+            candidate: None,
+        }
+    }
+}
+
+impl BuildFailure {
+    /// A failure of the finished `artifact`.
+    pub fn complete(error: RuntimeBuildError, artifact: RuntimeArtifact) -> Self {
+        Self {
+            error,
+            candidate: Some(BuildCandidate::Complete(Box::new(artifact))),
+        }
+    }
 }
 
 pub struct RuntimeBuildInput {
@@ -239,12 +285,22 @@ impl RuntimeBuilder {
         content: &dyn ProfileContentSource,
         scripts: &dyn ScriptRunner,
     ) -> Result<RuntimeArtifact, RuntimeBuildError> {
+        Self::build_with_policy(input, content, scripts, &FinalArtifactPolicy::default())
+            .map_err(|failure| failure.error)
+    }
+
+    pub fn build_with_policy(
+        input: &RuntimeBuildInput,
+        content: &dyn ProfileContentSource,
+        scripts: &dyn ScriptRunner,
+        policy: &FinalArtifactPolicy,
+    ) -> Result<RuntimeArtifact, BuildFailure> {
         let builtin_transforms = if input.app.enable_builtin_enhanced {
             builtin_transforms_for(input.app.core)
         } else {
             Vec::new()
         };
-        Self::build_with_builtins(input, &builtin_transforms, content, scripts)
+        Self::build_with_builtins_and_policy(input, &builtin_transforms, content, scripts, policy)
     }
 
     /// Explicit table injection for compatibility and deterministic fixtures.
@@ -254,13 +310,42 @@ impl RuntimeBuilder {
         content: &dyn ProfileContentSource,
         scripts: &dyn ScriptRunner,
     ) -> Result<RuntimeArtifact, RuntimeBuildError> {
+        Self::build_with_builtins_and_policy(
+            input,
+            builtin_transforms,
+            content,
+            scripts,
+            &FinalArtifactPolicy::default(),
+        )
+        .map_err(|failure| failure.error)
+    }
+
+    fn build_with_builtins_and_policy(
+        input: &RuntimeBuildInput,
+        builtin_transforms: &[BuiltinTransform],
+        content: &dyn ProfileContentSource,
+        scripts: &dyn ScriptRunner,
+        policy: &FinalArtifactPolicy,
+    ) -> Result<RuntimeArtifact, BuildFailure> {
         if let Err(errors) = input.profiles.validate() {
-            return ValidateProfilesSnafu { errors }.fail();
+            return ValidateProfilesSnafu { errors }.fail().map_err(Into::into);
+        }
+        if policy.forbid_external_profiles {
+            let external = input.profiles.external_profiles_in_graph(None);
+            if !external.is_empty() {
+                let errors: Vec<_> = external
+                    .into_iter()
+                    .map(|profile| ProfileValidationError::ExternalProfileDisabled { profile })
+                    .collect();
+                return ValidateProfilesSnafu { errors }.fail().map_err(Into::into);
+            }
         }
         if input.clash.transparent_proxy.mode != TransparentProxyMode::Disabled
             && !input.app.enable_service_mode
         {
-            return TransparentProxyRequiresServiceModeSnafu.fail();
+            return TransparentProxyRequiresServiceModeSnafu
+                .fail()
+                .map_err(Into::into);
         }
         input
             .clash
@@ -274,7 +359,8 @@ impl RuntimeBuilder {
             return UnsupportedDnsCoreSnafu {
                 core: input.app.core,
             }
-            .fail();
+            .fail()
+            .map_err(Into::into);
         }
 
         let target = match &input.profiles.current {
@@ -307,12 +393,36 @@ impl RuntimeBuilder {
             expand_include_all: input.clash.expand_include_all,
             builtin_transforms,
         };
-        let artifact = execute(&inputs, content, scripts).context(RunPipelineSnafu)?;
+        let artifact = execute(&inputs, content, scripts).map_err(|failure| BuildFailure {
+            error: RunPipelineSnafu.into_error(failure.error),
+            candidate: failure.partial.map(BuildCandidate::Partial),
+        })?;
+
+        // F12 guard: reject non-mapping final documents (e.g. YAML sequence, scalar, or null).
+        if artifact.final_config.as_object_arc().is_none() {
+            return Err(BuildFailure::complete(
+                ConfigNotMappingSnafu.build(),
+                artifact,
+            ));
+        }
 
         // The core parses these keys whether TUN is on or not, and rejects the
         // whole config on a value it does not know.
         let values = features.unsupported_values(&artifact.final_config);
-        ensure!(values.is_empty(), UnsupportedConfigValuesSnafu { values });
+        if !values.is_empty() {
+            return Err(BuildFailure::complete(
+                UnsupportedConfigValuesSnafu { values }.build(),
+                artifact,
+            ));
+        }
+
+        if let Err(violations) = validate_final_artifact(&artifact.final_config, policy) {
+            return Err(BuildFailure::complete(
+                PolicyViolationSnafu { violations }.build(),
+                artifact,
+            ));
+        }
+
         Ok(artifact)
     }
 }
@@ -445,6 +555,42 @@ mod tests {
 
     /// `base_input` with one selected config profile and no builtin
     /// transforms.
+    #[test]
+    fn openwrt_final_artifact_policy_blocks_dangerous_fields_even_after_keep_inherited() {
+        let yaml = r#"
+external-ui: /etc
+profile:
+  store-fake-ip: true
+proxy-providers:
+  leak:
+    type: file
+    path: /etc/shadow
+"#;
+        let mut input = profile_input(ClashCore::Mihomo);
+        // Even if a profile/user enables `external-ui` and `profile` in valid fields,
+        // the final-artifact deep policy must still reject the rendered document.
+        let profiles = Arc::make_mut(&mut input.profiles);
+        profiles.valid.push("external-ui".into());
+        profiles.valid.push("profile".into());
+
+        // Desktop default policy still succeeds.
+        assert!(RuntimeBuilder::build(&input, &OneFile(yaml), &EchoRunner).is_ok());
+
+        // OpenWrt strict policy rejects all three violations at the final artifact boundary.
+        let err = RuntimeBuilder::build_with_policy(
+            &input,
+            &OneFile(yaml),
+            &EchoRunner,
+            &FinalArtifactPolicy::openwrt_strict(),
+        )
+        .unwrap_err()
+        .error;
+        assert!(
+            matches!(err, RuntimeBuildError::PolicyViolation { ref violations } if violations.len() >= 3),
+            "expected PolicyViolation with >=3 violations, got {err:?}"
+        );
+    }
+
     fn profile_input(core: ClashCore) -> RuntimeBuildInput {
         let uid = ProfileId("p".into());
         let item = ProfileItem {

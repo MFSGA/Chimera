@@ -15,9 +15,7 @@ use crate::client::core_lifecycle::ports::{PreparedRuntime, RuntimePreparationPo
 use crate::client::core_spec::CoreSpecError;
 use chimera_contracts::{
     publish::PublishRuntimeError,
-    runtime_error::{
-        AllocateRuntimeRevisionSnafu, BuildRuntimeSnafu, ResolvePortSnafu, RuntimeError,
-    },
+    runtime_error::{AllocateRuntimeRevisionSnafu, ResolvePortSnafu, RuntimeError},
 };
 use snafu::ResultExt as _;
 
@@ -152,7 +150,7 @@ impl RuntimePreparation {
             .context(ResolvePortSnafu)?;
         let target = inputs.target_key();
         let profiles = inputs.profiles.clone();
-        let snapshot = self
+        let snapshot = match self
             .builder
             .build(
                 revision,
@@ -161,17 +159,20 @@ impl RuntimePreparation {
                 strict_transforms,
             )
             .await
-            .inspect_err(|error| {
+        {
+            Ok(snapshot) => snapshot,
+            Err(failure) => {
                 if strict_transforms {
                     crate::client::runtime_build::publish_transform_failure(
                         self.ports.lifecycle(),
-                        error,
+                        &failure.error,
                         &profiles,
                         revision,
                     );
                 }
-            })
-            .context(BuildRuntimeSnafu)?;
+                return Err(self.builder.retain_failure(failure).await);
+            }
+        };
         prepared_runtime_from_snapshot(snapshot, ports, target, local_ipc)
     }
 }
@@ -265,11 +266,11 @@ mod tests {
             strict_transforms: bool,
         ) -> std::result::Result<
             Arc<RuntimeSnapshot>,
-            crate::client::runtime_build::RuntimeBuildError,
+            crate::client::reconciler::ports::RuntimeBuildFailure,
         > {
             self.strict.lock().unwrap().push(strict_transforms);
             if let Some(error) = self.reject.lock().unwrap().take() {
-                return Err(error);
+                return Err(error.into());
             }
             Ok(Arc::new(RuntimeSnapshot::new(
                 revision,

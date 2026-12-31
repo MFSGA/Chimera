@@ -21,8 +21,12 @@ use std::sync::Arc;
 use indexmap::{IndexMap, IndexSet};
 
 pub use crate::script_storage::ScriptExecutionContext;
-pub use artifact::{RuntimeArtifact, StepLog, StepLogEntry, StepLogLevel, TransformFailure};
+pub use artifact::{
+    HaltedStep, PartialArtifact, PipelineFailure, PipelineHalt, RuntimeArtifact, StepLog,
+    StepLogEntry, StepLogLevel, TransformFailure,
+};
 pub use error::RuntimePipelineError;
+use error::{SelectedProfileNotConfigSnafu, SelectedProfileNotFoundSnafu};
 pub use ports::{PortError, ProfileContentSource, ScriptRunner};
 pub use script_error::{ScriptExecutionError, ScriptOperation};
 
@@ -189,6 +193,85 @@ impl LogSink {
     }
 }
 
+/// A pipeline stopped by `error`, holding the nodes recorded so far.
+pub(super) struct Halted {
+    pub error: RuntimePipelineError,
+    pub builder: Option<Box<ConfigSnapshotsBuilder>>,
+    /// The step that failed, when it is one a user can recognize.
+    pub step: Option<HaltedStep>,
+}
+
+impl Halted {
+    /// A stop at `step` before anything was recorded.
+    fn at(error: RuntimePipelineError, step: HaltedStep) -> Self {
+        Self {
+            error,
+            builder: None,
+            step: Some(step),
+        }
+    }
+
+    fn into_failure(self, logs: LogSink) -> PipelineFailure {
+        // A graph that does not build has no prefix the viewer can trust.
+        let partial = self
+            .builder
+            .and_then(|builder| (*builder).build_stored_with_current().ok())
+            .map(|(graph, last_node)| {
+                let keys: IndexSet<SnapshotNodeKey> =
+                    graph.nodes.iter().map(|node| node.tag.node_key()).collect();
+                let step_logs = logs
+                    .into_step_logs()
+                    .into_iter()
+                    .filter(|log| keys.contains(&log.key))
+                    .collect();
+                Box::new(PartialArtifact {
+                    graph,
+                    last_node,
+                    step_logs,
+                    failed_step: self.step,
+                })
+            });
+        PipelineFailure {
+            error: self.error,
+            partial,
+        }
+    }
+}
+
+impl From<RuntimePipelineError> for Halted {
+    fn from(error: RuntimePipelineError) -> Self {
+        Self {
+            error,
+            builder: None,
+            step: None,
+        }
+    }
+}
+
+/// Unwraps `$result`, or stops the pipeline keeping the nodes `$builder`
+/// recorded; `$step` names the step that failed.
+macro_rules! or_halt {
+    ($result:expr, $builder:expr) => {
+        or_halt!(@stop $result, $builder, None)
+    };
+    ($result:expr, $builder:expr, $step:expr) => {
+        or_halt!(@stop $result, $builder, Some($step))
+    };
+    (@stop $result:expr, $builder:expr, $step:expr) => {
+        match $result {
+            Ok(value) => value,
+            Err(error) => {
+                return Err(Halted {
+                    error: error.into(),
+                    builder: Some(Box::new($builder)),
+                    step: $step,
+                });
+            }
+        }
+    };
+}
+pub(super) use or_halt;
+
 /// Shared transform application (scoped / composition / global). Lenient by
 /// design: every failure passes the config through and logs (spec D7). The
 /// `TransformKind::Overlay` placeholder on defensive paths is display-only —
@@ -262,14 +345,27 @@ pub(crate) fn apply_transform(
 }
 
 /// Executes the full pipeline for one target (spec §7.1 table + shared tail).
-/// Strict on structural failures, lenient on transform failures (spec D7).
+/// Rejects structural failures and missing engines; ordinary transform failures
+/// remain lenient (spec D7).
+///
+/// # Errors
+/// A stopped pipeline returns its error with the steps it completed, when it
+/// had recorded any.
 pub fn execute(
     inputs: &RuntimePipelineInputs<'_>,
     content: &dyn ProfileContentSource,
     runner: &dyn ScriptRunner,
-) -> Result<RuntimeArtifact, RuntimePipelineError> {
+) -> Result<RuntimeArtifact, PipelineFailure> {
     let mut logs = LogSink::default();
+    run(inputs, content, runner, &mut logs).map_err(|halted| halted.into_failure(logs))
+}
 
+fn run(
+    inputs: &RuntimePipelineInputs<'_>,
+    content: &dyn ProfileContentSource,
+    runner: &dyn ScriptRunner,
+    logs: &mut LogSink,
+) -> Result<RuntimeArtifact, Halted> {
     let (mut builder, mut working, selected) = match &inputs.target {
         ExecutionTarget::Bare => {
             let empty = Arc::new(value_util::empty_object());
@@ -280,15 +376,19 @@ pub fn execute(
             )
         }
         ExecutionTarget::Selected(id) => {
-            let item = inputs.profiles.items.get(id).ok_or_else(|| {
-                RuntimePipelineError::SelectedProfileNotFound {
+            let Some(item) = inputs.profiles.items.get(id) else {
+                return Err(SelectedProfileNotFoundSnafu {
                     profile: id.clone(),
                 }
-            })?;
+                .build()
+                .into());
+            };
             let ProfileDefinition::Config { config } = &item.definition else {
-                return Err(RuntimePipelineError::SelectedProfileNotConfig {
+                return Err(SelectedProfileNotConfigSnafu {
                     profile: id.clone(),
-                });
+                }
+                .build()
+                .into());
             };
             match config {
                 crate::profile::ConfigDefinition::File(_) => {
@@ -296,7 +396,7 @@ pub fn execute(
                         inputs.profiles,
                         content,
                         runner,
-                        &mut logs,
+                        logs,
                         id,
                         ConfigExecutionRole::Selected,
                     )?;
@@ -307,7 +407,7 @@ pub fn execute(
                         inputs.profiles,
                         content,
                         runner,
-                        &mut logs,
+                        logs,
                         id,
                         composition,
                     )?;
@@ -317,17 +417,25 @@ pub fn execute(
         }
     };
 
-    // Shared tail (spec §7.1): global → sample → whitelist → guard →
-    // builtin×N → finalizing.
+    // Shared tail (spec §7.1): global → sample → field filter → keep
+    // unmanaged → managed settings → defaults → builtin×N → include-all
+    // expansion. Nyanpasu's own steps record the patch they made instead of
+    // diffing the trees.
     for (index, transform_id) in inputs.profiles.global_transforms.iter().enumerate() {
-        let (next, kind, entries, failed) = apply_transform(
-            inputs.profiles,
-            content,
-            runner,
-            transform_id,
-            selected.as_ref(),
-            &working,
-        )?;
+        let (next, kind, entries, failed) = or_halt!(
+            apply_transform(
+                inputs.profiles,
+                content,
+                runner,
+                transform_id,
+                selected.as_ref(),
+                &working,
+            ),
+            builder,
+            HaltedStep::Transform {
+                profile_id: transform_id.clone()
+            }
+        );
         let tag = OperatorTag::GlobalTransform {
             selected_profile_id: selected.clone(),
             transform_profile_id: transform_id.clone(),
@@ -336,7 +444,7 @@ pub fn execute(
         };
         logs.failed_profile(transform_id, failed);
         logs.extend(tag.node_key(), entries);
-        builder.push(tag, next.clone())?;
+        or_halt!(builder.push(tag, next.clone()), builder);
         working = next;
     }
 
@@ -360,14 +468,20 @@ pub fn execute(
             builtin::stage1_fields_for_core(&inputs.profiles.valid, inputs.core_supports_mmdb);
         let (filtered, patch) = builtin::filter_fields(&working, &stage1);
         let filtered = Arc::new(filtered);
-        builder.push_delta(
-            step(BuiltinStepKind::WhitelistFieldFilter),
-            filtered.clone(),
-            patch,
-        )?;
+        or_halt!(
+            builder.push_delta(
+                step(BuiltinStepKind::WhitelistFieldFilter),
+                filtered.clone(),
+                patch,
+            ),
+            builder
+        );
         let (next, patch) = keep_inherited(&filtered, &working, &ownership);
         working = Arc::new(next);
-        builder.push_delta(step(BuiltinStepKind::KeepUnmanaged), working.clone(), patch)?;
+        or_halt!(
+            builder.push_delta(step(BuiltinStepKind::KeepUnmanaged), working.clone(), patch),
+            builder
+        );
     }
 
     let managed_settings = step(BuiltinStepKind::ManagedSettings);
@@ -377,11 +491,17 @@ pub fn execute(
     );
     let (next, patch) = apply_settings(&working, &ownership);
     working = Arc::new(next);
-    builder.push_delta(managed_settings, working.clone(), patch)?;
+    or_halt!(
+        builder.push_delta(managed_settings, working.clone(), patch),
+        builder
+    );
 
     let (next, patch) = apply_defaults(&working, &ownership);
     working = Arc::new(next);
-    builder.push_delta(step(BuiltinStepKind::Defaults), working.clone(), patch)?;
+    or_halt!(
+        builder.push_delta(step(BuiltinStepKind::Defaults), working.clone(), patch),
+        builder
+    );
 
     for (index, builtin_transform) in inputs.builtin_transforms.iter().enumerate() {
         let mut entries = Vec::new();
@@ -400,7 +520,13 @@ pub fn execute(
         let next = match result {
             Ok(value) => Arc::new(value),
             Err(error) => {
-                let error = error::ordinary_script_error(error)?;
+                let error = or_halt!(
+                    error::ordinary_script_error(error),
+                    builder,
+                    HaltedStep::BuiltinTransform {
+                        name: builtin_transform.name.clone()
+                    }
+                );
                 // Parity: builtin errors are swallowed with a log (mod.rs:136-141),
                 // now retained instead of discarded (spec §13 #7).
                 entries.push(StepLogEntry::error(error.to_string()));
@@ -411,7 +537,7 @@ pub fn execute(
             }
         };
         logs.extend(tag.node_key(), entries);
-        builder.push(tag, next.clone())?;
+        or_halt!(builder.push(tag, next.clone()), builder);
         working = next;
     }
 
@@ -420,18 +546,24 @@ pub fn execute(
         inputs.whitelist_enabled,
         inputs.core_supports_mmdb,
     ));
-    builder.push(step(BuiltinStepKind::FinalFieldFilter), working.clone())?;
+    or_halt!(
+        builder.push(step(BuiltinStepKind::FinalFieldFilter), working.clone()),
+        builder
+    );
 
     if inputs.expand_include_all {
         let (next, entries) = include_all::expand_include_all(&working);
         let tag = step(BuiltinStepKind::IncludeAllExpansion);
         logs.extend(tag.node_key(), entries);
         working = Arc::new(next);
-        builder.push(tag, working.clone())?;
+        or_halt!(builder.push(tag, working.clone()), builder);
     }
 
     working = Arc::new(builtin::finalize_post_defaults(&working));
-    builder.push(step(BuiltinStepKind::Finalizing), working.clone())?;
+    or_halt!(
+        builder.push(step(BuiltinStepKind::Finalizing), working.clone()),
+        builder
+    );
 
     // Legacy mod.rs:155-157 parity: intersect with the selected core's
     // supported field set; IndexSet preserves insertion order.
@@ -439,8 +571,11 @@ pub fn execute(
         builtin::known_fields_for_core(inputs.core_supports_mmdb).any(|field| field == key)
     });
 
-    let (graph, final_node) = builder.build_stored_with_current()?;
+    let (graph, final_node) = builder
+        .build_stored_with_current()
+        .map_err(RuntimePipelineError::from)?;
     let transform_failures = logs.failures.clone();
+    let logs = std::mem::take(logs);
     Ok(RuntimeArtifact {
         final_config: working,
         graph,

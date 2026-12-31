@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod bundle_metadata;
+pub mod candidate;
 pub mod core_install;
 pub mod core_spec;
 pub mod core_version;

@@ -31,11 +31,21 @@ impl FrozenProfileContent {
         source: &dyn ProfileContentSource,
         staged_content: BTreeMap<String, String>,
     ) -> Self {
+        Self::capture_with_policy(profiles, source, staged_content, false)
+    }
+
+    pub(crate) fn capture_with_policy(
+        profiles: &Profiles,
+        source: &dyn ProfileContentSource,
+        staged_content: BTreeMap<String, String>,
+        forbid_external_profiles: bool,
+    ) -> Self {
         let mut content = Self::default();
         for uid in ProfilesActor::current_closure(profiles) {
             if let Some(source_path) = profiles
                 .items
                 .get(&uid)
+                .filter(|item| !forbid_external_profiles || !Profiles::is_external_item(item))
                 .and_then(|item| item.definition.source())
             {
                 let path = &source_path.materialized().file;

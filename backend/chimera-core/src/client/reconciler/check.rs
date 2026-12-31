@@ -478,7 +478,7 @@ mod tests {
         },
     };
 
-    use crate::client::{core_spec::CoreSpecError, runtime_build::RuntimeBuildError};
+    use crate::client::core_spec::CoreSpecError;
     use crate::state::PersistentStateManagerSetup as ProfilesManagerSetup;
     use chimera_config::{
         application::ClashCore, profile::Profiles, runtime::executor::ResolvedPortBindings,
@@ -528,7 +528,8 @@ mod tests {
             inputs: RuntimeInputs,
             _: ResolvedPortBindings,
             strict_transforms: bool,
-        ) -> Result<Arc<RuntimeSnapshot>, RuntimeBuildError> {
+        ) -> Result<Arc<RuntimeSnapshot>, crate::client::reconciler::ports::RuntimeBuildFailure>
+        {
             self.prepared.lock().unwrap().push((
                 strict_transforms,
                 inputs.target_key().expect("fixture has a target"),

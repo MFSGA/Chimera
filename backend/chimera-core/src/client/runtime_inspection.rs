@@ -1,7 +1,36 @@
 //! Read-only projections of one immutable, promoted runtime build.
 
 use super::{core_lifecycle::ports::CoreLifecyclePort, runtime::RuntimeSnapshot};
+use chimera_config::runtime::snapshot::persistence::CandidateArchive;
+use chimera_runtime_values::{candidate::CandidateSnapshotId, runtime_error::RuntimeError};
+
 use crate::actor_v2::CoreClient;
+use chimera_config::runtime::executor::PipelineHalt;
+/// A candidate kept after a failed change, as the inspection viewer shows it.
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct CandidateInspection {
+    /// `snapshot_id` is the candidate's ID; `final_id` is its built document,
+    /// or the last step a stopped build completed.
+    pub inspection: RuntimeInspection,
+    /// Which step a stopped build could not run, which has no node, and
+    /// why. `None` when the build finished.
+    pub halted: Option<PipelineHalt>,
+    pub stage: CandidateStage,
+}
+
+/// How far a kept candidate got; the error that names it says what failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum CandidateStage {
+    /// The build of a change that did not take effect.
+    Built,
+    /// The core accepted it in a check, and then the source did not commit
+    /// the change.
+    Prechecked,
+    /// It took effect, but the files derived from it were not published.
+    AppliedUnpublished,
+}
+
 use std::sync::Arc;
 
 use chimera_config::{
@@ -1218,6 +1247,71 @@ impl super::ChimeraClient {
     ) -> anyhow::Result<RuntimeInspectionContent> {
         self.inspection_reader()
             .inspect_runtime_node(snapshot_id, node_id)
+            .await
+    }
+}
+
+impl RuntimeInspectionData {
+    fn candidate(archive: CandidateArchive) -> Self {
+        Self {
+            graph: archive.graph,
+            final_node: archive.final_node,
+            step_logs: archive.step_logs,
+        }
+    }
+}
+
+impl super::ChimeraClient {
+    fn candidate_store(
+        &self,
+    ) -> Result<&Arc<super::candidate_inspection::CandidateStore>, RuntimeError> {
+        self.inner
+            .runtime_build
+            .as_ref()
+            .map(|builder| &builder.candidates)
+            .ok_or(RuntimeError::RuntimeSnapshotChanged)
+    }
+
+    pub async fn inspect_candidate_runtime(
+        &self,
+        id: &CandidateSnapshotId,
+    ) -> Result<CandidateInspection, RuntimeError> {
+        let key = id.to_string();
+        self.candidate_store()?
+            .inspect(id, move |mut archive, stage| {
+                let revision = archive.revision.to_string();
+                let target_core = archive.target_core.to_string();
+                let halted = archive.halted.take();
+                Ok(CandidateInspection {
+                    inspection: RuntimeInspectionData::candidate(archive).inspection_summary(
+                        &key,
+                        &revision,
+                        &target_core,
+                        None,
+                        None,
+                    ),
+                    halted,
+                    stage,
+                })
+            })
+            .await
+    }
+
+    pub async fn inspect_candidate_node(
+        &self,
+        id: &CandidateSnapshotId,
+        node_id: u32,
+    ) -> Result<RuntimeInspectionContent, RuntimeError> {
+        let key = id.to_string();
+        self.candidate_store()?
+            .inspect(id, move |archive, _| {
+                if node_id as usize >= archive.graph.nodes.len() {
+                    return Err(RuntimeError::RuntimeNodeNotFound { node_id });
+                }
+                RuntimeInspectionData::candidate(archive)
+                    .inspection_content(&key, None, &key, node_id)
+                    .map_err(|_| RuntimeError::RuntimeSnapshotChanged)
+            })
             .await
     }
 }

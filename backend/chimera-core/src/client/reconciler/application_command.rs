@@ -90,7 +90,9 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
                 .await?;
             Ok(ApplicationCommandOutcome::RecoverPrevious)
         }
-        command @ (Command::Reconcile | Command::ReconcileSource)
+        command @ (Command::Reconcile
+        | Command::ReconcileSource
+        | Command::ScriptStorageCommitted { .. })
             if progress.has_unresolved_attempt() =>
         {
             // Preserve the original ref trigger when recovering a legacy
@@ -131,6 +133,7 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
             let refresh_startup_target = match &command {
                 Command::Reconcile
                 | Command::ReconcileSource
+                | Command::ScriptStorageCommitted { .. }
                 | Command::RecoverCore
                 | Command::RetryDeferredProfiles { .. }
                 | Command::ReconcileProfiles { .. } => true,

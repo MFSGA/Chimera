@@ -114,10 +114,11 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
     host.progress().lock().clear_pending();
     // Retain selection only for the exact checked apply or ref's prepared
     // selection reuse paths. Never carry stale evidence across a new round.
-    let prepared_selection_candidate =
-        matches!(&command, Command::ReconcileSource | Command::Reconcile)
-            || (host.canonical_convergence_session()
-                && matches!(&command, Command::StartCore | Command::RecoverCore));
+    let prepared_selection_candidate = matches!(
+        &command,
+        Command::ReconcileSource | Command::ScriptStorageCommitted { .. } | Command::Reconcile
+    ) || (host.canonical_convergence_session()
+        && matches!(&command, Command::StartCore | Command::RecoverCore));
     if !prepared_selection_candidate && !matches!(&command, Command::ApplyChecked { .. }) {
         host.progress().lock().invalidate_selection();
     }
@@ -130,7 +131,7 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
             host.reconcile_with_trigger(operation_id, Trigger::Retry)
                 .await
         }
-        Command::ReconcileSource => {
+        Command::ReconcileSource | Command::ScriptStorageCommitted { .. } => {
             host.reconcile_with_trigger(operation_id, Trigger::SourceCommitted)
                 .await
         }

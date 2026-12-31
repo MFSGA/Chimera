@@ -65,6 +65,7 @@ pub use chimera_contracts::mutation::ConfigDomain as SourceDomain;
 /// this view as a substitute for reading fresh source snapshots during apply.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SourceVersions {
+    pub script_storage: u64,
     application: Option<u64>,
     clash: Option<u64>,
     profiles: Option<u64>,
@@ -102,7 +103,12 @@ impl SourceVersions {
         }
     }
 
+    pub fn observe_script_storage(&mut self, revision: u64) {
+        self.script_storage = self.script_storage.max(revision);
+    }
+
     pub fn merge(&mut self, other: &Self) {
+        self.observe_script_storage(other.script_storage);
         for domain in [
             SourceDomain::Application,
             SourceDomain::Clash,

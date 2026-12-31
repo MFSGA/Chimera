@@ -11228,7 +11228,7 @@ impl crate::client::reconciler::ports::RuntimeBuildPort for PreparedProfilesBuil
         _: bool,
     ) -> Result<
         Arc<crate::client::runtime::RuntimeSnapshot>,
-        chimera_core::client::runtime_build::RuntimeBuildError,
+        chimera_core::client::reconciler::ports::RuntimeBuildFailure,
     > {
         let bytes = serde_yaml::to_string(inputs.profiles.as_ref())
             .unwrap()
@@ -11291,7 +11291,7 @@ impl crate::client::reconciler::ports::RuntimeBuildPort for PreparedLocalBuild {
         _: bool,
     ) -> Result<
         Arc<crate::client::runtime::RuntimeSnapshot>,
-        chimera_core::client::runtime_build::RuntimeBuildError,
+        chimera_core::client::reconciler::ports::RuntimeBuildFailure,
     > {
         Ok(Arc::new(crate::client::runtime::RuntimeSnapshot::new(
             revision,

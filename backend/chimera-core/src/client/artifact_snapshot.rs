@@ -108,14 +108,16 @@ pub fn artifact_to_snapshot_data(
     profiles: &Profiles,
     builtin_names: &[String],
 ) -> Result<ArtifactSnapshotData, RuntimeBuildError> {
-    let RuntimeArtifact {
-        final_config,
-        graph,
-        final_node,
-        step_logs,
-        applied_fields,
-        ..
-    } = artifact;
+    let mapping = render_final_config(&artifact)?;
+    Ok(project_artifact(artifact, profiles, builtin_names, mapping))
+}
+
+pub fn render_final_config(
+    artifact: &RuntimeArtifact,
+) -> Result<serde_yaml::Mapping, RuntimeBuildError> {
+    let final_config = &artifact.final_config;
+    let graph = &artifact.graph;
+    let final_node = artifact.final_node;
     ensure!(
         final_config.as_object_arc().is_some(),
         ConfigNotMappingSnafu
@@ -151,9 +153,25 @@ pub fn artifact_to_snapshot_data(
             ),
         });
     }
+    Ok(mapping)
+}
+
+fn project_artifact(
+    artifact: RuntimeArtifact,
+    profiles: &Profiles,
+    builtin_names: &[String],
+    mapping: serde_yaml::Mapping,
+) -> ArtifactSnapshotData {
+    let RuntimeArtifact {
+        graph,
+        final_node,
+        step_logs,
+        applied_fields,
+        ..
+    } = artifact;
     let output = map_postprocessing(&step_logs, profiles, builtin_names);
     let exists_keys = applied_fields.into_iter().collect();
-    Ok(ArtifactSnapshotData {
+    ArtifactSnapshotData {
         config: mapping,
         exists_keys,
         postprocessing_output: output,
@@ -162,7 +180,7 @@ pub fn artifact_to_snapshot_data(
             graph,
             step_logs,
         },
-    })
+    }
 }
 
 /// Ref's candidate-to-snapshot boundary. One canonical serialized product;
@@ -172,10 +190,8 @@ pub fn runtime_snapshot_data_from_artifact(
     profiles: &Profiles,
     core: chimera_config::application::ClashCore,
     builtin_enabled: bool,
-) -> std::result::Result<
-    super::runtime::RuntimeSnapshotData,
-    chimera_profile_transform::RuntimeBuildError,
-> {
+) -> std::result::Result<super::runtime::RuntimeSnapshotData, chimera_profile_transform::BuildFailure>
+{
     use chimera_profile_transform::builtin_transforms_for;
     let builtin_names: Vec<String> = if builtin_enabled {
         builtin_transforms_for(core)
@@ -185,9 +201,20 @@ pub fn runtime_snapshot_data_from_artifact(
     } else {
         Vec::new()
     };
-    let data = artifact_to_snapshot_data(artifact, profiles, &builtin_names)?;
-    let bytes =
-        super::runtime::render_runtime_bytes(&data.config).context(SerializeFinalConfigSnafu)?;
+    let rendered = render_final_config(&artifact).and_then(|mapping| {
+        let bytes =
+            super::runtime::render_runtime_bytes(&mapping).context(SerializeFinalConfigSnafu)?;
+        Ok((mapping, bytes))
+    });
+    let (mapping, bytes) = match rendered {
+        Ok(rendered) => rendered,
+        Err(error) => {
+            return Err(chimera_profile_transform::BuildFailure::complete(
+                error, artifact,
+            ));
+        }
+    };
+    let data = project_artifact(artifact, profiles, &builtin_names, mapping);
     // serde_yaml produces UTF-8; the header is also UTF-8. Reuse the
     // exact serialized product as the one canonical text allocation.
     let config_text = String::from_utf8(bytes).expect("serialized YAML is UTF-8");

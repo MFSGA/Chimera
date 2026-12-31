@@ -160,6 +160,8 @@ pub enum RuntimeError {
 
     #[snafu(display("could not build the runtime configuration: {source}"))]
     BuildRuntime {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate_snapshot_id: Option<crate::candidate::CandidateSnapshotId>,
         source: chimera_profile_transform::RuntimeBuildError,
     },
     // Unlike upstream's allocator, Chimera refuses revision overflow.

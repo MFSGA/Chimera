@@ -5,6 +5,7 @@
 
 pub mod activity;
 pub mod app_update;
+pub use chimera_contracts::candidate;
 pub mod check;
 pub mod configuration;
 pub mod core_status;

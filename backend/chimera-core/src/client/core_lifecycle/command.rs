@@ -82,6 +82,9 @@ pub enum Command<P> {
     },
     /// One source notification requests a latest-committed-target round.
     ReconcileSource,
+    ScriptStorageCommitted {
+        revision: u64,
+    },
     /// Ref release-owed maintenance; no Core submit or startup handoff.
     MaintainServiceRelease,
     RetryDeferredProfiles {
@@ -123,6 +126,7 @@ pub fn admission_command<P>(command: &Command<P>) -> AdmissionCommand {
         },
         Command::Reconcile
         | Command::ReconcileSource
+        | Command::ScriptStorageCommitted { .. }
         | Command::ReconcileProfiles { .. }
         | Command::RetryDeferredProfiles { .. }
         | Command::RecoverCore
@@ -140,7 +144,9 @@ pub fn runtime_trigger<P>(command: &Command<P>) -> Trigger {
         Command::Shutdown => Trigger::Shutdown,
         Command::Reconcile => Trigger::Retry,
         Command::InterruptConnections { .. } => Trigger::InterruptConnections,
-        Command::ReconcileSource | Command::ApplyChecked { .. } => Trigger::SourceCommitted,
+        Command::ReconcileSource
+        | Command::ScriptStorageCommitted { .. }
+        | Command::ApplyChecked { .. } => Trigger::SourceCommitted,
         Command::MaintainServiceRelease => Trigger::ServiceRelease,
         Command::StartupReconcile { .. } | Command::RecoverStartup { .. } => Trigger::Startup,
         Command::RetryStartup { .. } => Trigger::Retry,

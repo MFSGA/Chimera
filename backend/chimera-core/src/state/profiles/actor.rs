@@ -3175,6 +3175,7 @@ mod tests {
     #[test]
     fn candidate_build_failure_preserves_the_real_cause_without_forging_rejection() {
         let error = ProfilesActor::runtime_gate_failure(Arc::new(RuntimeError::BuildRuntime {
+            candidate_snapshot_id: None,
             source: chimera_profile_transform::RuntimeBuildError::ConfigNotMapping,
         }));
         let ProfilesError::Commit {
@@ -3186,6 +3187,7 @@ mod tests {
         assert!(matches!(
             errors[0].as_ref(),
             RuntimeError::BuildRuntime {
+                candidate_snapshot_id: None,
                 source: chimera_profile_transform::RuntimeBuildError::ConfigNotMapping,
             }
         ));

@@ -1704,6 +1704,12 @@ impl chimera_core::client::reconciler::facade::RuntimeReconciler for RuntimeReco
         RuntimeReconcilerClient::shutdown(self).await
     }
 
+    async fn script_storage_committed(&self, revision: u64) -> anyhow::Result<()> {
+        tracing::debug!(revision, "script storage committed");
+        self.execute(Command::ScriptStorageCommitted { revision })
+            .await
+    }
+
     async fn reconcile(&self) -> anyhow::Result<()> {
         RuntimeReconcilerClient::reconcile(self).await
     }

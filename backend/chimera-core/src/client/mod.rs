@@ -56,6 +56,7 @@ pub mod app_update;
 
 pub mod traffic_frames;
 
+mod candidate_inspection;
 pub mod runtime_inspection;
 
 pub mod artifact_snapshot;

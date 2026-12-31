@@ -22,12 +22,14 @@ pub const RUNTIME_CONFIG_FILE: &str = RUNTIME_CONFIG;
 pub struct RuntimePaths {
     product: Utf8PathBuf,
     candidate_dir: Utf8PathBuf,
+    pub(crate) inspection_cache: Utf8PathBuf,
 }
 
 impl RuntimePaths {
     pub fn from_resolver(paths: &PathResolver) -> Self {
         let runtime_dir = paths.runtime_dir();
         Self {
+            inspection_cache: paths.cache_dir(),
             product: runtime_dir.join(RUNTIME_CONFIG),
             candidate_dir: runtime_dir.join(".candidates"),
         }
@@ -45,6 +47,7 @@ impl RuntimePaths {
     #[allow(dead_code)]
     pub fn new(product: Utf8PathBuf, candidate_dir: Utf8PathBuf) -> Self {
         Self {
+            inspection_cache: candidate_dir.clone(),
             product,
             candidate_dir,
         }
@@ -414,19 +417,19 @@ where
 }
 
 #[cfg(unix)]
-fn is_symlink_or_reparse(metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn is_symlink_or_reparse(metadata: &std::fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
 #[cfg(windows)]
-fn is_symlink_or_reparse(metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn is_symlink_or_reparse(metadata: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 #[cfg(not(any(unix, windows)))]
-fn is_symlink_or_reparse(metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn is_symlink_or_reparse(metadata: &std::fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 

@@ -255,3 +255,17 @@ mod tests {
         tasks.wait().await;
     }
 }
+
+impl super::ChimeraClient {
+    pub fn close_candidate_inspection(&self) {
+        if let Some(builder) = &self.inner.runtime_build {
+            builder.candidates.close();
+        }
+    }
+
+    pub fn release_candidate_inspection(&self) {
+        if let Some(builder) = &self.inner.runtime_build {
+            builder.candidates.release();
+        }
+    }
+}

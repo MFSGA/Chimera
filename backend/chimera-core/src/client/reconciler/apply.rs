@@ -1095,7 +1095,8 @@ mod desktop_regression_tests {
             inputs: RuntimeInputs,
             _: chimera_config::runtime::executor::ResolvedPortBindings,
             _: bool,
-        ) -> Result<Arc<RuntimeSnapshot>, crate::client::runtime_build::RuntimeBuildError> {
+        ) -> Result<Arc<RuntimeSnapshot>, crate::client::reconciler::ports::RuntimeBuildFailure>
+        {
             self.0.fetch_add(1, Ordering::Relaxed);
             Ok(Arc::new(RuntimeSnapshot::new(
                 revision,

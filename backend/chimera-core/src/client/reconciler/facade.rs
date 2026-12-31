@@ -48,6 +48,11 @@ pub trait RuntimeReconciler: Send + Sync {
     async fn start_core(&self) -> anyhow::Result<()>;
     async fn stop_core(&self) -> anyhow::Result<()>;
     async fn shutdown(&self) -> anyhow::Result<()>;
+    async fn script_storage_committed(&self, revision: u64) -> anyhow::Result<()>;
+    async fn script_storage_settled(&self, revision: u64) -> Option<ReconcilerStatus> {
+        let status = self.subscribe_reconciler()?;
+        Some(super::status::script_storage_settled(status, revision).await)
+    }
     async fn reconcile(&self) -> anyhow::Result<()>;
     async fn interrupt_connections(
         &self,
@@ -149,6 +154,12 @@ impl<W: Send + 'static> RuntimeReconciler for ActorClient<W, ProxyHandle> {
 
     async fn shutdown(&self) -> anyhow::Result<()> {
         self.execute(Command::Shutdown).await
+    }
+
+    async fn script_storage_committed(&self, revision: u64) -> anyhow::Result<()> {
+        tracing::debug!(revision, "script storage committed");
+        self.execute(Command::ScriptStorageCommitted { revision })
+            .await
     }
 
     async fn reconcile(&self) -> anyhow::Result<()> {

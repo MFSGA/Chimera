@@ -65,6 +65,34 @@ impl Default for ReconcilerStatus {
     }
 }
 
+pub(super) async fn script_storage_settled(
+    mut status: tokio::sync::watch::Receiver<ReconcilerStatus>,
+    revision: u64,
+) -> ReconcilerStatus {
+    loop {
+        let current = status.borrow_and_update().clone();
+        if status.has_changed().is_err() {
+            return ReconcilerStatus {
+                conclusion: Conclusion::Closed,
+                active: None,
+                ..current
+            };
+        }
+        if matches!(current.conclusion, Conclusion::Closed)
+            || (current.active.is_none() && current.seen.script_storage >= revision)
+        {
+            return current;
+        }
+        if status.changed().await.is_err() {
+            return ReconcilerStatus {
+                conclusion: Conclusion::Closed,
+                active: None,
+                ..current
+            };
+        }
+    }
+}
+
 /// Wait on observed source settlement without entering the actor mailbox.
 pub async fn settled(
     mut watch: tokio::sync::watch::Receiver<ReconcilerStatus>,
@@ -945,5 +973,30 @@ mod ref_outcome_tests {
             assert_eq!(wire["degradations"][0]["retryable"], retryable);
             assert!(wire["degradations"][0]["reason"]["cause"]["kind"].is_string());
         }
+    }
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn script_storage_waits_for_the_revision_and_stops_on_close() {
+        let (tx, rx) = tokio::sync::watch::channel(ReconcilerStatus::default());
+        let wait = script_storage_settled(rx.clone(), 3);
+        tokio::pin!(wait);
+        tx.send_modify(|status| status.seen.observe_script_storage(2));
+        tokio::select! {
+            biased;
+            _ = &mut wait => panic!("a previous revision satisfied the waiter"),
+            _ = std::future::ready(()) => {}
+        }
+        tx.send_modify(|status| status.seen.observe_script_storage(3));
+        assert_eq!(wait.await.seen.script_storage, 3);
+        drop(tx);
+        assert!(matches!(
+            script_storage_settled(rx, 4).await.conclusion,
+            Conclusion::Closed
+        ));
     }
 }

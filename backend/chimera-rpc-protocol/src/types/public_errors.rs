@@ -179,6 +179,7 @@ pub enum PublicRuntimeBuildKind {
     SerializeFinalConfig,
     ConfigNotMapping,
     UnsupportedConfigValues,
+    PolicyViolation,
     BuildWorker,
     ProjectArtifact,
     UnsupportedDnsCore,

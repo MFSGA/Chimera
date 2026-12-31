@@ -273,6 +273,7 @@ impl CoreLifecycleWorkflow {
         let refresh_startup_target = match &command {
             Command::Reconcile
             | Command::ReconcileSource
+            | Command::ScriptStorageCommitted { .. }
             | Command::RecoverCore
             | Command::RetryDeferredProfiles { .. }
             | Command::ReconcileProfiles { .. } => true,

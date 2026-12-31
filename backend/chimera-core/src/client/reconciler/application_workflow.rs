@@ -208,9 +208,10 @@ impl<L: ApplicationLifecycleHost> ApplicationWorkflow<L> {
             {
                 RecoveryCommand::SourceOnly
             }
-            Command::RecoverCore | Command::Reconcile | Command::ReconcileSource => {
-                RecoveryCommand::RecoverRuntime
-            }
+            Command::RecoverCore
+            | Command::Reconcile
+            | Command::ReconcileSource
+            | Command::ScriptStorageCommitted { .. } => RecoveryCommand::RecoverRuntime,
             Command::RecoverStartup { .. } => RecoveryCommand::RecoverStartup,
             _ => RecoveryCommand::Other,
         };

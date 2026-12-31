@@ -31,6 +31,7 @@ impl ChimeraClient {
 
     /// Stops admission to all client-owned tasks. Repeated requests are safe.
     pub(crate) fn request_shutdown(&self) {
+        self.inner.shared.close_candidate_inspection();
         chimera_core::client::app_lifecycle::request_shutdown(
             self.inner.shared.shutdown(),
             self.inner.shared.tasks(),
@@ -41,12 +42,14 @@ impl ChimeraClient {
     /// Unlike ref, retain the fallible shutdown result: Chimera's updater must
     /// not install a new binary if core shutdown is unconfirmed.
     pub(crate) async fn wait_shutdown(&self) -> anyhow::Result<()> {
-        chimera_core::client::app_lifecycle::wait_shutdown(
+        let result = chimera_core::client::app_lifecycle::wait_shutdown(
             self.inner.shared.tasks(),
             self.inner.shared.core().as_ref(),
             self.shutdown_core(),
             || self.routed_core_status(),
         )
-        .await
+        .await;
+        self.inner.shared.release_candidate_inspection();
+        result
     }
 }

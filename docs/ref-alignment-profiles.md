@@ -123,3 +123,60 @@ Local macOS acceptance checks passed with locked offline Cargo:
 - `cargo test -p chimera --lib update_typescript_bindings -- --ignored` regenerated bindings. `cargo test -p chimera --lib -- typescript_bindings_are_fresh local_runtime_preserves_the_reconciler_build_service` passed both checks.
 
 The child fixture uses an isolated host. Desktop UI flows, agent execution, Windows and Linux remain unverified.
+
+### Backend configuration and source notifications after dde7e23d
+
+L2. Baseline `ref` at `beddab47874580f81b70664d37dd92d0a626d428`. The objective is to treat a storage write as a source commit, check final artifacts under an explicitly supplied host policy and bring over the pure configuration document layer. The desktop default remains unrestricted. No transport, accounts, automatic sync, UI controls, agent tools, host settings or persisted migrations are enabled. Roll back this batch as a unit, including the two Cargo.lock dependency edges and the public RPC error kind.
+
+Production function inventory for the seven new files under `nyanpasu-config/src` → `chimera-config/src` (59 bodies excluding tests and existing integration points):
+
+| Path | Functions | Purpose |
+| --- | ---: | --- |
+| sync/canonical.rs | 10 | Canonical bytes and object identifiers |
+| sync/document.rs | 23 | Project, upgrade and apply application, Clash and profile documents |
+| sync/merge.rs | 10 | Three-way merge, conflict choices and ordering |
+| sync/scope.rs | 1 | Field ownership lookup |
+| sync/mod.rs | 0 | Public exports |
+| runtime/outbound.rs | 5 | URL and address policy |
+| runtime/policy.rs | 10 | Rendered document validation |
+
+- Map NyanpasuAppConfig to ChimeraAppConfig. Keep the local window and tray behavior device-specific. Treat four unsupported theme and latency keys and unavailable default-meta keys as unknown to preserve newer remote values. The local model lacks first_run, so exercise device retention with service mode. Remove those differences when the corresponding fields arrive. Until IPv6 becomes manageable locally, project the boolean as a managed value and reject modes the local type cannot express.
+- Profiles::external_profiles_in_graph follows local ProfileId members directly until composition metadata arrives. RuntimeBuildService and RuntimeBuilder share the policy for staged and committed builds. Preserve the local RuntimeBuildError return contract until candidate artifact retention is ported. The RPC projection exposes only PolicyViolation. Policy tests use the existing serde_yaml_ng dependency.
+- The shared profile operations now await the existing ReconcileSource command, which dispatches SourceCommitted, instead of forcing a Retry. The local command reply covers the requested operation. The revision is diagnostic only. This does not establish ref's explicit seen.script_storage watermark or its closed-watcher behavior. Revisit with the reconciler status port. No separate legacy or agent path was introduced.
+
+On macOS from backend, with CARGO_PROFILE_DEV_DEBUG=0:
+
+- `cargo test --offline --locked -p chimera-config -p chimera-profile-transform -p chimera-core --lib -- sync:: runtime::policy:: runtime::outbound:: openwrt_final external_profiles_in_graph runtime_build::tests:: capture_content_ queued_reconcile_rechecks` passed 38 + 1 + 5.
+- `cargo test --locked --offline -p chimera-config --no-default-features --features nesting --lib -- sync::scope:: sync::merge::` passed 16, including non-meta preservation. Disabling nesting as well fails the existing Patch derives.
+- `cargo check --offline --locked -p chimera --tests` passed with warnings. No desktop, live sync, agent or cross-platform execution. The storage command was compile-checked, without a revision settlement integration test.
+
+### Script storage settlement and failed build inspection
+
+L2 on `codex/ref-script-storage-reconcile`, continuing the worktree above. Pinned read-only baseline `beddab47874580f81b70664d37dd92d0a626d428`, runtime `9267c866d3a02ea9e5942941a866b861b55db5ac`. This supersedes the earlier diagnostic-only revision and error-only build notes. Preserve the current desktop, legacy and agent entry points. No new remote permissions, UI controls, publication, core launch or persistent configuration migration. Roll back these related executor, contract, actor and desktop changes together, retaining the prior policy work. Anonymous archives require no conversion.
+
+The following inventory counts 54 production function bodies ported or adapted from the corresponding backend paths. It excludes tests, trait declarations, duplicate platform implementations and other caller edits.
+
+| Reference path → local equivalent | Functions | Count |
+| --- | --- | ---: |
+| nyanpasu-runtime-values/src/candidate.rs → chimera-contracts/src/candidate.rs, re-exported from chimera-runtime-values | parse, as_str, fmt, try_from, from, definition | 6 |
+| nyanpasu-config/src/runtime/snapshot.rs → chimera-config | LimitedWriter write and flush, write_candidate_archive, read_candidate_archive, decode_body | 5 |
+| config runtime/executor/{mod,scoped,compose}.rs | Halted at, into_failure and From, execute, run, build_scoped_file, run_composition | 7 |
+| profile-transform runtime_builder.rs and core client/runtime_build.rs | BuildFailure from and complete, build_with_policy, build_snapshot | 4 |
+| core client/reconciler/ports.rs | RuntimeBuildFailure from and of_build | 2 |
+| core client/candidate_inspection/mod.rs | profile, of_snapshot, at, from_source, of_build, of_artifact | 6 |
+| core client/candidate_inspection/store.rs | TempCandidateFiles new/create, Index publish/hold/trim/find, CandidateStore new/evict/evictions/subscribe_evictions/save/keep/write/inspect/hold/holds/close/release, ensure_anonymous, read | 20 |
+| core client/runtime_inspection.rs | inspect_candidate_runtime, inspect_candidate_node | 2 |
+| core client/reconciler/mod.rs → facade.rs and status.rs | script_storage_committed, script_storage_settled | 2 |
+
+Shared crate names use Chimera branding. CandidateSnapshotId lives with RuntimeError to avoid a contracts ↔ runtime-values dependency cycle. The shared RPC privacy projection does not expose the internal ID. No frontend binding or new IPC method was introduced.
+
+The local lifecycle command carries ScriptStorageCommitted through the existing serialized worker. Admission advances the monotonic source revision before dispatch. A completed round publishes the revision captured at dispatch. A stopped owner acknowledges the revision without starting a worker. Waiting ends on an idle status at or above the requested revision or a closed watcher. The direct test adapter can lack a watcher. Independent review identified a false supersession if only the dispatched copy carried the revision. The fix records it on the actor and the reviewer rechecked admission, failure IDs and shutdown.
+
+The executor keeps Chimera's current composition members, contextual script runner, core-specific mmdb filtering and finalization. Port the upstream prefix and duplicate-name policy when the composition schema moves. The runtime path retains complete artifacts through strict validation and serialization, and valid prefixes after halts. Standalone helpers without session ownership still return the underlying build error. The promoted graph is verified against the final config before publication.
+
+RuntimeBuildService owns the session store shared by the client and staged builds. A failed save leaves the original error intact. The store limits recent plus held entries to eight, encoded output to 16 MiB and decoded input to 64 MiB. The viewer consumes the decoded graph using existing redacted node and parent projections, avoiding a second graph copy. The desktop closes admission and releases files during shutdown. This batch connects Built failures. Prechecked and AppliedUnpublished evidence, status-driven pinning and eviction updates, and UI/agent exposure remain outside this implementation. Revisit ownership when those status routes are ported.
+
+macOS verification from backend with CARGO_PROFILE_DEV_DEBUG=0:
+
+- `cargo test --locked --offline -p chimera-core -p chimera-config -p chimera-profile-transform -p chimera-contracts --lib -- candidate_inspection:: candidate_archive_ candidate::tests:: script_storage_supersedes script_storage_waits runtime_build::tests:: artifact_snapshot:: missing_builtin_engine missing_transform_engine missing_selected_content openwrt_final runtime_inspection::tests::` passed 35 tests (26 core, 6 config, 2 contracts, 1 profile-transform). Includes an unpublished policy failure read back by its own ID, anonymous files, archive limits, invalidation, partial graphs, source supersession and watcher closure.
+- `cargo check --offline --locked -p chimera --tests -p chimera-core -p chimera-config -p chimera-contracts -p chimera-profile-transform -p chimera-rpc-protocol` passed with warnings. Scoped formatting and diff whitespace checks passed. No WebDriver, host network, real desktop, binding regeneration, Linux or Windows runs.

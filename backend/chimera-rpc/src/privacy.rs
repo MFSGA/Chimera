@@ -279,6 +279,7 @@ fn project_runtime_build_error(error: &RuntimeBuildError) -> PublicRuntimeBuildK
         RuntimeBuildError::ProjectArtifact { .. } => PublicRuntimeBuildKind::ProjectArtifact,
         RuntimeBuildError::UnsupportedDnsCore { .. } => PublicRuntimeBuildKind::UnsupportedDnsCore,
         RuntimeBuildError::ConfigNotMapping => PublicRuntimeBuildKind::ConfigNotMapping,
+        RuntimeBuildError::PolicyViolation { .. } => PublicRuntimeBuildKind::PolicyViolation,
         RuntimeBuildError::UnsupportedConfigValues { .. } => {
             PublicRuntimeBuildKind::UnsupportedConfigValues
         }
@@ -387,7 +388,7 @@ pub(crate) fn project_runtime_error(error: &RuntimeError) -> PublicRuntimeError 
         RuntimeError::ConfigurationNotInEffect { .. } => {
             PublicRuntimeError::ConfigurationNotInEffect
         }
-        RuntimeError::BuildRuntime { source } => PublicRuntimeError::BuildRuntime {
+        RuntimeError::BuildRuntime { source, .. } => PublicRuntimeError::BuildRuntime {
             source: project_runtime_build_error(source),
         },
         RuntimeError::AllocateRuntimeRevision { .. } => PublicRuntimeError::AllocateRuntimeRevision,

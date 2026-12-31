@@ -421,6 +421,10 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
             return;
         };
 
+        let storage_revision = match &request.command {
+            Command::ScriptStorageCommitted { revision } => Some(*revision),
+            _ => None,
+        };
         let request = match self.mailbox.admit_round(&mut self.runtime, request) {
             RoundAdmission::Run(request) => request,
             RoundAdmission::Rejected(request, error) => {
@@ -429,6 +433,12 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
                 return;
             }
             RoundAdmission::Skipped => {
+                // Stopped intent settles a source without launching a worker.
+                if let Some(revision) = storage_revision {
+                    self.reconciler.send_modify(|status| {
+                        status.seen.observe_script_storage(revision);
+                    });
+                }
                 self.drive(myself);
                 return;
             }

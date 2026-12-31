@@ -321,6 +321,7 @@ fn public_and_received_mutation_outcomes_decode_full_and_public_payloads() {
 fn chimera_runtime_extensions_preserve_wire_evidence() {
     use chimera_contracts::runtime as shared;
     let error = chimera_contracts::runtime_error::RuntimeError::BuildRuntime {
+        candidate_snapshot_id: None,
         source: chimera_profile_transform::RuntimeBuildError::ConfigNotMapping,
     };
     let wire = serde_json::to_value(error).unwrap();

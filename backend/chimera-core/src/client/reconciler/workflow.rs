@@ -268,6 +268,25 @@ mod tests {
     use crate::actor_v2::service_policy::ServicePhase;
 
     #[test]
+    fn script_storage_supersedes_only_an_older_round() {
+        let mut latest = SourceVersions::default();
+        latest.observe_script_storage(7);
+        let started = latest.clone();
+        latest.observe_script_storage(6);
+        assert!(!source_committed_during_round(
+            Trigger::SourceCommitted,
+            &started,
+            &latest
+        ));
+        latest.observe_script_storage(8);
+        assert!(source_committed_during_round(
+            Trigger::SourceCommitted,
+            &started,
+            &latest
+        ));
+    }
+
+    #[test]
     fn stop_retains_source_versions_and_only_explicit_start_resumes_runtime() {
         let mut state = RuntimeReconcilerState::default();
         state.seen_sources.observe(SourceDomain::Profiles, 4);

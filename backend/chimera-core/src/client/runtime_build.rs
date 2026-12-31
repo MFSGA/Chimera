@@ -2,11 +2,17 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
+use super::{
+    candidate_inspection::{CandidateStore, TempCandidateFiles},
+    reconciler::ports::RuntimeBuildFailure,
+};
 use crate::client::core_spec::CoreSpecError;
 use crate::client::reconciler::ports::ScriptRunnerFactory;
 use async_trait::async_trait;
 use chimera_config::runtime::executor::{PortError, ProfileContentSource, ScriptRunner};
+use chimera_config::runtime::policy::FinalArtifactPolicy;
 use chimera_contracts::publish::PublishRuntimeError;
+use chimera_profile_transform::BuildFailure;
 use chimera_profile_transform::StartScriptRunnerSnafu;
 pub use chimera_profile_transform::{
     RuntimeBuildError, RuntimeBuildInput, RuntimeBuildLog, RuntimeBuilder, builtin_transforms_for,
@@ -29,8 +35,10 @@ pub type CoreSpecResolver = crate::client::core_spec::CoreSpecResolver;
 pub struct RuntimeBuildService {
     content: Arc<dyn ProfileContentSource + Send + Sync>,
     core_specs: Arc<CoreSpecResolver>,
+    pub(super) candidates: Arc<CandidateStore>,
     paths: runtime::RuntimePaths,
     scripts: Arc<ScriptRunnerFactory>,
+    final_artifact_policy: FinalArtifactPolicy,
 }
 
 /// Report the rejected candidate without replacing the last applied runtime.
@@ -128,16 +136,22 @@ impl RuntimeBuildService {
         revision: runtime::RuntimeRevision,
         input: RuntimeBuildInput,
         staged: BTreeMap<String, String>,
-    ) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildError> {
-        Self::build_from_source(
+    ) -> Result<Arc<runtime::RuntimeSnapshot>, chimera_runtime_values::runtime_error::RuntimeError>
+    {
+        match Self::build_from_source_with_policy(
             revision,
             input,
             self.content.clone(),
             staged,
             self.scripts.clone(),
             true,
+            self.final_artifact_policy.clone(),
         )
         .await
+        {
+            Ok(snapshot) => Ok(snapshot),
+            Err(failure) => Err(self.retain_failure(failure).await),
+        }
     }
 
     /// Injects content capture, publication paths, core resolution and a blocking runner factory.
@@ -150,9 +164,19 @@ impl RuntimeBuildService {
         Self {
             content,
             core_specs,
+            candidates: Arc::new(CandidateStore::new(Arc::new(TempCandidateFiles::new(
+                &paths.inspection_cache,
+            )))),
             paths,
             scripts,
+            final_artifact_policy: FinalArtifactPolicy::default(),
         }
+    }
+
+    #[must_use]
+    pub fn with_final_artifact_policy(mut self, policy: FinalArtifactPolicy) -> Self {
+        self.final_artifact_policy = policy;
+        self
     }
 
     /// Freeze typed source bytes before building the exact runtime snapshot.
@@ -165,13 +189,43 @@ impl RuntimeBuildService {
         scripts: Arc<ScriptRunnerFactory>,
         strict_transforms: bool,
     ) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildError> {
+        Self::build_from_source_with_policy(
+            revision,
+            input,
+            source,
+            staged_content,
+            scripts,
+            strict_transforms,
+            FinalArtifactPolicy::default(),
+        )
+        .await
+        .map_err(|failure| failure.error)
+    }
+
+    async fn build_from_source_with_policy(
+        revision: runtime::RuntimeRevision,
+        input: RuntimeBuildInput,
+        source: Arc<dyn ProfileContentSource + Send + Sync>,
+        staged_content: BTreeMap<String, String>,
+        scripts: Arc<ScriptRunnerFactory>,
+        strict_transforms: bool,
+        policy: FinalArtifactPolicy,
+    ) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildFailure> {
         let built = tokio::task::spawn_blocking(move || {
-            let content = inputs::FrozenProfileContent::capture_content(
+            let content = inputs::FrozenProfileContent::capture_with_policy(
                 &input.profiles,
                 source.as_ref(),
                 staged_content,
+                policy.forbid_external_profiles,
             );
-            Self::build_snapshot(revision, input, &content, || scripts(), strict_transforms)
+            Self::build_snapshot(
+                revision,
+                input,
+                &content,
+                || scripts(),
+                strict_transforms,
+                &policy,
+            )
         });
         chimera_owner_support::blocking::join(built.await)
     }
@@ -182,16 +236,23 @@ impl RuntimeBuildService {
         content: &dyn ProfileContentSource,
         make_scripts: impl FnOnce() -> Result<Box<dyn ScriptRunner>, PortError>,
         strict_transforms: bool,
-    ) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildError> {
+        policy: &FinalArtifactPolicy,
+    ) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildFailure> {
         let core = input.app.core;
         let builtin_enabled = input.app.enable_builtin_enhanced;
         let scripts = make_scripts().context(StartScriptRunnerSnafu)?;
-        let artifact = RuntimeBuilder::build(&input, content, scripts.as_ref())?;
-        if strict_transforms {
-            RuntimeBuilder::validate_transforms(&artifact)?;
+        let artifact = RuntimeBuilder::build_with_policy(&input, content, scripts.as_ref(), policy)
+            .map_err(|failure| RuntimeBuildFailure::of_build(revision, core, failure))?;
+        if strict_transforms && let Err(error) = RuntimeBuilder::validate_transforms(&artifact) {
+            return Err(RuntimeBuildFailure::of_build(
+                revision,
+                core,
+                BuildFailure::complete(error, artifact),
+            ));
         }
         let data =
-            runtime_snapshot_data_from_artifact(artifact, &input.profiles, core, builtin_enabled)?;
+            runtime_snapshot_data_from_artifact(artifact, &input.profiles, core, builtin_enabled)
+                .map_err(|failure| RuntimeBuildFailure::of_build(revision, core, failure))?;
         Ok(Arc::new(runtime::RuntimeSnapshot::from_data(
             revision, core, data,
         )))
@@ -204,10 +265,11 @@ impl RuntimeBuildPort for RuntimeBuildService {
         &self,
         profiles: &chimera_config::profile::Profiles,
     ) -> inputs::FrozenProfileContent {
-        inputs::FrozenProfileContent::capture_content(
+        inputs::FrozenProfileContent::capture_with_policy(
             profiles,
             self.content.as_ref(),
             BTreeMap::new(),
+            self.final_artifact_policy.forbid_external_profiles,
         )
     }
 
@@ -224,7 +286,8 @@ impl RuntimeBuildPort for RuntimeBuildService {
         inputs: inputs::RuntimeInputs,
         resolved_ports: chimera_config::runtime::executor::ResolvedPortBindings,
         strict_transforms: bool,
-    ) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildError> {
+    ) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildFailure> {
+        let policy = self.final_artifact_policy.clone();
         let script_runner = self.scripts.clone();
         let built = tokio::task::spawn_blocking(move || {
             let inputs::RuntimeInputs {
@@ -246,9 +309,24 @@ impl RuntimeBuildPort for RuntimeBuildService {
                 &content,
                 || script_runner(),
                 strict_transforms,
+                &policy,
             )
         });
         chimera_owner_support::blocking::join(built.await)
+    }
+
+    async fn retain_failure(
+        &self,
+        failure: RuntimeBuildFailure,
+    ) -> chimera_runtime_values::runtime_error::RuntimeError {
+        let candidate_snapshot_id = match failure.candidate {
+            Some(evidence) => self.candidates.save(*evidence).await,
+            None => None,
+        };
+        chimera_runtime_values::runtime_error::RuntimeError::BuildRuntime {
+            source: failure.error,
+            candidate_snapshot_id,
+        }
     }
 
     async fn publish(
@@ -325,6 +403,82 @@ mod tests {
         fn eval_item_expr(&self, _: &str, item: &ConfigValue) -> Result<ConfigValue, PortError> {
             Ok(item.clone())
         }
+    }
+
+    #[tokio::test]
+    async fn rejected_build_names_its_own_unpublished_candidate() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = runtime::RuntimePaths::from_config_root(temp.path().to_path_buf());
+        let output = paths.product().to_owned();
+        let builder = Arc::new(
+            RuntimeBuildService::new(
+                Arc::new(EmptyContent),
+                Arc::new(|core| {
+                    crate::client::core_spec::resolve_with(core, |_, _| {
+                        Ok(std::path::PathBuf::from("/tmp/chimera-test-core"))
+                    })
+                }),
+                paths,
+                Arc::new(|| Ok(Box::new(EchoRunner))),
+            )
+            .with_final_artifact_policy(FinalArtifactPolicy {
+                forbidden_top_level_keys: vec!["mode".into()],
+                ..Default::default()
+            }),
+        );
+        let manager = PersistentStateManagerSetup::<Profiles>::builder()
+            .config_path(
+                camino::Utf8PathBuf::from_path_buf(temp.path().join("profiles.yaml")).unwrap(),
+            )
+            .assemble()
+            .from_state(Profiles::default())
+            .await
+            .unwrap();
+        let reader =
+            ProfileContentReader::new(manager.snapshot_handle(), ProfileContentLock::default());
+        let lifecycle = Arc::new(RuntimeLifecycle::default());
+        let session = crate::client::ports::RuntimePreparationSession {
+            revisions: lifecycle.revision_allocator(),
+            ports: Arc::new(SessionPortResolver::new(lifecycle)),
+        };
+        let preparation = RuntimePreparation::new(reader, builder.clone(), session);
+        let app = ChimeraAppConfig {
+            core: ClashCore::Mihomo,
+            enable_builtin_enhanced: false,
+            ..Default::default()
+        };
+        let (_, inputs) = preparation
+            .capture_committed_inputs(app, ClashConfig::default())
+            .await;
+        let result = preparation.prepare_candidate_inputs(inputs).await;
+        let Err(chimera_runtime_values::runtime_error::RuntimeError::BuildRuntime {
+            candidate_snapshot_id: Some(id),
+            source: RuntimeBuildError::PolicyViolation { .. },
+        }) = result
+        else {
+            panic!("expected a rejected candidate")
+        };
+        assert!(!output.exists());
+        builder
+            .candidates
+            .inspect(&id, |archive, stage| {
+                assert_eq!(
+                    stage,
+                    crate::client::runtime_inspection::CandidateStage::Built
+                );
+                assert!(archive.halted.is_none());
+                assert!(
+                    archive
+                        .graph
+                        .restore(archive.final_node)
+                        .unwrap()
+                        .get("mode")
+                        .is_some()
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

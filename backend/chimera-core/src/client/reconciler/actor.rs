@@ -186,9 +186,17 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                 if matches!(&request.command, Command::ServiceEndpointDown(_)) {
                     state.service_recovery_inflight = true;
                 }
+                let storage_revision = match &request.command {
+                    Command::ScriptStorageCommitted { revision } => Some(*revision),
+                    _ => None,
+                };
                 let service_connected = (state.host.legacy_service_connected)();
                 match state.mailbox.receive_request(request, service_connected) {
-                    RequestAdmission::Accepted => {}
+                    RequestAdmission::Accepted => {
+                        if let Some(revision) = storage_revision {
+                            state.runtime.seen_sources.observe_script_storage(revision);
+                        }
+                    }
                     RequestAdmission::Close => state.close(),
                     RequestAdmission::Reject(request, reason) => {
                         state.reject(request, anyhow::anyhow!(reason.message()));

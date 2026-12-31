@@ -48,7 +48,7 @@ specta-typescript = { version = "0.0.12", features = ["serde"] }
 clash-api = { workspace = true }
 chimera-core-manager = { workspace = true }
 chimera-utils = { workspace = true, features = ["core_manager"] }
-chimera-config = { path = "../chimera-config" }
+chimera-config = { path = "../chimera-config", features = ["snapshot-persistence"] }
 chimera-contracts = { path = "../chimera-contracts" }
 chimera-ipc = { workspace = true }
 chimera-traffic = { path = "../chimera-traffic", features = ["legacy-redb"] }
