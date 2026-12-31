@@ -5,6 +5,7 @@ import {
   commands,
   type ClashCore_Deserialize,
   type ClashCore_Serialize,
+  type CoreSlotSummary_Serialize,
 } from './bindings';
 import {
   CHIMERA_SETTING_QUERY_KEY,
@@ -15,13 +16,13 @@ import {
 import { restartCoreSidecar } from './core-mutation';
 import { queries } from './query-bindings';
 import { invokeQuery } from './query-options';
-import { RpcFailure } from './rpc-transport/rpc-failure';
+import { createCommandTransport } from './rpc-transport/command-transport';
 import { detectRuntime } from './rpc-transport/runtime';
 
 export const ClashCores = {
   // clash: 'Clash Premium',
   mihomo: 'Mihomo',
-  // 'mihomo-alpha': 'Mihomo Alpha',
+  'mihomo-alpha': 'Mihomo Alpha',
   'clash-rs': 'Clash Rust',
   'chimera-client': 'Chimera Client',
   'chimera-client-alpha': 'Chimera Client Alpha',
@@ -34,6 +35,7 @@ export type ClashCoresInfo = Record<ClashCore_Serialize, ClashCoresDetail>;
 
 export type ClashCoresDetail = {
   name: string;
+  slot?: CoreSlotSummary_Serialize;
   currentVersion: string;
   latestVersion?: string;
   versionReadError?: boolean;
@@ -59,53 +61,27 @@ export const useClashCores = () => {
 
   const query = useQuery({
     queryKey: coreQueryKey,
-    // Reading a version runs that core's binary; versions change only through
-    // the update and switch mutations, which refetch them.
+    networkMode: 'offlineFirst',
     staleTime: Infinity,
     queryFn: async () => {
-      // A host that offers no version reads (LuCI, headless) refuses every core.
-      let versionsUnsupported = detectRuntime().bridge !== 'tauri';
-
-      return await Object.keys(ClashCores).reduce(
-        async (acc, key) => {
-          const result = await acc;
-          if (versionsUnsupported) {
-            result[key as ClashCore_Serialize] = {
-              name: ClashCores[key as SupportedClashCore],
-              currentVersion: 'N/A',
-            };
-            return result;
-          }
-          try {
-            const currentVersion =
-              (await invokeQuery(
-                queries.getCoreVersion(key as ClashCore_Deserialize),
-              )) ?? 'N/A';
-
-            result[key as ClashCore_Serialize] = {
-              name: ClashCores[key as SupportedClashCore],
-              currentVersion,
-            };
-          } catch (e) {
-            if (e instanceof RpcFailure && e.envelope.kind === 'unsupported') {
-              versionsUnsupported = true;
-              result[key as ClashCore_Serialize] = {
-                name: ClashCores[key as SupportedClashCore],
-                currentVersion: 'N/A',
-              };
-              return result;
-            }
-            console.error('failed to fetch core version', e);
-            result[key as ClashCore_Serialize] = {
-              name: ClashCores[key as SupportedClashCore],
-              currentVersion: 'N/A',
-              versionReadError: true,
-            };
-          }
-          return result;
-        },
-        Promise.resolve({} as ClashCoresInfo),
-      );
+      const slots =
+        detectRuntime().bridge === 'tauri'
+          ? await createCommandTransport().invoke<CoreSlotSummary_Serialize[]>(
+              'list_core_slots_summary',
+            )
+          : [];
+      const result = {} as ClashCoresInfo;
+      for (const key of Object.keys(ClashCores) as SupportedClashCore[]) {
+        const slot = slots.find((row) => row.core === key);
+        result[key] = {
+          name: ClashCores[key],
+          slot,
+          currentVersion: slot?.version ?? 'N/A',
+          versionReadError:
+            slot?.source === 'invalid' || slot?.source === 'missing',
+        };
+      }
+      return result;
     },
   });
 

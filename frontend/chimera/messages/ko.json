@@ -57,5 +57,7 @@
   "error_runtime_core_unsupported_slot": "이 플랫폼에서는 이 코어를 사용할 수 없습니다.",
   "error_runtime_core_invalid_policy": "업데이트 호환성 정보를 확인할 수 없습니다.",
   "error_runtime_core_no_common_release": "두 앱 버전에서 모두 사용할 수 있는 검증된 코어가 없습니다.",
-  "settings_clash_core_manager_bundled": "기본 제공"
+  "settings_clash_core_manager_bundled": "기본 제공",
+  "settings_clash_core_manager_managed": "관리됨",
+  "settings_clash_core_manager_external": "외부"
 }

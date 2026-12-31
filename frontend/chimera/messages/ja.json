@@ -2332,5 +2332,7 @@
   "error_runtime_core_unsupported_slot": "この環境ではこのコアを使えません。",
   "error_runtime_core_invalid_policy": "更新の互換性情報を検証できませんでした。",
   "error_runtime_core_no_common_release": "両方のアプリで使える検証済みの版がありません。",
-  "settings_clash_core_manager_bundled": "同梱"
+  "settings_clash_core_manager_bundled": "同梱",
+  "settings_clash_core_manager_managed": "管理対象",
+  "settings_clash_core_manager_external": "外部"
 }

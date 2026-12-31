@@ -2332,5 +2332,7 @@
   "error_runtime_core_unsupported_slot": "此平台不支持该内核。",
   "error_runtime_core_invalid_policy": "无法验证更新的兼容性信息。",
   "error_runtime_core_no_common_release": "没有同时兼容两个应用版本的已验证内核。",
-  "settings_clash_core_manager_bundled": "随包"
+  "settings_clash_core_manager_bundled": "随包",
+  "settings_clash_core_manager_managed": "已托管",
+  "settings_clash_core_manager_external": "外部"
 }

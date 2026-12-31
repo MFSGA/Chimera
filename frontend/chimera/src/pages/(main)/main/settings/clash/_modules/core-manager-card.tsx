@@ -1,6 +1,5 @@
 import {
   canUpdateCoreVersion,
-  hasNewerCoreVersion,
   useClashConnections,
   useClashCores,
   useCoreActorStatus,
@@ -11,11 +10,9 @@ import {
 } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
 import { CircularProgress } from '@chimera/ui/progress';
-import { Skeleton } from '@chimera/ui/skeleton';
 import TextMarquee from '@chimera/ui/text-marquee';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@chimera/ui/tooltip';
 import { cn } from '@chimera/utils';
-import ArrowRightAltRounded from '~icons/material-symbols/arrow-right-alt-rounded';
 import DeployedCodeUpdateOutlineRounded from '~icons/material-symbols/deployed-code-update-outline-rounded';
 import RestartAltRounded from '~icons/material-symbols/restart-alt-rounded';
 import { AnimatePresence, motion } from 'motion/react';
@@ -43,6 +40,7 @@ import { useLockFn } from '@/hooks/use-lock-fn';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
 import { message } from '@/utils/notification';
+import { CoreVersion } from '../core-manager/_modules/core-version';
 
 function useCoreUpdateTask(
   core?: ClashCore_Serialize | null,
@@ -99,65 +97,6 @@ function UpdateProgressBar({
   );
 }
 
-const CoreVersion = ({
-  core,
-  item,
-  isLoading,
-  updaterStateLabel,
-  skeletonClassName,
-}: {
-  core?: ClashCore_Serialize | null;
-  item?: ClashCoresDetail | null;
-  isLoading: boolean;
-  updaterStateLabel: string | null;
-  skeletonClassName: string;
-}) => {
-  if (updaterStateLabel) {
-    return <span className="text-ok">{updaterStateLabel}</span>;
-  }
-
-  if (isLoading) {
-    return (
-      <>
-        <Skeleton
-          variant="rounded"
-          className={cn('inline-block h-4', skeletonClassName)}
-          data-slot="core-manager-skeleton"
-        />
-        <span className="sr-only">
-          {m.settings_clash_core_manager_card_loading()}
-        </span>
-      </>
-    );
-  }
-
-  if (item?.versionReadError) {
-    return (
-      <span className="text-error">
-        {m.settings_clash_core_manager_card_version_read_error()}
-      </span>
-    );
-  }
-
-  if (
-    hasNewerCoreVersion(
-      core ?? undefined,
-      item?.currentVersion,
-      item?.latestVersion,
-    )
-  ) {
-    return (
-      <span className="inline-flex flex-wrap items-center gap-x-1">
-        <span>{item?.currentVersion}</span>
-        <ArrowRightAltRounded />
-        <span className="text-ok">{item?.latestVersion}</span>
-      </span>
-    );
-  }
-
-  return item?.currentVersion;
-};
-
 function CoreItem({
   core,
   item,
@@ -205,7 +144,7 @@ function CoreItem({
         'flex items-center gap-2',
       )}
       onClick={() => {
-        if (!disabled && !updateCoreTask.isPending) {
+        if (!disabled && !item.slot?.blocked && !updateCoreTask.isPending) {
           onClick(core);
         }
       }}

@@ -2413,5 +2413,7 @@
   "error_runtime_core_unsupported_slot": "This core is unavailable on this platform.",
   "error_runtime_core_invalid_policy": "The update compatibility information could not be verified.",
   "error_runtime_core_no_common_release": "No verified release works with both app versions.",
-  "settings_clash_core_manager_bundled": "Bundled"
+  "settings_clash_core_manager_bundled": "Bundled",
+  "settings_clash_core_manager_managed": "Managed",
+  "settings_clash_core_manager_external": "External"
 }

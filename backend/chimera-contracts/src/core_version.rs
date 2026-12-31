@@ -12,6 +12,7 @@ use crate::core_compat::{BlockReason, CoreIdentity, CoreProvenance};
 /// A managed record or a probe of the exact installation path. Never serialized.
 #[derive(Clone, Debug)]
 pub struct ResolvedCore {
+    pub bundled: bool,
     pub path: PathBuf,
     pub identity: CoreIdentity,
     pub provenance: Option<CoreProvenance>,

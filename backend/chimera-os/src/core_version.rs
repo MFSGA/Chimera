@@ -81,6 +81,7 @@ impl CorePrograms {
             path,
             identity,
             provenance: None,
+            bundled: false,
         })
     }
 }
@@ -108,6 +109,7 @@ impl CoreVersionReader for CorePrograms {
                 path,
                 identity: record.identity,
                 provenance: Some(record.provenance),
+                bundled: false,
             });
         }
         let executable = format!("{}{}", core.binary_name(), std::env::consts::EXE_SUFFIX);
@@ -115,7 +117,13 @@ impl CoreVersionReader for CorePrograms {
             .paths
             .find_binary_path(&executable)
             .map_err(|_| BlockReason::Missing)?;
-        Self::probe(core, path.into_std_path_buf()).await
+        let bundled = self
+            .paths
+            .app_install_dir()
+            .is_ok_and(|dir| dir.join(&executable) == path);
+        let mut program = Self::probe(core, path.into_std_path_buf()).await?;
+        program.bundled = bundled;
+        Ok(program)
     }
 
     async fn read(&self, core: ClashCore) -> Result<String, CoreVersionError> {

@@ -15,6 +15,7 @@ use super::{ChimeraClient, Result};
 #[serde(rename_all = "snake_case")]
 pub enum CoreSource {
     Bundled,
+    External,
     Managed,
     Missing,
     Invalid,
@@ -77,7 +78,8 @@ impl ChimeraClient {
                 match self.inner.core_versions.resolve(core).await {
                     Ok(program) => {
                         let source = match program.provenance {
-                            None => CoreSource::Bundled,
+                            None if program.bundled => CoreSource::Bundled,
+                            None => CoreSource::External,
                             Some(CoreProvenance::Manifest { tags, anchored }) => {
                                 installed_tags = tags;
                                 unanchored = !anchored;

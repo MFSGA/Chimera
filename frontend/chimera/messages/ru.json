@@ -2431,5 +2431,7 @@
   "error_runtime_core_unsupported_slot": "Это ядро недоступно на данной платформе.",
   "error_runtime_core_invalid_policy": "Не удалось проверить сведения о совместимости обновления.",
   "error_runtime_core_no_common_release": "Нет проверенного ядра, совместимого с обеими версиями приложения.",
-  "settings_clash_core_manager_bundled": "В комплекте"
+  "settings_clash_core_manager_bundled": "В комплекте",
+  "settings_clash_core_manager_managed": "Установлено",
+  "settings_clash_core_manager_external": "Внешнее ядро"
 }

@@ -24,6 +24,7 @@ import {
 } from '@/components/activity/bridges/core-download';
 import * as m from '@/paraglide/messages';
 import { formatError } from '@/utils';
+import { coreBlockMessage } from '@/utils/core-compatibility';
 import { message } from '@/utils/notification';
 import parseTraffic from '@/utils/parse-traffic';
 
@@ -188,7 +189,7 @@ export const ClashCoreItem = ({
         selected={selected}
         disabled={disabled}
         onClick={() => {
-          if (!disabled && !downloadState) {
+          if (!disabled && !data.slot?.blocked && !downloadState) {
             onClick(core);
           }
         }}
@@ -213,9 +214,11 @@ export const ClashCoreItem = ({
             </div>
 
             <div className="truncate text-sm">
-              {data.versionReadError
-                ? m.settings_clash_core_manager_card_version_read_error()
-                : data.currentVersion}
+              {data.slot?.blocked
+                ? coreBlockMessage(data.slot.blocked)
+                : data.versionReadError
+                  ? m.settings_clash_core_manager_card_version_read_error()
+                  : data.currentVersion}
             </div>
 
             {haveNewVersion && (

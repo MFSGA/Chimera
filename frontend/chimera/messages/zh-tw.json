@@ -2332,5 +2332,7 @@
   "error_runtime_core_unsupported_slot": "此平台不支援此核心。",
   "error_runtime_core_invalid_policy": "無法驗證更新的相容性資訊。",
   "error_runtime_core_no_common_release": "沒有同時相容於兩個應用程式版本的已驗證核心。",
-  "settings_clash_core_manager_bundled": "隨附"
+  "settings_clash_core_manager_bundled": "隨附",
+  "settings_clash_core_manager_managed": "已受管",
+  "settings_clash_core_manager_external": "外部"
 }

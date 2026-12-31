@@ -3419,7 +3419,8 @@ export type CoreSlotSummary_Serialize = {
   unanchored: boolean;
 };
 
-export type CoreSource = 'bundled' | 'managed' | 'missing' | 'invalid';
+export type CoreSource =
+  'bundled' | 'external' | 'managed' | 'missing' | 'invalid';
 
 export type CoreState = 'Running' | { Stopped: string | null };
 
