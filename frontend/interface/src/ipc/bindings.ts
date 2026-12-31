@@ -114,6 +114,56 @@ export const commands = {
     typedError<RuntimeInspectionContent, string>(
       __TAURI_INVOKE('inspect_runtime_node', { snapshotId, nodeId }),
     ),
+  getSyncStatus: () =>
+    typedError<SyncStatus, string>(__TAURI_INVOKE('get_sync_status')),
+  getSyncSettings: () =>
+    typedError<SyncSettingsView, string>(__TAURI_INVOKE('get_sync_settings')),
+  getSyncProviderKinds: () =>
+    typedError<ProviderKind[], string>(
+      __TAURI_INVOKE('get_sync_provider_kinds'),
+    ),
+  listSyncConflicts: () =>
+    typedError<SyncConflict_Serialize[], string>(
+      __TAURI_INVOKE('list_sync_conflicts'),
+    ),
+  listSyncSnapshots: () =>
+    typedError<SnapshotSummary[], string>(
+      __TAURI_INVOKE('list_sync_snapshots'),
+    ),
+  listSyncDevices: () =>
+    typedError<SyncDevice[], string>(__TAURI_INVOKE('list_sync_devices')),
+  configureSync: (
+    settings: SyncSettings,
+    secrets: {
+      password?: string | null;
+      secret_access_key?: string | null;
+    } | null,
+  ) =>
+    typedError<null, string>(
+      __TAURI_INVOKE('configure_sync', { settings, secrets }),
+    ),
+  testSyncConnection: (
+    settings: SyncSettings,
+    secrets: {
+      password?: string | null;
+      secret_access_key?: string | null;
+    } | null,
+  ) =>
+    typedError<SyncConnectionReport, string>(
+      __TAURI_INVOKE('test_sync_connection', { settings, secrets }),
+    ),
+  enableSync: () =>
+    typedError<SyncRunView, string>(__TAURI_INVOKE('enable_sync')),
+  disableSync: () => typedError<null, string>(__TAURI_INVOKE('disable_sync')),
+  syncNow: () => typedError<SyncRunView, string>(__TAURI_INVOKE('sync_now')),
+  resolveSyncConflicts: (resolutions: SyncResolution[]) =>
+    typedError<SyncRunView, string>(
+      __TAURI_INVOKE('resolve_sync_conflicts', { resolutions }),
+    ),
+  restoreSyncSnapshot: (snapshotId: string) =>
+    typedError<null, string>(
+      __TAURI_INVOKE('restore_sync_snapshot', { snapshotId }),
+    ),
   inspectCandidateRuntime: (snapshotId: string) =>
     typedError<CandidateInspection, string>(
       __TAURI_INVOKE('inspect_candidate_runtime', { snapshotId }),
@@ -950,6 +1000,9 @@ export const events = {
   storageValueChangedEvent: makeEvent<StorageValueChangedEvent>(
     'storage-value-changed-event',
   ),
+  syncStatusChangedEvent: makeEvent<SyncStatusChanged>(
+    'sync-status-changed-event',
+  ),
 };
 
 /* Types */
@@ -1640,6 +1693,12 @@ export type BackgroundChangeOrigin =
   | 'action_tun_mode'
   /**  A tray item or a global shortcut changing the transparent proxy. */
   | 'action_transparent_proxy';
+
+export type BlockedItem = {
+  /**  The logical key, or the physical path when it has no valid key. */
+  item: string;
+  reason: SyncBlockedReason;
+};
 
 export type BreakConnectionStrategy = {
   /**  切换代理时中断连接 */
@@ -2821,6 +2880,14 @@ export type ConfigurationStatus_Serialize = {
   active: string | null;
   recent_operations: OperationStatus[];
 };
+
+/**  Which side of a conflict a resolution chooses. */
+export type ConflictChoice = 'local' | 'remote' | 'keep_both';
+
+/**  Which side wins a unit both sides changed. */
+export type ConflictPolicy =
+  /**  Each device keeps its value and the conflict stays open until resolved. */
+  'manual' | 'local_wins' | 'remote_wins';
 
 export type Connection = Connection_Serialize | Connection_Deserialize;
 
@@ -4605,6 +4672,17 @@ export type LoggingLevel_Deserialize =
 export type LoggingLevel_Serialize =
   'silent' | 'trace' | 'debug' | 'info' | 'warn' | 'error';
 
+/**
+ *  A slash-separated relative key, identical on every platform.
+ *
+ *  One to four segments. A segment starts with an ASCII letter or digit,
+ *  continues with letters, digits, `.`, `_` or `-`, does not end with `.`, and
+ *  its stem is not a Windows device name. Keys are compared by bytes; use
+ *  [`LogicalPath::case_folded`] to find names a case-insensitive filesystem
+ *  cannot hold together.
+ */
+export type LogicalPath = string;
+
 /**  A runtime config field Chimera may take over from the profiles. */
 export type ManageableField<T> =
   /**  Written into the runtime config over whatever the profiles and transforms produced. */
@@ -5463,6 +5541,30 @@ export type ProfilesListing_Serialize = {
   proxy_group_layouts: { [key in ProfileId]: ProxyGroupLayout };
   items: ProfileListingItem_Serialize[];
 };
+
+/**  Where a vault lives. Holds no secret: those travel as [`ProviderSecrets`]. */
+export type ProviderConfig =
+  | {
+      kind: 'webdav';
+      endpoint: string;
+      /**  Directory on the server that contains the vault. */
+      root: string;
+      username: string | null;
+    }
+  | {
+      kind: 's3';
+      /**  `None` selects the AWS endpoint of `region`. */
+      endpoint: string | null;
+      region: string;
+      bucket: string;
+      root: string;
+      access_key_id: string;
+      virtual_host_style: boolean;
+    }
+  /**  A directory on this machine, such as a mounted share. */
+  | { kind: 'fs'; root: string };
+
+export type ProviderKind = 'webdav' | 's3' | 'fs';
 
 export type ProviderName = string;
 
@@ -6425,6 +6527,13 @@ export type SnapshotDiffHunk = {
   lines: string[];
 };
 
+/**  The manifest of one snapshot, for the UI. */
+export type SnapshotSummary = {
+  id: string;
+  created_at: string;
+  items: LogicalPath[];
+};
+
 export type SourceOrigin =
   'scheduled_refresh' | 'manual_refresh' | 'external_file';
 
@@ -6733,9 +6842,142 @@ export type SubscriptionInfo_Serialize = {
   Expire: number;
 };
 
+/**  Whether this build and this device can sync. */
+export type SyncAvailability =
+  /**  The shell supplied no sync adapters. */
+  'unsupported' | 'disabled' | 'enabled';
+
+/**  Why an item is held back rather than synced or applied. */
+export type SyncBlockedReason =
+  | { kind: 'schema_too_new'; remote_revision: number; supported: number }
+  | { kind: 'not_utf8' }
+  | { kind: 'unportable_name' }
+  | { kind: 'case_collision' }
+  /**
+   *  The core refused this exact candidate. It is not retried until either
+   *  side's content changes or the user retries explicitly.
+   */
+  | { kind: 'runtime_refused'; reason: string }
+  /**  The candidate could not be checked; a later cycle retries it. */
+  | { kind: 'runtime_unavailable'; reason: string };
+
+/**  What the last completed cycle moved, by item. */
+export type SyncChanges = {
+  pushed: number;
+  pulled: number;
+  merged: number;
+};
+
+/**  One unit both sides changed, with both values so the UI can show them. */
+export type SyncConflict = SyncConflict_Serialize | SyncConflict_Deserialize;
+
+export type SyncConflictKind =
+  'modify_modify' | 'modify_delete' | 'delete_active';
+
+/**  One unit both sides changed, with both values so the UI can show them. */
+export type SyncConflict_Deserialize = {
+  /**  Stable across cycles, so a resolution addresses the same unit. */
+  id: string;
+  /**  The logical item, such as `app/application` or `profiles/<file>`. */
+  item: string;
+  /**  The unit within the item, such as `theme_mode` or `items/<uid>`. */
+  unit: string;
+  kind: SyncConflictKind;
+  /**  The local value as JSON text: a document field or a content hash. */
+  local: string | null;
+  /**  The remote value as JSON text, in the same form as `local`. */
+  remote: string | null;
+  /**  The user's recorded choice, consumed by the next cycle. */
+  resolution?: ConflictChoice | null;
+};
+
+/**  One unit both sides changed, with both values so the UI can show them. */
+export type SyncConflict_Serialize = {
+  /**  Stable across cycles, so a resolution addresses the same unit. */
+  id: string;
+  /**  The logical item, such as `app/application` or `profiles/<file>`. */
+  item: string;
+  /**  The unit within the item, such as `theme_mode` or `items/<uid>`. */
+  unit: string;
+  kind: SyncConflictKind;
+  /**  The local value as JSON text: a document field or a content hash. */
+  local: string | null;
+  /**  The remote value as JSON text, in the same form as `local`. */
+  remote: string | null;
+  /**  The user's recorded choice, consumed by the next cycle. */
+  resolution?: ConflictChoice | null;
+};
+
+/**  What a connection test found at the endpoint. */
+export type SyncConnectionReport = {
+  /**  The newest commit of the vault there, or `None` for an empty endpoint. */
+  head: SyncHead | null;
+};
+
+/**  A device that has committed to the vault, from its newest commit. */
+export type SyncDevice = {
+  id: string;
+  name: string;
+  last_commit_at: string;
+  generation: number;
+  /**  Whether this is the device answering. */
+  this_device: boolean;
+};
+
+/**  A classified sync failure. The UI localizes by variant. */
+export type SyncError =
+  | { kind: 'unauthorized' }
+  | { kind: 'unreachable' }
+  | { kind: 'quota_exceeded' }
+  | { kind: 'vault_too_new'; found: number; supported: number }
+  | { kind: 'vault_mismatch' }
+  | { kind: 'provider_lacks_conditional_create' }
+  | { kind: 'storage'; reason: string };
+
+/**  The remote head, for the status card. */
+export type SyncHead = {
+  generation: number;
+  device_name: string;
+  created_at: string;
+};
+
+/**  How sync reaches the provider. */
+export type SyncNetwork =
+  | 'direct'
+  | 'system'
+  /**  Through the running core's proxy. */
+  | 'through_core';
+
+export type SyncOutcome = 'synced' | 'up_to_date' | 'degraded' | 'failed';
+
 /**  A failed run is only `Failed`: its code and message are owner text. */
 export type SyncOutcomeKind =
   'succeeded' | 'failed' | 'cancelled' | 'interrupted' | 'skipped';
+
+/**  The phase of the current or last cycle. */
+export type SyncPhase =
+  | 'idle'
+  | 'scanning'
+  | 'fetching'
+  | 'planning'
+  | 'downloading'
+  | 'snapshotting'
+  | 'applying'
+  | 'uploading'
+  | 'committing'
+  | 'confirming'
+  | 'finalizing';
+
+export type SyncProgress = {
+  done: number;
+  total: number;
+};
+
+/**  A recorded decision the next cycle consumes. */
+export type SyncResolution = {
+  conflict_id: string;
+  choice: ConflictChoice;
+};
 
 export type SyncRunPageSummary = {
   items: SyncRunSummary[];
@@ -6759,6 +7001,66 @@ export type SyncRunSummary = {
   finished_at: string | null;
   state: SyncRunStateSummary;
 };
+
+/**  One cycle's outcome, without conflict contents. */
+export type SyncRunView = {
+  outcome: SyncOutcome | null;
+  pushed: number;
+  pulled: number;
+  merged: number;
+  blocked: BlockedItem[];
+  conflicts: number;
+};
+
+/**  Write-only credentials: accepted, never returned. */
+export type SyncSecrets = {
+  password?: string | null;
+  secret_access_key?: string | null;
+};
+
+/**  The sync settings of one device, stored without secrets. */
+export type SyncSettings = {
+  enabled: boolean;
+  provider: ProviderConfig | null;
+  device_name: string;
+  conflict_policy: ConflictPolicy;
+  /**  `0` means manual only, as for remote profile refresh. */
+  interval_minutes: number;
+  sync_on_change: boolean;
+  network: SyncNetwork;
+};
+
+/**  The settings view: no secret value can appear in it. */
+export type SyncSettingsView = {
+  settings: SyncSettings;
+  credentials_present: boolean;
+  provider_kinds: ProviderKind[];
+};
+
+/**  The full sync status, published as `SyncStatusChanged`. */
+export type SyncStatus = {
+  /**  Increases with every change, so a delayed read cannot replace a newer value. */
+  revision: number;
+  availability: SyncAvailability;
+  phase: SyncPhase;
+  progress: SyncProgress | null;
+  last_success_at: number | null;
+  last_result: SyncOutcome | null;
+  last_error: SyncError | null;
+  open_conflicts: number;
+  blocked_items: BlockedItem[];
+  head: SyncHead | null;
+  /**  The last cycle merged a diverged remote branch. */
+  diverged?: boolean;
+  /**
+   *  What the last completed cycle moved. Kept in memory only, so it is
+   *  absent until a cycle completes after the application starts.
+   */
+  last_changes?: SyncChanges | null;
+};
+
+/**  Full sync status, revisioned so a delayed read cannot replace a newer value. */
+export type SyncStatusChanged = SyncStatus;
 
 export type ThemeMode = 'light' | 'dark' | 'system';
 

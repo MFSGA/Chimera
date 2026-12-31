@@ -231,6 +231,10 @@ impl ProfilesClient {
 
     /// Ref: a committed profile document and its managed bytes must be read
     /// under one consistency fence. The client remains read-only to callers.
+    pub(crate) fn sync_content_lock(&self) -> ProfileContentLock {
+        self.inner.content_lock.clone()
+    }
+
     pub fn content_reader(&self) -> ProfileContentReader {
         ProfileContentReader::new(self.inner.snapshot.clone(), self.inner.content_lock.clone())
     }
@@ -315,10 +319,35 @@ impl ProfilesClient {
         .await
     }
 
+    pub(crate) fn version(&self) -> crate::state::Version {
+        self.inner.snapshot.load().version
+    }
+    pub(crate) async fn replace_for(
+        &self,
+        profiles: Profiles,
+        expected: crate::state::Version,
+        by: crate::state::mutation::ports::Attribution,
+    ) -> Result<CommitReport, ProfilesError> {
+        self.call(
+            |reply| ProfilesActorMessage::Replace {
+                profiles,
+                expected: Some(expected),
+                by,
+                reply,
+            },
+            None,
+        )
+        .await
+    }
     #[allow(dead_code)]
     pub async fn replace(&self, profiles: Profiles) -> Result<CommitReport, ProfilesError> {
         self.call(
-            |reply| ProfilesActorMessage::Replace { profiles, reply },
+            |reply| ProfilesActorMessage::Replace {
+                profiles,
+                expected: None,
+                by: Default::default(),
+                reply,
+            },
             None,
         )
         .await

@@ -98,8 +98,9 @@ pub mod effects;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod system_proxy;
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod hotkey;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod sync;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod network_automation;
@@ -196,6 +197,8 @@ impl WeakChimeraClient {
 }
 
 struct ChimeraClientInner {
+    sync: tokio::sync::OnceCell<crate::sync::client::SyncClient>,
+    sync_status: Arc<sync::SyncStatusHub>,
     paths: chimera_paths::PathResolver,
     activity: activity::ActivityLogClient,
     remote_access: std::sync::OnceLock<remote_access::RemoteAccessClient>,
@@ -296,6 +299,8 @@ impl ChimeraClient {
         ));
         Self {
             inner: Arc::new(ChimeraClientInner {
+                sync: Default::default(),
+                sync_status: Default::default(),
                 paths: parts.paths,
                 remote_access: std::sync::OnceLock::new(),
                 remote_auth: std::sync::OnceLock::new(),

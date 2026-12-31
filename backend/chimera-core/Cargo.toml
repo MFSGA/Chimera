@@ -22,7 +22,7 @@ chimera-owner-support = { path = "../chimera-owner-support" }
 hex = "0.4"
 bytes = { version = "1", features = ["serde"] }
 postcard = { version = "1.1", features = ["alloc"] }
-chimera-paths = { path = "../chimera-paths" }
+chimera-paths = { path = "../chimera-paths", features = ["specta"] }
 chimera-runtime-values = { path = "../chimera-runtime-values" }
 chimera-observers = { path = "../chimera-observers" }
 zstd = "0.14.0"
@@ -84,6 +84,7 @@ snafu = { workspace = true }
 strum = { version = "0.28", features = ["derive"] }
 
 [dev-dependencies]
+chimera-sync-opendal = { path = "../chimera-sync-opendal", default-features = false, features = ["webdav", "test-support"] }
 chimera-profile-transform = { path = "../chimera-profile-transform", features = ["test-support"] }
 tracing-subscriber = "0.3"
 chimera-observers = { path = "../chimera-observers", features = ["test-support"] }

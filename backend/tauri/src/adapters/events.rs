@@ -53,3 +53,9 @@ mod tests {
         );
     }
 }
+
+/// Full sync status, revisioned so a delayed read cannot replace a newer value.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[serde(transparent)]
+#[tauri_specta(event_name = "sync-status-changed-event")]
+pub struct SyncStatusChanged(pub chimera_runtime_values::sync::SyncStatus);

@@ -19,6 +19,7 @@ pub mod rule_providers;
 pub mod runtime;
 pub mod runtime_error;
 pub mod service;
+pub mod sync;
 pub mod system_dns;
 pub mod system_proxy;
 

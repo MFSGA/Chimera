@@ -23,6 +23,7 @@ use chimera_core_manager::{CoreError, CoreErrorKind};
 use chimera_ipc::api::core::v2::{OperationOutputInfo, ReconcileOutcomeKind};
 use std::{future::Future, sync::Arc};
 
+use super::workflow::{WaitEvidence, naming};
 use crate::client::{
     candidate_inspection::{CandidateEvidence, CandidateStore, Retention},
     runtime::{RuntimeApplyReceipt, RuntimeSnapshotStore},
@@ -30,36 +31,17 @@ use crate::client::{
     runtime_inspection::CandidateStage,
 };
 use chimera_runtime_values::candidate::CandidateSnapshotId;
-pub enum WaitEvidence {
-    /// The wait had no build to keep; a later one with a build keeps it.
-    Nothing,
-    /// The build was kept under this ID.
-    Kept(CandidateSnapshotId),
-    /// The build could not be kept, such as one too large; its later waits
-    /// do not try again.
-    Unkept,
-}
-
-/// `cause`, naming the candidate `id` when one was kept. A cause shared
-/// elsewhere stays as it is.
-pub(super) fn naming(
-    cause: Arc<RuntimeError>,
-    id: Option<CandidateSnapshotId>,
-) -> Arc<RuntimeError> {
-    let Some(id) = id else {
-        return cause;
-    };
-    match Arc::try_unwrap(cause) {
-        Ok(error) => Arc::new(error.with_candidate_snapshot_id(id)),
-        Err(shared) => shared,
-    }
-}
-
 pub struct CandidateContext {
     pub(crate) build: Arc<RuntimeBuildService>,
     pub(crate) lifecycle: Arc<RuntimeSnapshotStore>,
 }
 impl CandidateContext {
+    pub(super) async fn hold_reportable(&self, conclusion: &super::plan::Conclusion) {
+        let attempts = self.build.attempts.lock().await;
+        attempts
+            .candidates
+            .hold(&attempts.reportable_candidates(conclusion));
+    }
     pub(super) async fn pending_publication(
         &self,
     ) -> (Option<String>, Option<CandidateSnapshotId>) {
@@ -70,16 +52,16 @@ impl CandidateContext {
         if !attempts.matches_pending(current.as_ref().map(|(r, _)| r)) {
             attempts.pending_product = None;
         }
-        attempts.hold_reportable();
+
         let target = current.and_then(|(receipt, _)| receipt.target.clone());
         (target, attempts.maintenance_candidate())
     }
 }
 pub(in crate::client) struct CandidateAttempts {
     candidates: Arc<CandidateStore>,
-    waiting_candidate: Option<(String, WaitEvidence)>,
-    pending_product: Option<(Arc<RuntimeApplyReceipt>, Option<CandidateSnapshotId>)>,
-    attempt: Option<CandidateSnapshotId>,
+    pub(super) waiting_candidate: Option<(String, WaitEvidence)>,
+    pub(super) pending_product: Option<(Arc<RuntimeApplyReceipt>, Option<CandidateSnapshotId>)>,
+    pub(super) attempt: Option<CandidateSnapshotId>,
 }
 impl CandidateAttempts {
     pub(in crate::client) fn new(candidates: Arc<CandidateStore>) -> Self {
@@ -120,21 +102,6 @@ impl CandidateAttempts {
     }
     fn maintenance_candidate(&self) -> Option<CandidateSnapshotId> {
         self.pending_product.as_ref().and_then(|(_, id)| id.clone())
-    }
-    fn reportable_candidates(&self) -> Vec<CandidateSnapshotId> {
-        let waiting = match &self.waiting_candidate {
-            Some((_, WaitEvidence::Kept(id))) => Some(id),
-            _ => None,
-        };
-        self.attempt
-            .iter()
-            .chain(waiting)
-            .cloned()
-            .chain(self.maintenance_candidate())
-            .collect()
-    }
-    fn hold_reportable(&self) {
-        self.candidates.hold(&self.reportable_candidates());
     }
     pub(super) async fn name_attempt(
         &mut self,

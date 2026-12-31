@@ -429,11 +429,17 @@ impl ChimeraClient {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         let commit_notifications: Arc<dyn effects::ports::CommitNotifications> =
             Arc::new(event_sink::UiCommitNotifications(ui_sink.clone()));
+        let sync_adapters = crate::setup::build_sync_adapters(&paths, bundle_metadata.clone());
+        let sync_dirty = chimera_core::sync::SyncDirty::default();
+        let commit_notifications = Arc::new(chimera_core::sync::DirtyCommitNotifications::new(
+            commit_notifications,
+            sync_dirty.clone(),
+        ));
         let typed_profiles =
             tauri::async_runtime::block_on(profiles::ProfilesClient::new_with_jobs(
                 Arc::new(mutations.clone()),
                 paths.profiles_path(),
-                jobs,
+                jobs.clone(),
                 file_ports.fs.clone(),
                 file_ports.fetcher,
                 file_ports.materialization,
@@ -536,6 +542,11 @@ impl ChimeraClient {
             accelerators,
             window,
         );
+        tauri::async_runtime::block_on(client.inner.shared.initialize_sync(
+            jobs,
+            sync_dirty,
+            Some(sync_adapters),
+        ))?;
         tauri::async_runtime::block_on(client.inner.shared.initialize_traffic(
             traffic_store,
             paths.app_data_dir().as_std_path().to_path_buf(),

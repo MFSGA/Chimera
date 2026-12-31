@@ -145,6 +145,17 @@ impl OwnerOutcomes {
 
 tokio::task_local! { pub(crate) static ATTRIBUTION: Attribution; }
 impl Attribution {
+    /// A change from `origin`, whose commit concludes that origin's
+    /// earlier failures.
+    pub(crate) fn from(origin: BackgroundChangeOrigin) -> Self {
+        Self {
+            refused: Some(origin),
+            concludes: Some(origin),
+        }
+    }
+}
+
+impl Attribution {
     pub(crate) fn current() -> Self {
         ATTRIBUTION.try_with(|by| *by).unwrap_or_default()
     }

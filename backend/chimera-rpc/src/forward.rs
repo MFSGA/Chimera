@@ -54,7 +54,21 @@ pub fn forwarders(
         Box::pin(service_status(client, events.clone())),
         Box::pin(core_logs(client, events.clone())),
         Box::pin(clash_ws(client.clone(), events.clone())),
+        Box::pin(sync_status(client.clone(), events.clone())),
     ]
+}
+
+/// Publishes every full sync status. The status carries a revision, so a
+/// delayed delivery cannot replace a newer value on the receiving side.
+async fn sync_status(client: ChimeraClient, events: EventBus) {
+    let mut status = client.subscribe_sync_status();
+    loop {
+        let current = status.borrow_and_update().clone();
+        publish(&events, EventName::SyncStatusChanged, &current);
+        if status.changed().await.is_err() {
+            break;
+        }
+    }
 }
 
 fn core_status(

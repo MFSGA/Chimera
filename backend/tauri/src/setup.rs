@@ -1005,3 +1005,27 @@ fn build_pac(
 ) -> Result<HttpPacBackend, Error> {
     new(paths.cache_dir().join("pac.js")).context(BuildPacSnafu)
 }
+
+pub(crate) fn build_sync_adapters(
+    paths: &chimera_paths::PathResolver,
+    bundle_metadata: chimera_contracts::bundle_metadata::BundleMetadata,
+) -> chimera_core::client::sync::SyncAdapters {
+    let http = chimera_net::policy::get_reqwest_client(
+        0,
+        &bundle_metadata,
+        &chimera_os::system_proxy_source::OsSystemProxySource,
+    )
+    .unwrap_or_else(|error| {
+        tracing::warn!("sync falls back to a default HTTP client: {error}");
+        reqwest::Client::new()
+    });
+    chimera_core::client::sync::SyncAdapters {
+        remote: Arc::new(chimera_sync_opendal::OpendalStoreFactory::new(http)),
+        secrets: Arc::new(chimera_sync_opendal::FileSecretStore::new(
+            paths
+                .app_data_dir()
+                .join("sync/credentials.json")
+                .into_std_path_buf(),
+        )),
+    }
+}

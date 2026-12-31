@@ -8,6 +8,14 @@ pub use ports::{RuntimeCandidate, RuntimeGate};
 pub use profile_content::{ProfileContentLock, ProfileContentReader};
 /// The source owner is independent of the host's runtime orchestration.
 pub trait ProfileMutationPort: Send + Sync + 'static {
+    fn profile_outcome(
+        &self,
+        _by: ports::Attribution,
+        _version: crate::state::Version,
+        _error: Option<&crate::state::profiles::ProfilesError>,
+    ) {
+    }
+
     fn ensure_ready(&self) -> anyhow::Result<()>;
     fn runtime_gate(
         &self,
@@ -173,6 +181,25 @@ impl ports::RuntimeGate for IsolatedRuntimeGate {
 }
 
 impl ProfileMutationPort for MutationCoordinator {
+    fn profile_outcome(
+        &self,
+        by: ports::Attribution,
+        version: crate::state::Version,
+        error: Option<&crate::state::profiles::ProfilesError>,
+    ) {
+        if let Some(error) = error {
+            self.2.lock().unwrap_or_else(|e| e.into_inner()).failed(
+                &self.1,
+                by,
+                version,
+                &std::io::Error::other("profile synchronization refused"),
+                error.candidate_snapshot_id(),
+            );
+        } else {
+            self.committed(by, [], *version.as_ref());
+        }
+    }
+
     fn ensure_ready(&self) -> anyhow::Result<()> {
         Ok(MutationCoordinator::ensure_ready(self)?)
     }

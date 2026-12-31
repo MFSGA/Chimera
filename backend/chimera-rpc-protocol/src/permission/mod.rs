@@ -229,6 +229,7 @@ mod tests {
                 "inspect_runtime_node",
                 "inspect_updater",
                 "list_sync_conflicts",
+                "list_sync_devices",
                 "probe_profile_url",
                 "query_core_logs",
                 "query_logs",

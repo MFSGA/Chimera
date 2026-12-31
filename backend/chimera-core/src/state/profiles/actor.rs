@@ -591,6 +591,8 @@ pub enum ProfilesActorMessage {
         reply: RpcReplyPort<Result<CommitReport, ProfilesError>>,
     },
     Replace {
+        expected: Option<Version>,
+        by: crate::state::mutation::ports::Attribution,
         profiles: Profiles,
         reply: RpcReplyPort<Result<CommitReport, ProfilesError>>,
     },
@@ -2385,8 +2387,21 @@ impl Actor for ProfilesActor {
             }
             ProfilesActorMessage::Replace {
                 profiles: next,
+                expected,
+                by,
                 reply,
             } => {
+                let actual = state.manager.snapshot_handle().load().version;
+                if let Some(expected) = expected
+                    && expected != actual
+                {
+                    let _ = reply.send(Err(ProfilesError::VersionConflict {
+                        expected: *expected.as_ref(),
+                        actual: *actual.as_ref(),
+                        candidate_snapshot_id: None,
+                    }));
+                    return Ok(());
+                }
                 let result = Self::run_state_write(&myself, state, move |profiles| {
                     // Client-supplied documents must not reset the server-owned
                     // materialization recovery generation; state writes bump once.
@@ -2399,6 +2414,11 @@ impl Actor for ProfilesActor {
                     Ok(AffectsRule::Always)
                 })
                 .await;
+                state.mutations.profile_outcome(
+                    by,
+                    state.manager.snapshot_handle().load().version,
+                    result.as_ref().err(),
+                );
                 let _ = reply.send(result);
             }
             ProfilesActorMessage::Add {

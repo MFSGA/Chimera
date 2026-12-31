@@ -4,6 +4,7 @@ members = [
   "chimera-core",
   "chimera-observers",
   "chimera-owner-support",
+  "chimera-sync-opendal",
   "chimera-diagnose",
   "chimera-crash-reporter",
   "chimera-state-engine",
@@ -55,6 +56,12 @@ lto = true
 opt-level = "s"
 
 [workspace.dependencies]
+opendal = { version = '0.59.5', default-features = false, features = [
+  'executors-tokio',
+  'layers-retry',
+  'layers-timeout',
+] }
+opendal-http-transport-reqwest = { version = '0.59.5', default-features = false }
 include_url_macro = { git = 'https://github.com/libnyanpasu/include_url_macro', rev = 'fbe47bd71047892a218e3166a2a1bac474488218' }
 boa_engine = { version = '0.22', features = ['annex-b'] }
 test-log = { version = '0.2.16', features = ['trace'] }

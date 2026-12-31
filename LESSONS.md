@@ -1708,3 +1708,19 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 - A plain script returned JSON `null` from the child manifest probe. Review found that the parent treated that valid absence as a missing result. Accept it only for manifest probes. Keep the plain and declarative cases in `desktop_child_isolates_legacy_and_scoped_scripts`.
 - Four Lua fixture failures exposed missing globals in the restricted environment, including `storage` and `rawequal`. Bind the required names inside that environment and run `storage_tests` and `define_transform_tests` through the actual runner.
 - Specta rejected recursively inlined JSON in script options during `update_typescript_bindings`. Use named `ScriptOptionValue` for export, retain JSON values in persistence and check both the wire round trip and `typescript_bindings_are_fresh` after regeneration.
+
+### Sync client lifetime
+
+- The in-memory actor returned `Stopped` to the original handle after dropping a clone. Share shutdown ownership until the last handle drops. Run `replacing_a_schedule_handle_keeps_the_facade_available` when changing scheduler registration.
+
+### Sync scan and apply
+
+- With a pre-image present, advancing the source version at snapshot capture reproduced a missing replan when application apply used a newly read version. Pass the scanned version to the owner. Keep the pre-image in `sync_boundary_preserves_edits_after_scan` so the edit hook runs and assert both replan and unchanged local content.
+
+### Disabled sync schedule
+
+- The settings receiver still reported enabled after a successful disable in the isolated actor. Publish the committed settings to the scheduler. Check the receiver in `sync_boundary_schedule_observes_disable`.
+
+### Clash snapshot destination
+
+- A temporary resolver showed the snapshot destination clash.yaml differed from the configured clash-config.yaml path. Use the configured resolver and apply through the live owner. Keep `sync_boundary_restores_the_document_the_owner_reads` and `sync_boundary_restores_live_configuration`.

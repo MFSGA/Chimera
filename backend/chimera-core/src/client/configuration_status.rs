@@ -363,3 +363,27 @@ mod tests {
         );
     }
 }
+
+impl super::ChimeraClient {
+    #[allow(clippy::type_complexity)]
+    pub fn subscribe_configuration_changes(
+        &self,
+    ) -> Option<(
+        tokio::sync::watch::Receiver<ReconcilerStatus>,
+        Option<tokio::sync::watch::Receiver<EffectsSnapshot>>,
+        tokio::sync::watch::Receiver<SourcesSnapshot>,
+        tokio::sync::watch::Receiver<super::refused_changes::RefusedChangesSnapshot>,
+        Option<tokio::sync::watch::Receiver<u64>>,
+    )> {
+        Some((
+            self.reconciler()?.subscribe_reconciler()?,
+            self.inner
+                .effects
+                .as_ref()
+                .map(|effects| effects.subscribe()),
+            self.typed_profiles().as_ref()?.subscribe_sources(),
+            self.subscribe_refused_changes(),
+            self.subscribe_candidate_evictions(),
+        ))
+    }
+}

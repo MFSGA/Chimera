@@ -289,7 +289,8 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     // status projection only records outstanding publication
                     // debt and cannot mutate or duplicate the runtime product.
                     let core = workflow.lifecycle().core();
-                    let (pending_product, candidate) = match core.candidate_context() {
+                    let context = core.candidate_context();
+                    let (pending_product, candidate) = match context.as_ref() {
                         Some(context) => context.pending_publication().await,
                         None => (core.pending_runtime_product_target(), None),
                     };
@@ -357,6 +358,10 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                         shutdown,
                         result,
                     );
+                    if let Some(context) = context {
+                        let conclusion = state.reconciler.borrow().conclusion.clone();
+                        context.hold_reportable(&conclusion).await;
+                    }
                     if let Some((digest, next_attempt)) = super::completion::settle_deferred_retry(
                         state.workflow.as_mut().map(W::progress_mut),
                         deferred_retry,

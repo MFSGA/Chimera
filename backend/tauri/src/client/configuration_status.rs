@@ -59,17 +59,11 @@ impl ChimeraClient {
     }
 
     pub(crate) fn start_configuration_status_observer(&self) -> bool {
-        let Some(reconciler) = self.inner.reconciler().subscribe_reconciler() else {
+        let Some((reconciler, effects, sources, refused, evictions)) =
+            self.inner.shared.subscribe_configuration_changes()
+        else {
             return true;
         };
-        let Some(profiles) = self.inner.shared.typed_profiles().as_ref() else {
-            return true;
-        };
-        let sources = profiles.subscribe_sources();
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let effects = Some(self.inner.effects.subscribe());
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        let effects: Option<tokio::sync::watch::Receiver<EffectsSnapshot>> = None;
         let shutdown = self.shutdown_child_token();
         let client = self.clone();
         // The source write may precede the applied runtime. Keep the desktop
@@ -85,8 +79,8 @@ impl ChimeraClient {
                 reconciler,
                 sources,
                 effects,
-                client.inner.shared.subscribe_refused_changes(),
-                client.inner.shared.subscribe_candidate_evictions(),
+                refused,
+                evictions,
                 shutdown,
                 || {
                     let status = client.configuration_status();

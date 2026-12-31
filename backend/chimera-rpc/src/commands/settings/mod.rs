@@ -8,3 +8,4 @@ pub mod network;
 
 pub mod app;
 pub mod storage;
+pub mod sync;

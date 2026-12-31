@@ -175,6 +175,27 @@ impl ClashConfigClient {
         Ok(self.snapshot())
     }
 
+    pub(crate) async fn replace_for(
+        &self,
+        next: ClashConfig,
+        expected: crate::state::Version,
+        by: crate::state::mutation::ports::Attribution,
+    ) -> anyhow::Result<ClashConfigSnapshot> {
+        let version = *expected.as_ref();
+        let result = crate::state::mutation::ports::ATTRIBUTION
+            .scope(
+                by,
+                self.commit_native(version, next, false, false, Vec::new()),
+            )
+            .await;
+        match result {
+            Err(error) if self.snapshot().version != version => {
+                Err(error.context(super::sync::VersionConflict))
+            }
+            other => other,
+        }
+    }
+
     pub async fn commit_native(
         &self,
         expected_version: u64,

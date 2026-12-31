@@ -1,0 +1,1498 @@
+//! Two simulated devices over one in-memory vault.
+//!
+//! These exercise the real engine, planner, merge and commit format against
+//! the contracts fake, so a protocol regression fails here without a network.
+
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+
+use crate::state::Version;
+use chimera_config::{
+    application::ChimeraAppConfig, clash::config::ClashConfig, profile::Profiles,
+    sync::PortableDocument,
+};
+use chimera_contracts::sync::{
+    ProviderConfig, ProviderKind, ProviderSecrets, RemoteError, RemoteStore, RemoteStoreFactory,
+    SyncSettings,
+    test_support::{ConditionalCreate, MemoryRemoteStore},
+};
+use chimera_paths::{LogicalPath, PathResolver};
+use chimera_runtime_values::sync::{
+    SyncBlockedReason, SyncChanges, SyncOutcome, SyncPhase, SyncStatus,
+};
+
+mod webdav;
+
+use super::{
+    engine::{CycleInput, run_cycle},
+    ports::{
+        ApplyError, ApplyOutcome, CommittedDocument, CommittedProfiles, PortableStatePort,
+        SyncFilePort, SyncPorts, SyncSnapshotPort, SyncStatusSink,
+    },
+    state::{LoadedState, RedbSyncStateStore, StateError, SyncMeta, SyncStateStore},
+};
+
+#[derive(Default)]
+struct DeviceDocuments {
+    application: ChimeraAppConfig,
+    clash: ClashConfig,
+    profiles: Profiles,
+    version: u64,
+}
+
+struct FakePortable {
+    documents: Mutex<DeviceDocuments>,
+    /// Scripted apply outcomes, consumed one per apply; a refusal test queues
+    /// one per call it expects.
+    script: Mutex<std::collections::VecDeque<ApplyOutcome>>,
+    /// The bytes the guarded capture returns. It is deliberately separate from
+    /// the file port so a test can make a later direct read answer differently
+    /// and prove the cycle uses the captured bytes.
+    captured: Mutex<BTreeMap<LogicalPath, Vec<u8>>>,
+}
+
+impl FakePortable {
+    fn new() -> Self {
+        Self {
+            documents: Mutex::new(DeviceDocuments::default()),
+            captured: Mutex::new(BTreeMap::new()),
+            script: Mutex::new(std::collections::VecDeque::new()),
+        }
+    }
+
+    fn capture_file(&self, logical: LogicalPath, bytes: Vec<u8>) {
+        self.captured.lock().unwrap().insert(logical, bytes);
+    }
+
+    /// Queues the outcome the next apply reports. A scripted rejection or
+    /// conflict returns without committing; a scripted deferred commit really
+    /// commits and only changes how the result is reported.
+    fn script(&self, outcome: ApplyOutcome) {
+        self.script.lock().unwrap().push_back(outcome);
+    }
+
+    fn take_script(&self) -> Option<ApplyOutcome> {
+        self.script.lock().unwrap().pop_front()
+    }
+}
+
+fn next_version(state: &mut DeviceDocuments) -> Version {
+    state.version += 1;
+    Version::new(state.version)
+}
+
+#[async_trait::async_trait]
+impl PortableStatePort for FakePortable {
+    async fn application(&self) -> Result<CommittedDocument<ChimeraAppConfig>, ApplyError> {
+        let state = self.documents.lock().unwrap();
+        Ok(CommittedDocument {
+            state: state.application.clone(),
+            version: Version::new(state.version),
+        })
+    }
+
+    async fn clash(&self) -> Result<CommittedDocument<ClashConfig>, ApplyError> {
+        let state = self.documents.lock().unwrap();
+        Ok(CommittedDocument {
+            state: state.clash.clone(),
+            version: Version::new(state.version),
+        })
+    }
+
+    async fn profiles(&self) -> Result<CommittedProfiles, ApplyError> {
+        let state = self.documents.lock().unwrap();
+        let mut files = std::collections::BTreeMap::new();
+        for (logical, bytes) in self.captured.lock().unwrap().iter() {
+            if let Some(name) = logical.as_str().strip_prefix("profiles/") {
+                files.insert(name.to_owned(), bytes.clone());
+            }
+        }
+        Ok(CommittedProfiles {
+            state: state.profiles.clone(),
+            version: Version::new(state.version),
+            files,
+            document: Vec::new(),
+        })
+    }
+
+    async fn apply_application(
+        &self,
+        expected: Version,
+        merged: &PortableDocument,
+    ) -> Result<ApplyOutcome, ApplyError> {
+        let scripted = self.take_script();
+        if let Some(
+            outcome @ (ApplyOutcome::Refused { .. }
+            | ApplyOutcome::Unavailable { .. }
+            | ApplyOutcome::VersionConflict),
+        ) = &scripted
+        {
+            return Ok(outcome.clone());
+        }
+        let mut state = self.documents.lock().unwrap();
+        if Version::new(state.version) != expected {
+            return Ok(ApplyOutcome::VersionConflict);
+        }
+        state.application = chimera_config::sync::apply_application(&state.application, merged)
+            .map_err(|error| ApplyError::Rejected {
+                item: "app/application".to_owned(),
+                reason: error.to_string(),
+            })?;
+        next_version(&mut state);
+        Ok(scripted.unwrap_or(ApplyOutcome::Committed { deferred: false }))
+    }
+
+    async fn apply_clash(
+        &self,
+        expected: Version,
+        merged: &PortableDocument,
+    ) -> Result<ApplyOutcome, ApplyError> {
+        let scripted = self.take_script();
+        if let Some(
+            outcome @ (ApplyOutcome::Refused { .. }
+            | ApplyOutcome::Unavailable { .. }
+            | ApplyOutcome::VersionConflict),
+        ) = &scripted
+        {
+            return Ok(outcome.clone());
+        }
+        let mut state = self.documents.lock().unwrap();
+        if Version::new(state.version) != expected {
+            return Ok(ApplyOutcome::VersionConflict);
+        }
+        state.clash = chimera_config::sync::apply_clash(&state.clash, merged).map_err(|error| {
+            ApplyError::Rejected {
+                item: "app/clash".to_owned(),
+                reason: error.to_string(),
+            }
+        })?;
+        next_version(&mut state);
+        Ok(scripted.unwrap_or(ApplyOutcome::Committed { deferred: false }))
+    }
+
+    async fn apply_profiles(
+        &self,
+        expected: Version,
+        merged: &PortableDocument,
+    ) -> Result<ApplyOutcome, ApplyError> {
+        let scripted = self.take_script();
+        if let Some(
+            outcome @ (ApplyOutcome::Refused { .. }
+            | ApplyOutcome::Unavailable { .. }
+            | ApplyOutcome::VersionConflict),
+        ) = &scripted
+        {
+            return Ok(outcome.clone());
+        }
+        let mut state = self.documents.lock().unwrap();
+        if Version::new(state.version) != expected {
+            return Ok(ApplyOutcome::VersionConflict);
+        }
+        state.profiles =
+            chimera_config::sync::apply_profiles(&state.profiles, merged).map_err(|error| {
+                ApplyError::Rejected {
+                    item: "app/profiles".to_owned(),
+                    reason: error.to_string(),
+                }
+            })?;
+        next_version(&mut state);
+        Ok(scripted.unwrap_or(ApplyOutcome::Committed { deferred: false }))
+    }
+
+    async fn active_profile(&self) -> Option<String> {
+        None
+    }
+}
+
+#[derive(Default)]
+struct FakeFiles {
+    text: Mutex<BTreeMap<LogicalPath, Vec<u8>>>,
+}
+
+impl FakeFiles {
+    fn put(&self, path: &str, bytes: &[u8]) {
+        self.text
+            .lock()
+            .unwrap()
+            .insert(LogicalPath::parse(path).unwrap(), bytes.to_vec());
+    }
+
+    fn get(&self, path: &str) -> Option<Vec<u8>> {
+        self.text
+            .lock()
+            .unwrap()
+            .get(&LogicalPath::parse(path).unwrap())
+            .cloned()
+    }
+}
+
+impl SyncFilePort for FakeFiles {
+    fn read_text(&self, logical: &LogicalPath) -> Result<Option<Vec<u8>>, ApplyError> {
+        Ok(self.text.lock().unwrap().get(logical).cloned())
+    }
+
+    fn write_text(&self, logical: &LogicalPath, bytes: &[u8]) -> Result<(), ApplyError> {
+        self.text
+            .lock()
+            .unwrap()
+            .insert(logical.clone(), bytes.to_vec());
+        Ok(())
+    }
+
+    fn remove_text(&self, logical: &LogicalPath) -> Result<(), ApplyError> {
+        self.text.lock().unwrap().remove(logical);
+        Ok(())
+    }
+
+    fn read_binary(&self, logical: &LogicalPath) -> Result<Option<Vec<u8>>, ApplyError> {
+        self.read_text(logical)
+    }
+
+    fn write_binary(&self, logical: &LogicalPath, bytes: &[u8]) -> Result<(), ApplyError> {
+        self.write_text(logical, bytes)
+    }
+
+    fn remove_binary(&self, logical: &LogicalPath) -> Result<(), ApplyError> {
+        self.remove_text(logical)
+    }
+
+    fn read_document(&self, logical: &LogicalPath) -> Result<Option<Vec<u8>>, ApplyError> {
+        Ok(self.text.lock().unwrap().get(logical).cloned())
+    }
+}
+
+struct NoSnapshots;
+
+#[async_trait::async_trait]
+impl SyncSnapshotPort for NoSnapshots {
+    fn capture(&self, _items: &BTreeMap<LogicalPath, Vec<u8>>) -> Result<String, ApplyError> {
+        Ok("test".to_owned())
+    }
+
+    async fn restore(
+        &self,
+        _snapshot_id: &str,
+        _: &dyn PortableStatePort,
+    ) -> Result<(), ApplyError> {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct NoStatus;
+
+impl SyncStatusSink for NoStatus {
+    fn publish(&self, _status: &SyncStatus) {}
+}
+
+struct FixedFactory(Arc<MemoryRemoteStore>);
+
+impl RemoteStoreFactory for FixedFactory {
+    fn kinds(&self) -> Vec<ProviderKind> {
+        vec![ProviderKind::Fs]
+    }
+
+    fn open(
+        &self,
+        _config: &ProviderConfig,
+        _secrets: &ProviderSecrets,
+    ) -> Result<Arc<dyn RemoteStore>, RemoteError> {
+        Ok(self.0.clone())
+    }
+}
+
+struct NoSettings;
+
+impl super::settings::SyncSettingsStore for NoSettings {
+    fn load(&self) -> Result<SyncSettings, super::settings::SettingsError> {
+        Ok(SyncSettings::default())
+    }
+
+    fn save(&self, _settings: &SyncSettings) -> Result<(), super::settings::SettingsError> {
+        Ok(())
+    }
+}
+
+struct NoSecrets;
+
+impl chimera_contracts::sync::SecretStore for NoSecrets {
+    fn load(&self) -> Result<Option<ProviderSecrets>, chimera_contracts::sync::SecretStoreError> {
+        Ok(None)
+    }
+
+    fn save(
+        &self,
+        _secrets: &ProviderSecrets,
+    ) -> Result<(), chimera_contracts::sync::SecretStoreError> {
+        Ok(())
+    }
+
+    fn clear(&self) -> Result<(), chimera_contracts::sync::SecretStoreError> {
+        Ok(())
+    }
+}
+
+/// One simulated device: its owners, files, baseline and settings.
+struct Device {
+    portable: Arc<FakePortable>,
+    files: Arc<FakeFiles>,
+    state: Arc<RedbSyncStateStore>,
+    ports: SyncPorts,
+    settings: SyncSettings,
+    _directory: tempfile::TempDir,
+}
+
+impl Device {
+    fn new(store: &MemoryRemoteStore, name: &str) -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let state =
+            Arc::new(RedbSyncStateStore::open(&directory.path().join("sync/state.redb")).unwrap());
+        let files = Arc::new(FakeFiles::default());
+        let portable = Arc::new(FakePortable::new());
+        let paths = PathResolver::with_base_dirs(
+            directory.path().join("config").try_into().unwrap(),
+            directory.path().join("data").try_into().unwrap(),
+        );
+        let ports = SyncPorts {
+            state: state.clone(),
+            settings: Arc::new(NoSettings),
+            secrets: Arc::new(NoSecrets),
+            remote: Arc::new(FixedFactory(Arc::new(store.connect()))),
+            portable: portable.clone(),
+            files: files.clone(),
+            snapshots: Arc::new(NoSnapshots),
+            status: Arc::new(NoStatus),
+            paths: paths.clone(),
+            shutdown: tokio_util::sync::CancellationToken::new(),
+        };
+        Self {
+            portable,
+            files,
+            state,
+            ports,
+            settings: SyncSettings {
+                enabled: true,
+                device_name: name.to_owned(),
+                ..Default::default()
+            },
+            _directory: directory,
+        }
+    }
+
+    async fn sync(&self, store: &MemoryRemoteStore) -> super::engine::CycleReport {
+        let mut status = SyncStatus::default();
+        run_cycle(CycleInput {
+            ports: &self.ports,
+            store: Arc::new(store.connect()),
+            settings: &self.settings,
+            status: &mut status,
+            retry_blocked: false,
+        })
+        .await
+        .unwrap()
+    }
+
+    fn put_file(&self, name: &str, bytes: &[u8]) {
+        let logical = LogicalPath::parse(&format!("profiles/{name}")).unwrap();
+        // Both the guarded capture and the file port see a locally written file.
+        self.portable.capture_file(logical.clone(), bytes.to_vec());
+        self.files.put(&format!("profiles/{name}"), bytes);
+    }
+
+    fn read_file(&self, name: &str) -> Option<Vec<u8>> {
+        self.files.get(&format!("profiles/{name}"))
+    }
+
+    /// Registers a managed local profile, as the profiles owner would.
+    fn add_local_profile(&self, file: &str) {
+        let mut state = self.portable.documents.lock().unwrap();
+        let uid =
+            chimera_config::profile::ProfileId(format!("p{}", file.trim_end_matches(".yaml")));
+        let item = chimera_config::profile::ProfileItem {
+            uid: uid.clone(),
+            metadata: chimera_config::profile::ProfileMetadata {
+                name: file.to_owned(),
+                desc: None,
+                custom_name: true,
+            },
+            definition: chimera_config::profile::ProfileDefinition::Config {
+                config: chimera_config::profile::ConfigDefinition::File(
+                    chimera_config::profile::FileConfig {
+                        source: chimera_config::profile::ProfileSource::Local {
+                            binding: chimera_config::profile::LocalBinding::Managed {
+                                materialized: chimera_config::profile::MaterializedFile {
+                                    file: chimera_config::profile::ManagedProfilePath::new(file)
+                                        .unwrap(),
+                                    updated_at: None,
+                                },
+                            },
+                        },
+                        transforms: Vec::new(),
+                    },
+                ),
+            },
+        };
+        state.profiles.items.insert(uid, item);
+        state.version += 1;
+    }
+
+    fn set_theme(&self, theme: chimera_config::application::ThemeMode) {
+        let mut state = self.portable.documents.lock().unwrap();
+        state.application.theme_mode = theme;
+        state.version += 1;
+    }
+
+    fn theme(&self) -> chimera_config::application::ThemeMode {
+        self.portable
+            .documents
+            .lock()
+            .unwrap()
+            .application
+            .theme_mode
+    }
+
+    fn set_language(&self, language: chimera_config::application::I18nLanguage) {
+        let mut state = self.portable.documents.lock().unwrap();
+        state.application.language = language;
+        state.version += 1;
+    }
+
+    fn language(&self) -> chimera_config::application::I18nLanguage {
+        self.portable.documents.lock().unwrap().application.language
+    }
+}
+
+fn store() -> MemoryRemoteStore {
+    MemoryRemoteStore::new(ConditionalCreate::Honored)
+}
+
+/// Runs one cycle for the device with an explicit retry flag.
+async fn sync_with(
+    device: &Device,
+    vault: &MemoryRemoteStore,
+    retry_blocked: bool,
+) -> super::engine::CycleReport {
+    let mut status = SyncStatus::default();
+    run_cycle(CycleInput {
+        ports: &device.ports,
+        store: Arc::new(vault.connect()),
+        settings: &device.settings,
+        status: &mut status,
+        retry_blocked,
+    })
+    .await
+    .unwrap()
+}
+
+/// A refused pull keeps the baseline and is not retried until the user asks.
+#[tokio::test]
+async fn a_refused_apply_is_blocked_and_not_retried_unchanged() {
+    let vault = store();
+    // The device establishes its baseline first, then the remote moves, so the
+    // device's next cycle plans a pull.
+    let device = Device::new(&vault, "device");
+    device.sync(&vault).await;
+    let publisher = Device::new(&vault, "publisher");
+    publisher.sync(&vault).await;
+    publisher.set_theme(chimera_config::application::ThemeMode::Dark);
+    publisher.sync(&vault).await;
+
+    device.portable.script(ApplyOutcome::Refused {
+        reason: "the core rejected the candidate".to_owned(),
+    });
+    let report = sync_with(&device, &vault, false).await;
+    assert!(
+        report
+            .blocked
+            .iter()
+            .any(|item| matches!(item.reason, SyncBlockedReason::RuntimeRefused { .. })),
+        "{:?}",
+        report.blocked
+    );
+    let loaded = device.state.load().unwrap();
+    assert!(
+        loaded
+            .blocked
+            .iter()
+            .any(|record| record.logical.as_str() == "app/application"),
+        "{:?}",
+        loaded.blocked
+    );
+    // The refused document kept its old base.
+    let baseline = loaded
+        .baseline_documents
+        .get(&LogicalPath::parse("app/application").unwrap())
+        .expect("a baseline document");
+    assert_eq!(
+        baseline.payload["theme_mode"],
+        serde_json::json!("system"),
+        "the refused unit keeps its base"
+    );
+
+    // A scheduled cycle does not retry the unchanged candidate.
+    let scheduled = sync_with(&device, &vault, false).await;
+    assert!(
+        scheduled
+            .blocked
+            .iter()
+            .any(|item| matches!(item.reason, SyncBlockedReason::RuntimeRefused { .. })),
+        "{:?}",
+        scheduled.blocked
+    );
+    assert_eq!(
+        device.theme(),
+        chimera_config::application::ThemeMode::System,
+        "the refusal is still in force"
+    );
+
+    // An explicit retry applies it.
+    let retried = sync_with(&device, &vault, true).await;
+    assert!(!retried.replan);
+    assert_eq!(
+        device.theme(),
+        chimera_config::application::ThemeMode::Dark,
+        "an explicit retry applies the refused candidate"
+    );
+    assert!(
+        device.state.load().unwrap().blocked.is_empty(),
+        "the record is cleared once the candidate applies"
+    );
+}
+
+/// A transient check failure keeps no record and is retried next cycle.
+#[tokio::test]
+async fn a_transient_failure_is_retried_and_keeps_no_record() {
+    let vault = store();
+    let device = Device::new(&vault, "device");
+    device.sync(&vault).await;
+    let publisher = Device::new(&vault, "publisher");
+    publisher.sync(&vault).await;
+    publisher.set_theme(chimera_config::application::ThemeMode::Dark);
+    publisher.sync(&vault).await;
+
+    device.portable.script(ApplyOutcome::Unavailable {
+        reason: "the candidate could not be checked".to_owned(),
+    });
+    let report = sync_with(&device, &vault, false).await;
+    assert!(
+        report
+            .blocked
+            .iter()
+            .any(|item| matches!(item.reason, SyncBlockedReason::RuntimeUnavailable { .. })),
+        "{:?}",
+        report.blocked
+    );
+    assert!(
+        device.state.load().unwrap().blocked.is_empty(),
+        "a transient failure is not recorded as a refusal"
+    );
+
+    // The next scheduled cycle retries and applies.
+    let retried = sync_with(&device, &vault, false).await;
+    assert_eq!(
+        device.theme(),
+        chimera_config::application::ThemeMode::Dark,
+        "{retried:?}"
+    );
+}
+
+/// A committed mutation whose runtime application is deferred still advances
+/// the baseline, because the source was saved.
+#[tokio::test]
+async fn a_deferred_commit_advances_the_baseline() {
+    let vault = store();
+    let device = Device::new(&vault, "device");
+    device.sync(&vault).await;
+    let publisher = Device::new(&vault, "publisher");
+    publisher.sync(&vault).await;
+    publisher.set_theme(chimera_config::application::ThemeMode::Dark);
+    publisher.sync(&vault).await;
+
+    // The owner commits the source but reports a deferral; the fake still
+    // records the committed document because a deferral is not a failed write.
+    device
+        .portable
+        .script(ApplyOutcome::Committed { deferred: true });
+    let report = sync_with(&device, &vault, false).await;
+    assert!(report.blocked.is_empty(), "{:?}", report.blocked);
+    let loaded = device.state.load().unwrap();
+    assert_eq!(
+        loaded
+            .baseline_documents
+            .get(&LogicalPath::parse("app/application").unwrap())
+            .expect("a baseline document")
+            .payload["theme_mode"],
+        serde_json::json!("dark"),
+        "a deferred commit still advances the baseline"
+    );
+    assert_eq!(
+        device.theme(),
+        chimera_config::application::ThemeMode::Dark,
+        "the deferred commit saved the source"
+    );
+}
+
+/// An owner that moved during the cycle asks for a replan rather than a
+/// refusal, and the next cycle converges.
+#[tokio::test]
+async fn a_stale_version_asks_for_a_replan() {
+    let vault = store();
+    let device = Device::new(&vault, "device");
+    device.sync(&vault).await;
+    let publisher = Device::new(&vault, "publisher");
+    publisher.sync(&vault).await;
+    publisher.set_theme(chimera_config::application::ThemeMode::Dark);
+    publisher.sync(&vault).await;
+
+    device.portable.script(ApplyOutcome::VersionConflict);
+    let report = sync_with(&device, &vault, false).await;
+    assert!(report.replan, "a stale version asks for a replan");
+    assert!(report.blocked.is_empty());
+
+    // A fresh cycle sees the current version and applies.
+    let converged = sync_with(&device, &vault, false).await;
+    assert!(!converged.replan);
+    assert_eq!(
+        device.theme(),
+        chimera_config::application::ThemeMode::Dark,
+        "{converged:?}"
+    );
+}
+
+/// Records the pre-images a cycle hands to the snapshot port.
+#[derive(Default)]
+struct RecordingSnapshots {
+    captured: Mutex<Option<BTreeMap<LogicalPath, Vec<u8>>>>,
+}
+
+#[async_trait::async_trait]
+impl SyncSnapshotPort for RecordingSnapshots {
+    fn capture(&self, pre_images: &BTreeMap<LogicalPath, Vec<u8>>) -> Result<String, ApplyError> {
+        *self.captured.lock().unwrap() = Some(pre_images.clone());
+        Ok("cycle-test".to_owned())
+    }
+
+    async fn restore(
+        &self,
+        _snapshot_id: &str,
+        _: &dyn PortableStatePort,
+    ) -> Result<(), ApplyError> {
+        Ok(())
+    }
+}
+
+/// A device whose file port answers with content that differs from the guarded
+/// capture, standing in for a write that lands after the guard is released.
+struct MismatchedDevice {
+    portable: Arc<FakePortable>,
+    files: Arc<FakeFiles>,
+    snapshots: Arc<RecordingSnapshots>,
+    state: Arc<RedbSyncStateStore>,
+    ports: SyncPorts,
+    settings: SyncSettings,
+    _directory: tempfile::TempDir,
+}
+
+impl MismatchedDevice {
+    fn new(store: &MemoryRemoteStore) -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let state =
+            Arc::new(RedbSyncStateStore::open(&directory.path().join("sync/state.redb")).unwrap());
+        let files = Arc::new(FakeFiles::default());
+        let portable = Arc::new(FakePortable::new());
+        let snapshots = Arc::new(RecordingSnapshots::default());
+        let paths = PathResolver::with_base_dirs(
+            directory.path().join("config").try_into().unwrap(),
+            directory.path().join("data").try_into().unwrap(),
+        );
+        let ports = SyncPorts {
+            state: state.clone(),
+            settings: Arc::new(NoSettings),
+            secrets: Arc::new(NoSecrets),
+            remote: Arc::new(FixedFactory(Arc::new(store.connect()))),
+            portable: portable.clone(),
+            files: files.clone(),
+            snapshots: snapshots.clone(),
+            status: Arc::new(NoStatus),
+            paths,
+            shutdown: tokio_util::sync::CancellationToken::new(),
+        };
+        Self {
+            portable,
+            files,
+            snapshots,
+            state,
+            ports,
+            settings: SyncSettings {
+                enabled: true,
+                device_name: "mismatched".to_owned(),
+                ..Default::default()
+            },
+            _directory: directory,
+        }
+    }
+
+    fn add_local_profile(&self, file: &str) {
+        let mut state = self.portable.documents.lock().unwrap();
+        let uid =
+            chimera_config::profile::ProfileId(format!("p{}", file.trim_end_matches(".yaml")));
+        state.profiles.items.insert(
+            uid.clone(),
+            chimera_config::profile::ProfileItem {
+                uid,
+                metadata: chimera_config::profile::ProfileMetadata {
+                    name: file.to_owned(),
+                    desc: None,
+                    custom_name: true,
+                },
+                definition: chimera_config::profile::ProfileDefinition::Config {
+                    config: chimera_config::profile::ConfigDefinition::File(
+                        chimera_config::profile::FileConfig {
+                            source: chimera_config::profile::ProfileSource::Local {
+                                binding: chimera_config::profile::LocalBinding::Managed {
+                                    materialized: chimera_config::profile::MaterializedFile {
+                                        file: chimera_config::profile::ManagedProfilePath::new(
+                                            file,
+                                        )
+                                        .unwrap(),
+                                        updated_at: None,
+                                    },
+                                },
+                            },
+                            transforms: Vec::new(),
+                        },
+                    ),
+                },
+            },
+        );
+        state.version += 1;
+    }
+
+    async fn sync(&self, store: &MemoryRemoteStore) -> super::engine::CycleReport {
+        let mut status = SyncStatus::default();
+        run_cycle(CycleInput {
+            ports: &self.ports,
+            store: Arc::new(store.connect()),
+            settings: &self.settings,
+            status: &mut status,
+            retry_blocked: false,
+        })
+        .await
+        .unwrap()
+    }
+}
+
+/// The bytes a cycle uploads and snapshots are the ones the guarded capture
+/// returned, even if the file changed after the guard was released.
+#[tokio::test]
+async fn a_cycle_uses_the_guarded_capture_not_a_second_read() {
+    let vault = store();
+    let device = MismatchedDevice::new(&vault);
+    device.add_local_profile("local.yaml");
+    // The guarded capture holds these bytes; a later direct read would answer
+    // with the different ones in the file port.
+    let captured = b"committed: 1\n".to_vec();
+    device.portable.capture_file(
+        LogicalPath::parse("profiles/local.yaml").unwrap(),
+        captured.clone(),
+    );
+    device.files.put("profiles/local.yaml", b"uncommitted: 2\n");
+
+    device.sync(&vault).await;
+
+    let committed_hash = chimera_config::sync::ObjectId::of(&captured);
+    assert!(
+        vault
+            .keys()
+            .iter()
+            .any(|key| key.ends_with(committed_hash.as_str())),
+        "the captured bytes must be uploaded: {:?}",
+        vault.keys()
+    );
+}
+
+/// A pull's pre-image is the bytes the guarded capture returned, not a later
+/// read of the live file.
+#[tokio::test]
+async fn a_pull_snapshots_the_guarded_capture_not_a_second_read() {
+    let vault = store();
+    // The remote already holds a file the pulling device will overwrite.
+    let publisher = Device::new(&vault, "publisher");
+    publisher.add_local_profile("local.yaml");
+    publisher.put_file("local.yaml", b"remote: 1\n");
+    publisher.sync(&vault).await;
+
+    // The second device holds the file with `committed`, while its file port
+    // answers `rewritten`, standing in for a write after the guard.
+    let device = MismatchedDevice::new(&vault);
+    device.add_local_profile("local.yaml");
+    let committed = b"committed: 1\n".to_vec();
+    device.portable.capture_file(
+        LogicalPath::parse("profiles/local.yaml").unwrap(),
+        committed.clone(),
+    );
+    device.files.put("profiles/local.yaml", b"rewritten: 2\n");
+
+    device.sync(&vault).await;
+
+    let snapshot = device.snapshots.captured.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        snapshot.get(&LogicalPath::parse("profiles/local.yaml").unwrap()),
+        Some(&committed),
+        "a pre-image must be the captured pair, not a later read"
+    );
+}
+
+#[tokio::test]
+async fn a_backend_honouring_create_if_absent_gets_linear_history() {
+    let vault = MemoryRemoteStore::new(ConditionalCreate::Honored);
+    let first = Device::new(&vault, "first");
+    first.sync(&vault).await;
+    let format = chimera_core_sync_format(&vault).await;
+    assert_eq!(format, super::commit::CommitNaming::Exclusive);
+    // Exclusive naming writes one commit per generation, with no id suffix.
+    assert!(
+        vault
+            .keys()
+            .iter()
+            .any(|key| key == "commits/000000000001.json"),
+        "{:?}",
+        vault.keys()
+    );
+}
+
+#[tokio::test]
+async fn a_backend_ignoring_the_condition_gets_content_named_commits() {
+    // The fake advertises create-if-absent but overwrites: the self-test must
+    // trust the probe, not the flag.
+    let vault = MemoryRemoteStore::new(ConditionalCreate::Ignored);
+    let first = Device::new(&vault, "first");
+    first.sync(&vault).await;
+    let format = chimera_core_sync_format(&vault).await;
+    assert_eq!(format, super::commit::CommitNaming::Content);
+    assert!(
+        vault
+            .keys()
+            .iter()
+            .any(|key| key.starts_with("commits/000000000001-")),
+        "{:?}",
+        vault.keys()
+    );
+}
+
+#[tokio::test]
+async fn a_webdav_like_backend_falls_back_to_content_naming() {
+    let vault = MemoryRemoteStore::new(ConditionalCreate::Unsupported);
+    let first = Device::new(&vault, "first");
+    first.sync(&vault).await;
+    let format = chimera_core_sync_format(&vault).await;
+    assert_eq!(format, super::commit::CommitNaming::Content);
+}
+
+/// Reads the vault format the way a device would.
+async fn chimera_core_sync_format(vault: &MemoryRemoteStore) -> super::commit::CommitNaming {
+    let bytes = RemoteStore::get(vault, "format.json").await.unwrap();
+    super::commit::VaultFormat::parse(&bytes)
+        .unwrap()
+        .commit_naming
+}
+
+#[tokio::test]
+async fn a_second_device_pulls_the_first_devices_changes() {
+    let vault = store();
+    let first = Device::new(&vault, "first");
+    let second = Device::new(&vault, "second");
+
+    first.set_theme(chimera_config::application::ThemeMode::Dark);
+    let report = first.sync(&vault).await;
+    assert_eq!(report.outcome, Some(SyncOutcome::Synced));
+    assert_eq!(report.pushed, 3, "the three documents are pushed");
+
+    let report = second.sync(&vault).await;
+    assert_eq!(report.outcome, Some(SyncOutcome::Synced));
+    // Only the application document differs; the other two are equal on both
+    // sides and join the baseline without a merge.
+    assert_eq!(report.merged, 1, "{report:?}");
+    assert_eq!(report.pulled, 0, "{report:?}");
+    assert_eq!(second.theme(), chimera_config::application::ThemeMode::Dark);
+}
+
+#[tokio::test]
+async fn non_overlapping_edits_merge_without_a_conflict() {
+    let vault = store();
+    let first = Device::new(&vault, "first");
+    let second = Device::new(&vault, "second");
+    first.sync(&vault).await;
+    second.sync(&vault).await;
+
+    first.set_theme(chimera_config::application::ThemeMode::Dark);
+    second.set_language(chimera_config::application::I18nLanguage::Japanese);
+    first.sync(&vault).await;
+    let report = second.sync(&vault).await;
+
+    assert!(report.conflicts.is_empty(), "{:?}", report.conflicts);
+    assert_eq!(second.theme(), chimera_config::application::ThemeMode::Dark);
+    assert_eq!(
+        second.language(),
+        chimera_config::application::I18nLanguage::Japanese
+    );
+    first.sync(&vault).await;
+    assert_eq!(
+        first.language(),
+        chimera_config::application::I18nLanguage::Japanese,
+        "the merged field reaches the first device"
+    );
+}
+
+#[tokio::test]
+async fn a_profile_file_travels_between_devices() {
+    let vault = store();
+    let first = Device::new(&vault, "first");
+    let second = Device::new(&vault, "second");
+    // The catalog must name the file for enumeration to select it.
+    first.add_local_profile("local.yaml");
+    first.put_file("local.yaml", b"proxies: []\n");
+    first.sync(&vault).await;
+    let report = second.sync(&vault).await;
+    assert_eq!(
+        second.read_file("local.yaml"),
+        Some(b"proxies: []\n".to_vec()),
+        "{report:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_unchanged_vault_reports_up_to_date() {
+    let vault = store();
+    let device = Device::new(&vault, "only");
+    device.sync(&vault).await;
+    let report = device.sync(&vault).await;
+    assert_eq!(report.outcome, Some(SyncOutcome::UpToDate));
+}
+
+#[tokio::test]
+async fn the_baseline_is_persisted_for_the_next_cycle() {
+    let vault = store();
+    let device = Device::new(&vault, "only");
+    device.sync(&vault).await;
+    let loaded: LoadedState = device.state.load().unwrap();
+    assert!(loaded.meta.baseline_commit.is_some());
+    assert_eq!(loaded.baseline.len(), 3);
+    assert!(
+        loaded
+            .baseline_documents
+            .contains_key(&LogicalPath::parse("app/application").unwrap())
+    );
+}
+
+#[tokio::test]
+async fn a_broken_state_store_stops_the_cycle() {
+    struct Broken;
+    impl SyncStateStore for Broken {
+        fn load(&self) -> Result<LoadedState, StateError> {
+            Err(StateError::MalformedPath {
+                value: "../escape".to_owned(),
+            })
+        }
+        fn save_baseline(
+            &self,
+            _meta: &SyncMeta,
+            _baseline: &BTreeMap<LogicalPath, super::state::BaselineItem>,
+            _documents: &BTreeMap<LogicalPath, PortableDocument>,
+        ) -> Result<(), StateError> {
+            Ok(())
+        }
+        fn save_conflicts(
+            &self,
+            _conflicts: &[chimera_runtime_values::sync::SyncConflict],
+        ) -> Result<(), StateError> {
+            Ok(())
+        }
+        fn save_blocked(&self, _blocked: &[super::state::BlockedRecord]) -> Result<(), StateError> {
+            Ok(())
+        }
+    }
+    let vault = store();
+    let directory = tempfile::tempdir().unwrap();
+    let ports = SyncPorts {
+        state: Arc::new(Broken),
+        settings: Arc::new(NoSettings),
+        secrets: Arc::new(NoSecrets),
+        remote: Arc::new(FixedFactory(Arc::new(vault.connect()))),
+        portable: Arc::new(FakePortable::new()),
+        files: Arc::new(FakeFiles::default()),
+        snapshots: Arc::new(NoSnapshots),
+        status: Arc::new(NoStatus),
+        paths: PathResolver::with_base_dirs(
+            directory.path().join("config").try_into().unwrap(),
+            directory.path().join("data").try_into().unwrap(),
+        ),
+        shutdown: tokio_util::sync::CancellationToken::new(),
+    };
+    let mut status = SyncStatus {
+        phase: SyncPhase::Idle,
+        ..SyncStatus::default()
+    };
+    let result = run_cycle(CycleInput {
+        ports: &ports,
+        store: Arc::new(vault.connect()),
+        settings: &SyncSettings::default(),
+        status: &mut status,
+        retry_blocked: false,
+    })
+    .await;
+    assert!(result.is_err(), "a broken baseline stops the cycle");
+}
+
+/// Runs one cycle and returns the status it left, to read what it recorded.
+async fn status_after(device: &Device, vault: &MemoryRemoteStore) -> SyncStatus {
+    let mut status = SyncStatus::default();
+    run_cycle(CycleInput {
+        ports: &device.ports,
+        store: Arc::new(vault.connect()),
+        settings: &device.settings,
+        status: &mut status,
+        retry_blocked: false,
+    })
+    .await
+    .unwrap();
+    status
+}
+
+#[tokio::test]
+async fn a_synced_cycle_reports_what_it_moved() {
+    let vault = store();
+    let device = Device::new(&vault, "only");
+    device.put_file("a.yaml", b"proxies: []\n");
+    device.add_local_profile("a.yaml");
+    let status = status_after(&device, &vault).await;
+    let changes = status
+        .last_changes
+        .expect("a completed cycle reports changes");
+    assert!(changes.pushed > 0, "{changes:?}");
+    assert_eq!(changes.pulled, 0);
+    assert_eq!(changes.merged, 0);
+
+    let other = Device::new(&vault, "other");
+    let status = status_after(&other, &vault).await;
+    let changes = status
+        .last_changes
+        .expect("a completed cycle reports changes");
+    assert!(changes.pulled > 0, "{changes:?}");
+    assert_eq!(changes.pushed, 0);
+}
+
+#[tokio::test]
+async fn an_up_to_date_cycle_reports_zero_changes() {
+    let vault = store();
+    let device = Device::new(&vault, "only");
+    device.sync(&vault).await;
+    let status = status_after(&device, &vault).await;
+    assert_eq!(status.last_result, Some(SyncOutcome::UpToDate));
+    assert_eq!(status.last_changes, Some(SyncChanges::default()));
+}
+
+impl Device {
+    /// Ports for an actor over this device's state and documents.
+    fn actor_ports(&self, vault: &MemoryRemoteStore) -> SyncPorts {
+        SyncPorts {
+            state: self.state.clone(),
+            settings: Arc::new(NoSettings),
+            secrets: Arc::new(NoSecrets),
+            remote: Arc::new(FixedFactory(Arc::new(vault.connect()))),
+            portable: self.portable.clone(),
+            files: self.files.clone(),
+            snapshots: Arc::new(NoSnapshots),
+            status: Arc::new(NoStatus),
+            paths: self.ports.paths.clone(),
+            shutdown: tokio_util::sync::CancellationToken::new(),
+        }
+    }
+
+    /// Starts the owner over this device, configured for the vault.
+    async fn client(&self, vault: &MemoryRemoteStore) -> super::SyncClient {
+        let settings = vault_settings(self);
+        let (settings_tx, _settings_rx) = tokio::sync::watch::channel(settings.clone());
+        let adapters: Arc<dyn RemoteStoreFactory> =
+            Arc::new(FixedFactory(Arc::new(vault.connect())));
+        super::SyncClient::spawn(
+            self.actor_ports(vault),
+            settings,
+            Some(adapters),
+            settings_tx,
+            tokio_util::sync::CancellationToken::new(),
+            &tokio_util::task::TaskTracker::new(),
+        )
+        .await
+        .unwrap()
+    }
+}
+
+/// Leaves `second` with open theme and language conflicts against `first`.
+async fn two_open_conflicts(vault: &MemoryRemoteStore) -> (Device, Device) {
+    use chimera_config::application::{I18nLanguage, ThemeMode};
+    let first = Device::new(vault, "first");
+    let second = Device::new(vault, "second");
+    // Pin the baseline language so host locale defaults cannot match either side.
+    first.set_language(I18nLanguage::English);
+    second.set_language(I18nLanguage::English);
+    first.sync(vault).await;
+    second.sync(vault).await;
+    first.set_theme(ThemeMode::Dark);
+    first.set_language(I18nLanguage::Japanese);
+    second.set_theme(ThemeMode::Light);
+    second.set_language(I18nLanguage::Korean);
+    first.sync(vault).await;
+    let report = second.sync(vault).await;
+    assert_eq!(report.conflicts.len(), 2, "{:?}", report.conflicts);
+    (first, second)
+}
+
+fn resolution(
+    conflict: &chimera_runtime_values::sync::SyncConflict,
+    choice: chimera_runtime_values::sync::ConflictChoice,
+) -> chimera_runtime_values::sync::SyncResolution {
+    chimera_runtime_values::sync::SyncResolution {
+        conflict_id: conflict.id.clone(),
+        choice,
+    }
+}
+
+#[tokio::test]
+async fn a_batch_of_resolutions_is_consumed_by_one_cycle() {
+    use chimera_runtime_values::sync::ConflictChoice;
+    let vault = store();
+    let (_first, second) = two_open_conflicts(&vault).await;
+    let client = second.client(&vault).await;
+    let conflicts = client.conflicts().await.unwrap();
+    let resolutions = conflicts
+        .iter()
+        .map(|conflict| {
+            let choice = if conflict.unit.contains("theme") {
+                ConflictChoice::Local
+            } else {
+                ConflictChoice::Remote
+            };
+            resolution(conflict, choice)
+        })
+        .collect();
+
+    let report = client.resolve_conflicts(resolutions).await.unwrap();
+
+    assert!(report.conflicts.is_empty(), "{:?}", report.conflicts);
+    assert!(client.conflicts().await.unwrap().is_empty());
+    assert_eq!(client.status().await.unwrap().open_conflicts, 0);
+}
+
+#[tokio::test]
+async fn a_batch_with_an_unknown_conflict_records_nothing() {
+    use chimera_runtime_values::sync::{ConflictChoice, SyncResolution};
+    let vault = store();
+    let (_first, second) = two_open_conflicts(&vault).await;
+    let client = second.client(&vault).await;
+    let conflicts = client.conflicts().await.unwrap();
+    let mut resolutions = vec![resolution(&conflicts[0], ConflictChoice::Local)];
+    resolutions.push(SyncResolution {
+        conflict_id: "missing".to_owned(),
+        choice: ConflictChoice::Remote,
+    });
+
+    let result = client.resolve_conflicts(resolutions).await;
+
+    assert!(result.is_err(), "{result:?}");
+    let after = client.conflicts().await.unwrap();
+    assert!(
+        after.iter().all(|conflict| conflict.resolution.is_none()),
+        "{after:?}"
+    );
+}
+
+/// Settings that point the owner at the test vault.
+fn vault_settings(device: &Device) -> SyncSettings {
+    SyncSettings {
+        provider: Some(ProviderConfig::Fs {
+            root: "vault".to_owned(),
+        }),
+        ..device.settings.clone()
+    }
+}
+
+#[tokio::test]
+async fn a_connection_test_reports_an_empty_endpoint() {
+    let vault = store();
+    let device = Device::new(&vault, "only");
+    let client = device.client(&vault).await;
+
+    let report = client
+        .test_connection(vault_settings(&device), None)
+        .await
+        .unwrap();
+
+    assert_eq!(report.head, None);
+}
+
+#[tokio::test]
+async fn a_connection_test_reports_the_head_of_an_existing_vault() {
+    let vault = store();
+    let publisher = Device::new(&vault, "publisher");
+    publisher.put_file("a.yaml", b"proxies: []\n");
+    publisher.add_local_profile("a.yaml");
+    let published = publisher.sync(&vault).await;
+    let joiner = Device::new(&vault, "joiner");
+    let client = joiner.client(&vault).await;
+
+    let report = client
+        .test_connection(vault_settings(&joiner), None)
+        .await
+        .unwrap();
+
+    let head = report.head.expect("the vault has a commit");
+    assert_eq!(head.device_name, "publisher");
+    assert_eq!(Some(head), published.head);
+}
+
+#[tokio::test]
+async fn each_device_commits_under_its_own_stable_id() {
+    use chimera_config::application::ThemeMode;
+    let vault = store();
+    let first = Device::new(&vault, "first");
+    let second = Device::new(&vault, "second");
+    first.sync(&vault).await;
+    second.put_file("a.yaml", b"proxies: []\n");
+    second.add_local_profile("a.yaml");
+    second.sync(&vault).await;
+    first.sync(&vault).await;
+    first.set_theme(ThemeMode::Dark);
+    first.sync(&vault).await;
+
+    let store = vault.connect();
+    let commits = super::engine::list_commits(&store).await.unwrap();
+    let id_of = |name: &str| -> Vec<String> {
+        let mut ids: Vec<String> = commits
+            .iter()
+            .filter(|commit| commit.device.name == name)
+            .map(|commit| commit.device.id.as_str().to_owned())
+            .collect();
+        ids.dedup();
+        ids
+    };
+    let first_ids = id_of("first");
+    let second_ids = id_of("second");
+    assert_eq!(first_ids.len(), 1, "{commits:?}");
+    assert_eq!(second_ids.len(), 1, "{commits:?}");
+    assert_ne!(first_ids, second_ids);
+    assert_eq!(
+        first.state.load().unwrap().meta.device_id.unwrap().as_str(),
+        first_ids[0]
+    );
+}
+
+#[tokio::test]
+async fn devices_are_listed_once_each_newest_first() {
+    use chimera_config::application::ThemeMode;
+    let vault = store();
+    let first = Device::new(&vault, "first");
+    let second = Device::new(&vault, "second");
+    first.sync(&vault).await;
+    second.put_file("a.yaml", b"proxies: []\n");
+    second.add_local_profile("a.yaml");
+    second.sync(&vault).await;
+    first.sync(&vault).await;
+    first.set_theme(ThemeMode::Dark);
+    let head = first.sync(&vault).await.head.expect("first committed");
+    let client = second.client(&vault).await;
+
+    let devices = client.devices().await.unwrap();
+
+    let names: Vec<&str> = devices.iter().map(|device| device.name.as_str()).collect();
+    assert_eq!(names, ["first", "second"]);
+    assert_eq!(devices[0].generation, head.generation);
+    assert_eq!(devices[0].last_commit_at, head.created_at);
+    assert!(!devices[0].this_device);
+    assert!(devices[1].this_device);
+}
+
+#[tokio::test]
+async fn devices_are_not_listed_while_sync_is_off() {
+    let vault = store();
+    let device = Device::new(&vault, "only");
+    let client = device.client(&vault).await;
+    client.disable().await.unwrap();
+
+    assert_eq!(
+        client.devices().await,
+        Err(super::SyncFailure::NotConfigured)
+    );
+}
+
+// Jobs replaces the scheduled handler on settings updates. Dropping its
+// old handle must not stop the owner still serving the desktop.
+#[tokio::test]
+async fn replacing_a_schedule_handle_keeps_the_facade_available() {
+    let vault = store();
+    let device = Device::new(&vault, "only");
+    let client = device.client(&vault).await;
+    drop(client.clone());
+    client.status().await.unwrap();
+}
+
+// Snapshot capture is after planning. Simulate a concurrent user write
+// before the engine hands the merge to the source owner.
+#[tokio::test]
+async fn sync_boundary_preserves_edits_after_scan() {
+    struct Edit(Arc<FakePortable>);
+    #[async_trait::async_trait]
+    impl SyncSnapshotPort for Edit {
+        fn capture(&self, _: &BTreeMap<LogicalPath, Vec<u8>>) -> Result<String, ApplyError> {
+            let mut local = self.0.documents.lock().unwrap();
+            next_version(&mut local);
+            Ok("edited".into())
+        }
+        async fn restore(&self, _: &str, _: &dyn PortableStatePort) -> Result<(), ApplyError> {
+            unreachable!()
+        }
+    }
+    let vault = store();
+    let first = Device::new(&vault, "first");
+    let mut second = Device::new(&vault, "second");
+    first.set_theme(chimera_config::application::ThemeMode::Dark);
+    first.sync(&vault).await;
+    let original = second.theme();
+    second.files.put("app/application", b"theme_mode: system\n");
+    second.ports.snapshots = Arc::new(Edit(second.portable.clone()));
+    let report = second.sync(&vault).await;
+    assert!(report.replan);
+    assert_eq!(second.theme(), original);
+}
+
+// A committed settings change must be observable by the scheduler.
+#[tokio::test]
+async fn sync_boundary_schedule_observes_disable() {
+    let vault = store();
+    let device = Device::new(&vault, "only");
+    let mut settings = vault_settings(&device);
+    settings.enabled = true;
+    let (tx, rx) = tokio::sync::watch::channel(settings.clone());
+    let client = super::SyncClient::spawn(
+        device.actor_ports(&vault),
+        settings,
+        Some(Arc::new(FixedFactory(Arc::new(vault.connect())))),
+        tx,
+        tokio_util::sync::CancellationToken::new(),
+        &tokio_util::task::TaskTracker::new(),
+    )
+    .await
+    .unwrap();
+    client.disable().await.unwrap();
+    assert!(!rx.borrow().enabled);
+}
+
+// Recovery must update the live owner. A file-only restore leaves its
+// version and the next scan unchanged.
+#[tokio::test]
+async fn sync_boundary_restores_live_configuration() {
+    use crate::client::sync::FsSnapshotPort;
+    let dir = tempfile::tempdir().unwrap();
+    let paths = PathResolver::with_base_dirs(
+        dir.path().join("config").try_into().unwrap(),
+        dir.path().join("data").try_into().unwrap(),
+    );
+    let snapshots = FsSnapshotPort::new(paths);
+    let owner = FakePortable::new();
+    let before = owner.application().await.unwrap();
+    let mut saved = before.state.clone();
+    saved.theme_mode = chimera_config::application::ThemeMode::Dark;
+    let id = snapshots
+        .capture(&BTreeMap::from([(
+            LogicalPath::parse("app/application").unwrap(),
+            serde_yaml_ng::to_string(&saved).unwrap().into_bytes(),
+        )]))
+        .unwrap();
+    snapshots.restore(&id, &owner).await.unwrap();
+    let after = owner.application().await.unwrap();
+    assert_ne!(before.version, after.version);
+    assert_eq!(after.state.theme_mode, saved.theme_mode);
+}
+
+#[tokio::test]
+async fn sync_boundary_rejects_partial_configuration_and_reports_initial_status() {
+    use super::settings::{SettingsError, SyncSettingsStore};
+    use chimera_contracts::sync::{SecretStore, SecretStoreError};
+    struct Fixture {
+        present: std::sync::atomic::AtomicBool,
+        status: std::sync::Mutex<Option<SyncStatus>>,
+    }
+    impl SyncStatusSink for Fixture {
+        fn publish(&self, status: &SyncStatus) {
+            *self.status.lock().unwrap() = Some(status.clone());
+        }
+    }
+    impl SecretStore for Fixture {
+        fn load(&self) -> Result<Option<ProviderSecrets>, SecretStoreError> {
+            Ok(None)
+        }
+        fn save(&self, _: &ProviderSecrets) -> Result<(), SecretStoreError> {
+            self.present
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+        fn clear(&self) -> Result<(), SecretStoreError> {
+            self.present
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+    impl SyncSettingsStore for Fixture {
+        fn load(&self) -> Result<SyncSettings, SettingsError> {
+            Ok(SyncSettings::default())
+        }
+        fn save(&self, _: &SyncSettings) -> Result<(), SettingsError> {
+            Err(SettingsError::Write {
+                source: std::io::Error::other("fixture"),
+            })
+        }
+    }
+    let vault = store();
+    let device = Device::new(&vault, "only");
+    let mut ports = device.actor_ports(&vault);
+    let fixture = Arc::new(Fixture {
+        present: false.into(),
+        status: Default::default(),
+    });
+    ports.settings = fixture.clone();
+    ports.secrets = fixture.clone();
+    ports.status = fixture.clone();
+    let mut settings = vault_settings(&device);
+    settings.enabled = true;
+    let (tx, _rx) = tokio::sync::watch::channel(settings.clone());
+    let client = super::SyncClient::spawn(
+        ports,
+        settings.clone(),
+        Some(Arc::new(FixedFactory(Arc::new(vault.connect())))),
+        tx,
+        tokio_util::sync::CancellationToken::new(),
+        &tokio_util::task::TaskTracker::new(),
+    )
+    .await
+    .unwrap();
+    let initial = client.status().await.unwrap();
+    assert_eq!(
+        fixture
+            .status
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .availability,
+        initial.availability
+    );
+    assert!(
+        client
+            .configure(settings, Some(ProviderSecrets::default()))
+            .await
+            .is_err()
+    );
+    assert!(!fixture.present.load(std::sync::atomic::Ordering::SeqCst));
+}

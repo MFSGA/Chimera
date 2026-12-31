@@ -12,6 +12,7 @@ pub mod script_storage;
 pub mod service;
 pub mod state;
 pub mod storage;
+pub mod sync;
 
 pub mod logs;
 

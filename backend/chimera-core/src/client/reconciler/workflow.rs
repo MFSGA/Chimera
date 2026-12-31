@@ -388,3 +388,65 @@ mod tests {
         );
     }
 }
+
+use chimera_contracts::runtime_error::RuntimeError;
+use chimera_runtime_values::candidate::CandidateSnapshotId;
+use std::sync::Arc;
+pub enum WaitEvidence {
+    /// The wait had no build to keep; a later one with a build keeps it.
+    Nothing,
+    /// The build was kept under this ID.
+    Kept(CandidateSnapshotId),
+    /// The build could not be kept, such as one too large; its later waits
+    /// do not try again.
+    Unkept,
+}
+
+/// `cause`, naming the candidate `id` when one was kept. A cause shared
+/// elsewhere stays as it is.
+pub(super) fn naming(
+    cause: Arc<RuntimeError>,
+    id: Option<CandidateSnapshotId>,
+) -> Arc<RuntimeError> {
+    let Some(id) = id else {
+        return cause;
+    };
+    match Arc::try_unwrap(cause) {
+        Ok(error) => Arc::new(error.with_candidate_snapshot_id(id)),
+        Err(shared) => shared,
+    }
+}
+
+impl super::apply::CandidateAttempts {
+    /// Every candidate a later round can report without keeping it again:
+    /// the ones `conclusion` and the pending publication name, the failed
+    /// attempt a round can replay, and the one a waiting target names again.
+    pub(super) fn reportable_candidates(
+        &self,
+        conclusion: &super::plan::Conclusion,
+    ) -> Vec<CandidateSnapshotId> {
+        use super::plan::Conclusion;
+        let reported = match conclusion {
+            Conclusion::Waiting { cause }
+            | Conclusion::NotInEffect { cause }
+            | Conclusion::Unknown { cause } => cause.candidate_snapshot_id(),
+            Conclusion::Converged | Conclusion::Inactive | Conclusion::Closed => None,
+        };
+        let attempt = self.attempt.as_ref();
+        let waiting = match &self.waiting_candidate {
+            Some((_, WaitEvidence::Kept(id))) => Some(id),
+            _ => None,
+        };
+        let product = self
+            .pending_product
+            .as_ref()
+            .and_then(|(_, kept)| kept.as_ref());
+        let mut ids: Vec<CandidateSnapshotId> = Vec::new();
+        for id in [reported, product, attempt, waiting].into_iter().flatten() {
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        ids
+    }
+}
