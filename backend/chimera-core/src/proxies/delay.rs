@@ -102,7 +102,7 @@ pub async fn test_group_delay(
             }
         }
     }
-    api.check_binding().await?;
+    api.check().await?;
     Ok(delays)
 }
 
@@ -162,7 +162,7 @@ pub async fn test_group_node_delay(
     let result = api
         .proxy_delay(&ProxyName::from(node_name), provider.as_ref(), &query)
         .await?;
-    api.check_binding().await?;
+    api.check().await?;
     Ok(result.delay)
 }
 

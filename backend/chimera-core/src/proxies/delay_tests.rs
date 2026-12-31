@@ -455,7 +455,7 @@ async fn profile_switch_before_member_fanout_cannot_report_success_on_old_instan
         "the snapshot and member operation each check authority"
     );
     assert!(
-        matches!(api.check_binding().await, Err(ApiError::Stale)),
+        matches!(api.check().await, Err(ApiError::Stale)),
         "old instance capability must remain revoked"
     );
     // The mock expects additional member requests that must never happen

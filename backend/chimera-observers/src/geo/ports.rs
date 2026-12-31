@@ -1,9 +1,12 @@
 //! Consumer-owned port for the core's country database.
 use std::{path::PathBuf, sync::Arc};
 
+use super::actor::Message;
 use chimera_contracts::BoxedCause;
 use chimera_geodata::{GeoError, IpIndex};
+use ractor::ActorRef;
 use snafu::Snafu;
+use tokio::task::JoinHandle;
 
 /// Which country database the core reads: `geodata-mode` in its running config.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,5 +106,35 @@ impl CountryIndexSource for NoopCountryIndexSource {
 
     fn watch(&self, _: OnChange) -> Result<Box<dyn Send>, GeoIndexError> {
         Ok(Box::new(()))
+    }
+}
+
+/// Starts mode observation; the owner aborts and awaits the returned task on shutdown.
+pub trait ModeSource: Send + Sync + 'static {
+    fn start(&self, reporter: ModeReporter) -> JoinHandle<()>;
+}
+
+/// Delivers database modes without exposing the owner's mailbox.
+#[derive(Clone)]
+pub struct ModeReporter(Arc<dyn Fn(CoreGeodataBinding) -> bool + Send + Sync>);
+
+impl ModeReporter {
+    pub(super) fn new(actor: ActorRef<Message>) -> Self {
+        Self(Arc::new(move |mode| {
+            actor.cast(Message::Mode(mode)).is_ok()
+        }))
+    }
+
+    /// Returns false when the owner can no longer receive mode reports.
+    pub fn report(&self, mode: CoreGeodataBinding) -> bool {
+        (self.0)(mode)
+    }
+
+    /// Observes delivery and controls acceptance in adapter tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_for_test(
+        callback: impl Fn(CoreGeodataBinding) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self(Arc::new(callback))
     }
 }

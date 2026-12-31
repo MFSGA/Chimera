@@ -857,36 +857,8 @@ impl chimera_contracts::sync::RemoteStoreFactory for NoRemoteFactory {
 
 /// Facade operations; each is a thin call to the typed client.
 impl super::ChimeraClient {
-    pub async fn initialize_sync(
-        &self,
-        jobs: chimera_jobs::JobsClient,
-        dirty: sync::SyncDirty,
-        adapters: Option<SyncAdapters>,
-    ) -> anyhow::Result<()> {
-        let profiles = self.profiles_client()?.clone();
-        self.inner
-            .sync
-            .get_or_try_init(|| async {
-                SyncSetup {
-                    paths: &self.inner.paths,
-                    jobs,
-                    dirty,
-                    application: self.application().clone(),
-                    clash: self.inner.clash_config.clone(),
-                    profiles,
-                    adapters,
-                    hub: self.inner.sync_status.clone(),
-                    shutdown: self.inner.shutdown.clone(),
-                }
-                .spawn(&self.inner.tasks)
-                .await
-            })
-            .await?;
-        Ok(())
-    }
-
-    fn sync(&self) -> Result<&SyncClient, SyncFailure> {
-        self.inner.sync.get().ok_or(SyncFailure::Unsupported)
+    fn sync(&self) -> &SyncClient {
+        &self.inner.sync
     }
 
     /// The current full sync status.
@@ -895,7 +867,7 @@ impl super::ChimeraClient {
     ///
     /// [`Error::Status`] when the owner stopped.
     pub async fn sync_status(&self) -> Result<SyncStatus, Error> {
-        self.sync()?.status().await.context(StatusSnafu)
+        self.sync().status().await.context(StatusSnafu)
     }
 
     /// A receiver that publishes every new status, for the RPC event bridge.
@@ -910,7 +882,7 @@ impl super::ChimeraClient {
     ///
     /// [`Error::Settings`] when the owner stopped.
     pub async fn sync_settings(&self) -> Result<sync::SettingsReply, Error> {
-        self.sync()?.settings().await.context(SettingsSnafu)
+        self.sync().settings().await.context(SettingsSnafu)
     }
 
     /// Open conflicts with both values.
@@ -919,7 +891,7 @@ impl super::ChimeraClient {
     ///
     /// [`Error::Conflicts`] when the owner stopped.
     pub async fn list_sync_conflicts(&self) -> Result<Vec<SyncConflict>, Error> {
-        self.sync()?.conflicts().await.context(ConflictsSnafu)
+        self.sync().conflicts().await.context(ConflictsSnafu)
     }
 
     pub fn list_sync_snapshots(&self) -> Vec<SnapshotSummary> {
@@ -927,7 +899,7 @@ impl super::ChimeraClient {
     }
 
     pub async fn list_sync_devices(&self) -> Result<Vec<SyncDevice>, SyncFailure> {
-        self.sync()?.devices().await
+        self.sync().devices().await
     }
 
     pub async fn test_sync_connection(
@@ -935,7 +907,7 @@ impl super::ChimeraClient {
         settings: chimera_contracts::sync::SyncSettings,
         secrets: Option<chimera_contracts::sync::ProviderSecrets>,
     ) -> Result<SyncConnectionReport, SyncFailure> {
-        self.sync()?.test_connection(settings, secrets).await
+        self.sync().test_connection(settings, secrets).await
     }
 
     pub async fn configure_sync(
@@ -943,30 +915,30 @@ impl super::ChimeraClient {
         settings: chimera_contracts::sync::SyncSettings,
         secrets: Option<chimera_contracts::sync::ProviderSecrets>,
     ) -> Result<(), SyncFailure> {
-        self.sync()?.configure(settings, secrets).await
+        self.sync().configure(settings, secrets).await
     }
 
     pub async fn enable_sync(&self) -> Result<CycleReport, SyncFailure> {
-        self.sync()?.enable().await
+        self.sync().enable().await
     }
 
     pub async fn disable_sync(&self) -> Result<(), SyncFailure> {
-        self.sync()?.disable().await
+        self.sync().disable().await
     }
 
     pub async fn sync_now(&self) -> Result<CycleReport, SyncFailure> {
-        self.sync()?.sync_now().await
+        self.sync().sync_now().await
     }
 
     pub async fn resolve_sync_conflicts(
         &self,
         resolutions: Vec<SyncResolution>,
     ) -> Result<CycleReport, SyncFailure> {
-        self.sync()?.resolve_conflicts(resolutions).await
+        self.sync().resolve_conflicts(resolutions).await
     }
 
     pub async fn restore_sync_snapshot(&self, snapshot_id: String) -> Result<(), SyncFailure> {
-        self.sync()?.restore_snapshot(snapshot_id).await
+        self.sync().restore_snapshot(snapshot_id).await
     }
 }
 

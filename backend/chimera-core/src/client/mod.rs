@@ -6,7 +6,7 @@ use self::{
     clash_config::ClashConfigClient,
     clash_info::ClashInfo,
     core_lifecycle::ports::CoreLifecyclePort,
-    geo_mode::ActiveCoreGeodataMode,
+    geo_mode::CoreModeSource,
     session_state::SessionStateClient,
     traffic::{SelectedProfile, SettingsRetention, SystemClock},
 };
@@ -15,8 +15,7 @@ use crate::{
         CoreClient as CoreClientV2, router::CoreStatusProjection, service_actor::ServiceClient,
         service_router::ServiceHostStatus,
     },
-    clash::ws::ClashConnectionsFrame,
-    geo::{CoreGeodataModeSource, CountryIndexSnapshot, GeoIndexClient},
+    geo::GeoIndexClient,
     traffic::{TrafficArgs, TrafficClient},
 };
 use anyhow::{Context as _, Result, anyhow};
@@ -34,10 +33,6 @@ use chimera_contracts::{
     system_dns::SystemDnsCache,
 };
 use chimera_runtime_values::runtime_error::RuntimeError;
-use chimera_traffic::{
-    ClosedCursor, ClosedPage, Dimension, Metric, ReportRequest, TrafficFilter, TrafficQuery,
-    TrafficRange, TrafficReport, TrafficSummary, UsageCursor, UsageGroup, UsagePage,
-};
 use std::sync::Arc;
 use tokio::sync::watch;
 
@@ -143,6 +138,23 @@ pub mod remote_access;
 mod profile_operations;
 pub use profile_operations::auto_activation_failure_degradation;
 
+use crate::state::mutation::MutationCoordinator;
+struct MutationCoordinators {
+    application: MutationCoordinator,
+    clash: MutationCoordinator,
+    profiles: MutationCoordinator,
+}
+
+impl MutationCoordinators {
+    fn pending() -> Self {
+        Self {
+            application: MutationCoordinator::pending(),
+            clash: MutationCoordinator::pending(),
+            profiles: MutationCoordinator::pending(),
+        }
+    }
+}
+
 pub struct ClientSetupArgs<N, F> {
     pub runtime_paths: runtime::RuntimePaths,
     pub logging: crate::client::logs::LoggingSetup,
@@ -181,7 +193,6 @@ pub struct ClientSetupArgs<N, F> {
 pub struct ClientParts {
     pub geo_index: Option<GeoIndexClient>,
     pub node_probe: Option<node_probe::NodeProbeClient>,
-    pub traffic_store: Option<Arc<dyn crate::traffic::TrafficOwnerFactory>>,
     pub paths: chimera_paths::PathResolver,
     pub activity: activity::ActivityLogClient,
     pub configuration_mutations: Option<Arc<dyn configuration_mutations::ConfigurationMutations>>,
@@ -235,7 +246,7 @@ impl WeakChimeraClient {
 }
 
 struct ChimeraClientInner {
-    sync: tokio::sync::OnceCell<crate::sync::client::SyncClient>,
+    sync: crate::sync::client::SyncClient,
     sync_status: Arc<sync::SyncStatusHub>,
     paths: chimera_paths::PathResolver,
     activity: activity::ActivityLogClient,
@@ -262,9 +273,7 @@ struct ChimeraClientInner {
     rule_provider_cache: Arc<rule_provider_content::RuleProviderContentCache>,
     icons: crate::service::icon::IconService,
     bundle_metadata: Option<BundleMetadata>,
-    core_api: Option<CoreClientV2>,
 
-    ref_facade: Option<crate::actor_v2::facade::CoreFacade>,
     core: Arc<dyn CoreLifecyclePort>,
     shutdown: tokio_util::sync::CancellationToken,
     tasks: tokio_util::task::TaskTracker,
@@ -277,8 +286,7 @@ struct ChimeraClientInner {
     proxies: crate::proxies::ProxiesClient,
     typed_profiles: Option<profiles::ProfilesClient>,
     system_dns: Arc<dyn SystemDnsCache>,
-    traffic_store: parking_lot::Mutex<Option<Arc<dyn crate::traffic::TrafficOwnerFactory>>>,
-    traffic: parking_lot::RwLock<Option<crate::traffic::TrafficClient>>,
+    traffic: Option<TrafficClient>,
     local_source: Arc<traffic::LocalSourceCache>,
     node_probe: Option<node_probe::NodeProbeClient>,
     geo_index: Option<GeoIndexClient>,
@@ -338,7 +346,7 @@ impl ChimeraClient {
             geo_index,
             node_entry_resolver,
         } = args;
-        let mutations = crate::state::mutation::MutationCoordinator::pending();
+        let mutations = MutationCoordinators::pending();
         runtime_paths
             .cleanup_stale_candidates(std::time::Duration::from_secs(24 * 60 * 60))
             .await
@@ -347,18 +355,21 @@ impl ChimeraClient {
             &paths,
             &bridges,
             bundle_metadata.release_channel,
-            mutations.clone(),
+            &mutations,
             shutdown.clone(),
         )
         .await?;
         let file_ports = (host_adapters.profile_files)(self_proxy_port.clone());
-        let typed_profiles = profiles::ProfilesClient::new_with_jobs(
-            Arc::new(mutations.clone()),
+        let content_lock = crate::state::mutation::ProfileContentLock::default();
+        let typed_profiles = profiles::ProfilesClient::new_with_jobs_and_policy(
+            Arc::new(mutations.profiles.clone()),
+            content_lock,
             paths.profiles_path(),
             jobs.clone(),
             file_ports.fs.clone(),
             file_ports.fetcher,
             file_ports.materialization,
+            host_adapters.allow_external_profiles,
             shutdown.child_token(),
             &tasks,
         )
@@ -389,7 +400,21 @@ impl ChimeraClient {
             typed_profiles.clone(),
         )
         .await?;
-        mutations.connect(commit_notifications, gate);
+        let outcomes: Arc<dyn crate::state::mutation::ports::OutcomeRecord> =
+            Arc::new(mutations.application.1.clone());
+        mutations.application.connect_with_outcomes(
+            commit_notifications.clone(),
+            gate.clone(),
+            outcomes.clone(),
+        );
+        mutations.clash.connect_with_outcomes(
+            commit_notifications.clone(),
+            gate.clone(),
+            outcomes.clone(),
+        );
+        mutations
+            .profiles
+            .connect_with_outcomes(commit_notifications, gate, outcomes);
         let owners = composition::spawn_application_observers(
             core_v2.clone(),
             &typed.application.get_typed(),
@@ -403,7 +428,7 @@ impl ChimeraClient {
         let geo_index = GeoIndexClient::spawn(
             crate::geo::GeoIndexArgs {
                 source: geo_index,
-                mode_source: Arc::new(ActiveCoreGeodataMode(core_v2.clone())),
+                mode_source: Arc::new(CoreModeSource::new(core_v2.clone())),
             },
             shutdown.child_token(),
             &tasks,
@@ -419,58 +444,103 @@ impl ChimeraClient {
         )
         .await
         .context("start node probe")?;
-        let client = Self::with_parts(ClientParts {
-            geo_index: Some(geo_index),
-            node_probe: Some(node_probe),
-            traffic_store,
-            paths: paths.clone(),
-            activity,
-            configuration_mutations: Some(configuration_mutations),
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            window: Some(window),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            window: None,
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            effects: Some(observers.effects),
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            effects: None,
-            reconciler: Some(reconciler),
-            script_storage,
-            runtime_build: Some(runtime_build),
-            profile_fs: file_ports.fs,
-            profile_paths: chimera_profile_io::fs_service::ProfileFileService::new(paths.clone()),
-            ui_sink,
-            application: typed.application,
-            session_state: typed.session_state,
-            clash_config: typed.clash_config,
-            app_updater: Some(owners.app_updater),
-            changelog_http: Some((host_adapters.changelog_http)(self_proxy_port)),
-            network_diagnostics: host_adapters.network_diagnostics,
-            core_versions: host_adapters.core_versions,
-            rule_provider_files: host_adapters.rule_provider_files,
-            icons: crate::service::icon::IconService::new(
-                paths.clone(),
-                host_adapters.icon_fetcher,
-            ),
-            bundle_metadata: Some(bundle_metadata),
-            core_api: Some(core_v2.clone()),
-            service: service_v2,
-            core,
-            shutdown: shutdown.clone(),
-            tasks: tasks.clone(),
-            app_logs: observers.app_logs,
-            service_logs: observers.service_logs,
-            frontend_log: observers.frontend_log,
-            streams: observers.streams,
-            streams_shutdown: observers.streams_shutdown,
-            proxies: owners.proxies,
-            typed_profiles: Some(typed_profiles),
-            system_dns,
-            direct_egress,
-        });
-        client
-            .initialize_sync(jobs, sync_dirty, Some(sync_adapters))
-            .await?;
+        let local_source = Arc::new(traffic::LocalSourceCache::new(
+            typed.application.clone(),
+            typed.clash_config.clone(),
+        ));
+        let traffic = match traffic_store {
+            Some(store) => {
+                let args = TrafficArgs {
+                    store,
+                    profiles: Arc::new(SelectedProfile::new(typed_profiles.snapshot_handle())),
+                    retention: Arc::new(SettingsRetention::new(typed.application.clone())),
+                    clock: Arc::new(SystemClock),
+                    frames: observers.streams.subscribe_connection_frames(),
+                    geo: geo_index.subscribe(),
+                    geo_mode_source: Some(Arc::new(CoreModeSource::new(core_v2.clone()))),
+                    geo_mode_refresh: Some(geo_index.clone()),
+                    local_source: local_source.clone(),
+                };
+                match crate::traffic::spawn(args, shutdown.child_token(), &tasks).await {
+                    Ok(client) => Some(client),
+                    Err(error) => {
+                        tracing::warn!("traffic recording is disabled: {error:#}");
+                        None
+                    }
+                }
+            }
+            None => None,
+        };
+        let sync_status = Arc::new(sync::SyncStatusHub::default());
+        let sync = crate::client::sync::SyncSetup {
+            paths: &paths,
+            jobs,
+            dirty: sync_dirty,
+            application: typed.application.clone(),
+            clash: typed.clash_config.clone(),
+            profiles: typed_profiles.clone(),
+            adapters: Some(sync_adapters),
+            hub: sync_status.clone(),
+            shutdown: shutdown.child_token(),
+        }
+        .spawn(&tasks)
+        .await?;
+        let client = Self::with_owners(
+            ClientParts {
+                geo_index: Some(geo_index),
+                node_probe: Some(node_probe),
+                paths: paths.clone(),
+                activity,
+                configuration_mutations: Some(configuration_mutations),
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                window: Some(window),
+                #[cfg(any(target_os = "android", target_os = "ios"))]
+                window: None,
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                effects: Some(observers.effects),
+                #[cfg(any(target_os = "android", target_os = "ios"))]
+                effects: None,
+                reconciler: Some(reconciler),
+                script_storage,
+                runtime_build: Some(runtime_build),
+                profile_fs: file_ports.fs,
+                profile_paths: chimera_profile_io::fs_service::ProfileFileService::new(
+                    paths.clone(),
+                ),
+                ui_sink,
+                application: typed.application,
+                session_state: typed.session_state,
+                clash_config: typed.clash_config,
+                app_updater: Some(owners.app_updater),
+                changelog_http: Some((host_adapters.changelog_http)(self_proxy_port)),
+                network_diagnostics: host_adapters.network_diagnostics,
+                core_versions: host_adapters.core_versions,
+                rule_provider_files: host_adapters.rule_provider_files,
+                icons: crate::service::icon::IconService::new(
+                    paths.clone(),
+                    host_adapters.icon_fetcher,
+                ),
+                bundle_metadata: Some(bundle_metadata),
+                core_api: Some(core_v2.clone()),
+                service: service_v2,
+                core,
+                shutdown: shutdown.clone(),
+                tasks: tasks.clone(),
+                app_logs: observers.app_logs,
+                service_logs: observers.service_logs,
+                frontend_log: observers.frontend_log,
+                streams: observers.streams,
+                streams_shutdown: observers.streams_shutdown,
+                proxies: owners.proxies,
+                typed_profiles: Some(typed_profiles),
+                system_dns,
+                direct_egress,
+            },
+            local_source,
+            traffic,
+            sync,
+            sync_status,
+        );
         Ok((client, host))
     }
 }
@@ -511,18 +581,31 @@ impl ChimeraClient {
         &self.inner.activity
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn with_parts(parts: ClientParts) -> Self {
-        let ref_facade = parts.core_api.as_ref().map(|core| {
-            crate::actor_v2::facade::CoreFacade::new(core.clone(), parts.service.clone())
-        });
         let local_source = Arc::new(traffic::LocalSourceCache::new(
             parts.application.clone(),
             parts.clash_config.clone(),
         ));
+        Self::with_owners(
+            parts,
+            local_source,
+            None,
+            crate::sync::client::SyncClient::unsupported(),
+            Default::default(),
+        )
+    }
+    fn with_owners(
+        parts: ClientParts,
+        local_source: Arc<traffic::LocalSourceCache>,
+        traffic: Option<TrafficClient>,
+        sync: crate::sync::client::SyncClient,
+        sync_status: Arc<sync::SyncStatusHub>,
+    ) -> Self {
         Self {
             inner: Arc::new(ChimeraClientInner {
-                sync: Default::default(),
-                sync_status: Default::default(),
+                sync,
+                sync_status,
                 paths: parts.paths,
                 remote_access: std::sync::OnceLock::new(),
                 remote_auth: std::sync::OnceLock::new(),
@@ -531,6 +614,7 @@ impl ChimeraClient {
                 window: parts.window,
                 effects: parts.effects,
                 reconciler: reconciler::RuntimeReconcilerClient::new(
+                    parts.core_api,
                     parts.service,
                     parts.reconciler,
                 ),
@@ -551,7 +635,6 @@ impl ChimeraClient {
                 ),
                 icons: parts.icons,
                 bundle_metadata: parts.bundle_metadata,
-                core_api: parts.core_api,
 
                 core: parts.core,
                 activity: parts.activity,
@@ -568,10 +651,9 @@ impl ChimeraClient {
                 system_dns: parts.system_dns,
                 clash_config: parts.clash_config,
                 direct_egress: parts.direct_egress,
-                ref_facade,
+
                 local_source,
-                traffic_store: parking_lot::Mutex::new(parts.traffic_store),
-                traffic: parking_lot::RwLock::new(None),
+                traffic,
                 node_probe: parts.node_probe,
                 geo_index: parts.geo_index,
             }),
@@ -719,10 +801,10 @@ impl ChimeraClient {
         &self.inner.session_state
     }
     pub fn core_api(&self) -> &Option<CoreClientV2> {
-        &self.inner.core_api
+        self.inner.reconciler.core_api()
     }
     pub fn ref_facade(&self) -> &Option<crate::actor_v2::facade::CoreFacade> {
-        &self.inner.ref_facade
+        self.inner.reconciler.ref_facade()
     }
     pub fn core(&self) -> &Arc<dyn CoreLifecyclePort> {
         &self.inner.core
@@ -748,7 +830,8 @@ impl ChimeraClient {
     pub fn test_set_core_api(&mut self, value: Option<CoreClientV2>) {
         Arc::get_mut(&mut self.inner)
             .expect("one shared fixture owner")
-            .core_api = value;
+            .reconciler
+            .replace_core(value);
     }
     #[cfg(feature = "test-support")]
     pub fn test_set_service_actor(&mut self, value: ServiceClient) {
@@ -761,7 +844,8 @@ impl ChimeraClient {
     pub fn test_set_ref_facade(&mut self, value: Option<crate::actor_v2::facade::CoreFacade>) {
         Arc::get_mut(&mut self.inner)
             .expect("one shared fixture owner")
-            .ref_facade = value;
+            .reconciler
+            .replace_facade(value);
     }
     #[cfg(feature = "test-support")]
     pub fn test_set_typed_profiles(&mut self, value: profiles::ProfilesClient) {
@@ -1002,16 +1086,13 @@ impl ChimeraClient {
     /// The legacy CoreLifecyclePort remains a Chimera runtime-config adapter,
     /// not the owner of Core routing state.
     pub fn routed_core_status(&self) -> Option<CoreStatusProjection> {
-        if let Some(facade) = &self.inner.ref_facade {
-            return Some(facade.core_status());
-        }
-        self.inner.core_api.as_ref().map(CoreClientV2::status)
+        self.inner.reconciler.core_status()
     }
 
     pub fn subscribe_core_events(
         &self,
     ) -> Option<tokio::sync::broadcast::Receiver<CoreStatusProjection>> {
-        self.core_api().as_ref().map(|core| core.subscribe_events())
+        self.inner.reconciler.core_events()
     }
 
     pub fn service_status(&self) -> ServiceHostStatus {
@@ -1081,7 +1162,7 @@ impl ChimeraClient {
         &self,
     ) -> anyhow::Result<chimera_ipc::api::network::transparent_proxy::NetworkTransparentProxyStatus>
     {
-        if let Some(core) = &self.inner.core_api {
+        if let Some(core) = self.inner.reconciler.core_api() {
             return Ok(core.transparent_proxy_status().await?);
         }
         // Test-only legacy lifecycle injection.
@@ -1221,12 +1302,11 @@ impl ChimeraClient {
     pub async fn refreshed_routed_core_status(
         &self,
     ) -> Result<crate::actor_v2::router::CoreStatusProjection> {
-        if let Some(facade) = &self.inner.ref_facade {
+        if let Some(facade) = self.inner.reconciler.ref_facade() {
             return Ok(facade.refresh_status().await?);
         }
         let core = self
-            .inner
-            .core_api
+            .core_api()
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("the ref Core Actor is unavailable"))?;
         Ok(core.refresh_status().await?)
@@ -1257,107 +1337,6 @@ impl ChimeraClient {
             geo.as_ref(),
         )
         .await)
-    }
-
-    pub async fn start_traffic(
-        &self,
-        frames: tokio::sync::watch::Receiver<Option<Arc<ClashConnectionsFrame>>>,
-    ) -> Result<()> {
-        let Some(store) = self.inner.traffic_store.lock().take() else {
-            return Ok(());
-        };
-        let profiles = self
-            .profiles_client()
-            .context("traffic recording needs committed profiles")?
-            .clone();
-        let geo_index = self.inner.geo_index.clone();
-        let geo = geo_index
-            .as_ref()
-            .map(GeoIndexClient::subscribe)
-            .unwrap_or_else(|| {
-                let (_, receiver) = watch::channel(None::<Arc<CountryIndexSnapshot>>);
-                receiver
-            });
-        let geo_mode_source = geo_index
-            .as_ref()
-            .and_then(|_| self.inner.core_api.as_ref())
-            .map(|core| {
-                Arc::new(ActiveCoreGeodataMode(core.clone())) as Arc<dyn CoreGeodataModeSource>
-            });
-        let args = TrafficArgs {
-            store,
-            profiles: Arc::new(SelectedProfile::new(profiles.snapshot_handle())),
-            retention: Arc::new(SettingsRetention::new(self.inner.application.clone())),
-            clock: Arc::new(SystemClock),
-            frames,
-            geo,
-            geo_mode_source,
-            geo_mode_refresh: geo_index,
-            local_source: self.inner.local_source.clone(),
-        };
-        let traffic =
-            crate::traffic::spawn(args, self.inner.shutdown.child_token(), &self.inner.tasks)
-                .await
-                .context("failed to start traffic recording actor")?;
-        *self.inner.traffic.write() = Some(traffic);
-        Ok(())
-    }
-
-    fn traffic(&self) -> Result<TrafficClient> {
-        self.inner
-            .traffic
-            .read()
-            .clone()
-            .ok_or_else(|| anyhow!("traffic recording is unavailable"))
-    }
-
-    pub async fn traffic_summary(&self) -> Result<TrafficSummary> {
-        self.traffic()?.summary().await
-    }
-
-    pub async fn query_traffic_report(&self, request: ReportRequest) -> Result<TrafficReport> {
-        self.traffic()?.report(request).await
-    }
-
-    pub async fn query_traffic_usage(
-        &self,
-        query: TrafficQuery,
-        group_by: Dimension,
-        metric: Metric,
-        after: Option<UsageCursor>,
-        limit: usize,
-    ) -> Result<UsagePage> {
-        self.traffic()?
-            .usage(query, group_by, metric, after, limit)
-            .await
-    }
-
-    pub async fn query_traffic_usage_by_keys(
-        &self,
-        query: TrafficQuery,
-        group_by: Dimension,
-        keys: Vec<String>,
-    ) -> Result<Vec<UsageGroup>> {
-        self.traffic()?.usage_by_keys(query, group_by, keys).await
-    }
-
-    pub async fn query_traffic_closed_connections(
-        &self,
-        range: TrafficRange,
-        filters: Vec<TrafficFilter>,
-        before: Option<ClosedCursor>,
-        limit: usize,
-    ) -> Result<ClosedPage> {
-        self.traffic()?
-            .closed_connections(range, filters, before, limit)
-            .await
-    }
-
-    pub async fn query_traffic_active_connection_ids(
-        &self,
-        filters: Vec<TrafficFilter>,
-    ) -> Result<Vec<String>> {
-        self.traffic()?.active_connection_ids(filters).await
     }
 }
 
@@ -1613,7 +1592,6 @@ mod tests {
         let client = ChimeraClient::with_parts(ClientParts {
             geo_index: None,
             node_probe: None,
-            traffic_store: None,
             paths: paths.clone(),
             activity: crate::client::activity::ActivityLogClient::spawn_local(&shutdown, &tasks)
                 .await

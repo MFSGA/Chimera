@@ -14,5 +14,5 @@ pub use client::GeoIndexClient;
 pub use ports::MockCountryIndexSource;
 pub use ports::{
     CoreGeodataBinding, CoreGeodataModeSource, CountryIndexSnapshot, CountryIndexSource,
-    GeoIndexError, GeodataMode, IndexKey, Loaded, OnChange,
+    GeoIndexError, GeodataMode, IndexKey, Loaded, ModeReporter, ModeSource, OnChange,
 };

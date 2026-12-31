@@ -1731,3 +1731,7 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 - The same job exceeded the five-second refresh deadline after a simulated fetch panic. The log does not identify the slow operation. Keep the original settlement, retry and fatal-callback checks. Chimera catches panics across download polls beyond upstream's synchronous guard, so avoid synchronous symbol lookup in the recoverable hook while retaining fatal crash diagnostics.
 - L2 shared runtime change. Keep effect names and IPC fields stable. Verify the generated bindings and both import and refresh recovery. Revert the corresponding fix with its generated output to roll back.
 - Keep the existing Widget then WidgetLogo sequence from beddab478 for this fix. Revisit the 14b32ed5 logo-first change together with its widget initialization and first-frame behavior. Recoverable reports retain raw frames without symbol names for both synchronous and asynchronous guards.
+
+### First country index publication
+
+- During the CoreModeSource port, the first mode report cleared an index that had never been published. Three geo observer tests received None before the initial load completed. Only invalidate the preceding instance when one was already bound. The seven geo observer tests passed after this change, including initial publication, missed writes and failed reloads.

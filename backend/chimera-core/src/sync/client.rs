@@ -29,7 +29,7 @@ pub enum Error {
 
 #[derive(Clone)]
 pub struct SyncClient {
-    owner: Arc<SyncOwner>,
+    owner: Option<Arc<SyncOwner>>,
 }
 
 // The scheduler and the facade share a lifetime. Replacing a job drops
@@ -39,6 +39,12 @@ struct SyncOwner {
 }
 
 impl SyncClient {
+    // Synchronous fixtures do not have a jobs runtime or a storage adapter.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn unsupported() -> Self {
+        Self { owner: None }
+    }
+
     /// Starts the owner. `adapters` is `None` when the shell supplied no sync
     /// storage, which leaves every command answering `unsupported`.
     pub(crate) async fn spawn(
@@ -65,12 +71,19 @@ impl SyncClient {
         .map_err(|source| Error::Spawn { source })?;
         chimera_owner_support::shutdown::drain_on_shutdown(tasks, token, actor.get_cell());
         Ok(Self {
-            owner: Arc::new(SyncOwner { actor }),
+            owner: Some(Arc::new(SyncOwner { actor })),
         })
     }
 
     pub async fn status(&self) -> Result<SyncStatus, Error> {
-        match self.owner.actor.call(Message::Status, None).await {
+        match self
+            .owner
+            .as_ref()
+            .ok_or(Error::Stopped)?
+            .actor
+            .call(Message::Status, None)
+            .await
+        {
             Ok(CallResult::Success(status)) => Ok(status),
             Ok(CallResult::SenderError) | Err(_) => Err(Error::Stopped),
             Ok(CallResult::Timeout) => unreachable!("sync calls are made without a timeout"),
@@ -78,7 +91,14 @@ impl SyncClient {
     }
 
     pub async fn settings(&self) -> Result<SettingsReply, Error> {
-        match self.owner.actor.call(Message::Settings, None).await {
+        match self
+            .owner
+            .as_ref()
+            .ok_or(Error::Stopped)?
+            .actor
+            .call(Message::Settings, None)
+            .await
+        {
             Ok(CallResult::Success(settings)) => Ok(settings),
             Ok(CallResult::SenderError) | Err(_) => Err(Error::Stopped),
             Ok(CallResult::Timeout) => unreachable!("sync calls are made without a timeout"),
@@ -86,7 +106,14 @@ impl SyncClient {
     }
 
     pub async fn conflicts(&self) -> Result<Vec<SyncConflict>, Error> {
-        match self.owner.actor.call(Message::Conflicts, None).await {
+        match self
+            .owner
+            .as_ref()
+            .ok_or(Error::Stopped)?
+            .actor
+            .call(Message::Conflicts, None)
+            .await
+        {
             Ok(CallResult::Success(conflicts)) => Ok(conflicts),
             Ok(CallResult::SenderError) | Err(_) => Err(Error::Stopped),
             Ok(CallResult::Timeout) => unreachable!("sync calls are made without a timeout"),
@@ -165,7 +192,14 @@ impl SyncClient {
         T: Send + 'static,
         F: FnOnce(RpcReplyPort<Result<T, SyncFailure>>) -> Message,
     {
-        match self.owner.actor.call(make, None).await {
+        match self
+            .owner
+            .as_ref()
+            .ok_or(SyncFailure::Unsupported)?
+            .actor
+            .call(make, None)
+            .await
+        {
             Ok(CallResult::Success(result)) => result,
             Ok(CallResult::SenderError) | Err(_) => Err(SyncFailure::Failed {
                 reason: "the sync owner stopped before answering".to_owned(),

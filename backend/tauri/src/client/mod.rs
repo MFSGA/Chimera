@@ -29,7 +29,6 @@ mod session_state;
 mod system_dns;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) mod system_proxy;
-pub(crate) mod traffic;
 
 use std::sync::Arc;
 
@@ -753,7 +752,6 @@ impl ChimeraClient {
                 chimera_core::client::ClientParts {
                     geo_index: None,
                     node_probe: None,
-                    traffic_store: None,
                     paths: resolved_paths.clone(),
                     activity,
                     configuration_mutations: Some(configuration_mutations.clone()),

@@ -12,7 +12,9 @@ use crate::{
     },
 };
 use anyhow::Result;
-use clash_api::{DelayQuery, ExpectedStatus, ProviderName, ProxyName};
+use clash_api::{
+    DelayQuery, DnsQuery, DnsRecordType, DnsResponse, ExpectedStatus, ProviderName, ProxyName,
+};
 use indexmap::IndexMap;
 use std::time::Duration;
 
@@ -105,23 +107,18 @@ impl ChimeraClient {
         })
     }
 
-    pub async fn clash_api_query_dns(
-        &self,
-        name: String,
-        record_type: String,
-    ) -> Result<clash_api::DnsResponse> {
-        let record_type = clash_api::DnsRecordType::new(record_type)?;
-        let query = clash_api::DnsQuery::new(name, record_type)?;
+    pub async fn query_core_dns(&self, name: String, record_type: String) -> Result<DnsResponse> {
+        let query = DnsQuery::new(name, DnsRecordType::new(record_type)?)?;
         Ok(self.clash_api_client().await?.dns_query(&query).await?)
     }
 
-    pub async fn clash_api_flush_dns_cache(&self) -> Result<()> {
-        self.clash_api_client().await?.flush_dns_cache().await?;
+    pub async fn flush_core_fake_ip_cache(&self) -> Result<()> {
+        self.clash_api_client().await?.flush_fake_ip_cache().await?;
         Ok(())
     }
 
-    pub async fn clash_api_flush_fake_ip_cache(&self) -> Result<()> {
-        self.clash_api_client().await?.flush_fake_ip_cache().await?;
+    pub async fn flush_core_dns_cache(&self) -> Result<()> {
+        self.clash_api_client().await?.flush_dns_cache().await?;
         Ok(())
     }
 

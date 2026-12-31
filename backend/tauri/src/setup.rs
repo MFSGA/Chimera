@@ -494,6 +494,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         system_proxy_source.clone(),
     ));
     let host_adapters = chimera_core::client::host_adapters::ClientHostAdapters {
+        allow_external_profiles: true,
         rule_provider_files: Arc::new(
             chimera_profile_io::rule_provider_fs::FsRuleProviderFileReader::new(paths.clone()),
         ),
@@ -661,9 +662,6 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         ))
         .context(StartRpcSnafu)?;
         app.manage(socket);
-    }
-    if let Err(error) = client.start_traffic(client.streams().subscribe_connection_frames()) {
-        tracing::error!(%error, "failed to start optional traffic recording");
     }
     crate::core::clash::register_legacy_connections(app_handle.clone(), &client);
     // Upstream consumers use the same Arc as the desktop compatibility adapter.

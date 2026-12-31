@@ -116,11 +116,19 @@ impl MutationCoordinator {
         effects: Arc<dyn CommitNotifications>,
         runtime: Arc<dyn ports::RuntimeGate>,
     ) {
+        self.connect_with_outcomes(effects, runtime, Arc::new(self.1.clone()));
+    }
+    pub(crate) fn connect_with_outcomes(
+        &self,
+        effects: Arc<dyn CommitNotifications>,
+        runtime: Arc<dyn ports::RuntimeGate>,
+        outcomes: Arc<dyn ports::OutcomeRecord>,
+    ) {
         assert!(matches!(*self.0.borrow(), Connection::Pending));
         self.0.send_replace(Connection::Ready {
             effects,
             runtime,
-            outcomes: Arc::new(self.1.clone()),
+            outcomes,
         });
     }
 

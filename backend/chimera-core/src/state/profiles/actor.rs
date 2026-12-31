@@ -373,6 +373,7 @@ pub enum ReorderOp {
 }
 
 pub struct ProfilesActorArgs {
+    pub(crate) allow_external_profiles: bool,
     pub mutations: Arc<dyn ProfileMutationPort>,
     pub manager: PersistentStateManager<Profiles, ProfilesFormat>,
     pub content_lock: ProfileContentLock,
@@ -385,6 +386,7 @@ pub struct ProfilesActorArgs {
 }
 
 pub struct ProfilesActorState {
+    allow_external_profiles: bool,
     mutations: Arc<dyn ProfileMutationPort>,
     manager: PersistentStateManager<Profiles, ProfilesFormat>,
     content_lock: ProfileContentLock,
@@ -820,8 +822,58 @@ impl ProfilesActor {
         }
     }
 
-    fn prepare_candidate(mut next: Profiles) -> Result<Profiles, ProfilesError> {
-        next.validate().map_err(ProfilesError::ValidationFailed)?;
+    fn prepare_candidate(
+        before: &Profiles,
+        mut next: Profiles,
+        allow_external_profiles: bool,
+    ) -> Result<Profiles, ProfilesError> {
+        if let Err(errors) = next.validate() {
+            return Err(ProfilesError::ValidationFailed(errors));
+        }
+        if !allow_external_profiles {
+            let mut forbidden = indexmap::IndexSet::new();
+            for (uid, item) in &next.items {
+                if let Some(ProfileSource::Local {
+                    binding:
+                        LocalBinding::External {
+                            target,
+                            mode,
+                            materialized,
+                        },
+                }) = item.definition.source()
+                {
+                    let unchanged_legacy = before.items.get(uid).is_some_and(|prev| {
+                        matches!(
+                            prev.definition.source(),
+                            Some(ProfileSource::Local {
+                                binding: LocalBinding::External {
+                                    target: prev_target,
+                                    mode: prev_mode,
+                                    materialized: prev_mat,
+                                }
+                            }) if prev_target == target
+                                && prev_mode == mode
+                                && prev_mat.file == materialized.file
+                        )
+                    });
+                    if !unchanged_legacy {
+                        forbidden.insert(uid.clone());
+                    }
+                }
+            }
+            for uid in next.external_profiles_in_graph(None) {
+                forbidden.insert(uid);
+            }
+            if !forbidden.is_empty() {
+                let mut sorted: Vec<ProfileId> = forbidden.into_iter().collect();
+                sorted.sort_by(|a, b| a.0.cmp(&b.0));
+                let errors: Vec<_> = sorted
+                    .into_iter()
+                    .map(|profile| ProfileValidationError::ExternalProfileDisabled { profile })
+                    .collect();
+                return Err(ProfilesError::ValidationFailed(errors));
+            }
+        }
         next.bump_revision()?;
         Ok(next)
     }
@@ -1054,7 +1106,7 @@ impl ProfilesActor {
         {
             tracing::error!(%error, "failed to reconcile profile sync jobs");
         }
-        if state.gate == ProducerGate::Running {
+        if state.gate == ProducerGate::Running && state.allow_external_profiles {
             state.external_watchers.reconcile(snapshot, myself);
         }
     }
@@ -1075,7 +1127,9 @@ impl ProfilesActor {
         // Acknowledge registration, without making the first window wait
         // for reads from external volumes. The actor still serializes the scan.
         let _ = reply.send(Ok(()));
-        Self::catch_up_mirrors(myself, state, &snapshot).await;
+        if state.allow_external_profiles {
+            Self::catch_up_mirrors(myself, state, &snapshot).await;
+        }
         let actor = myself.clone();
         state.reconcile_task = Some(tokio::spawn(async move {
             let mut ticker = tokio::time::interval(std::time::Duration::from_secs(5 * 60));
@@ -1349,7 +1403,7 @@ impl ProfilesActor {
         drop(versioned);
         let mut next = before.clone();
         let affects = mutate(&mut next)?;
-        let candidate = Self::prepare_candidate(next)?;
+        let candidate = Self::prepare_candidate(&before, next, state.allow_external_profiles)?;
         let hints = Self::mutation_hints(&affects, &candidate);
         let (snapshot, (receipt, runtime_degradations)) =
             Self::persist_candidate(state, expected_version, &before, candidate, hints).await?;
@@ -1439,12 +1493,27 @@ impl ProfilesActor {
 
     async fn resource_for_definition(
         state: &ProfilesActorState,
+        uid: &ProfileId,
         definition: &ProfileDefinition,
         initial_file: Option<String>,
     ) -> Result<Option<MaterializationResource>, ProfilesError> {
         let Some(source) = definition.source() else {
             return Ok(None);
         };
+        if !state.allow_external_profiles
+            && matches!(
+                source,
+                ProfileSource::Local {
+                    binding: LocalBinding::External { .. }
+                }
+            )
+        {
+            return Err(ProfilesError::ValidationFailed(vec![
+                ProfileValidationError::ExternalProfileDisabled {
+                    profile: uid.clone(),
+                },
+            ]));
+        }
         match source {
             ProfileSource::Local {
                 binding: LocalBinding::Managed { .. },
@@ -1588,7 +1657,7 @@ impl ProfilesActor {
     ) -> Result<CommitReport, ProfilesError> {
         #[cfg(feature = "e2e")]
         tracing::warn!(target: "chimera::e2e_profile", stage = "file_commit_start", "Profile source transaction stage");
-        let candidate = Self::prepare_candidate(next)?;
+        let candidate = Self::prepare_candidate(&before, next, state.allow_external_profiles)?;
         let expected_revision = candidate.revision();
         state
             .mutations
@@ -2196,26 +2265,6 @@ impl Actor for ProfilesActor {
         myself: ActorRef<Self::Msg>,
         args: Self::Arguments,
     ) -> Result<Self::State, ActorProcessingErr> {
-        // Startup recovery must finish before jobs/watchers/mutations are
-        // armed. Blocking port work stays off the async runtime via spawn_blocking.
-        let loaded = args.manager.snapshot_handle().load().state.clone();
-        let materialization = Arc::clone(&args.materialization);
-        let _guard = args.content_lock.write().await;
-        let report = tokio::task::spawn_blocking(move || materialization.reconcile(&loaded))
-            .await
-            .map_err(|error| {
-                ActorProcessingErr::from(anyhow::anyhow!(
-                    "startup materialization reconcile join failed: {error}"
-                ))
-            })?
-            .map_err(|error| {
-                ActorProcessingErr::from(anyhow::anyhow!(
-                    "startup materialization reconcile failed: {error}"
-                ))
-            })?;
-        Self::log_reconcile_report(&report);
-        drop(_guard);
-
         args.jobs
             .reconcile(
                 &args.manager.snapshot_handle().load().state,
@@ -2239,6 +2288,7 @@ impl Actor for ProfilesActor {
             pending_imports: HashMap::new(),
             next_import_token: 1,
             gate: ProducerGate::Held,
+            allow_external_profiles: args.allow_external_profiles,
             jobs: args.jobs,
             jobs_revision: 1,
             external_watchers: ExternalWatchers::default(),
@@ -2296,6 +2346,13 @@ impl Actor for ProfilesActor {
                         .items
                         .get(&uid)
                         .ok_or_else(|| ProfilesError::ProfileNotFound(uid.clone()))?;
+                    if !state.allow_external_profiles && Profiles::is_external_item(item) {
+                        return Err(ProfilesError::ValidationFailed(vec![
+                            ProfileValidationError::ExternalProfileDisabled {
+                                profile: uid.clone(),
+                            },
+                        ]));
+                    }
                     let source = item
                         .definition
                         .source()
@@ -2432,7 +2489,9 @@ impl Actor for ProfilesActor {
                     }
                 }
                 let result =
-                    match Self::resource_for_definition(state, &definition, initial_file).await {
+                    match Self::resource_for_definition(state, &uid, &definition, initial_file)
+                        .await
+                    {
                         Ok(resource) => {
                             let item = ProfileItem {
                                 uid: uid.clone(),
@@ -3029,7 +3088,7 @@ impl Actor for ProfilesActor {
                 let _ = pending.reply.send(result);
             }
             ProfilesActorMessage::ExternalFileChanged { uid } => {
-                if state.gate != ProducerGate::Running {
+                if state.gate != ProducerGate::Running || !state.allow_external_profiles {
                     return Ok(());
                 }
                 let snapshot = Self::current_state(state);
@@ -3150,7 +3209,7 @@ impl Actor for ProfilesActor {
                         let resource = if same_slot {
                             Ok(None)
                         } else {
-                            Self::resource_for_definition(state, &definition, None).await
+                            Self::resource_for_definition(state, &uid, &definition, None).await
                         };
                         match resource {
                             Err(error) => Err(error),
@@ -3706,6 +3765,48 @@ mod current_closure_tests {
                 }),
             },
         }
+    }
+
+    #[test]
+    fn external_profile_policy_preserves_inactive_entries_but_refuses_new_or_selected_ones() {
+        use chimera_config::profile::{ExternalMode, ExternalProfilePath, ProfileValidationError};
+        let uid = ProfileId("pAbc1234".into());
+        let mut item = file_profile(&uid.0, "pAbc1234.yaml", &[]);
+        let ProfileDefinition::Config {
+            config: ConfigDefinition::File(config),
+        } = &mut item.definition
+        else {
+            unreachable!()
+        };
+        config.source = ProfileSource::Local {
+            binding: LocalBinding::External {
+                target: ExternalProfilePath::new(
+                    std::env::temp_dir()
+                        .join("external.yaml")
+                        .to_string_lossy()
+                        .into_owned(),
+                )
+                .unwrap(),
+                mode: ExternalMode::Mirror,
+                materialized: MaterializedFile {
+                    file: ManagedProfilePath::new("pAbc1234.yaml").unwrap(),
+                    updated_at: None,
+                },
+            },
+        };
+        let mut before = Profiles::default();
+        let mut next = before.clone();
+        next.items.insert(uid.clone(), item);
+        ProfilesActor::prepare_candidate(&before, next.clone(), true).unwrap();
+        let refused = |old: &Profiles, new: Profiles| {
+            matches!(ProfilesActor::prepare_candidate(old,new,false),
+            Err(super::ProfilesError::ValidationFailed(errors)) if matches!(errors.as_slice(),[ProfileValidationError::ExternalProfileDisabled{profile}] if profile==&uid))
+        };
+        assert!(refused(&before, next.clone()));
+        before = next.clone();
+        ProfilesActor::prepare_candidate(&before, next.clone(), false).unwrap();
+        next.current = Some(uid.clone());
+        assert!(refused(&before, next));
     }
 
     #[test]

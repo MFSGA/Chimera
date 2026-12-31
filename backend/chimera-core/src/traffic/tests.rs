@@ -26,10 +26,9 @@ use crate::geo::{
 
 struct WaitingCore;
 
-#[async_trait::async_trait]
-impl CoreGeodataModeSource for WaitingCore {
-    async fn mode(&self) -> anyhow::Result<CoreGeodataBinding> {
-        std::future::pending().await
+impl crate::geo::ModeSource for WaitingCore {
+    fn start(&self, _: crate::geo::ModeReporter) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(std::future::pending())
     }
 }
 

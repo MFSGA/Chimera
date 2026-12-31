@@ -143,10 +143,7 @@ use super::{
     application::ApplicationClient, clash_config::ClashConfigClient,
     session_state::SessionStateClient,
 };
-use crate::state::{
-    mirror::{ClashLegacyBridge, VergeLegacyBridge, WindowLegacyBridge},
-    mutation::MutationCoordinator,
-};
+use crate::state::mirror::{ClashLegacyBridge, VergeLegacyBridge, WindowLegacyBridge};
 use chimera_config::application::ReleaseChannel;
 use chimera_paths::PathResolver;
 
@@ -163,11 +160,11 @@ pub struct TypedConfigClients {
     pub clash_config: ClashConfigClient,
 }
 
-pub async fn new_typed_config_clients(
+pub(super) async fn new_typed_config_clients(
     paths: &PathResolver,
     bridges: &LegacyBridgeSet,
     build_channel: ReleaseChannel,
-    mutations: MutationCoordinator,
+    mutations: &super::MutationCoordinators,
     shutdown: tokio_util::sync::CancellationToken,
 ) -> anyhow::Result<TypedConfigClients> {
     let application = ApplicationClient::new_with_mutations(
@@ -175,8 +172,8 @@ pub async fn new_typed_config_clients(
         bridges.verge.snapshot_legacy()?,
         bridges.verge.clone(),
         build_channel,
-        mutations.clone(),
-        shutdown.clone(),
+        mutations.application.clone(),
+        shutdown.child_token(),
     )
     .await?;
     let session_state = SessionStateClient::new(
@@ -189,8 +186,8 @@ pub async fn new_typed_config_clients(
         paths.clash_config_path(),
         bridges.clash.snapshot_legacy()?,
         bridges.clash.clone(),
-        mutations,
-        shutdown,
+        mutations.clash.clone(),
+        shutdown.child_token(),
     )
     .await?;
 
@@ -278,7 +275,7 @@ mod tests {
                 clash: bridge.clone(),
             },
             ReleaseChannel::Stable,
-            MutationCoordinator::pending(),
+            &crate::client::MutationCoordinators::pending(),
             shutdown.clone(),
         )
         .await

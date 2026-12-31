@@ -89,8 +89,7 @@ fn dimensions(
     index: Option<&dyn CountryLookup>,
     local_source: LocalSourceIps,
 ) -> Dimensions {
-    let metadata = connection.metadata.as_ref();
-    let known = metadata.map(|meta| &meta.known);
+    let known = connection.metadata.as_ref().map(|meta| &meta.known);
     let process = known
         .and_then(|m| text(m.process_path.as_ref()))
         .or_else(|| known.and_then(|m| text(m.process.as_ref())));
@@ -100,7 +99,7 @@ fn dimensions(
     let inbound = known
         .and_then(|m| text(m.inbound_user.as_ref()))
         .or_else(|| known.and_then(|m| text(m.inbound_name.as_ref())));
-    let (destination_region, destination_basis) = metadata.map_or_else(
+    let (destination_region, destination_basis) = known.map_or_else(
         || (UNKNOWN.to_owned(), None),
         |m| geo::locate_destination(m, connection.chains.first().map(String::as_str), index),
     );
@@ -125,7 +124,7 @@ fn dimensions(
         inbound: inbound.unwrap_or(UNKNOWN).to_owned(),
         // Labelled by the accounting session when it first sees the connection.
         profile: None,
-        source_region: metadata.map_or_else(
+        source_region: known.map_or_else(
             || UNKNOWN.to_owned(),
             |m| geo::locate_source(m, index, local_source),
         ),

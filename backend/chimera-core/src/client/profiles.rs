@@ -71,17 +71,17 @@ impl ProfilesClient {
         shutdown: CancellationToken,
         tasks: &TaskTracker,
     ) -> anyhow::Result<Self> {
-        Self::build(
+        Self::new_with_jobs_and_policy(
             mutations,
+            ProfileContentLock::default(),
             profiles_path,
             jobs,
             fs,
             fetcher,
             materialization,
+            true,
             shutdown,
             tasks,
-            #[cfg(any(test, feature = "test-support"))]
-            None,
         )
         .await
     }
@@ -98,16 +98,17 @@ impl ProfilesClient {
         &self.inner.actor_ref
     }
 
-    async fn build(
+    pub async fn new_with_jobs_and_policy(
         mutations: Arc<dyn ProfileMutationPort>,
+        content_lock: ProfileContentLock,
         profiles_path: Utf8PathBuf,
         jobs: chimera_jobs::JobsClient,
         fs: Arc<dyn ProfileFsPort>,
         fetcher: Arc<dyn SubscriptionFetcher>,
         materialization: Arc<dyn ProfileMaterializationPort>,
+        allow_external_profiles: bool,
         shutdown: CancellationToken,
         tasks: &TaskTracker,
-        #[cfg(any(test, feature = "test-support"))] test_owner: Option<TestJobsOwner>,
     ) -> anyhow::Result<Self> {
         let jobs = crate::state::profiles::jobs::ProfileJobs::new(jobs);
         let should_load = chimera_migration::fs::config_node_exists(profiles_path.as_std_path())?;
@@ -163,12 +164,22 @@ impl ProfilesClient {
         }
 
         let snapshot = manager.snapshot_handle();
-        let content_lock = ProfileContentLock::default();
+
         snapshot
             .load()
             .state
             .validate()
             .map_err(|errors| anyhow::anyhow!("profiles.yaml failed validation: {errors:?}"))?;
+
+        let loaded = snapshot.load().state.clone();
+        let preparation = materialization.clone();
+        let guard = content_lock.write().await;
+        let report = chimera_owner_support::blocking::join(
+            tokio::task::spawn_blocking(move || preparation.reconcile(&loaded)).await,
+        )
+        .context("startup materialization reconcile failed")?;
+        drop(guard);
+        ProfilesActor::log_reconcile_report(&report);
 
         let (sources_tx, sources) = tokio::sync::watch::channel(
             crate::state::profiles::sources::SourcesSnapshot::default(),
@@ -178,6 +189,7 @@ impl ProfilesClient {
             ProfilesActor,
             ProfilesActorArgs {
                 mutations,
+                allow_external_profiles,
                 content_lock: content_lock.clone(),
                 manager,
                 fs,
@@ -202,7 +214,7 @@ impl ProfilesClient {
                 sources,
                 fetcher,
                 #[cfg(any(test, feature = "test-support"))]
-                _test_owner: test_owner,
+                _test_owner: None,
             }),
         })
     }
@@ -320,7 +332,7 @@ impl ProfilesClient {
         .await
     }
 
-    pub(crate) fn version(&self) -> crate::state::Version {
+    pub fn version(&self) -> chimera_state_engine::Version {
         self.inner.snapshot.load().version
     }
     pub(crate) async fn replace_for(

@@ -176,3 +176,65 @@ pub fn blocked(app: &ChimeraAppConfig, clash: &ClashConfig) -> Option<DirectEgre
         None
     }
 }
+
+use super::ChimeraClient;
+use crate::traffic::TrafficClient;
+use anyhow::Result;
+use chimera_traffic::{
+    ClosedCursor, ClosedPage, Dimension, Metric, ReportRequest, TrafficFilter, TrafficQuery,
+    TrafficRange, TrafficReport, TrafficSummary, UsageCursor, UsageGroup, UsagePage,
+};
+
+impl ChimeraClient {
+    fn traffic(&self) -> Result<&TrafficClient> {
+        self.inner
+            .traffic
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("traffic recording is unavailable"))
+    }
+    pub async fn traffic_summary(&self) -> Result<TrafficSummary> {
+        Ok(self.traffic()?.summary().await?)
+    }
+    pub async fn query_traffic_report(&self, request: ReportRequest) -> Result<TrafficReport> {
+        Ok(self.traffic()?.report(request).await?)
+    }
+    pub async fn query_traffic_usage(
+        &self,
+        query: TrafficQuery,
+        group_by: Dimension,
+        metric: Metric,
+        after: Option<UsageCursor>,
+        limit: usize,
+    ) -> Result<UsagePage> {
+        Ok(self
+            .traffic()?
+            .usage(query, group_by, metric, after, limit)
+            .await?)
+    }
+    pub async fn query_traffic_usage_by_keys(
+        &self,
+        query: TrafficQuery,
+        group_by: Dimension,
+        keys: Vec<String>,
+    ) -> Result<Vec<UsageGroup>> {
+        Ok(self.traffic()?.usage_by_keys(query, group_by, keys).await?)
+    }
+    pub async fn query_traffic_closed_connections(
+        &self,
+        range: TrafficRange,
+        filters: Vec<TrafficFilter>,
+        before: Option<ClosedCursor>,
+        limit: usize,
+    ) -> Result<ClosedPage> {
+        Ok(self
+            .traffic()?
+            .closed_connections(range, filters, before, limit)
+            .await?)
+    }
+    pub async fn query_traffic_active_connection_ids(
+        &self,
+        filters: Vec<TrafficFilter>,
+    ) -> Result<Vec<String>> {
+        Ok(self.traffic()?.active_connection_ids(filters).await?)
+    }
+}

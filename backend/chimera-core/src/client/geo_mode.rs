@@ -1,4 +1,8 @@
 //! Ref-style core-instance geodata mode source with Chimera's lease proof.
+use crate::geo::{ModeReporter, ModeSource};
+use std::time::Duration;
+use tokio::task::JoinHandle;
+const RETRY: Duration = Duration::from_secs(1);
 use crate::{
     actor_v2::{
         CoreClient,
@@ -12,7 +16,16 @@ use chimera_ipc::api::status::CoreStateDetail;
 
 /// Geodata selection must follow the same ref CoreActor instance as
 /// connection traffic. Never use a second Facade status or a stale controller.
-pub struct ActiveCoreGeodataMode(pub CoreClient);
+
+pub(super) struct CoreModeSource {
+    core: CoreClient,
+}
+
+impl CoreModeSource {
+    pub(super) fn new(core: CoreClient) -> Self {
+        Self { core }
+    }
+}
 
 fn running_actor_geodata_instance(projection: &CoreStatusProjection) -> anyhow::Result<&str> {
     anyhow::ensure!(
@@ -54,18 +67,48 @@ fn actor_geodata_lease_still_owned(
             == after.snapshot.as_ref().and_then(|s| s.revision.as_ref())
 }
 
+impl ModeSource for CoreModeSource {
+    fn start(&self, reporter: ModeReporter) -> JoinHandle<()> {
+        tokio::spawn(follow_core(reporter, self.core.clone()))
+    }
+}
+
+async fn follow_core(reporter: ModeReporter, core: CoreClient) {
+    let source = CoreModeSource::new(core);
+    loop {
+        match source.current_binding().await {
+            Ok((binding, api)) => {
+                if !reporter.report(binding) {
+                    return;
+                }
+                api.cancelled().await;
+            }
+            Err(error) => {
+                tracing::debug!(%error,"the core did not report its geodata mode");
+                tokio::time::sleep(RETRY).await;
+            }
+        }
+    }
+}
 #[async_trait]
-impl CoreGeodataModeSource for ActiveCoreGeodataMode {
+impl CoreGeodataModeSource for CoreModeSource {
     async fn mode(&self) -> anyhow::Result<CoreGeodataBinding> {
-        let before = self.0.refresh_status().await?;
+        self.current_binding().await.map(|(binding, _)| binding)
+    }
+}
+impl CoreModeSource {
+    async fn current_binding(
+        &self,
+    ) -> anyhow::Result<(CoreGeodataBinding, crate::actor_v2::api::ApiClient)> {
+        let before = self.core.refresh_status().await?;
         let running_instance = running_actor_geodata_instance(&before)?;
-        let api = self.0.api_client().await?;
+        let api = self.core.api_client().await?;
         anyhow::ensure!(
             api.instance_id() == Some(running_instance) && !api.is_revoked(),
             "the CoreActor changed while acquiring the geodata API lease"
         );
-        let config = api.get_configs().await?;
-        let after = self.0.refresh_status().await?;
+        let config = api.configs().await?;
+        let after = self.core.refresh_status().await?;
         anyhow::ensure!(
             !api.is_revoked()
                 && actor_geodata_lease_still_owned(
@@ -75,14 +118,17 @@ impl CoreGeodataModeSource for ActiveCoreGeodataMode {
                 ),
             "the CoreActor changed host, instance, or applied revision while reading geodata mode"
         );
-        Ok(CoreGeodataBinding {
-            instance_id: running_instance.to_owned(),
-            mode: if config.geodata_mode == Some(true) {
-                GeodataMode::Dat
-            } else {
-                GeodataMode::Mmdb
+        Ok((
+            CoreGeodataBinding {
+                instance_id: running_instance.to_owned(),
+                mode: if config.geodata_mode == Some(true) {
+                    GeodataMode::Dat
+                } else {
+                    GeodataMode::Mmdb
+                },
             },
-        })
+            api,
+        ))
     }
 }
 

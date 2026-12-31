@@ -11,7 +11,10 @@ use std::{
 
 use anyhow::{Context, Result};
 use chimera_ipc::api::core::v2::CoreApiConnection;
-use clash_api::{DnsQuery, DnsResponse, ProviderName, Proxy, ProxyName, ProxyProvider};
+use clash_api::{
+    Delay, DelayQuery, DnsQuery, DnsResponse, ProviderName, Proxy, ProxyName, ProxyProvider,
+    Version,
+};
 use futures_util::{Stream, StreamExt};
 use indexmap::IndexMap;
 use serde::Serialize;
@@ -69,12 +72,12 @@ pub struct ProxySnapshot {
     pub groups: Option<IndexMap<ProxyName, Proxy>>,
 }
 
-const DEFAULT_API_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_DEADLINE: Duration = Duration::from_secs(30);
 const DELAY_DEADLINE_MARGIN: Duration = Duration::from_secs(5);
 
 /// A latency test legitimately runs for its whole measurement timeout, so its
 /// deadline follows the query instead of the fixed default.
-fn delay_deadline(query: &clash_api::DelayQuery) -> Duration {
+fn delay_deadline(query: &DelayQuery) -> Duration {
     query.timeout + DELAY_DEADLINE_MARGIN
 }
 
@@ -200,7 +203,7 @@ impl ApiClient {
         self.revoked.cancelled().await;
     }
 
-    pub async fn check_binding(&self) -> ApiResult<()> {
+    pub async fn check(&self) -> ApiResult<()> {
         if self.revoked.is_cancelled() {
             return Err(ApiError::Stale);
         }
@@ -224,16 +227,23 @@ impl ApiClient {
     /// No retry: a timed-out write may have been applied by the controller.
     async fn execute<T>(
         &self,
-        timeout: Duration,
         operation: impl Future<Output = clash_api::Result<T>>,
-    ) -> ApiResult<T> {
+    ) -> Result<T, ApiError> {
+        self.execute_within(DEFAULT_DEADLINE, operation).await
+    }
+
+    async fn execute_within<T>(
+        &self,
+        deadline: Duration,
+        operation: impl Future<Output = clash_api::Result<T>>,
+    ) -> Result<T, ApiError> {
         tokio::select! {
             biased;
             _ = self.revoked.cancelled() => Err(ApiError::Stale),
-            result = tokio::time::timeout(timeout, async {
-                self.check_binding().await?;
+            result = tokio::time::timeout(deadline, async {
+                self.check().await?;
                 let result = operation.await;
-                self.check_binding().await?;
+                self.check().await?;
                 result.map_err(ApiError::Protocol)
             }) => result.map_err(|_| ApiError::Timeout)?,
         }
@@ -265,89 +275,79 @@ impl ApiClient {
     /// Typed protocol response for application-facing config queries, as in ref.
     /// Legacy runtime patch/agent paths continue to use the expanded snapshot
     /// below, which includes TUN and geodata extensions not in RuntimeConfig.
-    pub async fn configs(&self) -> ApiResult<clash_api::RuntimeConfig> {
-        self.execute(DEFAULT_API_TIMEOUT, self.client.configs())
-            .await
+    pub async fn configs(&self) -> Result<clash_api::RuntimeConfig, ApiError> {
+        self.execute(self.client.configs()).await
     }
 
     pub async fn get_configs(&self) -> Result<ClashRuntimeConfig> {
-        let value = self
-            .execute(DEFAULT_API_TIMEOUT, self.client.configs_value())
-            .await?;
+        let value = self.execute(self.client.configs_value()).await?;
         serde_json::from_value(value).context("failed to decode running core config")
     }
 
-    pub async fn version(&self) -> ApiResult<clash_api::Version> {
-        self.execute(DEFAULT_API_TIMEOUT, self.client.version())
-            .await
+    pub async fn version(&self) -> Result<Version, ApiError> {
+        self.execute(self.client.version()).await
     }
 
-    pub async fn dns_query(&self, query: &DnsQuery) -> ApiResult<DnsResponse> {
-        self.execute(DEFAULT_API_TIMEOUT, self.client.dns_query(query))
-            .await
+    pub async fn dns_query(
+        &self,
+        query: &clash_api::DnsQuery,
+    ) -> Result<clash_api::DnsResponse, ApiError> {
+        self.execute(self.client.dns_query(query)).await
     }
 
-    pub async fn flush_dns_cache(&self) -> ApiResult<()> {
-        self.execute(DEFAULT_API_TIMEOUT, self.client.flush_dns_cache())
-            .await
+    pub async fn flush_dns_cache(&self) -> Result<(), ApiError> {
+        self.execute(self.client.flush_dns_cache()).await
     }
 
-    pub async fn flush_fake_ip_cache(&self) -> ApiResult<()> {
-        self.execute(DEFAULT_API_TIMEOUT, self.client.flush_fake_ip_cache())
-            .await
+    pub async fn flush_fake_ip_cache(&self) -> Result<(), ApiError> {
+        self.execute(self.client.flush_fake_ip_cache()).await
     }
 
-    pub async fn rules(&self) -> ApiResult<Vec<clash_api::Rule>> {
-        self.execute(DEFAULT_API_TIMEOUT, self.client.rules()).await
+    pub async fn rules(&self) -> Result<Vec<clash_api::Rule>, ApiError> {
+        self.execute(self.client.rules()).await
     }
 
     pub async fn rule_providers(
         &self,
-    ) -> ApiResult<IndexMap<clash_api::RuleProviderName, clash_api::RuleProvider>> {
-        self.execute(DEFAULT_API_TIMEOUT, self.client.rule_providers())
-            .await
+    ) -> Result<indexmap::IndexMap<clash_api::RuleProviderName, clash_api::RuleProvider>, ApiError>
+    {
+        self.execute(self.client.rule_providers()).await
     }
 
-    pub async fn update_rule_provider(&self, name: &clash_api::RuleProviderName) -> ApiResult<()> {
-        self.execute(DEFAULT_API_TIMEOUT, self.client.update_rule_provider(name))
-            .await
+    pub async fn update_rule_provider(
+        &self,
+        name: &clash_api::RuleProviderName,
+    ) -> Result<(), ApiError> {
+        self.execute(self.client.update_rule_provider(name)).await
     }
 
     pub async fn proxy_providers(
         &self,
     ) -> ApiResult<IndexMap<clash_api::ProviderName, clash_api::ProxyProvider>> {
-        self.execute(DEFAULT_API_TIMEOUT, self.client.proxy_providers())
-            .await
+        self.execute(self.client.proxy_providers()).await
     }
 
-    pub async fn update_proxy_provider(&self, name: &clash_api::ProviderName) -> ApiResult<()> {
-        self.execute(DEFAULT_API_TIMEOUT, self.client.update_proxy_provider(name))
-            .await
+    pub async fn update_proxy_provider(&self, name: &ProviderName) -> Result<(), ApiError> {
+        self.execute(self.client.update_proxy_provider(name)).await
     }
 
     /// Provider-wide healthchecks can alter delay history even if their reply
     /// is lost. Keep the same lease checks and no-retry boundary as writes.
-    pub async fn healthcheck_proxy_provider(
-        &self,
-        name: &clash_api::ProviderName,
-    ) -> ApiResult<()> {
-        self.execute(
-            DEFAULT_API_TIMEOUT,
-            self.client.healthcheck_proxy_provider(name),
-        )
-        .await
+    pub async fn healthcheck_proxy_provider(&self, name: &ProviderName) -> Result<(), ApiError> {
+        self.execute(self.client.healthcheck_proxy_provider(name))
+            .await
     }
 
     /// The complete data required to assemble a proxy view. Preflight,
     /// all network reads, decoding and postflight share one lifecycle lease.
-    pub async fn proxy_snapshot(&self) -> ApiResult<ProxySnapshot> {
-        self.execute(DEFAULT_API_TIMEOUT, async {
+    pub async fn proxy_snapshot(&self) -> Result<ProxySnapshot, ApiError> {
+        self.execute(async {
             let (proxies, providers, groups) = tokio::try_join!(
                 self.client.proxies(),
                 self.client.proxy_providers(),
-                async { Ok::<_, clash_api::Error>(self.group_list().await) },
+                async { Ok(self.group_list().await) },
             )?;
-            Ok::<_, clash_api::Error>(ProxySnapshot {
+            Ok(ProxySnapshot {
                 proxies,
                 providers,
                 groups,
@@ -358,7 +358,7 @@ impl ApiClient {
 
     /// A missing route settles the probe for this instance; other failures
     /// are transient and the next snapshot may try `/group` again.
-    async fn group_list(&self) -> Option<IndexMap<clash_api::ProxyName, clash_api::Proxy>> {
+    async fn group_list(&self) -> Option<clash_api::IndexMap<ProxyName, clash_api::Proxy>> {
         if self.group_list.get() == Some(&false) {
             return None;
         }
@@ -380,35 +380,16 @@ impl ApiClient {
         }
     }
 
-    async fn execute_stream_frame<T>(&self, frame: clash_api::Result<T>) -> ApiResult<T> {
-        // A retired host's authority probe might be blocked on IPC. Keep the
-        // same deadline and permanent revocation semantics as normal API
-        // operations, even when the websocket frame itself has arrived.
-        tokio::select! {
-            biased;
-            _ = self.cancelled() => Err(ApiError::Stale),
-            verified = tokio::time::timeout(DEFAULT_API_TIMEOUT, async {
-                self.check_binding().await?;
-                let result = frame.map_err(ApiError::Protocol);
-                self.check_binding().await?;
-                result
-            }) => verified.unwrap_or(Err(ApiError::Timeout)),
-        }
+    pub async fn connections(&self) -> Result<clash_api::ConnectionsSnapshot, ApiError> {
+        self.execute(self.client.connections()).await
     }
 
-    pub async fn connections(&self) -> ApiResult<clash_api::ConnectionsSnapshot> {
-        self.execute(DEFAULT_API_TIMEOUT, self.client.connections())
-            .await
+    pub async fn close_connection(&self, id: uuid::Uuid) -> Result<(), ApiError> {
+        self.execute(self.client.close_connection(id)).await
     }
 
-    pub async fn close_connection(&self, id: uuid::Uuid) -> ApiResult<()> {
-        self.execute(DEFAULT_API_TIMEOUT, self.client.close_connection(id))
-            .await
-    }
-
-    pub async fn close_all_connections(&self) -> ApiResult<()> {
-        self.execute(DEFAULT_API_TIMEOUT, self.client.close_all_connections())
-            .await
+    pub async fn close_all_connections(&self) -> Result<(), ApiError> {
+        self.execute(self.client.close_all_connections()).await
     }
 
     pub async fn get_connections(&self) -> ApiResult<ConnectionsRes> {
@@ -428,17 +409,17 @@ impl ApiClient {
 
     pub async fn delete_connections(&self, id: Option<&str>) -> ApiResult<()> {
         match id {
-            Some(id) => {
-                self.execute(DEFAULT_API_TIMEOUT, self.client.close_connection_id(id))
-                    .await
-            }
+            Some(id) => self.execute(self.client.close_connection_id(id)).await,
             None => self.close_all_connections().await,
         }
     }
 
-    pub async fn select_proxy(&self, group: &ProxyName, target: &ProxyName) -> ApiResult<()> {
+    pub async fn select_proxy(
+        &self,
+        group: &ProxyName,
+        target: &ProxyName,
+    ) -> Result<(), ApiError> {
         self.execute(
-            DEFAULT_API_TIMEOUT,
             self.client
                 .select_proxy(clash_api::ProxySelection { group, target }),
         )
@@ -456,17 +437,13 @@ impl ApiClient {
 
     /// Remove a pin from a capable automatic group. A lost DELETE reply may
     /// still mean the pin was removed; never retry the mutation automatically.
-    pub async fn clear_proxy_selection(&self, group: &ProxyName) -> ApiResult<()> {
-        self.execute(
-            DEFAULT_API_TIMEOUT,
-            self.client.clear_proxy_selection(group),
-        )
-        .await
+    pub async fn clear_proxy_selection(&self, group: &ProxyName) -> Result<(), ApiError> {
+        self.execute(self.client.clear_proxy_selection(group)).await
     }
 
     pub async fn patch_configs(&self, config: &Mapping) -> Result<()> {
         let patch = serde_json::to_value(config).context("failed to encode config patch")?;
-        self.execute(DEFAULT_API_TIMEOUT, self.client.patch_config_value(&patch))
+        self.execute(self.client.patch_config_value(&patch))
             .await
             .map_err(Into::into)
     }
@@ -476,21 +453,21 @@ impl ApiClient {
     /// protocol client performs the request, within its bounded deadline.
     pub async fn proxy_delay(
         &self,
-        name: &clash_api::ProxyName,
-        provider: Option<&clash_api::ProviderName>,
-        query: &clash_api::DelayQuery,
-    ) -> ApiResult<clash_api::Delay> {
+        name: &ProxyName,
+        provider: Option<&ProviderName>,
+        query: &DelayQuery,
+    ) -> Result<Delay, ApiError> {
         let deadline = delay_deadline(query);
         match provider {
             Some(provider) => {
-                self.execute(
+                self.execute_within(
                     deadline,
                     self.client.provider_proxy_delay(provider, name, query),
                 )
                 .await
             }
             None => {
-                self.execute(deadline, self.client.proxy_delay(name, query))
+                self.execute_within(deadline, self.client.proxy_delay(name, query))
                     .await
             }
         }
@@ -499,10 +476,10 @@ impl ApiClient {
     /// Native group-delay API preserves proxy-name ordering and typed errors.
     pub async fn group_delay(
         &self,
-        group: &clash_api::ProxyName,
-        query: &clash_api::DelayQuery,
-    ) -> ApiResult<IndexMap<clash_api::ProxyName, u16>> {
-        self.execute(delay_deadline(query), self.client.group_delay(group, query))
+        group: &ProxyName,
+        query: &DelayQuery,
+    ) -> Result<indexmap::IndexMap<ProxyName, u16>, ApiError> {
+        self.execute_within(delay_deadline(query), self.client.group_delay(group, query))
             .await
     }
 
@@ -547,13 +524,11 @@ impl ApiClient {
             .collect())
     }
 
-    pub async fn connections_ws(&self) -> ApiResult<ApiStream<clash_api::ConnectionsSnapshot>> {
+    pub async fn connections_ws(
+        &self,
+    ) -> Result<ApiStream<clash_api::ConnectionsSnapshot>, ApiError> {
         let stream = self
-            .execute(
-                DEFAULT_API_TIMEOUT,
-                self.client
-                    .connections_ws(clash_api::ConnectionStreamQuery::default()),
-            )
+            .execute(self.client.connections_ws(Default::default()))
             .await?;
         Ok(ApiStream::new(self.clone(), stream))
     }
@@ -561,12 +536,9 @@ impl ApiClient {
     pub async fn logs_ws(
         &self,
         level: clash_api::LogLevel,
-    ) -> ApiResult<ApiStream<clash_api::LogEntry>> {
+    ) -> Result<ApiStream<clash_api::LogEntry>, ApiError> {
         let stream = self
-            .execute(
-                DEFAULT_API_TIMEOUT,
-                self.client.logs_ws(clash_api::LogQuery::new(level)),
-            )
+            .execute(self.client.logs_ws(clash_api::LogQuery::new(level)))
             .await?;
         Ok(ApiStream::new(self.clone(), stream))
     }
@@ -581,7 +553,7 @@ impl ApiClient {
         legacy_status: u16,
     ) -> ApiResult<MetricStream<T>> {
         use reqwest_websocket::{Error, HandshakeError, Message, Upgrade};
-        self.execute(DEFAULT_API_TIMEOUT, async {
+        self.execute(async {
             match standard.await {
                 Ok(stream) => return Ok(stream.boxed()),
                 Err(clash_api::Error::WebSocket {
@@ -648,7 +620,6 @@ impl ApiClient {
             ApiStreamKind::Connections => {
                 let stream = self
                     .execute(
-                        DEFAULT_API_TIMEOUT,
                         self.client
                             .connections_ws(clash_api::ConnectionStreamQuery::default()),
                     )
@@ -661,10 +632,7 @@ impl ApiClient {
             }
             ApiStreamKind::Logs => {
                 let stream = self
-                    .execute(
-                        DEFAULT_API_TIMEOUT,
-                        self.client.logs_ws(clash_api::LogQuery::default()),
-                    )
+                    .execute(self.client.logs_ws(clash_api::LogQuery::default()))
                     .await?;
                 Ok(forward_api_stream(
                     self.clone(),
@@ -716,13 +684,14 @@ impl<T> ApiStream<T> {
         }
     }
 
-    pub async fn next(&mut self) -> Option<ApiResult<T>> {
+    pub async fn next(&mut self) -> Option<Result<T, ApiError>> {
+        use futures_util::StreamExt;
         let stream = self.stream.as_mut()?;
         let result = tokio::select! {
             biased;
             _ = self.api.cancelled() => Some(Err(ApiError::Stale)),
             frame = stream.next() => match frame {
-                Some(frame) => Some(self.api.execute_stream_frame(frame).await),
+                Some(frame) => Some(self.api.execute(async { frame }).await),
                 None => None,
             },
         };
@@ -759,7 +728,7 @@ where
                         let check = tokio::select! {
                             biased;
                             _ = api.cancelled() => Err(ApiError::Stale),
-                            checked = tokio::time::timeout(DEFAULT_API_TIMEOUT, api.check_binding()) => {
+                            checked = tokio::time::timeout(DEFAULT_DEADLINE, api.check()) => {
                                 checked.unwrap_or(Err(ApiError::Timeout))
                             }
                         };
@@ -861,7 +830,7 @@ impl ApiLease {
                     },
                     _ = authority_check.tick() => {}
                 }
-                match tokio::time::timeout(MONITOR_TIMEOUT, monitored.check_binding()).await {
+                match tokio::time::timeout(MONITOR_TIMEOUT, monitored.check()).await {
                     Ok(Ok(())) => {}
                     Ok(Err(_)) | Err(_) => {
                         monitored.revoke();
@@ -1178,7 +1147,7 @@ Connection: close
         let executed = Arc::new(AtomicBool::new(false));
         let called = executed.clone();
         let result = client
-            .execute(Duration::from_secs(1), async move {
+            .execute_within(Duration::from_secs(1), async move {
                 called.store(true, Ordering::SeqCst);
                 Ok::<_, clash_api::Error>(())
             })
@@ -1186,8 +1155,8 @@ Connection: close
 
         assert!(matches!(result, Err(ApiError::Stale)));
         assert!(!executed.load(Ordering::SeqCst));
-        assert!(client.check_binding().await.is_err());
-        assert!(matches!(client.check_binding().await, Err(ApiError::Stale)));
+        assert!(client.check().await.is_err());
+        assert!(matches!(client.check().await, Err(ApiError::Stale)));
     }
 
     #[tokio::test]
@@ -1195,7 +1164,7 @@ Connection: close
         let (client, endpoint) = bound();
         endpoint.unavailable.store(true, Ordering::SeqCst);
         let result = client
-            .execute(Duration::from_secs(1), async {
+            .execute_within(Duration::from_secs(1), async {
                 Ok::<_, clash_api::Error>(())
             })
             .await;
@@ -1206,14 +1175,14 @@ Connection: close
             }
             other => panic!("expected unavailable authority: {other:?}"),
         }
-        assert!(matches!(client.check_binding().await, Err(ApiError::Stale)));
+        assert!(matches!(client.check().await, Err(ApiError::Stale)));
     }
 
     #[tokio::test]
     async fn timeout_is_distinct_from_protocol_failure() {
         let client = ApiClient::new_unbound("127.0.0.1:1".into(), None).unwrap();
         let timeout = client
-            .execute(
+            .execute_within(
                 Duration::from_millis(15),
                 pending::<clash_api::Result<()>>(),
             )
@@ -1221,7 +1190,7 @@ Connection: close
         assert!(matches!(timeout, Err(ApiError::Timeout)));
 
         let protocol = client
-            .execute(Duration::from_secs(1), async {
+            .execute_within(Duration::from_secs(1), async {
                 Err::<(), clash_api::Error>(clash_api::Error::InvalidArgument {
                     argument: "fixture",
                     message: "bad value".into(),
@@ -1236,7 +1205,7 @@ Connection: close
         let (client, endpoint) = bound();
         let swap = endpoint.clone();
         let result = client
-            .execute(Duration::from_secs(1), async move {
+            .execute_within(Duration::from_secs(1), async move {
                 *swap.binding.lock().unwrap() = None;
                 Ok::<_, clash_api::Error>(())
             })
@@ -1494,7 +1463,7 @@ mod ref_core_actor_tests {
             delay_deadline(&delay_query(Duration::from_secs(5))),
             Duration::from_secs(10)
         );
-        assert!(delay_deadline(&delay_query(Duration::from_secs(30))) > DEFAULT_API_TIMEOUT);
+        assert!(delay_deadline(&delay_query(Duration::from_secs(30))) > DEFAULT_DEADLINE);
     }
 
     #[tokio::test(start_paused = true)]

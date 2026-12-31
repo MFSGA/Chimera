@@ -1,15 +1,19 @@
-//! Resolves connection regions from the core's local country index.
+//! Regions of a connection's ends, looked up in the app's own country index.
 use std::net::IpAddr;
 
 use chimera_geodata::IpIndex;
 use chimera_traffic::{GeoBasis, normalize_region};
-use clash_api::{ConfigEnum, ConnectionMetadata, ConnectionNetwork, DnsMode};
+use clash_api::{ConfigEnum, ConnectionNetwork, DnsMode, api::ConnectionMetadataFields};
 
-use super::LocalSourceIps;
+use chimera_observers::traffic::LocalSourceIps;
 
 const UNKNOWN: &str = "unknown";
+
+/// The exit the core's built-in direct outbound reports. A custom `type: direct` proxy has its
+/// own name and counts as a proxy, which only understates what was dialed.
 const DIRECT: &str = "DIRECT";
 
+/// A country for an address: an upper-case ISO code, as the map's markers are keyed.
 pub trait CountryLookup {
     fn country(&self, ip: IpAddr) -> Option<String>;
 }
@@ -24,13 +28,35 @@ fn address(value: Option<&String>) -> Option<IpAddr> {
     value?.parse().ok()
 }
 
+fn is_tcp(meta: &ConnectionMetadataFields) -> bool {
+    matches!(
+        meta.network,
+        Some(ConfigEnum::Known(ConnectionNetwork::Tcp))
+    )
+}
+
+/// Private, loopback and link-local addresses describe the local network, not a country.
+fn is_local(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => {
+            ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified()
+        }
+        IpAddr::V6(ip) => {
+            ip.is_unique_local()
+                || ip.is_loopback()
+                || ip.is_unicast_link_local()
+                || ip.is_unspecified()
+        }
+    }
+}
+
 pub(crate) fn locate_source(
-    meta: &ConnectionMetadata,
+    meta: &ConnectionMetadataFields,
     index: Option<&dyn CountryLookup>,
     local: LocalSourceIps,
 ) -> String {
-    let source = meta.known.source_ip.as_deref().unwrap_or_default();
-    let ip = address(meta.known.source_ip.as_ref()).map(|ip| ip.to_canonical());
+    let source = meta.source_ip.as_deref().unwrap_or("");
+    let ip = address(meta.source_ip.as_ref()).map(|ip| ip.to_canonical());
     let local_label = source.eq_ignore_ascii_case("local") || source.eq_ignore_ascii_case("lan");
     let local_source = local_label || ip.is_some_and(is_local);
     let ip = if local_source {
@@ -51,53 +77,17 @@ pub(crate) fn locate_source(
             .unwrap_or_else(|| UNKNOWN.to_owned()),
         // The core's code describes the original address, never the substituted public IP.
         None if local_source => UNKNOWN.to_owned(),
-        None => normalize_region(meta.known.source_geo_ip.iter().flatten()),
+        None => normalize_region(meta.source_geo_ip.iter().flatten()),
     }
 }
 
-/// The address that stands for the destination, and its basis. A DIRECT TCP connection's
-/// socket peer is what it dialed; behind a proxy the peer is the proxy, never the destination.
-fn destination(meta: &ConnectionMetadata, exit: Option<&str>) -> Option<(IpAddr, GeoBasis)> {
-    if exit == Some(DIRECT)
-        && is_tcp(meta)
-        && let Some(peer) = address(meta.known.remote_destination.as_ref())
-    {
-        return Some((peer, GeoBasis::Dialed));
-    }
-    let ip = address(meta.known.destination_ip.as_ref())?;
-    Some((ip, destination_basis(meta, exit)))
-}
-
-pub(crate) fn locate_destination(
-    meta: &ConnectionMetadata,
-    exit: Option<&str>,
-    index: Option<&dyn CountryLookup>,
-) -> (String, Option<GeoBasis>) {
-    let Some(index) = index else {
-        let region = normalize_region(meta.known.destination_geo_ip.iter().flatten());
-        let basis = (region != UNKNOWN).then(|| destination_basis(meta, exit));
-        return (region, basis);
-    };
-    match destination(meta, exit).and_then(|(ip, basis)| Some((index.country(ip)?, basis))) {
-        Some((region, basis)) => (region, Some(basis)),
-        None => (UNKNOWN.to_owned(), None),
-    }
-}
-
-fn is_tcp(meta: &ConnectionMetadata) -> bool {
-    matches!(
-        meta.known.network,
-        Some(ConfigEnum::Known(ConnectionNetwork::Tcp))
-    )
-}
-
-fn destination_basis(meta: &ConnectionMetadata, exit: Option<&str>) -> GeoBasis {
-    let tcp = matches!(
-        meta.known.network,
-        Some(ConfigEnum::Known(ConnectionNetwork::Tcp))
-    );
-    let hosts = matches!(meta.known.dns_mode, Some(ConfigEnum::Known(DnsMode::Hosts)));
-    let no_host = meta.known.host.as_deref().is_none_or(str::is_empty);
+/// What `destinationIP` is to the outbound. DIRECT dials over UDP the address it resolved into
+/// `destinationIP`; any outbound dials it when the client gave no host, or over TCP when the
+/// core's hosts answered. Otherwise the outbound was handed the host and resolves it itself.
+fn destination_ip_basis(meta: &ConnectionMetadataFields, exit: Option<&str>) -> GeoBasis {
+    let tcp = is_tcp(meta);
+    let hosts = matches!(meta.dns_mode, Some(ConfigEnum::Known(DnsMode::Hosts)));
+    let no_host = meta.host.as_deref().is_none_or(str::is_empty);
     if (exit == Some(DIRECT) && !tcp) || no_host || (tcp && hosts) {
         GeoBasis::Dialed
     } else {
@@ -105,17 +95,34 @@ fn destination_basis(meta: &ConnectionMetadata, exit: Option<&str>) -> GeoBasis 
     }
 }
 
-fn is_local(ip: IpAddr) -> bool {
-    match ip.to_canonical() {
-        IpAddr::V4(ip) => {
-            ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified()
-        }
-        IpAddr::V6(ip) => {
-            ip.is_unique_local()
-                || ip.is_loopback()
-                || ip.is_unicast_link_local()
-                || ip.is_unspecified()
-        }
+/// The address that stands for the destination, and its basis. A DIRECT TCP connection's
+/// socket peer is what it dialed; behind a proxy the peer is the proxy, never the destination.
+fn destination(meta: &ConnectionMetadataFields, exit: Option<&str>) -> Option<(IpAddr, GeoBasis)> {
+    if exit == Some(DIRECT)
+        && is_tcp(meta)
+        && let Some(peer) = address(meta.remote_destination.as_ref())
+    {
+        return Some((peer, GeoBasis::Dialed));
+    }
+    let ip = address(meta.destination_ip.as_ref())?;
+    Some((ip, destination_ip_basis(meta, exit)))
+}
+
+/// The destination's region and how it was located; `exit` is `chains[0]`.
+pub(crate) fn locate_destination(
+    meta: &ConnectionMetadataFields,
+    exit: Option<&str>,
+    index: Option<&dyn CountryLookup>,
+) -> (String, Option<GeoBasis>) {
+    let Some(index) = index else {
+        // The core's codes describe destinationIP, whatever the outbound dialed.
+        let region = normalize_region(meta.destination_geo_ip.iter().flatten());
+        let basis = (region != UNKNOWN).then(|| destination_ip_basis(meta, exit));
+        return (region, basis);
+    };
+    match destination(meta, exit).and_then(|(ip, basis)| Some((index.country(ip)?, basis))) {
+        Some((region, basis)) => (region, Some(basis)),
+        None => (UNKNOWN.to_owned(), None),
     }
 }
 
@@ -145,7 +152,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn meta(fields: serde_json::Value) -> ConnectionMetadata {
+    fn meta(fields: serde_json::Value) -> ConnectionMetadataFields {
         serde_json::from_value(fields).unwrap()
     }
 

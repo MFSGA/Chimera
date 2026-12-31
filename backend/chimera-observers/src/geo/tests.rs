@@ -1,4 +1,4 @@
-use std::{future::pending, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use chimera_geodata::IpIndex;
 use mockall::Sequence;
@@ -10,17 +10,15 @@ use super::{
     actor::Message,
     fixtures::geoip_dat,
     ports::{
-        CoreGeodataBinding, CoreGeodataModeSource, CountryIndexSnapshot, GeoIndexError,
-        GeodataMode, IndexKey, Loaded,
+        CoreGeodataBinding, CountryIndexSnapshot, GeoIndexError, GeodataMode, IndexKey, Loaded,
     },
 };
 
 struct WaitingCore;
 
-#[async_trait::async_trait]
-impl CoreGeodataModeSource for WaitingCore {
-    async fn mode(&self) -> anyhow::Result<CoreGeodataBinding> {
-        pending().await
+impl crate::geo::ModeSource for WaitingCore {
+    fn start(&self, _: crate::geo::ModeReporter) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(std::future::pending())
     }
 }
 

@@ -83,7 +83,9 @@ pub mod facade;
 
 pub mod legacy_check;
 
-use crate::actor_v2::service_actor::ServiceClient;
+use crate::actor_v2::{
+    CoreClient, facade::CoreFacade, router::CoreStatusProjection, service_actor::ServiceClient,
+};
 use chimera_runtime_values::core_status::ServiceHostStatus;
 use std::sync::Arc;
 use tokio::sync::watch;
@@ -92,16 +94,23 @@ use tokio::sync::watch;
 /// Existing lifecycle commands still cross the desktop transition port.
 pub struct RuntimeReconcilerClient(Arc<ClientInner>);
 struct ClientInner {
+    core: Option<CoreClient>,
+    ref_facade: Option<CoreFacade>,
     service_status: watch::Receiver<ServiceHostStatus>,
     _service: ServiceClient,
     lifecycle: Option<Arc<dyn facade::RuntimeReconciler>>,
 }
 impl RuntimeReconcilerClient {
     pub(super) fn new(
+        core: Option<CoreClient>,
         service: ServiceClient,
         lifecycle: Option<Arc<dyn facade::RuntimeReconciler>>,
     ) -> Self {
         Self(Arc::new(ClientInner {
+            ref_facade: core
+                .as_ref()
+                .map(|core| CoreFacade::new(core.clone(), service.clone())),
+            core,
             service_status: service.subscribe(),
             _service: service,
             lifecycle,
@@ -118,9 +127,36 @@ impl RuntimeReconcilerClient {
     }
     #[cfg(feature = "test-support")]
     pub(super) fn replace_service(&mut self, service: ServiceClient) {
-        *self = Self::new(service, self.0.lifecycle.clone());
+        let inner = Arc::get_mut(&mut self.0).expect("one fixture owner");
+        inner.service_status = service.subscribe();
+        inner._service = service;
     }
 
+    pub(super) fn core_api(&self) -> &Option<CoreClient> {
+        &self.0.core
+    }
+    pub(super) fn ref_facade(&self) -> &Option<CoreFacade> {
+        &self.0.ref_facade
+    }
+    #[cfg(feature = "test-support")]
+    pub(super) fn replace_core(&mut self, core: Option<CoreClient>) {
+        Arc::get_mut(&mut self.0).expect("one fixture owner").core = core;
+    }
+    #[cfg(feature = "test-support")]
+    pub(super) fn replace_facade(&mut self, facade: Option<CoreFacade>) {
+        Arc::get_mut(&mut self.0)
+            .expect("one fixture owner")
+            .ref_facade = facade;
+    }
+    pub fn core_status(&self) -> Option<CoreStatusProjection> {
+        if let Some(facade) = self.ref_facade() {
+            return Some(facade.core_status());
+        }
+        self.0.core.as_ref().map(CoreClient::status)
+    }
+    pub fn core_events(&self) -> Option<tokio::sync::broadcast::Receiver<CoreStatusProjection>> {
+        self.0.core.as_ref().map(CoreClient::subscribe_events)
+    }
     pub fn service_status(&self) -> ServiceHostStatus {
         self.0.service_status.borrow().clone()
     }

@@ -5,18 +5,16 @@ use ractor::{Actor, ActorProcessingErr, ActorRef, RpcReplyPort};
 use tokio::{sync::watch, task::JoinHandle};
 
 use super::ports::{
-    CoreGeodataBinding, CoreGeodataModeSource, CountryIndexSnapshot, CountryIndexSource,
-    GeodataMode, IndexKey, Loaded, OnChange,
+    CoreGeodataBinding, CountryIndexSnapshot, CountryIndexSource, GeodataMode, IndexKey, Loaded,
+    ModeReporter, ModeSource, OnChange,
 };
 
-/// How long to wait before asking a core that did not answer again.
-const RETRY: Duration = Duration::from_secs(1);
 /// Recheck database contents in case the filesystem watcher missed a write.
 const INDEX_FALLBACK_RECHECK_INTERVAL: Duration = Duration::from_secs(60);
 
 pub struct GeoIndexArgs {
     pub source: Arc<dyn CountryIndexSource>,
-    pub mode_source: Arc<dyn CoreGeodataModeSource>,
+    pub mode_source: Arc<dyn ModeSource>,
 }
 
 pub(super) enum Message {
@@ -78,7 +76,7 @@ impl Actor for GeoIndexActor {
                 None
             }
         };
-        let follower = tokio::spawn(follow_core(myself.clone(), mode_source));
+        let follower = mode_source.start(ModeReporter::new(myself.clone()));
         let refresher = tokio::spawn(refresh_index(myself, INDEX_FALLBACK_RECHECK_INTERVAL));
         Ok(State {
             source,
@@ -100,7 +98,7 @@ impl Actor for GeoIndexActor {
     ) -> Result<(), ActorProcessingErr> {
         match message {
             Message::Mode(binding) => {
-                state.set_initial_mode(binding).await;
+                state.set_instance_mode(binding).await;
             }
             Message::SetMode(binding, reply) => {
                 state.set_instance_mode(binding).await;
@@ -133,17 +131,11 @@ impl Actor for GeoIndexActor {
 }
 
 impl State {
-    async fn set_initial_mode(&mut self, binding: CoreGeodataBinding) {
-        // A traffic frame may have already bound a newer core while startup polling was in flight.
-        if self.mode.is_none() {
-            self.instance_id = Some(binding.instance_id);
-            self.mode = Some(binding.mode);
-            self.reload().await;
-        }
-    }
-
     async fn set_instance_mode(&mut self, binding: CoreGeodataBinding) {
-        let new_instance = self.instance_id.as_deref() != Some(binding.instance_id.as_str());
+        let new_instance = self
+            .instance_id
+            .as_deref()
+            .is_some_and(|current| current != binding.instance_id);
         if !new_instance && self.mode == Some(binding.mode) {
             return;
         }
@@ -201,26 +193,6 @@ impl State {
                 "the country index was not reloaded: {}",
                 snafu::Report::from_error(error)
             ),
-        }
-    }
-}
-
-/// Reads the startup core's `geodata-mode` until its API becomes available. Later core bindings
-/// report their mode with the first connection frame for that instance. Cores without the field
-/// (clash-rs, Clash Premium) read the mmdb.
-async fn follow_core(actor: ActorRef<Message>, source: Arc<dyn CoreGeodataModeSource>) {
-    loop {
-        match source.mode().await {
-            Ok(binding) => {
-                if actor.cast(Message::Mode(binding)).is_err() {
-                    return;
-                }
-                return;
-            }
-            Err(error) => {
-                tracing::debug!(%error, "the core did not report its geodata mode");
-                tokio::time::sleep(RETRY).await;
-            }
         }
     }
 }

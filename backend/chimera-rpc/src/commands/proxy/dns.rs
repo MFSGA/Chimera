@@ -9,15 +9,15 @@ pub async fn clash_api_query_dns(
     name: String,
     record_type: String,
 ) -> Result<clash_api::DnsResponse> {
-    Ok(client.clash_api_query_dns(name, record_type).await?)
+    Ok(client.query_core_dns(name, record_type).await?)
 }
 
 #[chimera_rpc::rpc(expose = [http])]
 pub async fn clash_api_flush_fake_ip_cache(client: RpcState<'_, ChimeraClient>) -> Result<()> {
-    Ok(client.clash_api_flush_fake_ip_cache().await?)
+    Ok(client.flush_core_fake_ip_cache().await?)
 }
 
 #[chimera_rpc::rpc(expose = [http])]
 pub async fn clash_api_flush_dns_cache(client: RpcState<'_, ChimeraClient>) -> Result<()> {
-    Ok(client.clash_api_flush_dns_cache().await?)
+    Ok(client.flush_core_dns_cache().await?)
 }
