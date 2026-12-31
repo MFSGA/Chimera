@@ -143,12 +143,29 @@ impl ProfilesClient {
                 "repaired malformed profile arrangements"
             );
         }
-        if !repair.is_empty() || !proxy_group_repair.is_empty() || dangling_current.is_some() {
-            if dangling_current.is_some() {
-                loaded.validate().map_err(|errors| {
-                    anyhow::anyhow!("profiles.yaml failed validation after repair: {errors:?}")
-                })?;
-            }
+        let needs_repair =
+            !repair.is_empty() || !proxy_group_repair.is_empty() || dangling_current.is_some();
+        loaded
+            .validate()
+            .map_err(|errors| anyhow::anyhow!("profiles.yaml failed validation: {errors:?}"))?;
+        let catalog = manager.snapshot();
+        let preparation = materialization.clone();
+        let mut guard = content_lock.write().await;
+        let report = chimera_owner_support::blocking::join(
+            tokio::task::spawn_blocking(move || preparation.reconcile(&catalog)).await,
+        )
+        .context("startup materialization reconcile failed")?;
+        ProfilesActor::log_reconcile_report(&report);
+        if report.content_recovery_pending() {
+            *guard = Some(crate::state::mutation::ProfileRecoveryRequired::Journal);
+            anyhow::ensure!(
+                !needs_repair,
+                "profile catalog repair requires materialization recovery"
+            );
+        }
+        drop(guard);
+        if needs_repair {
+            // Replay against the on-disk revision before advancing it for repairs.
             loaded
                 .bump_revision()
                 .context("failed to advance profiles revision after repairing arrangements")?;
@@ -172,16 +189,6 @@ impl ProfilesClient {
             .state
             .validate()
             .map_err(|errors| anyhow::anyhow!("profiles.yaml failed validation: {errors:?}"))?;
-
-        let loaded = snapshot.load().state.clone();
-        let preparation = materialization.clone();
-        let guard = content_lock.write().await;
-        let report = chimera_owner_support::blocking::join(
-            tokio::task::spawn_blocking(move || preparation.reconcile(&loaded)).await,
-        )
-        .context("startup materialization reconcile failed")?;
-        drop(guard);
-        ProfilesActor::log_reconcile_report(&report);
 
         let (sources_tx, sources) = tokio::sync::watch::channel(
             crate::state::profiles::sources::SourcesSnapshot::default(),

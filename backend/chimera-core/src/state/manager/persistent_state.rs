@@ -395,6 +395,31 @@ where
         R: FnOnce() -> RFut + Send + 'static,
         RFut: Future<Output = anyhow::Result<()>> + Send + 'static,
     {
+        self.replace_with_observed_recovery(
+            expected_version,
+            next_state,
+            local_write,
+            local_recovery,
+            |_, _| {},
+        )
+        .await
+    }
+
+    pub(crate) async fn replace_with_observed_recovery<W, WFut, R, RFut>(
+        &mut self,
+        expected_version: Version,
+        next_state: State,
+        local_write: W,
+        local_recovery: R,
+        settled: impl FnOnce(bool, bool) + Send + 'static,
+    ) -> Result<ReplaceIfVersionResult, ReplaceIfVersionError>
+    where
+        Formatter: Clone + Send + 'static,
+        W: FnOnce() -> WFut + Send + 'static,
+        WFut: Future<Output = anyhow::Result<()>> + Send + 'static,
+        R: FnOnce() -> RFut + Send + 'static,
+        RFut: Future<Output = anyhow::Result<()>> + Send + 'static,
+    {
         let config_path = self.config_path.clone();
         let effect = self.write_config_step(ConfigWriteMode::Inline);
         let recovery = self.write_config_step(ConfigWriteMode::Inline);
@@ -439,6 +464,7 @@ where
                     } else {
                         Ok(())
                     };
+                    settled(local.is_err(), config.is_err());
                     match (local, config) {
                         (Ok(()), Ok(())) => Ok(()),
                         (local, config) => Err(ConditionalWriteError::LocalWrite(anyhow::anyhow!(

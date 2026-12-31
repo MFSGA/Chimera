@@ -179,12 +179,12 @@ impl CandidateCheck {
             DomainChange::Profiles { candidate } => {
                 self.preparation
                     .capture_inputs(app, clash, candidate.clone())
-                    .await
+                    .await?
             }
             _ => {
                 self.preparation
                     .capture_committed_inputs(app, clash)
-                    .await
+                    .await?
                     .1
             }
         };
@@ -479,7 +479,10 @@ impl CandidateCheck {
         app: ChimeraAppConfig,
         clash: ClashConfig,
     ) -> anyhow::Result<Arc<crate::actor_v2::intent::RuntimeIntent>> {
-        let (_, candidate) = self.preparation.capture_committed_inputs(app, clash).await;
+        let (_, candidate) = self
+            .preparation
+            .capture_committed_inputs(app, clash)
+            .await?;
         Ok(self
             .preparation
             .prepare_candidate_inputs(candidate)
@@ -495,7 +498,10 @@ impl CandidateCheck {
         clash: ClashConfig,
         expected_target: &str,
     ) -> anyhow::Result<(PreparedRuntime, chimera_core_manager::CoreSpec)> {
-        let (_, inputs) = self.preparation.capture_committed_inputs(app, clash).await;
+        let (_, inputs) = self
+            .preparation
+            .capture_committed_inputs(app, clash)
+            .await?;
         let (candidate, spec) = self
             .prepare_committed_candidate(inputs, expected_target, None)
             .await?;

@@ -217,7 +217,7 @@ impl From<ProfileDegradationCode> for DegradationReason {
         match code {
             ProfileDegradationCode::JournalInvalid => Self::JournalInvalid,
             ProfileDegradationCode::MaterializationDeferred => Self::MaterializationDeferred,
-            ProfileDegradationCode::CleanupDeferred => Self::CleanupDeferred,
+            ProfileDegradationCode::CleanupDeferred | ProfileDegradationCode::CleanupCancellationDeferred => Self::CleanupDeferred,
         }
     }
 }

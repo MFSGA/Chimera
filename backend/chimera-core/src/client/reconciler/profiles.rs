@@ -12,7 +12,10 @@ pub fn map_profile_degradation(degradation: &ProfileDegradation) -> runtime::Deg
         ProfileDegradationCode::MaterializationDeferred => {
             runtime::DegradationReason::MaterializationDeferred
         }
-        ProfileDegradationCode::CleanupDeferred => runtime::DegradationReason::CleanupDeferred,
+        ProfileDegradationCode::CleanupDeferred
+        | ProfileDegradationCode::CleanupCancellationDeferred => {
+            runtime::DegradationReason::CleanupDeferred
+        }
     };
     runtime::Degradation {
         phase: runtime::DegradationPhase::ProfileMaterialization,

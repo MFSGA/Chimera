@@ -56,7 +56,7 @@ impl<'a> SourceCapture<'a> {
                             staged_content,
                         )
                     })
-                    .await
+                    .await?
             }
             None => FrozenProfileContent::capture_content(
                 &profiles,
@@ -99,7 +99,7 @@ impl<'a> SourceCapture<'a> {
                         content,
                     })
                 })
-                .await;
+                .await?;
         }
         let profiles = self.committed_profiles.ok_or_else(|| {
             anyhow::anyhow!("Profile state is unavailable for committed runtime capture")

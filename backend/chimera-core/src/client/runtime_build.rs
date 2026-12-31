@@ -451,7 +451,8 @@ mod tests {
         };
         let (_, inputs) = preparation
             .capture_committed_inputs(app, ClashConfig::default())
-            .await;
+            .await
+            .unwrap();
         let result = preparation.prepare_candidate_inputs(inputs).await;
         let Err(chimera_runtime_values::runtime_error::RuntimeError::BuildRuntime {
             candidate_snapshot_id: Some(id),
@@ -520,7 +521,8 @@ mod tests {
         };
         let (_, inputs) = preparation
             .capture_committed_inputs(app, ClashConfig::default())
-            .await;
+            .await
+            .unwrap();
         let direct_input = inputs.clone();
         let prepared = preparation.prepare_candidate_inputs(inputs).await.unwrap();
         let direct = RuntimeBuildService::build_from_source(

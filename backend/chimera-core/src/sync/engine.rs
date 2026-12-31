@@ -672,7 +672,11 @@ struct ApplyInput<'a> {
 
 // A download may finish after a newer managed-file generation was published.
 // Compare under the same writer fence as the Profile actor before replacing it.
-async fn file_fence(ports: &SyncPorts) -> Option<tokio::sync::OwnedRwLockWriteGuard<()>> {
+async fn file_fence(
+    ports: &SyncPorts,
+) -> Option<
+    tokio::sync::OwnedRwLockWriteGuard<Option<crate::state::mutation::ProfileRecoveryRequired>>,
+> {
     match ports.portable.content_lock() {
         Some(lock) => Some(lock.write().await),
         None => None,
@@ -791,7 +795,9 @@ async fn apply_local(
             }
             _ => {
                 let _guard = file_fence(ports).await;
-                if !file_is_current(ports, scan, &item.logical) {
+                if _guard.as_deref().is_some_and(Option::is_some)
+                    || !file_is_current(ports, scan, &item.logical)
+                {
                     report.replan = true;
                     outcomes.insert(item.logical.clone(), ApplyOutcome::VersionConflict);
                     continue;
@@ -838,7 +844,9 @@ async fn apply_local(
         }
         if matches!(item.action, ItemAction::Pull | ItemAction::Merge) {
             let _guard = file_fence(ports).await;
-            if !file_is_current(ports, scan, &item.logical) {
+            if _guard.as_deref().is_some_and(Option::is_some)
+                || !file_is_current(ports, scan, &item.logical)
+            {
                 report.replan = true;
                 outcomes.insert(item.logical.clone(), ApplyOutcome::VersionConflict);
                 continue;

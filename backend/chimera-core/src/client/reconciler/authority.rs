@@ -126,7 +126,7 @@ impl LiveSourceAuthority {
                 );
                 (*snapshot.version, Arc::new(snapshot.state.clone()), frozen)
             })
-            .await;
+            .await?;
         // Treat inaccessible managed content as a missing prerequisite, never
         // as a valid target with a reproducible error string for its digest.
         if let Some((path, Err(error))) = frozen.0.iter().find(|(_, text)| text.is_err()) {
@@ -141,7 +141,7 @@ impl LiveSourceAuthority {
         let after_profiles_version = self
             .profiles
             .committed(|snapshot| async move { *snapshot.version })
-            .await;
+            .await?;
         anyhow::ensure!(
             app_version == after_app_version
                 && clash_version == after_clash_version

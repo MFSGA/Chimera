@@ -160,7 +160,7 @@ impl RuntimePreparation {
         clash: ClashConfig,
         app: ChimeraAppConfig,
     ) -> Result<PreparedRuntime> {
-        let inputs = self.capture_inputs(app, clash, profiles).await;
+        let inputs = self.capture_inputs(app, clash, profiles).await?;
         Ok(self
             .prepare_inputs(inputs)
             .await
@@ -172,44 +172,67 @@ impl RuntimePreparation {
         app: ChimeraAppConfig,
         clash: ClashConfig,
         profiles: Arc<Profiles>,
-    ) -> super::inputs::RuntimeInputs {
+    ) -> Result<super::inputs::RuntimeInputs, RuntimeError> {
         let script_storage_revision = self.script_storage_revision.read();
         let content = self
             .profile_content
             .candidate(self.builder.capture_content(&profiles))
-            .await;
-        super::inputs::RuntimeInputs {
-            script_storage_revision,
+            .await
+            .map_err(Self::capture_unavailable)?;
+        Ok(super::inputs::RuntimeInputs {
             app,
             clash,
             profiles,
             content,
-        }
+            script_storage_revision,
+        })
     }
 
     pub async fn capture_committed_inputs(
         &self,
         app: ChimeraAppConfig,
         clash: ClashConfig,
-    ) -> (crate::state::Version, super::inputs::RuntimeInputs) {
+    ) -> Result<(crate::state::Version, super::inputs::RuntimeInputs), RuntimeError> {
+        let revision_reader = self.script_storage_revision.clone();
         self.profile_content
             .committed(|profiles| async move {
-                let script_storage_revision = self.script_storage_revision.read();
+                let script_storage_revision = revision_reader.read();
                 let content = self.builder.capture_content(&profiles.state).await;
                 (
                     profiles.version,
                     super::inputs::RuntimeInputs {
-                        script_storage_revision,
                         app,
                         clash,
                         profiles: Arc::new(profiles.state.clone()),
                         content,
+                        script_storage_revision,
                     },
                 )
             })
             .await
+            .map_err(Self::capture_unavailable)
     }
 
+    pub(super) fn source_versions(&self) -> (crate::state::Version, u64) {
+        (
+            self.profile_content.committed_version(),
+            self.script_storage_revision.read(),
+        )
+    }
+
+    fn capture_unavailable(error: ProfileRecoveryRequired) -> RuntimeError {
+        RuntimeError::CheckUnavailable {
+            reason: chimera_contracts::runtime_error::RuntimeCheckUnavailable::Backend {
+                kind: None,
+                message: error.to_string(),
+                retryable: error == ProfileRecoveryRequired::Journal,
+            },
+            candidate_snapshot_id: None,
+        }
+    }
+
+    /// Prepares a committed target, keeping failed transforms lenient. A
+    /// failure keeps the candidate its build had produced.
     pub(in crate::client) async fn prepare_inputs(
         &self,
         inputs: super::inputs::RuntimeInputs,
@@ -422,7 +445,10 @@ mod tests {
             ..Default::default()
         };
         let clash = ClashConfig::default();
-        let (version, inputs) = preparation.capture_committed_inputs(app, clash).await;
+        let (version, inputs) = preparation
+            .capture_committed_inputs(app, clash)
+            .await
+            .unwrap();
         assert_eq!(version, crate::state::Version::new(0));
         let expected_target = inputs.target_key();
         let prepared = preparation.prepare_inputs(inputs).await.unwrap();
@@ -447,7 +473,8 @@ mod tests {
         clash.clash_control_channel = ClashControlChannel::HttpOnly;
         let inputs = preparation
             .capture_inputs(app, clash, Arc::new(Profiles::default()))
-            .await;
+            .await
+            .unwrap();
         let prepared = preparation.prepare_candidate_inputs(inputs).await.unwrap();
         assert_eq!(prepared.snapshot.target_core, ClashCore::ChimeraClient);
         assert_eq!(prepared.intent.local_ipc.policy, LocalIpcPolicy::Disable);
@@ -473,7 +500,8 @@ mod tests {
                 ClashConfig::default(),
                 Arc::new(Profiles::default()),
             )
-            .await;
+            .await
+            .unwrap();
         *builder.reject.lock().unwrap() = Some(RuntimeBuildError::TransformsFailed {
             failures: vec![TransformFailure::Profile {
                 id: "overlay".into(),
@@ -497,3 +525,5 @@ mod tests {
         assert!(state.promoted.is_none() && state.applied.is_none());
     }
 }
+
+use crate::state::mutation::ProfileRecoveryRequired;

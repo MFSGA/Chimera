@@ -1074,3 +1074,21 @@ version together. Remove the tuple accessor and confine typed shortcuts to
 fixtures. The actor and static fixture share the same snapshot API. No change
 to IPC, storage or branding. Both locked offline chimera library and all-feature
 test target checks compiled. Revert this batch to restore the separate readers.
+
+### Block mixed profile input after compensation failure (L2, ref 14b32ed5)
+
+Port state/mutation/profile_content, reconciler/preparation, Profiles startup,
+replay and profile-io cleanup classification. Check candidate, committed and
+sync reads before touching content. Replay the on-disk revision before repair.
+Only unresolved journal or cleanup cancellation blocks content after replay.
+A failed catalog restore requires restart. No schema, network or public RPC
+change. Preserve the existing cleanup reason externally. Chimera's detached
+persistent manager needs an owned guard and a settlement callback to classify
+resource vs catalog failure even if the requester disappears. Retire these
+when persistence itself owns the upstream transaction. Keep the regular-file
+check protecting mirror reads against special files.
+Locked offline chimera library and all-feature test targets compiled.
+13 chimera-core tests passed with filters state::mutation::profile_content,
+reconciler::preparation::tests, authoritative_target_covers, test_local_write_,
+materialization_reconciles_before. No desktop or host mutation test. Revert
+this batch together to restore previous capture and replay contracts.

@@ -166,7 +166,11 @@ impl PortableStatePort for OwnerStatePort {
                 }
                 (state, version, files, document)
             })
-            .await;
+            .await
+            .map_err(|error| ApplyError::Rejected {
+                item: "app/profiles".into(),
+                reason: error.to_string(),
+            })?;
         let (state, version, files, document) = capture;
         Ok(CommittedProfiles {
             state,

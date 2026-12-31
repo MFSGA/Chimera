@@ -942,6 +942,12 @@ impl ProfilesActor {
         }
     }
 
+    fn recovery_required(error: ProfileRecoveryRequired) -> ProfilesError {
+        ProfilesError::Commit {
+            source: CommitAborted::recovery_failed(Box::new(error)),
+        }
+    }
+
     fn version_conflict(
         expected: Version,
         actual: Version,
@@ -1004,6 +1010,11 @@ impl ProfilesActor {
         ProfilesError,
     > {
         state
+            .content_lock
+            .ensure_available()
+            .await
+            .map_err(Self::recovery_required)?;
+        state
             .mutations
             .ensure_ready()
             .map_err(|error| ProfilesError::Persist(error.to_string()))?;
@@ -1033,13 +1044,19 @@ impl ProfilesActor {
         // Use the same publication fence as ref's Profile source actor.
         // A concurrent committed-content reader cannot observe a mixed
         // Profiles document and managed-file generation during the write.
-        let fence = state.content_lock.write().await;
+        let mut fence = state.content_lock.write().await;
         #[cfg(feature = "e2e")]
         tracing::warn!(target: "chimera::e2e_profile", stage = "state_write_publish_start", "Profile source transaction stage");
         let result = state
             .manager
             .replace_if_version(expected_version, next.clone())
             .await;
+        if matches!(
+            &result,
+            Err(crate::state::ReplaceIfVersionError::Recovery { .. })
+        ) {
+            *fence = Some(ProfileRecoveryRequired::Catalog);
+        }
         drop(fence);
         #[cfg(feature = "e2e")]
         tracing::warn!(target: "chimera::e2e_profile", stage = "state_write_publish_finished", "Profile source transaction stage");
@@ -1128,8 +1145,14 @@ impl ProfilesActor {
         // Acknowledge registration, without making the first window wait
         // for reads from external volumes. The actor still serializes the scan.
         let _ = reply.send(Ok(()));
-        if state.allow_external_profiles {
-            Self::catch_up_mirrors(myself, state, &snapshot).await;
+        match state.content_lock.ensure_available().await {
+            Err(ProfileRecoveryRequired::Journal) => {
+                let _ = myself.cast(ProfilesActorMessage::ReconcileMaterializations);
+            }
+            Ok(()) if state.allow_external_profiles => {
+                Self::catch_up_mirrors(myself, state, &snapshot).await;
+            }
+            _ => {}
         }
         let actor = myself.clone();
         state.reconcile_task = Some(tokio::spawn(async move {
@@ -1656,6 +1679,11 @@ impl ProfilesActor {
         cleanup_path: Option<ManagedProfilePath>,
         created: Option<ProfileId>,
     ) -> Result<CommitReport, ProfilesError> {
+        state
+            .content_lock
+            .ensure_available()
+            .await
+            .map_err(Self::recovery_required)?;
         #[cfg(feature = "e2e")]
         tracing::warn!(target: "chimera::e2e_profile", stage = "file_commit_start", "Profile source transaction stage");
         let candidate = Self::prepare_candidate(&before, next, state.allow_external_profiles)?;
@@ -1785,7 +1813,6 @@ impl ProfilesActor {
                 .await?
             };
             let recover = move || async move {
-                let _owner_fence = recovery_fence;
                 tokio::task::spawn_blocking(move || {
                     let resource = recover_resource
                         .as_ref()
@@ -1805,17 +1832,23 @@ impl ProfilesActor {
                         }
                     }
                 })
-                .await?
+.await?
+            };
+            let settled = move |resource_failed:bool, catalog_failed:bool| {
+                if let Some(guard) = recovery_fence.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+                    if catalog_failed { **guard = Some(ProfileRecoveryRequired::Catalog); }
+                    else if resource_failed { **guard = Some(ProfileRecoveryRequired::Journal); }
+                }
             };
             #[cfg(feature = "e2e")]
             tracing::warn!(target: "chimera::e2e_profile", stage = "file_commit_publish_start", "Profile source transaction stage");
             let result = state
                 .manager
-                .replace_if_version_with_local_write(
+                .replace_with_observed_recovery(
                     expected_version,
                     candidate.clone(),
                     write,
-                    recover,
+                    recover, settled,
                 )
                 .await;
             #[cfg(feature = "e2e")]
@@ -1845,7 +1878,7 @@ impl ProfilesActor {
                     // A refused preflight never entered the manager's local write
                     // step. Compensation can still touch staged resource journals,
                     // so fence it against a simultaneous committed-content read.
-                    let _cleanup_guard = if before_write {
+                    let mut cleanup_guard = if before_write {
                         Some(state.content_lock.write().await)
                     } else {
                         None
@@ -1870,6 +1903,7 @@ impl ProfilesActor {
                             }
                         }
                     }
+                    if !failures.is_empty() && let Some(guard) = cleanup_guard.as_mut() { **guard = Some(ProfileRecoveryRequired::Journal); }
                     // Keep old human-readable cleanup output for the legacy UI,
                     // alongside the exact independent port/journal error objects.
                     return Err(match result {
@@ -1969,13 +2003,23 @@ impl ProfilesActor {
 
     async fn reconcile_materializations(
         state: &ProfilesActorState,
-    ) -> anyhow::Result<MaterializationReconcileReport> {
-        let _guard = state.content_lock.write().await;
+    ) -> anyhow::Result<Option<(MaterializationReconcileReport, bool)>> {
+        let mut guard = state.content_lock.write().await;
+        let recovering = match *guard {
+            Some(ProfileRecoveryRequired::Catalog) => return Ok(None),
+            Some(ProfileRecoveryRequired::Journal) => true,
+            None => false,
+        };
         let snapshot = Self::current_state(state);
         let materialization = Arc::clone(&state.materialization);
-        tokio::task::spawn_blocking(move || materialization.reconcile(&snapshot))
+        let report = tokio::task::spawn_blocking(move || materialization.reconcile(&snapshot))
             .await
-            .map_err(|error| anyhow::anyhow!("materialization reconcile join failed: {error}"))?
+            .map_err(|error| anyhow::anyhow!("materialization reconcile join failed: {error}"))??;
+        let recovered = recovering && !report.content_recovery_pending();
+        if recovered {
+            *guard = None;
+        }
+        Ok(Some((report, recovered)))
     }
 
     pub(crate) fn log_reconcile_report(report: &MaterializationReconcileReport) {
@@ -3241,16 +3285,22 @@ impl Actor for ProfilesActor {
                 let _ = reply.send(result);
             }
             ProfilesActorMessage::ReconcileMaterializations => {
-                if state.gate != ProducerGate::Running {
-                    return Ok(());
-                }
                 match Self::reconcile_materializations(state).await {
-                    Ok(report) => {
+                    Ok(Some((report, recovered))) => {
                         Self::log_reconcile_report(&report);
+                        // A clean pass leaves no file deferred.
                         if report.degradations.is_empty() {
                             state.sources.complete_deferred();
                         }
+                        if recovered
+                            && state.gate == ProducerGate::Running
+                            && state.allow_external_profiles
+                        {
+                            Self::catch_up_mirrors(&myself, state, &Self::current_state(state))
+                                .await;
+                        }
                     }
+                    Ok(None) => {}
                     Err(error) => {
                         tracing::warn!(
                             error = %error,
@@ -3905,3 +3955,5 @@ mod current_closure_tests {
         );
     }
 }
+
+use crate::state::mutation::ProfileRecoveryRequired;

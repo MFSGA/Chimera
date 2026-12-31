@@ -5,7 +5,7 @@ pub mod ports;
 pub mod profile_content;
 pub use change::DomainChange;
 pub use ports::{RuntimeCandidate, RuntimeGate};
-pub use profile_content::{ProfileContentLock, ProfileContentReader};
+pub use profile_content::{ProfileContentLock, ProfileContentReader, ProfileRecoveryRequired};
 /// The source owner is independent of the host's runtime orchestration.
 pub trait ProfileMutationPort: Send + Sync + 'static {
     fn profile_outcome(
