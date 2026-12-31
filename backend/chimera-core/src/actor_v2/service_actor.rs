@@ -1158,25 +1158,6 @@ impl ServiceClient {
         .await
     }
 
-    pub async fn spawn_for_instance(
-        process_control: Arc<dyn ServiceProcessControl>,
-        endpoint_factory: Arc<dyn ServiceEndpointFactory>,
-        restart_budget: u8,
-        management: ServiceHostManagement,
-        instance_config_dir: std::path::PathBuf,
-    ) -> Result<Self, ractor::SpawnErr> {
-        Self::spawn_with_bounds_and_management(
-            process_control,
-            endpoint_factory,
-            restart_budget,
-            DEFAULT_SERVICE_COMMAND_TIMEOUT,
-            management,
-            instance_config_dir,
-            None,
-        )
-        .await
-    }
-
     /// Turns the periodic health check on or off. Best effort: an actor that
     /// is gone has nothing left to check.
     pub fn set_health_check(&self, enabled: bool) {

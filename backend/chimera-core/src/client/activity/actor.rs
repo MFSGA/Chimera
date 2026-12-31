@@ -14,7 +14,16 @@ use super::{
 
 type Reply<T> = RpcReplyPort<Result<T, ActivityError>>;
 
+pub(super) enum Observation {
+    Cycle(super::Cycle),
+    Configuration(super::configuration::Input),
+    Facts(Vec<Fact>),
+    Runtime(super::runtime::Input),
+}
+
 pub(super) enum Message {
+    Notifications(bool),
+    Deadline(u64),
     Register {
         source: Producer,
         instance: String,
@@ -25,6 +34,11 @@ pub(super) enum Message {
         sequence: u64,
         observation: Observation,
     },
+    Validate(
+        chimera_runtime_values::activity::ActionRequest,
+        super::TaskCommand,
+        Reply<u64>,
+    ),
     Snapshot(Reply<ActivitySnapshot>),
     Summary(Reply<ActivitySummary>),
     Read(ReadThrough, Reply<ActivityReceipt>),
@@ -36,8 +50,11 @@ pub(super) enum Message {
 
 pub(super) struct ActivityActor;
 pub(super) struct State {
+    sync: super::synchronization::SyncRun,
+    configuration: super::configuration::Configuration,
     args: ActivityArgs,
     log: Log,
+    runtime: super::runtime::Runtime,
     expiry: Option<AbortHandle>,
 }
 
@@ -84,8 +101,11 @@ impl Actor for ActivityActor {
         args: ActivityArgs,
     ) -> Result<State, ActorProcessingErr> {
         Ok(State {
+            sync: super::synchronization::SyncRun::default(),
+            configuration: super::configuration::Configuration::default(),
             log: Log::new(Epoch(nanoid::nanoid!()), args.notifications_enabled),
             args,
+            runtime: super::runtime::Runtime::default(),
             expiry: None,
         })
     }
@@ -99,21 +119,54 @@ impl Actor for ActivityActor {
         if state.args.shutdown.is_cancelled() {
             return Ok(());
         }
-        let now = UnixMs(chrono::Utc::now().timestamp_millis());
+        let now = UnixMs(jiff::Timestamp::now().as_millisecond());
         let log = &mut state.log;
         match message {
             Message::Register { source, instance } => log.register(source, instance),
+            Message::Deadline(generation) => {
+                state.runtime.due(generation, log, now);
+                state.publish();
+            }
             Message::Observe {
                 source,
                 instance,
                 sequence,
-                observation: Observation::Facts(facts),
+                observation,
             } => {
                 if log.accept(source, &instance, sequence) {
-                    for fact in facts {
-                        log.apply(fact, now)
+                    match observation {
+                        Observation::Cycle(cycle) => {
+                            for fact in state.sync.facts(cycle) {
+                                log.apply(fact, now)
+                            }
+                        }
+                        Observation::Configuration(input) => {
+                            state.configuration.apply(input, log, now)
+                        }
+                        Observation::Facts(facts) => {
+                            for fact in facts {
+                                log.apply(fact, now)
+                            }
+                        }
+                        Observation::Runtime(input) => {
+                            state.runtime.observe(input, &myself, log, now)
+                        }
                     }
                     log.trim();
+                    state.publish();
+                }
+            }
+            Message::Validate(request, command, reply) => {
+                let result = log.validate(&request, command);
+                state.reply(reply, result);
+            }
+            Message::Notifications(enabled) => {
+                if log.full.notifications_enabled != enabled {
+                    log.full.notifications_enabled = enabled;
+                    log.changes
+                        .push(chimera_runtime_values::activity::ActivityChange::Settings {
+                            notifications_enabled: enabled,
+                        });
                     state.publish();
                 }
             }
@@ -172,8 +225,4 @@ impl Actor for ActivityActor {
         state.cancel_expiry();
         Ok(())
     }
-}
-
-pub(super) enum Observation {
-    Facts(Vec<Fact>),
 }

@@ -158,6 +158,7 @@ impl MutationCoordinators {
 }
 
 pub struct ClientSetupArgs<N, F> {
+    pub activity: activity::ActivityLogClient,
     pub runtime_paths: runtime::RuntimePaths,
     pub logging: crate::client::logs::LoggingSetup,
     pub script_storage: Option<Arc<crate::script_storage::ScriptStorage>>,
@@ -359,6 +360,7 @@ impl ChimeraClient {
             >,
     {
         let ClientSetupArgs {
+            activity,
             runtime_paths,
             logging,
             script_storage,
@@ -415,11 +417,26 @@ impl ChimeraClient {
             file_ports.fetcher,
             file_ports.materialization,
             host_adapters.allow_external_profiles,
+            Some(Arc::new(activity.reporter(activity::Producer::Profiles))),
             shutdown.child_token(),
             &tasks,
         )
         .await?;
-        let activity = activity::ActivityLogClient::spawn_local(&shutdown, &tasks).await?;
+        let mut application_settings = typed.application.subscribe_settings_changes();
+        let mode = activity.reporter(activity::Producer::Mode);
+        mode.service_mode(application_settings.borrow().enable_service_mode);
+        let settings_shutdown = shutdown.child_token();
+        tasks.spawn(async move {
+            loop {
+                tokio::select! {
+                ()=settings_shutdown.cancelled()=>break,
+                changed=application_settings.changed()=> {
+                if changed.is_err(){break;}
+                mode.service_mode(application_settings.borrow_and_update().enable_service_mode);
+                }
+                }
+            }
+        });
         let observers = composition::spawn_runtime_observers(
             logging,
             &typed.application.get_typed(),

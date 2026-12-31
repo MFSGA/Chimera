@@ -80,6 +80,7 @@ impl ProfilesClient {
             fetcher,
             materialization,
             true,
+            None,
             shutdown,
             tasks,
         )
@@ -107,6 +108,7 @@ impl ProfilesClient {
         fetcher: Arc<dyn SubscriptionFetcher>,
         materialization: Arc<dyn ProfileMaterializationPort>,
         allow_external_profiles: bool,
+        source_observer: Option<Arc<dyn crate::state::profiles::sources::SourceObserver>>,
         shutdown: CancellationToken,
         tasks: &TaskTracker,
     ) -> anyhow::Result<Self> {
@@ -188,6 +190,7 @@ impl ProfilesClient {
             None,
             ProfilesActor,
             ProfilesActorArgs {
+                source_observer,
                 mutations,
                 allow_external_profiles,
                 content_lock: content_lock.clone(),

@@ -3,10 +3,20 @@
 //! ProfilesActor keeps the latest result per profile and publishes the whole
 //! set through the injected watch sender; readers never reach actor state.
 
-use crate::client::configuration::{SourceOrigin, SourceOutcome, SourceStatus};
+use std::sync::Arc;
+
 use chimera_config::profile::{ProfileId, Profiles};
+use chimera_runtime_values::configuration::{SourceOrigin, SourceOutcome, SourceStatus};
 use indexmap::IndexMap;
 use tokio::sync::watch;
+
+/// Domain observer invoked after the committed receipt has been recorded.
+pub trait SourceObserver: Send + Sync + 'static {
+    /// Report only the attempt that actually reached this ledger.
+    fn receipt(&self, profile: &ProfileId, origin: SourceOrigin, outcome: &SourceOutcome);
+    /// Drop streaks for a profile that no longer exists.
+    fn removed(&self, profile: &ProfileId);
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SourcesSnapshot {
@@ -17,16 +27,21 @@ pub struct SourcesSnapshot {
 /// The actor-owned ledger behind [`SourcesSnapshot`]. It only holds entries
 /// for profiles that exist, so a deleted profile leaves no row behind.
 pub(super) struct SourceLedger {
+    observer: Option<Arc<dyn SourceObserver>>,
     entries: IndexMap<ProfileId, SourceStatus>,
     event_seq: u64,
     publish: watch::Sender<SourcesSnapshot>,
 }
 
 impl SourceLedger {
-    pub(super) fn new(publish: watch::Sender<SourcesSnapshot>) -> Self {
+    pub(super) fn new(
+        publish: watch::Sender<SourcesSnapshot>,
+        observer: Option<Arc<dyn SourceObserver>>,
+    ) -> Self {
         Self {
             entries: IndexMap::new(),
             event_seq: 0,
+            observer,
             publish,
         }
     }
@@ -49,13 +64,18 @@ impl SourceLedger {
                 origin,
                 health: outcome.health(),
                 outcome,
-                at: (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64,
+                at: jiff::Timestamp::now().as_millisecond(),
             },
         );
         self.publish();
+        if let Some(observer) = &self.observer {
+            let row = &self.entries[profile];
+            observer.receipt(profile, row.origin, &row.outcome);
+        }
     }
 
-    /// Clear a deferred receipt only after a clean reconciliation.
+    /// Every deferred profile file was completed: the rows that waited on
+    /// one are healthy again.
     pub(super) fn complete_deferred(&mut self) {
         let mut changed = false;
         for status in self.entries.values_mut() {
@@ -71,11 +91,15 @@ impl SourceLedger {
         }
     }
 
+    /// Drops the entries of deleted profiles and follows renames.
     pub(super) fn reconcile(&mut self, profiles: &Profiles) {
         let mut changed = false;
         self.entries
             .retain(|uid, status| match profiles.items.get(uid) {
                 None => {
+                    if let Some(observer) = &self.observer {
+                        observer.removed(uid)
+                    }
                     changed = true;
                     false
                 }
@@ -127,7 +151,7 @@ mod tests {
     #[test]
     fn clean_pass_completes_only_deferred_sources_once() {
         let (tx, rx) = watch::channel(SourcesSnapshot::default());
-        let mut ledger = SourceLedger::new(tx);
+        let mut ledger = SourceLedger::new(tx, None);
         let profiles = profiles(&["r1", "r2"]);
         ledger.record(
             &profiles,
@@ -192,7 +216,7 @@ mod tests {
     #[test]
     fn ledger_keeps_the_latest_result_per_profile_and_advances_its_sequence() {
         let (tx, rx) = watch::channel(SourcesSnapshot::default());
-        let mut ledger = SourceLedger::new(tx);
+        let mut ledger = SourceLedger::new(tx, None);
         let profiles = profiles(&["r1", "r2"]);
         let r1 = ProfileId("r1".into());
 
@@ -225,7 +249,7 @@ mod tests {
     #[test]
     fn ledger_ignores_unknown_profiles_and_prunes_deleted_ones() {
         let (tx, rx) = watch::channel(SourcesSnapshot::default());
-        let mut ledger = SourceLedger::new(tx);
+        let mut ledger = SourceLedger::new(tx, None);
         let before = profiles(&["r1", "r2"]);
 
         ledger.record(

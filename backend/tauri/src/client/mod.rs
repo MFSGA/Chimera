@@ -76,6 +76,7 @@ pub use runtime::RuntimePaths;
 pub(crate) use chimera_core::client::composition::LegacyBridgeSet;
 
 pub(crate) struct ClientSetupArgs {
+    pub(crate) activity: chimera_core::client::activity::ActivityLogClient,
     pub(crate) direct_egress: Arc<dyn chimera_contracts::net::DirectEgressProbe>,
     pub(crate) geo_index: Arc<dyn chimera_core::geo::CountryIndexSource>,
     pub(crate) node_entry_resolver: Arc<dyn chimera_contracts::node_probe::NodeEntryResolver>,
@@ -347,6 +348,7 @@ impl chimera_contracts::net::SelfProxyPortSource for NoSelfProxyPort {
 impl ChimeraClient {
     pub(crate) async fn try_new(args: ClientSetupArgs) -> anyhow::Result<Self> {
         let ClientSetupArgs {
+            activity,
             logging,
             #[cfg(any(test, target_os = "android", target_os = "ios"))]
             storage,
@@ -444,6 +446,7 @@ impl ChimeraClient {
         };
         let (shared, (clash_config, profile_gate)) =
             chimera_core::client::ChimeraClient::try_new(chimera_core::client::ClientSetupArgs {
+                activity,
                 runtime_paths,
                 logging,
                 script_storage,

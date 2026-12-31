@@ -382,6 +382,7 @@ pub struct ProfilesActorArgs {
     pub materialization: Arc<dyn ProfileMaterializationPort>,
     pub jobs: ProfileJobs,
     pub sources: watch::Sender<SourcesSnapshot>,
+    pub(crate) source_observer: Option<Arc<dyn super::sources::SourceObserver>>,
     pub shutdown: tokio_util::sync::CancellationToken,
 }
 
@@ -2293,7 +2294,7 @@ impl Actor for ProfilesActor {
             jobs_revision: 1,
             external_watchers: ExternalWatchers::default(),
             reconcile_task: None,
-            sources: SourceLedger::new(args.sources),
+            sources: SourceLedger::new(args.sources, args.source_observer),
             shutdown: args.shutdown,
         })
     }

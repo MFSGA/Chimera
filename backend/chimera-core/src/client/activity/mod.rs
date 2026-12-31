@@ -2,14 +2,17 @@
 //! history edits, independently of webview and event-delivery lifetimes.
 
 mod actor;
+mod configuration;
 mod core_download;
-mod updates;
-pub(in crate::client) use updates::UpdateRun;
 mod model;
+pub mod policy;
+mod runtime;
 mod summary;
+mod synchronization;
 mod tasks;
 #[cfg(test)]
 mod tests;
+mod updates;
 
 use std::sync::{
     Arc,
@@ -17,17 +20,21 @@ use std::sync::{
 };
 
 use chimera_runtime_values::activity::{
-    ActivityDelta, ActivityReceipt, ActivitySnapshot, ActivitySummary, ActivitySummaryDelta,
-    ClearReceipt, ClearRequest, NoticeVersion, ReadThrough, RestoreReceipt, RestoreRequest,
+    ActionReceipt, ActionRequest, ActivityDelta, ActivityReceipt, ActivitySnapshot,
+    ActivitySummary, ActivitySummaryDelta, ClearReceipt, ClearRequest, NoticeVersion, ReadThrough,
+    RestoreReceipt, RestoreRequest,
 };
 use ractor::{Actor, ActorRef, RpcReplyPort, rpc::CallResult};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use self::actor::{ActivityActor, Message};
+pub(crate) use self::synchronization::Cycle;
+pub(super) use self::updates::UpdateRun;
 pub use self::{
     model::{Fact, NoticeFact, Producer},
     tasks::{TaskFact, TaskUpdate},
 };
+use super::ChimeraClient;
 
 /// Fixed public failures. No production error or untrusted request text crosses this boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, snafu::Snafu, serde::Serialize, specta::Type)]
@@ -137,6 +144,11 @@ impl ActivityLogClient {
         .await
     }
 
+    pub(super) fn notifications(&self, enabled: bool) {
+        if self.actor.cast(Message::Notifications(enabled)).is_err() {
+            tracing::warn!(target:"chimera::activity",outcome="unavailable");
+        }
+    }
     /// Spawn one journal and register its drain with the host.
     pub async fn spawn(args: ActivityArgs, tasks: &TaskTracker) -> Result<Self, ractor::SpawnErr> {
         let shutdown = args.shutdown.clone();
@@ -177,15 +189,58 @@ impl ActivityLogClient {
     }
 }
 
-impl super::ChimeraClient {
+#[derive(Clone, Copy)]
+enum TaskCommand {
+    Cancel,
+    Retry,
+}
+
+impl ChimeraClient {
+    /// Cancel only the operation identified by the clicked task.
+    pub async fn cancel_task(
+        &self,
+        request: ActionRequest,
+    ) -> Result<ActionReceipt, ActivityError> {
+        self.run_action(request, TaskCommand::Cancel).await
+    }
+
+    /// Re-download a failed package. Installation requires a separate explicit action.
+    pub async fn retry_task(&self, request: ActionRequest) -> Result<ActionReceipt, ActivityError> {
+        self.run_action(request, TaskCommand::Retry).await
+    }
+
+    #[tracing::instrument(target = "chimera::activity", level = "debug", skip_all)]
+    async fn run_action(
+        &self,
+        request: ActionRequest,
+        command: TaskCommand,
+    ) -> Result<ActionReceipt, ActivityError> {
+        let run = self
+            .inner
+            .activity
+            .call(|reply| Message::Validate(request.clone(), command, reply))
+            .await?;
+        let updater = self.app_updater().map_err(|_| ActivityError::Unavailable)?;
+        match command {
+            TaskCommand::Cancel => updater.cancel_run(run).await,
+            TaskCommand::Retry => updater.retry_run(run).await,
+        }
+        .map_err(|_| ActivityError::StaleTarget)?;
+        tracing::debug!(target:"chimera::activity",task_id=%request.task_id.0,outcome="accepted");
+        Ok(ActionReceipt {
+            epoch: request.epoch,
+            task_id: request.task_id,
+            accepted_run: request.expected_run,
+        })
+    }
     /// Reads the complete desktop projection.
     pub async fn get_activity(&self) -> Result<ActivitySnapshot, ActivityError> {
-        self.activity_log().call(Message::Snapshot).await
+        self.inner.activity.call(Message::Snapshot).await
     }
 
     /// Reads only the system subset.
     pub async fn get_activity_summary(&self) -> Result<ActivitySummary, ActivityError> {
-        self.activity_log().call(Message::Summary).await
+        self.inner.activity.call(Message::Summary).await
     }
 
     /// Advances the shared desktop read cursor.
@@ -194,7 +249,8 @@ impl super::ChimeraClient {
         &self,
         request: ReadThrough,
     ) -> Result<ActivityReceipt, ActivityError> {
-        self.activity_log()
+        self.inner
+            .activity
             .call(|reply| Message::Read(request, reply))
             .await
     }
@@ -205,7 +261,8 @@ impl super::ChimeraClient {
         &self,
         request: NoticeVersion,
     ) -> Result<ActivityReceipt, ActivityError> {
-        self.activity_log()
+        self.inner
+            .activity
             .call(|reply| Message::Dismiss(request, reply))
             .await
     }
@@ -217,7 +274,8 @@ impl super::ChimeraClient {
         owner: String,
         request: ClearRequest,
     ) -> Result<ClearReceipt, ActivityError> {
-        self.activity_log()
+        self.inner
+            .activity
             .call(|reply| Message::Clear(owner, request, reply))
             .await
     }
@@ -229,7 +287,8 @@ impl super::ChimeraClient {
         owner: String,
         request: RestoreRequest,
     ) -> Result<RestoreReceipt, ActivityError> {
-        self.activity_log()
+        self.inner
+            .activity
             .call(|reply| Message::Restore(owner, request, reply))
             .await
     }

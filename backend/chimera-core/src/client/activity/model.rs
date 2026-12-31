@@ -47,28 +47,6 @@ pub struct NoticeFact {
     pub detail: Option<DiagnosticCode>,
 }
 
-impl NoticeFact {
-    pub(super) fn new(
-        key: NoticeKey,
-        source: ActivitySource,
-        severity: Severity,
-        message: ActivityMessage,
-        actions: Vec<ActivityAction>,
-    ) -> Self {
-        Self {
-            key,
-            source,
-            severity,
-            message,
-            actions,
-            count: 1,
-            busy: false,
-            silent: false,
-            task_id: None,
-            detail: None,
-        }
-    }
-}
 /// One producer may settle a task and its associated notice in the same transaction.
 pub enum Fact {
     Active(NoticeFact),
@@ -84,7 +62,7 @@ pub(super) struct Undo {
     pub id: UndoId,
     pub deadline: Instant,
     owner: String,
-    rows: Vec<HistoryEntry>,
+    pub rows: Vec<HistoryEntry>,
 }
 
 pub(super) struct Log {
@@ -274,6 +252,41 @@ impl Log {
             }
         }
         evicted
+    }
+
+    pub(super) fn validate(
+        &self,
+        request: &chimera_runtime_values::activity::ActionRequest,
+        command: super::TaskCommand,
+    ) -> Result<u64, ActivityError> {
+        use chimera_runtime_values::activity::{ActivityAction, RunRef};
+        self.check(&request.epoch)?;
+        let id = &request.task_id;
+        let task = match command {
+            super::TaskCommand::Cancel => self.full.tasks.iter().find(|task| {
+                task.id == *id
+                    && task
+                        .actions
+                        .contains(&ActivityAction::Cancel { task: id.clone() })
+            }),
+            super::TaskCommand::Retry => self.full.history.iter().find_map(|row| match &row.item {
+                HistoryItem::Task { task, .. }
+                    if task.id == *id
+                        && task
+                            .actions
+                            .contains(&ActivityAction::Retry { task: id.clone() }) =>
+                {
+                    Some(task)
+                }
+                _ => None,
+            }),
+        }
+        .filter(|task| task.run_ref == request.expected_run)
+        .ok_or(ActivityError::StaleTarget)?;
+        let RunRef::AppUpdate { run } = &task.run_ref else {
+            return Err(ActivityError::StaleTarget);
+        };
+        run.parse().map_err(|_| ActivityError::StaleTarget)
     }
 
     fn check(&self, epoch: &Epoch) -> Result<(), ActivityError> {

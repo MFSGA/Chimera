@@ -250,16 +250,56 @@ impl From<&CoreControllerInfo> for ControllerKind {
     }
 }
 
+/// Category of a stopped core's reason, without repeating diagnostic text.
+///
+/// Matches the `Display` output of `chimera_core_manager::StopReason` so both
+/// local snapshots and service-forwarded [`CoreStateDetail`] classify
+/// identically without exposing failure details.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type, strum::EnumString,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReasonKind {
+    #[strum(serialize = "core exited")]
+    Finished,
+    #[strum(serialize = "stopped by user")]
+    User,
+    #[strum(disabled)]
+    Error,
+}
+
+impl StopReasonKind {
+    #[must_use]
+    pub fn classify(reason: &str) -> Self {
+        reason.parse().unwrap_or(Self::Error)
+    }
+}
+
 /// [`CoreStateDetail`] without the stop reason's text or the process id. The encoding stays
 /// externally tagged so a consumer that tests for the `Running` key keeps working.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub enum CoreStateSummary {
-    Stopped { has_reason: bool },
-    Starting { epoch: u64 },
-    Running { epoch: u64 },
-    Restarting { epoch: u64, attempt: u32 },
-    Switching { from: Option<u64>, to: u64 },
-    Stopping { epoch: u64 },
+    Stopped {
+        has_reason: bool,
+        reason_kind: Option<StopReasonKind>,
+    },
+    Starting {
+        epoch: u64,
+    },
+    Running {
+        epoch: u64,
+    },
+    Restarting {
+        epoch: u64,
+        attempt: u32,
+    },
+    Switching {
+        from: Option<u64>,
+        to: u64,
+    },
+    Stopping {
+        epoch: u64,
+    },
 }
 
 impl From<&CoreStateDetail> for CoreStateSummary {
@@ -267,6 +307,7 @@ impl From<&CoreStateDetail> for CoreStateSummary {
         match state {
             CoreStateDetail::Stopped { reason } => Self::Stopped {
                 has_reason: reason.is_some(),
+                reason_kind: reason.as_deref().map(StopReasonKind::classify),
             },
             CoreStateDetail::Starting { epoch } => Self::Starting { epoch: *epoch },
             CoreStateDetail::Running { epoch, pid: _ } => Self::Running { epoch: *epoch },
@@ -711,7 +752,10 @@ mod tests {
         );
         assert_eq!(
             summary.state,
-            Some(CoreStateSummary::Stopped { has_reason: true })
+            Some(CoreStateSummary::Stopped {
+                has_reason: true,
+                reason_kind: Some(StopReasonKind::Error)
+            })
         );
         assert_eq!(
             summary.revision,
@@ -749,6 +793,44 @@ mod tests {
         });
         let value = serde_json::to_value(&state).unwrap();
         assert_eq!(value, json!({ "Running": { "epoch": 3 } }));
+    }
+
+    #[test]
+    fn stopped_state_classifies_reason_kind_without_leaking_text() {
+        for (reason, expected_has_reason, expected_kind) in [
+            (None, false, None),
+            (
+                Some("core exited".into()),
+                true,
+                Some(StopReasonKind::Finished),
+            ),
+            (
+                Some("stopped by user".into()),
+                true,
+                Some(StopReasonKind::User),
+            ),
+            (Some(hostile()), true, Some(StopReasonKind::Error)),
+        ] {
+            let summary = CoreStateSummary::from(&CoreStateDetail::Stopped { reason });
+            assert_clean(&summary);
+            assert_eq!(
+                summary,
+                CoreStateSummary::Stopped {
+                    has_reason: expected_has_reason,
+                    reason_kind: expected_kind,
+                }
+            );
+        }
+
+        let value = serde_json::to_value(CoreStateSummary::Stopped {
+            has_reason: true,
+            reason_kind: Some(StopReasonKind::Error),
+        })
+        .unwrap();
+        assert_eq!(
+            value,
+            json!({ "Stopped": { "has_reason": true, "reason_kind": "error" } })
+        );
     }
 
     #[test]
@@ -869,7 +951,8 @@ mod tests {
         assert!(safe_tp.has_error);
         assert_eq!(safe_tp.revision.unwrap().generation, 5);
 
-        let snapshot = AppUpdateSnapshot { core_compatibility:None,
+        let snapshot = AppUpdateSnapshot {
+            core_compatibility: None,
             revision: 9,
             phase: AppUpdatePhase::Failed,
             release: Some(AppUpdateRelease {

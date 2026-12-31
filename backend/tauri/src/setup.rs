@@ -211,6 +211,8 @@ pub(crate) enum Error {
     BuildCoreHost {
         source: chimera_core::actor_v2::local_host::Error,
     },
+    #[snafu(display("failed to spawn activity log"))]
+    SpawnActivity { source: ractor::SpawnErr },
     #[snafu(display("failed to spawn core actor"))]
     SpawnCoreActor { source: ractor::SpawnErr },
     #[snafu(display("failed to spawn service actor"))]
@@ -351,7 +353,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     );
     let service_ipc = chimera_ipc::client::Client::service_default();
     let span = tracing::info_span!("spawn_core_actors").entered();
-    let (control, core_v2, service, jobs) = tauri::async_runtime::block_on(async {
+    let (control, core_v2, service, jobs, activity) = tauri::async_runtime::block_on(async {
         owners.ensure_available()?;
         // This desktop executable implements windows_shutdown_helper_entry.
         let shutdown_helper = std::env::current_exe().context(LocateShutdownHelperSnafu)?;
@@ -382,8 +384,8 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         .await;
         // Chimera's executor also needs draining if any of the spawns failed.
         owners.core_executor = Some(control.clone());
-        let (core_v2, service, jobs) = started?;
-        Ok::<_, Error>((control, core_v2, service, jobs))
+        let (core_v2, service, jobs, activity) = started?;
+        Ok::<_, Error>((control, core_v2, service, jobs, activity))
     })?;
     drop(span);
     let service_commands: Arc<
@@ -544,6 +546,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     let ui_sink: Arc<dyn chimera_core::client::UiEventSink> =
         Arc::new(chimera_rpc::events::BusUiEventSink::new(rpc_events.clone()));
     let client = tauri::async_runtime::block_on(ChimeraClient::try_new(ClientSetupArgs {
+        activity,
         direct_egress: Arc::new(chimera_net::direct_egress::NetworkDirectEgressProbe::default()),
         geo_index: Arc::new(chimera_core::geo::FsCountryIndexSource::new(
             paths.geodata_dir().into_std_path_buf(),
@@ -699,20 +702,29 @@ async fn start_runtime_owners(
         chimera_core::actor_v2::CoreClient,
         chimera_core::actor_v2::service_actor::ServiceClient,
         chimera_jobs::JobsClient,
+        chimera_core::client::activity::ActivityLogClient,
     ),
     Error,
 > {
     owners.ensure_available()?;
-    let core = chimera_core::actor_v2::CoreClient::spawn(local)
+    use chimera_core::client::activity::{ActivityLogClient, Producer};
+    let activity = ActivityLogClient::spawn_local(&owners.shutdown, &owners.tasks)
         .await
-        .context(SpawnCoreActorSnafu)?;
+        .context(SpawnActivitySnafu)?;
+    let core = chimera_core::actor_v2::CoreClient::spawn_observed(
+        local,
+        Arc::new(activity.reporter(Producer::Core)),
+    )
+    .await
+    .context(SpawnCoreActorSnafu)?;
     owners.core = Some(core.clone());
-    let service = chimera_core::actor_v2::service_actor::ServiceClient::spawn_for_instance(
+    let service = chimera_core::actor_v2::service_actor::ServiceClient::spawn_observed(
         process_control,
         endpoint_factory,
         RESTART_BUDGET,
         chimera_contracts::service::ServiceHostManagement::Installable,
         paths.app_config_dir().as_std_path().to_owned(),
+        Arc::new(activity.reporter(Producer::Service)),
     )
     .await
     .context(SpawnServiceActorSnafu)?;
@@ -725,7 +737,7 @@ async fn start_runtime_owners(
     )
     .await
     .context(StartJobsSnafu)?;
-    Ok((core, service, jobs))
+    Ok((core, service, jobs, activity))
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
