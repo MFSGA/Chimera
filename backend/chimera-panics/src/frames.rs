@@ -27,6 +27,10 @@ impl Frames {
     pub(crate) fn capture() -> Self {
         Self(Backtrace::new())
     }
+
+    pub(crate) fn capture_unresolved() -> Self {
+        Self(Backtrace::new_unresolved())
+    }
 }
 
 impl fmt::Display for Frames {

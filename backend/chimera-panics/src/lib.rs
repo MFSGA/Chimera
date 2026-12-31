@@ -42,12 +42,18 @@ where
     F: Fn(&PanicReport<'_>) + Send + Sync + 'static,
 {
     panic::set_hook(Box::new(move |info| {
+        let recoverable = RECOVERABLE.get();
         let report = PanicReport {
             payload: payload_str(info.payload()),
             location: info.location().map(ToString::to_string),
-            backtrace: Frames::capture(),
+            // Symbol lookup can block the executor before a caught download
+            // panic can settle its job. Keep raw frames for recoverable panics.
+            backtrace: if recoverable {
+                Frames::capture_unresolved()
+            } else {
+                Frames::capture()
+            },
         };
-        let recoverable = RECOVERABLE.get();
 
         tracing::error!(
             panic.payload = report.payload,

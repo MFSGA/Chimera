@@ -1724,3 +1724,10 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 ### Clash snapshot destination
 
 - A temporary resolver showed the snapshot destination clash.yaml differed from the configured clash-config.yaml path. Use the configured resolver and apply through the live owner. Keep `sync_boundary_restores_the_document_the_owner_reads` and `sync_boundary_restores_live_configuration`.
+
+### Desktop effect ordering and download recovery
+
+- [Ubuntu unit tests at 9c815a3f](https://github.com/MFSGA/Chimera/actions/runs/52944486976/job/163919493911) reported ProxyGuard at index 7. The initial plan put TransparentProxy before AutoLaunch, but retry sorting and the desktop assertion still used the old order. Check the complete desktop sequence and include TransparentProxy in the retry case. Both upstream revisions beddab478 and 14b32ed5 put it before AutoLaunch in runtime-values and the core plan.
+- The same job exceeded the five-second refresh deadline after a simulated fetch panic. The log does not identify the slow operation. Keep the original settlement, retry and fatal-callback checks. Chimera catches panics across download polls beyond upstream's synchronous guard, so avoid synchronous symbol lookup in the recoverable hook while retaining fatal crash diagnostics.
+- L2 shared runtime change. Keep effect names and IPC fields stable. Verify the generated bindings and both import and refresh recovery. Revert the corresponding fix with its generated output to roll back.
+- Keep the existing Widget then WidgetLogo sequence from beddab478 for this fix. Revisit the 14b32ed5 logo-first change together with its widget initialization and first-frame behavior. Recoverable reports retain raw frames without symbol names for both synchronous and asynchronous guards.
