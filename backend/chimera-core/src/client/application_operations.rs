@@ -118,7 +118,6 @@ impl ChimeraClient {
                     .any(|item| item.code == "application_runtime_deferred" && item.retryable),
             );
         }
-        self.configure_app_update(&snapshot.state);
         if let Err(error) = save_legacy() {
             degradations.push(Degradation {
                 phase: DegradationPhase::LegacyMirror,

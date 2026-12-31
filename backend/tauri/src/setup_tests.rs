@@ -186,6 +186,12 @@ fn jobs_failure_after_core_and_service_start_returns_ok_then_drains_owners() {
                     cleanup: cleanup.clone(),
                 });
                 let error = super::start_runtime_owners(
+                    &chimera_core::client::activity::ActivityLogClient::spawn_local(
+                        &owners.shutdown,
+                        &owners.tasks,
+                    )
+                    .await
+                    .unwrap(),
                     owners,
                     endpoint,
                     service.clone(),

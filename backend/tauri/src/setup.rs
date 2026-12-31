@@ -301,6 +301,36 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     // system proxy, hotkey and widget owners are built outside it.
     let shutdown = owners.shutdown.clone();
     let tasks = owners.tasks.clone();
+    let desktop_notifications = Arc::new(crate::adapters::os_notification::TauriOsNotification {
+        app: app_handle.clone(),
+        executor: main_thread.clone(),
+        portable: bundle_metadata.is_portable,
+        shutdown: shutdown.clone(),
+    });
+    app.manage(desktop_notifications.clone());
+    let notifications = Arc::new(
+        tauri::async_runtime::block_on(
+            chimera_core::client::activity::policy::NotificationClient::spawn(
+                desktop_notifications,
+                shutdown.child_token(),
+                &tasks,
+            ),
+        )
+        .context(SpawnActivitySnafu)?,
+    );
+    let activity =
+        tauri::async_runtime::block_on(chimera_core::client::activity::ActivityLogClient::spawn(
+            chimera_core::client::activity::ActivityArgs {
+                shutdown: shutdown.child_token(),
+                events: Some(Arc::new(chimera_rpc::events::BusActivityEventSink::new(
+                    rpc_events.clone(),
+                ))),
+                notifications: Some(notifications.clone()),
+                notifications_enabled: true,
+            },
+            &tasks,
+        ))
+        .context(SpawnActivitySnafu)?;
     let stop_strategy = Arc::new(chimera_utils::process::AtomicStopStrategy::new(
         chimera_utils::process::StopStrategy::default(),
     ));
@@ -353,7 +383,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     );
     let service_ipc = chimera_ipc::client::Client::service_default();
     let span = tracing::info_span!("spawn_core_actors").entered();
-    let (control, core_v2, service, jobs, activity) = tauri::async_runtime::block_on(async {
+    let (control, core_v2, service, jobs) = tauri::async_runtime::block_on(async {
         owners.ensure_available()?;
         // This desktop executable implements windows_shutdown_helper_entry.
         let shutdown_helper = std::env::current_exe().context(LocateShutdownHelperSnafu)?;
@@ -370,6 +400,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
             Arc::new(crate::adapters::elevation::InteractiveElevationConsent),
         ));
         let started = start_runtime_owners(
+            &activity,
             owners,
             local,
             Arc::new(crate::core::service::control::HealthMonitorStopAdapter::new(adapter)),
@@ -384,8 +415,8 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         .await;
         // Chimera's executor also needs draining if any of the spawns failed.
         owners.core_executor = Some(control.clone());
-        let (core_v2, service, jobs, activity) = started?;
-        Ok::<_, Error>((control, core_v2, service, jobs, activity))
+        let (core_v2, service, jobs) = started?;
+        Ok::<_, Error>((control, core_v2, service, jobs))
     })?;
     drop(span);
     let service_commands: Arc<
@@ -685,12 +716,14 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     // Upstream consumers use the same Arc as the desktop compatibility adapter.
     app.manage(chimera_core::client::ChimeraClient::clone(&client));
     app.manage(client);
+    notifications.activate();
     owners.core = None;
     owners.core_executor = None;
     Ok(())
 }
 
 async fn start_runtime_owners(
+    activity: &chimera_core::client::activity::ActivityLogClient,
     owners: &mut StartupOwners,
     local: chimera_core::actor_v2::endpoint::EndpointHandle,
     process_control: Arc<dyn chimera_contracts::service::ServiceProcessControl>,
@@ -702,15 +735,11 @@ async fn start_runtime_owners(
         chimera_core::actor_v2::CoreClient,
         chimera_core::actor_v2::service_actor::ServiceClient,
         chimera_jobs::JobsClient,
-        chimera_core::client::activity::ActivityLogClient,
     ),
     Error,
 > {
     owners.ensure_available()?;
-    use chimera_core::client::activity::{ActivityLogClient, Producer};
-    let activity = ActivityLogClient::spawn_local(&owners.shutdown, &owners.tasks)
-        .await
-        .context(SpawnActivitySnafu)?;
+    use chimera_core::client::activity::Producer;
     let core = chimera_core::actor_v2::CoreClient::spawn_observed(
         local,
         Arc::new(activity.reporter(Producer::Core)),
@@ -737,7 +766,7 @@ async fn start_runtime_owners(
     )
     .await
     .context(StartJobsSnafu)?;
-    Ok((core, service, jobs, activity))
+    Ok((core, service, jobs))
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

@@ -422,21 +422,6 @@ impl ChimeraClient {
             &tasks,
         )
         .await?;
-        let mut application_settings = typed.application.subscribe_settings_changes();
-        let mode = activity.reporter(activity::Producer::Mode);
-        mode.service_mode(application_settings.borrow().enable_service_mode);
-        let settings_shutdown = shutdown.child_token();
-        tasks.spawn(async move {
-            loop {
-                tokio::select! {
-                ()=settings_shutdown.cancelled()=>break,
-                changed=application_settings.changed()=> {
-                if changed.is_err(){break;}
-                mode.service_mode(application_settings.borrow_and_update().enable_service_mode);
-                }
-                }
-            }
-        });
         let observers = composition::spawn_runtime_observers(
             activity.reporter(activity::Producer::Effects),
             logging,
@@ -497,6 +482,35 @@ impl ChimeraClient {
             &tasks,
         )
         .await?;
+        let mut application_settings = typed.application.subscribe_settings_changes();
+        let mode = activity.reporter(activity::Producer::Mode);
+        mode.service_mode(application_settings.borrow().enable_service_mode);
+        let preference = activity.clone();
+        preference.notifications(application_settings.borrow().enable_activity_notifications);
+        let settings_updater = owners.app_updater.clone();
+        let settings_shutdown = shutdown.child_token();
+        let installed_channel = bundle_metadata.release_channel;
+        tasks.spawn(async move {
+            loop {
+                tokio::select! {
+                    () = settings_shutdown.cancelled() => break,
+                    changed = application_settings.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                        let config = application_settings.borrow_and_update().clone();
+                        mode.service_mode(config.enable_service_mode);
+                        preference.notifications(config.enable_activity_notifications);
+                        settings_updater.configure(app_update::AppUpdateSettings {
+                            channel: config.release_channel.unwrap_or(installed_channel),
+                            sources: config.update_sources,
+                            auto_check: config.enable_auto_check_update,
+                            auto_download: config.enable_auto_download_update,
+                        });
+                    }
+                }
+            }
+        });
         let geo_index = GeoIndexClient::spawn(
             crate::geo::GeoIndexArgs {
                 source: geo_index,
@@ -1454,17 +1468,25 @@ impl ChimeraClient {
             .resolve(self.inner.application.snapshot().state.release_channel))
     }
 
-    pub fn configure_app_update(&self, config: &ChimeraAppConfig) {
-        let (Some(updater), Some(metadata)) = (&self.inner.app_updater, self.inner.bundle_metadata)
-        else {
-            return;
-        };
-        updater.configure(crate::client::app_update::AppUpdateSettings {
-            channel: config.release_channel.unwrap_or(metadata.release_channel),
-            sources: config.update_sources.clone(),
-            auto_check: config.enable_auto_check_update,
-            auto_download: config.enable_auto_download_update,
-        });
+    /// Dedicated host setting. General and system patches both reject this field.
+    pub async fn set_activity_notifications(
+        &self,
+        enabled: bool,
+    ) -> Result<chimera_runtime_values::runtime::MutationOutcome<()>> {
+        let outcome = self
+            .patch_app_config(chimera_config::application::ChimeraAppConfigPatch {
+                enable_activity_notifications: Some(enabled),
+                ..Default::default()
+            })
+            .await?;
+        self.inner.activity.notifications(
+            self.inner
+                .application
+                .snapshot()
+                .state
+                .enable_activity_notifications,
+        );
+        Ok(outcome)
     }
 
     pub fn get_clash_config(&self) -> Result<ClashConfig> {

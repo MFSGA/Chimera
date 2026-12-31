@@ -81,6 +81,8 @@ macro_rules! desktop_events {
             crate::client::event_sink::ConfigurationStatusSummaryChanged,
             crate::adapters::events::AppUpdateStateChanged,
             crate::adapters::events::SyncStatusChanged,
+            crate::adapters::events::ActivityChanged,
+            crate::adapters::events::ActivitySummaryChanged,
             crate::core::storage::StorageValueChangedEvent,
             crate::core::storage::StorageResyncEvent,
             crate::core::clash::ClashConnectionsEvent,
@@ -306,6 +308,7 @@ macro_rules! command_list {
             crate::ipc::system::os::open_that,
             crate::ipc::cleanup_processes,
             crate::ipc::get_server_port,
+
             crate::ipc::get_core_dir,
             crate::ipc::get_core_agent_skills,
             crate::ipc::get_core_agent_skills_summary,
@@ -400,6 +403,17 @@ pub(crate) fn build_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ))
         .events(desktop_events!())
         // Export the actual shared RPC wire contracts, without adding native commands.
+        .typ::<chimera_runtime_values::activity::ActivitySnapshot>()
+        .typ::<chimera_runtime_values::activity::ActivitySummary>()
+        .typ::<chimera_runtime_values::activity::ActionReceipt>()
+        .typ::<chimera_runtime_values::activity::ActionRequest>()
+        .typ::<chimera_runtime_values::activity::ActivityReceipt>()
+        .typ::<chimera_runtime_values::activity::ClearReceipt>()
+        .typ::<chimera_runtime_values::activity::ClearRequest>()
+        .typ::<chimera_runtime_values::activity::NoticeVersion>()
+        .typ::<chimera_runtime_values::activity::ReadThrough>()
+        .typ::<chimera_runtime_values::activity::RestoreReceipt>()
+        .typ::<chimera_runtime_values::activity::RestoreRequest>()
         .typ::<crate::ipc::system::os::NativeDialogKind>()
         .typ::<crate::ipc::system::os::NativeDialogButtons>()
         .typ::<crate::window::boot::WindowBoot>()

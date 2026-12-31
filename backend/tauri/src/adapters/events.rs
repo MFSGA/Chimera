@@ -59,3 +59,15 @@ mod tests {
 #[serde(transparent)]
 #[tauri_specta(event_name = "sync-status-changed-event")]
 pub struct SyncStatusChanged(pub chimera_runtime_values::sync::SyncStatus);
+
+/// Desktop-only changes, including private view state.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[serde(transparent)]
+#[tauri_specta(event_name = "activity-changed")]
+pub struct ActivityChanged(pub chimera_runtime_values::activity::ActivityDelta);
+
+/// Independent, system-only activity changes.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[serde(transparent)]
+#[tauri_specta(event_name = "activity-summary-changed")]
+pub struct ActivitySummaryChanged(pub chimera_runtime_values::activity::ActivitySummaryDelta);

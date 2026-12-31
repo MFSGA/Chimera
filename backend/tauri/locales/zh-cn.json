@@ -1,6 +1,18 @@
 {
   "_version": 1,
-  "activity": {"core_blocked":"当前内核未通过兼容性检查，请在设置中查看内核管理。"},
+  "activity": {
+    "core_blocked": "当前内核不可用，请从托盘打开“内核管理”进行修复。",
+    "core_stopped": "内核异常退出",
+    "unresponsive": "内核未响应",
+    "service_lost": "服务连接已断开",
+    "service_failed": "请检查系统服务",
+    "refresh_failed": "订阅刷新失败",
+    "proxy_failed": "请检查系统代理",
+    "sync_conflict": "请处理同步冲突",
+    "sync_failed": "同步失败",
+    "update_failed": "更新失败",
+    "task_finished": "任务已完成"
+  },
   "section": {
     "dashboard": "概览",
     "proxies": "代理",

@@ -211,6 +211,11 @@ pub struct ChimeraAppConfig {
     #[patch(attribute(specta(optional)))]
     pub enable_service_mode: bool,
 
+    /// Allow desktop activity reminders while the main window is hidden.
+    #[serde(default = "default_activity_notifications")]
+    #[patch(attribute(specta(optional)))]
+    pub enable_activity_notifications: bool,
+
     /// Device-local program selection; RPC writes require the desktop-only command.
     #[serde(default)]
     #[patch(attribute(specta(optional)))]
@@ -383,6 +388,7 @@ impl Default for ChimeraAppConfig {
             enable_memory_usage: true,
             lighten_animation_effects: false,
             enable_service_mode: false,
+            enable_activity_notifications: default_activity_notifications(),
             profile_file_opener: ProfileFileOpener::default(),
             enable_auto_launch: false,
             enable_silent_start: false,
@@ -425,6 +431,10 @@ impl Default for ChimeraAppConfig {
             window_type: WindowType::Legacy,
         }
     }
+}
+
+fn default_activity_notifications() -> bool {
+    true
 }
 
 #[cfg(test)]

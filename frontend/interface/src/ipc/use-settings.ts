@@ -10,6 +10,7 @@ import {
   type DnsKey,
 } from './bindings';
 import { CHIMERA_SETTING_QUERY_KEY, CLASH_SETTINGS_QUERY_KEY } from './consts';
+import { createCommandTransport } from './rpc-transport/command-transport';
 
 type ConfigPatchFn<TPatch> = (patch: TPatch) => Promise<unknown>;
 
@@ -117,3 +118,18 @@ export const useClashSetting = <
     K,
     ClearableClashField
   >(useClashSettings(), key);
+
+export function useActivityNotifications() {
+  const client = useQueryClient();
+  const { value } = useSetting('enable_activity_notifications');
+  const update = useMutation({
+    mutationFn: ({ enabled }: { enabled: boolean }) =>
+      createCommandTransport().invoke('set_activity_notifications', {
+        enabled,
+      }),
+    onSuccess: () =>
+      client.invalidateQueries({ queryKey: [CHIMERA_SETTING_QUERY_KEY] }),
+  });
+
+  return { value, update };
+}

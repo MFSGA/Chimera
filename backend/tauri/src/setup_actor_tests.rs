@@ -168,16 +168,22 @@ fn synchronous_tauri_setup_registers_service_drain_on_the_runtime() {
     let paths = super::tests::test_paths(&dir);
     let commands = Arc::new(Mutex::new(Vec::new()));
     let mut owners = super::StartupOwners::default();
-    let (_, service, jobs, _activity) =
-        tauri::async_runtime::block_on(super::start_runtime_owners(
-            &mut owners,
-            Arc::new(Endpoint(commands.clone())),
-            offline,
-            factory,
-            &paths,
-            chimera_core::client::jobs::capture(),
-        ))
-        .expect("all three startup owners run on Tauri's runtime");
+    let (_, service, jobs) = tauri::async_runtime::block_on(super::start_runtime_owners(
+        &tauri::async_runtime::block_on(
+            chimera_core::client::activity::ActivityLogClient::spawn_local(
+                &owners.shutdown,
+                &owners.tasks,
+            ),
+        )
+        .unwrap(),
+        &mut owners,
+        Arc::new(Endpoint(commands.clone())),
+        offline,
+        factory,
+        &paths,
+        chimera_core::client::jobs::capture(),
+    ))
+    .expect("all three startup owners run on Tauri's runtime");
     tauri::async_runtime::block_on(async {
         jobs.inspect().await.unwrap();
         assert!(commands.lock().unwrap().is_empty());
@@ -366,7 +372,13 @@ async fn actor_owners_follow_ref_spawn_order_and_drain_on_failed_setup() {
     let dir = tempfile::tempdir().unwrap();
     let paths = super::tests::test_paths(&dir);
     let commands = Arc::new(Mutex::new(Vec::new()));
-    let (core, service, jobs, _activity) = super::start_runtime_owners(
+    let (core, service, jobs) = super::start_runtime_owners(
+        &chimera_core::client::activity::ActivityLogClient::spawn_local(
+            &owners.shutdown,
+            &owners.tasks,
+        )
+        .await
+        .unwrap(),
         &mut owners,
         Arc::new(Endpoint(commands.clone())),
         offline.clone(),
@@ -395,6 +407,12 @@ async fn actor_owners_follow_ref_spawn_order_and_drain_on_failed_setup() {
     // A second startup would fork two routing authorities. Reject before
     // starting any second Service process adapter or endpoint.
     let duplicate = super::start_runtime_owners(
+        &chimera_core::client::activity::ActivityLogClient::spawn_local(
+            &owners.shutdown,
+            &owners.tasks,
+        )
+        .await
+        .unwrap(),
         &mut owners,
         Arc::new(Endpoint(commands.clone())),
         offline,
@@ -452,6 +470,12 @@ async fn routed_bootstrap_refuses_a_legacy_core_owner_without_probing_service() 
     let offline = Arc::new(OfflineService::default());
     let commands = Arc::new(Mutex::new(Vec::new()));
     let result = super::start_runtime_owners(
+        &chimera_core::client::activity::ActivityLogClient::spawn_local(
+            &owners.shutdown,
+            &owners.tasks,
+        )
+        .await
+        .unwrap(),
         &mut owners,
         Arc::new(Endpoint(commands.clone())),
         offline.clone(),

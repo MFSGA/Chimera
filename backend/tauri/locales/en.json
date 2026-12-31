@@ -1,6 +1,18 @@
 {
   "_version": 1,
-  "activity": {"core_blocked":"The selected core did not pass the compatibility check. Check the core manager in Settings."},
+  "activity": {
+    "core_blocked": "The selected core is unavailable. Open Manage cores from the tray to repair it.",
+    "core_stopped": "The core stopped unexpectedly",
+    "unresponsive": "The core is unresponsive",
+    "service_lost": "Lost connection to the service",
+    "service_failed": "Check the system service",
+    "refresh_failed": "Subscription refresh failed",
+    "proxy_failed": "Check the system proxy",
+    "sync_conflict": "Resolve sync conflicts",
+    "sync_failed": "Sync failed",
+    "update_failed": "Update failed",
+    "task_finished": "Task completed"
+  },
   "section": {
     "dashboard": "Dashboard",
     "proxies": "Proxies",

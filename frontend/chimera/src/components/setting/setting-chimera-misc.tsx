@@ -1,4 +1,6 @@
 import {
+  isTauri,
+  useActivityNotifications,
   useClashSetting,
   useSetting,
   type LoggingLevel_Serialize,
@@ -97,6 +99,23 @@ const BreakWhenModeChange = () => {
   );
 };
 
+const ActivityNotificationPreference = () => {
+  const { value, update } = useActivityNotifications();
+  return (
+    <>
+      <SwitchItem
+        label={m.settings_chimera_activity_notifications()}
+        checked={value ?? false}
+        disabled={value === undefined || update.isPending}
+        onChange={() => update.mutate({ enabled: !value })}
+      />
+      {update.isError && (
+        <p role="alert">{m.settings_chimera_activity_notifications_failed()}</p>
+      )}
+    </>
+  );
+};
+
 const TrayProxiesSelector = () => {
   const { value, upsert } = useSetting('tray_selector_mode');
 
@@ -148,6 +167,7 @@ export const SettingChimeraMisc = () => {
         <AppLogLevel />
 
         <TrayProxiesSelector />
+        {isTauri() && <ActivityNotificationPreference />}
 
         <BreakWhenProxyChange />
 

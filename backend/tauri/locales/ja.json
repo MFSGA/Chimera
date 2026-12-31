@@ -1,6 +1,18 @@
 {
   "_version": 1,
-  "activity": {"core_blocked":"コアの互換性チェックに合格しませんでした。設定のコア管理を確認してください。"},
+  "activity": {
+    "core_blocked": "選択中のコアを使用できません。トレイからコア管理を開いて修復してください。",
+    "core_stopped": "コアが異常終了しました",
+    "unresponsive": "コアが応答していません",
+    "service_lost": "サービスへの接続が切れました",
+    "service_failed": "システムサービスを確認してください",
+    "refresh_failed": "サブスクリプションの更新に失敗しました",
+    "proxy_failed": "システムプロキシを確認してください",
+    "sync_conflict": "同期の競合を解決してください",
+    "sync_failed": "同期に失敗しました",
+    "update_failed": "更新に失敗しました",
+    "task_finished": "タスクが完了しました"
+  },
   "section": {
     "dashboard": "概要",
     "proxies": "プロキシ",

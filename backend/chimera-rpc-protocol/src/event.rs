@@ -21,6 +21,8 @@ pub enum EventName {
     ServiceStatusSummaryChanged,
     StateChanged,
     SyncStatusChanged,
+    ActivityChanged,
+    ActivitySummaryChanged,
     StorageResync,
     StorageValueChanged,
     DetachedSectionsChanged,
@@ -29,7 +31,7 @@ pub enum EventName {
 
 impl EventName {
     /// All shared identities in desktop bridge registration order.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::AppUpdateStateChanged,
         Self::AppUpdateSummaryChanged,
         Self::ClashWs,
@@ -48,6 +50,8 @@ impl EventName {
         Self::ServiceStatusSummaryChanged,
         Self::CoreLogsSummaryChanged,
         Self::SyncStatusChanged,
+        Self::ActivityChanged,
+        Self::ActivitySummaryChanged,
     ];
 
     /// The existing event name used on every frontend transport.
@@ -66,6 +70,8 @@ impl EventName {
             Self::ServiceStatusChanged => "service-status-changed-event",
             Self::ServiceStatusSummaryChanged => "service-status-summary-changed-event",
             Self::StateChanged => "state-changed-event",
+            Self::ActivityChanged => "activity-changed",
+            Self::ActivitySummaryChanged => "activity-summary-changed",
             Self::SyncStatusChanged => "sync-status-changed-event",
             Self::StorageResync => "storage-resync-event",
             Self::StorageValueChanged => "storage-value-changed-event",
@@ -173,6 +179,7 @@ mod tests {
                 "storage-value-changed-event",
                 "window-message-event",
                 "sync-status-changed-event",
+                "activity-changed",
             ]
         );
         assert_eq!(
@@ -197,7 +204,9 @@ mod tests {
         assert!(!http.contains(&"scheme-request-received-event"));
         assert!(!http.contains(&"sync-status-changed-event"));
         assert!(!http.contains(&"detached-sections-changed-event"));
-        assert_eq!(http.len(), EventName::ALL.len() - 4);
+        assert!(!http.contains(&"activity-changed"));
+        assert!(http.contains(&"activity-summary-changed"));
+        assert_eq!(http.len(), EventName::ALL.len() - 5);
 
         let local = by_target(RpcTarget::Local);
         assert_eq!(

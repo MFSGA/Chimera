@@ -1,6 +1,18 @@
 {
   "_version": 1,
-  "activity": {"core_blocked":"目前的核心未通過相容性檢查，請在設定中查看核心管理。"},
+  "activity": {
+    "core_blocked": "目前的核心無法使用，請從系統匣開啟「核心管理」進行修復。",
+    "core_stopped": "核心異常結束",
+    "unresponsive": "核心沒有回應",
+    "service_lost": "服務連線已中斷",
+    "service_failed": "請檢查系統服務",
+    "refresh_failed": "訂閱重新整理失敗",
+    "proxy_failed": "請檢查系統代理",
+    "sync_conflict": "請處理同步衝突",
+    "sync_failed": "同步失敗",
+    "update_failed": "更新失敗",
+    "task_finished": "工作已完成"
+  },
   "section": {
     "dashboard": "儀表板",
     "proxies": "Proxy",

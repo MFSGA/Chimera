@@ -1156,6 +1156,12 @@ mod tests {
         let mut cases = vec![
             // Runtime build inputs.
             AppCase {
+                field: "enable_activity_notifications",
+                mutate: |app| app.enable_activity_notifications = false,
+                impact: false,
+                owners: &[],
+            },
+            AppCase {
                 field: "enable_service_mode",
                 mutate: |app| app.enable_service_mode = true,
                 impact: true,

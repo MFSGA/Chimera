@@ -1,4 +1,8 @@
 {
+  "settings_chimera_activity_notifications": "창이 숨겨져 있을 때 시스템 알림 보내기",
+  "settings_chimera_activity_notifications_description": "창을 최소화한 경우에도 알립니다. 시스템 설정에서 알림을 허용하세요. Windows 포터블 버전에서는 지원하지 않습니다.",
+  "settings_chimera_activity_notifications_failed": "알림 설정을 저장하지 못했습니다. 다시 시도하세요.",
+  "settings_chimera_notifications": "알림",
   "language": "한국어",
   "first_run_notice_title": "이용 안내",
   "first_run_notice_lead": "Clash Chimera를 사용하기 전에 아래 내용을 확인해 주세요.",

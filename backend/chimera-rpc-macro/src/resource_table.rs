@@ -1150,8 +1150,11 @@ fn export_new_shared_rpc_command() {
     let anchor = catalog
         .rfind(&namespace)
         .or_else(|| {
-            // The first new submodule during the settings migration shares
-            // the existing Settings resource. Never create a new root here.
+            // Only extend reviewed namespaces under the existing System and
+            // Settings resources. Never create a new root here.
+            if declaration.namespace.join(".") == "system.activity" {
+                return catalog.rfind("namespace : \"system.core\" ,");
+            }
             (declaration.namespace.join(".") == "settings.first_run")
                 .then(|| catalog.rfind("namespace : \"settings.app\" ,"))
                 .flatten()

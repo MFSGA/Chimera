@@ -1,4 +1,8 @@
 {
+  "settings_chimera_activity_notifications": "視窗隱藏時傳送系統通知",
+  "settings_chimera_activity_notifications_description": "視窗最小化時也會提醒。請在系統設定中允許通知。Windows 可攜版不支援此功能。",
+  "settings_chimera_activity_notifications_failed": "無法儲存通知設定，請再試一次。",
+  "settings_chimera_notifications": "通知",
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "language": "繁體中文",
   "navbar_label_dashboard": "概覽",

@@ -194,8 +194,17 @@ fn linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known
         .filter(|c| c.handler.is_some())
         .map(|c| c.metadata.name)
         .collect();
-    assert_eq!(linked.len(), 150);
+    assert_eq!(linked.len(), 159);
     for name in [
+        "get_activity",
+        "get_activity_summary",
+        "mark_activity_read",
+        "dismiss_notice",
+        "clear_activity_history",
+        "restore_activity_history",
+        "cancel_task",
+        "retry_task",
+        "set_activity_notifications",
         "activate_profile",
         "clash_api_delete_connections",
         "clash_api_flush_dns_cache",

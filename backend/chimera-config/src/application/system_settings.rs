@@ -57,6 +57,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             enable_memory_usage,
             lighten_animation_effects,
             enable_service_mode,
+            enable_activity_notifications,
             profile_file_opener,
             enable_auto_launch,
             enable_silent_start,
@@ -107,6 +108,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             remote_access,
             hotkeys,
             enable_service_mode,
+            enable_activity_notifications,
             profile_file_opener,
             core,
             first_run,
@@ -231,7 +233,9 @@ mod tests {
         fields.extend([
             ("hotkeys", json!([])),
             ("enable_service_mode", json!(false)),
+            ("enable_activity_notifications", json!(false)),
             ("enable_service_mode", json!(true)),
+            ("enable_activity_notifications", json!(true)),
             (
                 "profile_file_opener",
                 json!({"type": "custom", "path": "editor"}),
@@ -253,9 +257,10 @@ mod tests {
         fields
     }
 
-    const REFUSED: [&str; 41] = [
+    const REFUSED: [&str; 42] = [
         "hotkeys",
         "enable_service_mode",
+        "enable_activity_notifications",
         "profile_file_opener",
         "core",
         "first_run",
@@ -407,9 +412,10 @@ mod tests {
     /// the serialized default config, so a newly added field takes part automatically.
     #[test]
     fn every_config_field_has_exactly_one_request_type() {
-        const DEDICATED: [&str; 8] = [
+        const DEDICATED: [&str; 9] = [
             "hotkeys",
             "enable_service_mode",
+            "enable_activity_notifications",
             "remote_access",
             "core",
             "first_run",

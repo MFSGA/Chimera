@@ -100,6 +100,7 @@ impl TryFrom<ChimeraAppConfigPatch> for ApplicationPreferencesPatch {
             enable_memory_usage,
             lighten_animation_effects,
             enable_service_mode,
+            enable_activity_notifications,
             profile_file_opener,
             enable_auto_launch,
             enable_silent_start,
@@ -149,6 +150,7 @@ impl TryFrom<ChimeraAppConfigPatch> for ApplicationPreferencesPatch {
             "preferences";
             hotkeys,
             enable_service_mode,
+            enable_activity_notifications,
             profile_file_opener,
             core,
             first_run,
@@ -290,6 +292,7 @@ impl From<ApplicationPreferencesPatch> for ChimeraAppConfigPatch {
 
             // Other classes are never written from here.
             enable_service_mode: None,
+            enable_activity_notifications: None,
             profile_file_opener: None,
             enable_auto_launch: None,
             enable_system_proxy: None,
@@ -338,6 +341,10 @@ mod tests {
                 vec![json!([]), json!(["open_or_close_dashboard,Ctrl+Q"])],
             ),
             ("enable_service_mode", vec![json!(false), json!(true)]),
+            (
+                "enable_activity_notifications",
+                vec![json!(false), json!(true)],
+            ),
             (
                 "profile_file_opener",
                 vec![

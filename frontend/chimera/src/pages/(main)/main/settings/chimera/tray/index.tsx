@@ -1,5 +1,6 @@
 import { isTauri, useSetting } from '@chimera/interface';
 import { createFileRoute } from '@tanstack/react-router';
+import { RequireCapability } from '@/components/auth/capabilities';
 import { ProviderCapabilities } from '@/components/auth/provider-capabilities';
 import { ReadOnlyScope } from '@/components/auth/read-only-scope';
 import { PageTitle } from '@/components/page-title';
@@ -8,6 +9,7 @@ import { isMacOS, OS } from '@/consts';
 import { m } from '@/paraglide/messages';
 import { SettingsGroup, SettingsLabel } from '../../_modules/settings-card';
 import { SettingsLinkRow } from '../../_modules/settings-link-row';
+import ActivityNotificationSwitch from './_modules/activity-notification-switch';
 import {
   SectionOpenDefaultRow,
   SectionOpenPagesEntry,
@@ -73,6 +75,14 @@ function RouteComponent() {
             </div>
           </div>
         </ReadOnlyScope>
+        <RequireCapability command="set_activity_notifications">
+          <div className="px-4 pb-4">
+            <SettingsLabel>{m.settings_chimera_notifications()}</SettingsLabel>
+            <SettingsGroup>
+              <ActivityNotificationSwitch />
+            </SettingsGroup>
+          </div>
+        </RequireCapability>
       </ProviderCapabilities>
     </>
   );
