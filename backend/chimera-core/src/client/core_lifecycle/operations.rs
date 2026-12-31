@@ -15,12 +15,12 @@ impl CoreLifecycleWorkflow {
         &self,
         target: chimera_config::application::ClashCore,
     ) -> anyhow::Result<Arc<crate::actor_v2::intent::RuntimeIntent>> {
-        let mut candidate = self.application.get_typed();
+        let mut candidate = self.application.snapshot().state;
         candidate.core = target;
         self.checked_gate
             .get()
             .ok_or_else(|| anyhow::anyhow!("runtime preparation unavailable"))?
-            .replacement_intent(candidate, self.clash.get()?)
+            .replacement_intent(candidate, self.clash.snapshot().state)
             .await
     }
 
@@ -175,8 +175,8 @@ impl CoreLifecycleWorkflow {
         // Isolated legacy workflow tests have no canonical runtime session.
         crate::client::reconciler::legacy_check::check_domain_candidate(
             self.core.as_ref(),
-            self.application.get_typed(),
-            self.clash.get()?,
+            self.application.snapshot().state,
+            self.clash.snapshot().state,
             self.profiles
                 .as_ref()
                 .expect("checked Profiles availability"),
@@ -199,7 +199,7 @@ impl CoreLifecycleWorkflow {
             self.allow_legacy_fixture,
             "legacy application apply is only available to isolated fixtures"
         );
-        let clash = self.clash.get()?;
+        let clash = self.clash.snapshot().state;
         let Some(_profiles) = &self.profiles else {
             let target_core = app.core;
             let run_type = RunType::classify(app.enable_service_mode, service_connected);
@@ -462,8 +462,8 @@ impl crate::client::reconciler::application_workflow::ProfileRuntime for CoreLif
         staged_content: std::collections::BTreeMap<String, String>,
     ) -> anyhow::Result<crate::client::reconciler::inputs::RuntimeInputs> {
         self.capture_profile_inputs_for(
-            self.application.get_typed(),
-            self.clash.get()?,
+            self.application.snapshot().state,
+            self.clash.snapshot().state,
             profiles,
             staged_content,
         )

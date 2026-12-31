@@ -67,7 +67,7 @@ impl crate::state::mutation::RuntimeGate for CandidateCheck {
         };
         check_domain_candidate(
             self.core.as_ref(),
-            self.application.get_typed(),
+            self.application.snapshot().state,
             clash,
             &self.profiles,
             Some(&self.profile_content),

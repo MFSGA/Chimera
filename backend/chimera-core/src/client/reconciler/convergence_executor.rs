@@ -71,8 +71,8 @@ impl CoreLifecycleWorkflow {
         if self.retry_pending_product(trigger).await? {
             return Ok(());
         }
-        let clash = self.clash.get()?;
-        let app = self.application.get_typed();
+        let clash = self.clash.snapshot().state;
+        let app = self.application.snapshot().state;
         let target_core = app.core;
         if let Some(before) = self.convergence_profiles_version() {
             // Capture both the authoritative committed document and its managed
@@ -241,7 +241,10 @@ impl CoreLifecycleWorkflow {
         expected_digest: &str,
     ) -> anyhow::Result<()> {
         let inputs = self
-            .capture_committed_profile_inputs_for(self.application.get_typed(), self.clash.get()?)
+            .capture_committed_profile_inputs_for(
+                self.application.snapshot().state,
+                self.clash.snapshot().state,
+            )
             .await?;
         if inputs.checked_target_key()? != expected_digest {
             return Ok(());
@@ -375,7 +378,7 @@ impl CoreLifecycleWorkflow {
         let local = self
             .startup_reconcile_application_after_service_release(
                 operation_id,
-                self.application.get_typed(),
+                self.application.snapshot().state,
                 Some(target),
             )
             .await;

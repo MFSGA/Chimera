@@ -81,11 +81,8 @@ impl SourceVersions {
         profiles_version: Option<u64>,
     ) -> Self {
         let mut versions = Self::default();
-        versions.observe(
-            SourceDomain::Application,
-            application.committed_runtime_source().1,
-        );
-        versions.observe(SourceDomain::Clash, clash.committed_runtime_source().1);
+        versions.observe(SourceDomain::Application, application.snapshot().version);
+        versions.observe(SourceDomain::Clash, clash.snapshot().version);
         if let Some(version) = profiles_version {
             versions.observe(SourceDomain::Profiles, version);
         }

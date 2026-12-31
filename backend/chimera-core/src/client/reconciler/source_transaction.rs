@@ -162,8 +162,8 @@ impl CoreLifecycleWorkflow {
         &self,
         profiles: Option<&Arc<chimera_config::profile::Profiles>>,
     ) -> anyhow::Result<String> {
-        let app = self.application.get_typed();
-        let clash = self.clash.get()?;
+        let app = self.application.snapshot().state;
+        let clash = self.clash.snapshot().state;
         let app_target = crate::state::mutation::impact::application_target(&app)
             .ok_or_else(|| anyhow::anyhow!("application runtime identity cannot be serialized"))?;
         let clash_target = crate::state::mutation::impact::clash_target(&clash)
@@ -264,8 +264,8 @@ impl CoreLifecycleWorkflow {
         if self.profiles.is_some() {
             return self
                 .capture_committed_profile_inputs_for(
-                    self.application.get_typed(),
-                    self.clash.get()?,
+                    self.application.snapshot().state,
+                    self.clash.snapshot().state,
                 )
                 .await?
                 .checked_target_key();
@@ -278,8 +278,8 @@ impl CoreLifecycleWorkflow {
         profiles: Arc<chimera_config::profile::Profiles>,
         staged_content: std::collections::BTreeMap<String, String>,
     ) -> anyhow::Result<()> {
-        let clash = self.clash.get()?;
-        let app = self.application.get_typed();
+        let clash = self.clash.snapshot().state;
+        let app = self.application.snapshot().state;
         let (target, app, clash, profiles, staged_content) = self
             .capture_reconcile_target(app, clash, profiles, staged_content)
             .await?;

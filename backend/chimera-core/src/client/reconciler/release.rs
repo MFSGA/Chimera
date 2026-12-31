@@ -338,7 +338,7 @@ use crate::client::core_lifecycle::{CoreLifecycleWorkflow, status::RunType};
 pub async fn service_release_observation(
     state: &CoreLifecycleWorkflow,
 ) -> crate::client::reconciler::release::ReleaseObservation {
-    if state.application.get_typed().enable_service_mode {
+    if state.application.snapshot().state.enable_service_mode {
         return ReleaseObservation::Cleared;
     }
     let Ok(core) = state.core.status().await else {

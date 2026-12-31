@@ -31,7 +31,7 @@ impl CoreUpgradeGate {
             .clone()
             .try_write_owned()
             .map_err(|_| BlockReason::Busy)?;
-        let app = self.application.get_typed();
+        let app = self.application.snapshot().state;
         let core = app.core;
         let resolved = reader.resolve(core).await?;
         // Only the default core is guaranteed to be included in every future bundle.

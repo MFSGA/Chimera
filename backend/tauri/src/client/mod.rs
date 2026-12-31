@@ -588,7 +588,7 @@ impl ChimeraClient {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let effects = {
             let initial = effects::plan::ApplicationEffectInputs::project(
-                &typed.application.get_typed(),
+                &typed.application.snapshot().state,
                 &typed
                     .clash_config
                     .get()

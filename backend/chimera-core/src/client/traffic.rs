@@ -39,7 +39,7 @@ impl SettingsRetention {
 
 impl RetentionPolicy for SettingsRetention {
     fn retention(&self) -> Option<Duration> {
-        self.0.get_typed().traffic_retention.duration()
+        self.0.snapshot().state.traffic_retention.duration()
     }
 }
 
@@ -75,8 +75,8 @@ impl LocalSourceCache {
 
     pub fn source_versions(&self) -> (u64, u64) {
         (
-            self.application.committed_runtime_source().1,
-            self.clash.committed_runtime_source().1,
+            self.application.snapshot().version,
+            self.clash.snapshot().version,
         )
     }
 
@@ -84,8 +84,12 @@ impl LocalSourceCache {
     /// capture settings have not advanced while its network IO was pending.
     /// Parse by family rather than trusting remote echo text.
     pub fn set(&self, result: &DirectEgress, started_at: (u64, u64)) {
-        let (app, app_version) = self.application.committed_runtime_source();
-        let (clash, clash_version) = self.clash.committed_runtime_source();
+        let app = self.application.snapshot();
+        let app_version = app.version;
+        let app = app.state;
+        let clash = self.clash.snapshot();
+        let clash_version = clash.version;
+        let clash = clash.state;
         let observed =
             if (app_version, clash_version) == started_at && blocked(&app, &clash).is_none() {
                 match result {
@@ -110,8 +114,12 @@ impl LocalSourceLocation for LocalSourceCache {
         // A source ceases to be authoritative when consent, TUN, transparent
         // capture or *any* committed setting has changed since the probe.
         // Fail closed until another explicitly requested direct-egress probe.
-        let (app, app_version) = self.application.committed_runtime_source();
-        let (clash, clash_version) = self.clash.committed_runtime_source();
+        let app = self.application.snapshot();
+        let app_version = app.version;
+        let app = app.state;
+        let clash = self.clash.snapshot();
+        let clash_version = clash.version;
+        let clash = clash.state;
         if blocked(&app, &clash).is_some() {
             return LocalSourceIps::default();
         }
@@ -125,23 +133,26 @@ impl LocalSourceLocation for LocalSourceCache {
 
 impl chimera_contracts::net::ProbePermission for LocalSourceCache {
     fn allows_stun(&self, server: &chimera_config::application::StunServer) -> bool {
-        let (app, _) = self.application.committed_runtime_source();
-        let (clash, _) = self.clash.committed_runtime_source();
+        let app = self.application.snapshot().state;
+        let clash = self.clash.snapshot().state;
         blocked(&app, &clash).is_none() && server.enabled && app.stun_servers.contains(server)
     }
     fn allows_lookup(&self, provider: chimera_config::application::IpLookupProvider) -> bool {
-        let (app, _) = self.application.committed_runtime_source();
-        let (clash, _) = self.clash.committed_runtime_source();
+        let app = self.application.snapshot().state;
+        let clash = self.clash.snapshot().state;
         blocked(&app, &clash).is_none() && app.ip_lookup_providers.contains(&provider)
     }
 }
 impl LocalSourceCache {
     pub fn blocked(&self) -> Option<DirectEgress> {
-        blocked(&self.application.get_typed(), &self.clash.get_typed())
+        blocked(
+            &self.application.snapshot().state,
+            &self.clash.snapshot().state,
+        )
     }
     pub fn probe_sources(self: &Arc<Self>) -> chimera_contracts::net::ProbeSources {
         chimera_contracts::net::ProbeSources::from_config(
-            &self.application.get_typed(),
+            &self.application.snapshot().state,
             self.clone(),
         )
     }

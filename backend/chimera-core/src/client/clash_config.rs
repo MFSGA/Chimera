@@ -103,7 +103,7 @@ impl ClashConfigClient {
             }),
         };
         bridge
-            .prepare(&client.get_typed())
+            .prepare(&client.snapshot().state)
             .context("failed to prepare loaded clash legacy mirror")?
             .apply();
         Ok(client)
@@ -129,19 +129,7 @@ impl ClashConfigClient {
         }
     }
 
-    /// Read the immutable committed config+version pair without a writer
-    /// Actor RPC; a queued source mutation may be awaiting CoreLifecycle.
-    pub fn committed_runtime_source(&self) -> (ClashConfig, u64) {
-        match self.state.as_ref() {
-            ClashConfigStateBackend::Actor { snapshot, .. } => {
-                let observed = snapshot.load();
-                (observed.state.clone(), *observed.version)
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            ClashConfigStateBackend::Static { state } => state.read().clone(),
-        }
-    }
-
+    #[cfg(any(test, feature = "test-support"))]
     pub fn get_typed(&self) -> ClashConfig {
         match self.state.as_ref() {
             ClashConfigStateBackend::Actor { snapshot, .. } => snapshot.load().state.clone(),
@@ -151,7 +139,7 @@ impl ClashConfigClient {
     }
 
     pub fn get(&self) -> Result<ClashConfig> {
-        Ok(self.get_typed())
+        Ok(self.snapshot().state)
     }
 
     pub fn snapshot(&self) -> ClashConfigSnapshot {

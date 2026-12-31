@@ -12,7 +12,7 @@ impl CoreLifecycleWorkflow {
         self.recovery.lock().suppress();
         transition.uninstall_daemon().await?;
         transition.confirm_stopped().await?;
-        let app = self.application.get_typed();
+        let app = self.application.snapshot().state;
         if !app.enable_service_mode || self.progress.lock().stopped(&app) {
             return Ok(());
         }
@@ -44,7 +44,7 @@ impl CoreLifecycleWorkflow {
             transition.start_daemon().await?;
         }
         self.recovery.lock().rearm();
-        let app = self.application.get_typed();
+        let app = self.application.snapshot().state;
         if !app.enable_service_mode {
             return Ok(());
         }
@@ -78,7 +78,7 @@ impl CoreLifecycleWorkflow {
         self.recovery.lock().suppress();
         transition.stop_daemon().await?;
         transition.confirm_stopped().await?;
-        let app = self.application.get_typed();
+        let app = self.application.snapshot().state;
         if !app.enable_service_mode || self.progress.lock().stopped(&app) {
             return Ok(());
         }

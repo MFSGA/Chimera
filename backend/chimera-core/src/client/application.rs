@@ -183,20 +183,6 @@ impl ApplicationClient {
         }
     }
 
-    /// Read the source document and its monotonic version from one committed
-    /// snapshot without messaging the writer Actor. A Core apply that calls
-    /// back into a writer waiting for the lifecycle mailbox can deadlock.
-    pub fn committed_runtime_source(&self) -> (ChimeraAppConfig, u64) {
-        match self.inner.as_ref() {
-            ApplicationClientInner::Actor { snapshot, .. } => {
-                let observed = snapshot.load();
-                (observed.state.clone(), *observed.version)
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            ApplicationClientInner::Static { state, .. } => state.read().clone(),
-        }
-    }
-
     pub(crate) fn service_mode(&self) -> bool {
         match self.inner.as_ref() {
             ApplicationClientInner::Actor { snapshot, .. } => {
@@ -207,6 +193,7 @@ impl ApplicationClient {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn get_typed(&self) -> ChimeraAppConfig {
         match self.inner.as_ref() {
             ApplicationClientInner::Actor { snapshot, .. } => snapshot.load().state.clone(),

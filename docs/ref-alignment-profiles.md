@@ -1065,3 +1065,12 @@ The round touched 108 production function bodies under that comparison. Eleven m
 Move checked submission out of the Tauri CoreLifecyclePort override. Use the same actor_v2/facade::CoreFacade terminal as ref core_lifecycle/workflow::submit_runtime. Keep the registry because the desktop caller may cancel while the operation is still running. Record uncertainty in the admitted task. Split diagnostics out of the timed mutation and confirm the status, topology and applied revision before publishing. A slow effective-config request must not exhaust the mutation budget. No new synthetic candidate file for the checked route. Preserve held-file validation for fixture Profile Try and use the existing host for cleanup after recovery. Production profile edits already go through the checked source inbox. The inline endpoint remains for the older committed-source path until all such callers submit a prepared product.
 
 No IPC, user data, installed services, network or brand changes. Revert this batch together. A new permission or data migration needs review. Independent review identified the timeout and cancellation windows, both corrected before commit. Native and all-feature test builds and 17 focused facade, candidate and direct endpoint tests passed. These tests do not run a live Service.
+
+### Committed reads after Core submission (L2, ref 14b32ed5)
+
+Follow client/{application,clash_config,session_state} snapshot reads through
+reconciler, Core lifecycle, traffic and desktop callers. Read document and
+version together. Remove the tuple accessor and confine typed shortcuts to
+fixtures. The actor and static fixture share the same snapshot API. No change
+to IPC, storage or branding. Both locked offline chimera library and all-feature
+test target checks compiled. Revert this batch to restore the separate readers.

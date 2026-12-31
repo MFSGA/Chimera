@@ -86,12 +86,13 @@ impl SessionStateClient {
             }),
         };
         bridge
-            .prepare(&client.get_typed())
+            .prepare(&client.snapshot().state)
             .context("failed to prepare loaded session legacy mirror")?
             .apply();
         Ok(client)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn get_typed(&self) -> PersistentState {
         match self.inner.as_ref() {
             SessionStateClientInner::Actor { snapshot, .. } => snapshot.load().state.clone(),
@@ -343,7 +344,7 @@ use chimera_config::state::AppUpdateCheckState;
 #[async_trait::async_trait]
 impl super::app_update::CheckStore for SessionStateClient {
     fn load(&self) -> AppUpdateCheckState {
-        self.get_typed().app_update
+        self.snapshot().state.app_update
     }
 
     async fn save(&self, check: AppUpdateCheckState) -> anyhow::Result<()> {

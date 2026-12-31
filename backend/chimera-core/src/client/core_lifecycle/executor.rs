@@ -30,7 +30,7 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
     // Reference's explicit interruption does not invalidate a confirmed
     // runtime selection or start another apply/recovery round.
     if let Command::InterruptConnections { reply } = command {
-        let failure = if host.clash.get()?.break_connection.on_mode_change {
+        let failure = if host.clash.snapshot().state.break_connection.on_mode_change {
             crate::client::reconciler::apply::CheckedConnectionEffect {
                 change: crate::client::reconciler::committed::SelectionChange::Mode,
                 replaced: Some(false),
@@ -129,7 +129,7 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
             }),
         Command::ReplaceCoreBinary(artifact, _lease) => {
             use super::workflow::RestartIntent;
-            let desired_core = host.application.get_typed().core;
+            let desired_core = host.application.snapshot().state.core;
             let restart = host.replace_binary(&artifact).await?;
             if restart == RestartIntent::Owed {
                 host.progress.lock().binary_restart = true;

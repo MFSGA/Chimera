@@ -104,7 +104,13 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
         myself: ActorRef<Self::Msg>,
         args: Self::Arguments,
     ) -> Result<Self::State, ActorProcessingErr> {
-        let initial_app = args.workflow.lifecycle().as_ref().application.get_typed();
+        let initial_app = args
+            .workflow
+            .lifecycle()
+            .as_ref()
+            .application
+            .snapshot()
+            .state;
         let initial_run = match initial_app.core_run_intent {
             chimera_config::application::CoreRunIntent::Running => RunIntent::Running,
             chimera_config::application::CoreRunIntent::Stopped => RunIntent::Stopped,
@@ -283,7 +289,8 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                         lifecycle
                             .as_ref()
                             .application
-                            .get_typed()
+                            .snapshot()
+                            .state
                             .enable_service_mode,
                     );
                     state.runtime.observe_round_connection(&round);

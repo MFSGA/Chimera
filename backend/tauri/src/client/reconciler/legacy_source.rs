@@ -12,11 +12,11 @@ impl CoreLifecycleWorkflow {
             return self.core.change_core(core).await;
         };
 
-        let previous_app = self.application.get_typed();
+        let previous_app = self.application.snapshot().state;
         let mut candidate_app = previous_app.clone();
         candidate_app.core = core;
         let profile_snapshot = Arc::new(profiles.load().state.clone());
-        let clash = self.clash.get()?;
+        let clash = self.clash.snapshot().state;
         let (candidate_target, candidate_app, candidate_clash, candidate_profiles, staged_content) =
             self.capture_reconcile_target(
                 candidate_app,

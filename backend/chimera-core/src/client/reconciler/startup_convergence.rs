@@ -82,9 +82,9 @@ impl CoreLifecycleWorkflow {
         }
         let selected_host = crate::client::reconciler::proof::host_for(observed.run_type);
         let result = async {
-            let clash = self.clash.get()?;
+            let clash = self.clash.snapshot().state;
             let (target, inputs) = self
-                .capture_target(self.application.get_typed(), clash)
+                .capture_target(self.application.snapshot().state, clash)
                 .await?;
             if !same_core_status(observed, &self.core.as_ref().status().await?) {
                 return Err(
@@ -161,7 +161,7 @@ impl CoreLifecycleWorkflow {
         {
             return Err(CommittedTargetAdvanced.into());
         }
-        let clash = self.clash.get()?;
+        let clash = self.clash.snapshot().state;
         if self.allow_legacy_fixture && self.profiles.is_none() {
             if let Some(target) = expected_target {
                 self.progress

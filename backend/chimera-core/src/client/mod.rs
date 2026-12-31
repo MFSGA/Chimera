@@ -454,7 +454,7 @@ impl ChimeraClient {
         let observers = composition::spawn_runtime_observers(
             activity.reporter(activity::Producer::Effects),
             logging,
-            &typed.application.get_typed(),
+            &typed.application.snapshot().state,
             &typed.clash_config.get()?,
             core_v2.clone(),
             shutdown.clone(),
@@ -504,7 +504,7 @@ impl ChimeraClient {
             Arc::new(typed.session_state.clone()),
             activity.reporter(activity::Producer::AppUpdate),
             core_v2.clone(),
-            &typed.application.get_typed(),
+            &typed.application.snapshot().state,
             bundle_metadata.clone(),
             app_update_backend,
             app_update_events,

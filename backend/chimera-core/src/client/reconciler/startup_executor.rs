@@ -24,7 +24,7 @@ impl CoreLifecycleWorkflow {
         let lifecycle = self;
         let core = lifecycle.core.as_ref();
         self.mark_owner_unproven();
-        let app = lifecycle.application.get_typed();
+        let app = lifecycle.application.snapshot().state;
         let current = match core.status().await {
             Ok(current) => current,
             Err(error) => {
@@ -624,7 +624,7 @@ impl CoreLifecycleWorkflow {
             lifecycle
                 .startup_reconcile_application(
                     operation_id,
-                    lifecycle.application.get_typed(),
+                    lifecycle.application.snapshot().state,
                     desired == ExecutionHost::Service,
                 )
                 .await
@@ -680,7 +680,7 @@ impl CoreLifecycleWorkflow {
                         result = lifecycle
                             .startup_reconcile_application_after_service_release(
                                 operation_id,
-                                lifecycle.application.get_typed(),
+                                lifecycle.application.snapshot().state,
                                 recovery_target.as_deref(),
                             )
                             .await;
@@ -763,7 +763,7 @@ impl CoreLifecycleWorkflow {
         };
         if outcome == StartupOutcome::Ready
             && (observation.desired == crate::actor_v2::endpoint::ExecutionHost::Service
-                || !lifecycle.application.get_typed().enable_service_mode)
+                || !lifecycle.application.snapshot().state.enable_service_mode)
         {
             lifecycle.service_failed.send_replace(None);
         }
@@ -829,7 +829,7 @@ impl CoreLifecycleWorkflow {
         if core.outcome_uncertain() {
             return false;
         }
-        let app = lifecycle.application.get_typed();
+        let app = lifecycle.application.snapshot().state;
         let Ok(current) = core.status().await else {
             return false;
         };

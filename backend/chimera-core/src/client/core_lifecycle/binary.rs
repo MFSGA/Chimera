@@ -101,7 +101,7 @@ impl super::CoreLifecycleWorkflow {
             )?;
             let endpoint = self
                 .core
-                .install_endpoint(self.application.get_typed().enable_service_mode)
+                .install_endpoint(self.application.snapshot().state.enable_service_mode)
                 .await?;
             let intent = self.replacement_intent(candidate.target).await?;
             let config_bytes = intent.config_text.as_bytes().to_vec();

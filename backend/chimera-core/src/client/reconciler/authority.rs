@@ -109,8 +109,12 @@ impl LiveSourceAuthority {
     /// A moving snapshot is a refusal, not a candidate for blind retries.
     async fn read_committed_target(&self) -> anyhow::Result<SourceTarget> {
         let script_storage_revision = self.profiles.script_storage_revision.read();
-        let (app, app_version) = self.application.committed_runtime_source();
-        let (clash, clash_version) = self.clash.committed_runtime_source();
+        let app = self.application.snapshot();
+        let app_version = app.version;
+        let app = app.state;
+        let clash = self.clash.snapshot();
+        let clash_version = clash.version;
+        let clash = clash.state;
         let content = self.content.clone();
         let (profiles_version, profiles, frozen) = self
             .profiles
@@ -128,8 +132,12 @@ impl LiveSourceAuthority {
         if let Some((path, Err(error))) = frozen.0.iter().find(|(_, text)| text.is_err()) {
             anyhow::bail!("authoritative managed Profile file {path} is unavailable: {error}");
         }
-        let (after_app, after_app_version) = self.application.committed_runtime_source();
-        let (after_clash, after_clash_version) = self.clash.committed_runtime_source();
+        let after_app = self.application.snapshot();
+        let after_app_version = after_app.version;
+        let after_app = after_app.state;
+        let after_clash = self.clash.snapshot();
+        let after_clash_version = after_clash.version;
+        let after_clash = after_clash.state;
         let after_profiles_version = self
             .profiles
             .committed(|snapshot| async move { *snapshot.version })
