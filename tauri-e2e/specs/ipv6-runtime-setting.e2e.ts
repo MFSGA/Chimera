@@ -12,13 +12,17 @@ interface ClashRuntimeState {
   ipv6: boolean;
 }
 
-async function waitForApp() {
+// runtime-ipv6-sync | Windows controller fallback suite, real desktop and core.
+// Start from the live IPv6 setting. Click the visible switch and verify both
+// the switch and independent runtime read after reload, including restoration.
+// The root pending page is not readiness. No host connectivity claim or mock.
+async function waitForIPv6Switch(expected?: boolean) {
   await browser.waitUntil(
-    async () =>
-      browser.execute(
-        () => (document.getElementById('root')?.childElementCount ?? 0) > 0,
-      ),
-    { timeout: 30_000, timeoutMsg: 'The Chimera frontend did not render.' },
+    async () => {
+      const state = await readIPv6Switch();
+      return state !== null && (expected === undefined || state === expected);
+    },
+    { timeout: 15_000, timeoutMsg: 'The IPv6 switch did not render a state.' },
   );
 }
 
@@ -30,20 +34,16 @@ async function readClashRuntimeState(): Promise<ClashRuntimeState> {
 async function openClashSettings() {
   const currentHref = await browser.getUrl();
   await browser.url(new URL(settingsPath, currentHref).href);
-  await waitForApp();
-
-  const toggle = await $(ipv6SwitchSelector);
-  await toggle.waitForExist({ timeout: 15_000 });
+  await waitForIPv6Switch();
 }
 
 async function readIPv6Switch(): Promise<boolean | null> {
-  return browser.execute((selector) => {
-    const toggle = document.querySelector<HTMLElement>(selector);
-    const state = toggle?.getAttribute('data-state');
-    if (state === 'checked') return true;
-    if (state === 'unchecked') return false;
-    return null;
-  }, ipv6SwitchSelector);
+  const toggle = await $(ipv6SwitchSelector);
+  if (!(await toggle.isDisplayed())) return null;
+  const state = await toggle.getAttribute('aria-checked');
+  if (state === 'true') return true;
+  if (state === 'false') return false;
+  return null;
 }
 
 async function setIPv6(enabled: boolean) {
@@ -54,15 +54,9 @@ async function setIPv6(enabled: boolean) {
 
   if (runtime.ipv6 === enabled && ui !== enabled) {
     await browser.refresh();
-    await waitForApp();
+    await waitForIPv6Switch();
   } else {
-    const clicked = await browser.execute((selector) => {
-      const toggle = document.querySelector<HTMLButtonElement>(selector);
-      if (!toggle || toggle.disabled) return false;
-      toggle.click();
-      return true;
-    }, ipv6SwitchSelector);
-    assert.equal(clicked, true, 'The IPv6 runtime switch was not clickable.');
+    await $(ipv6SwitchSelector).click();
   }
 
   await browser.waitUntil(
@@ -79,7 +73,6 @@ async function setIPv6(enabled: boolean) {
 
 describe('Chimera IPv6 runtime setting', () => {
   it('persists through the typed runtime transaction and restores the original value', async () => {
-    await waitForApp();
     await openClashSettings();
 
     if (occupiedControllerPort !== null) {
@@ -98,7 +91,7 @@ describe('Chimera IPv6 runtime setting', () => {
     try {
       await setIPv6(changed);
       await browser.refresh();
-      await waitForApp();
+      await waitForIPv6Switch();
 
       await browser.waitUntil(
         async () => {
@@ -115,7 +108,7 @@ describe('Chimera IPv6 runtime setting', () => {
     } finally {
       await setIPv6(original);
       await browser.refresh();
-      await waitForApp();
+      await waitForIPv6Switch(original);
       assert.equal((await readClashRuntimeState()).ipv6, original);
       assert.equal(await readIPv6Switch(), original);
     }
