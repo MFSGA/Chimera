@@ -16,9 +16,8 @@ pub trait ApplicationCommandHost: StartupTransactionHost {
         &self,
         operation_id: chimera_core_manager::OperationId,
         command: Command<Self::SystemProxy>,
-    ) -> anyhow::Result<()>;
+    ) -> anyhow::Result<bool>;
     async fn effect_port_binding(&self) -> Option<ResolvedPortBindings>;
-    fn take_service_recovery_reconnected(&self) -> bool;
 }
 
 /// The caller must settle a previous attempt before the mailbox replies.
@@ -129,7 +128,7 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
             );
             let refresh_startup_retry_identity =
                 matches!(&command, Command::PatchApplicationConfig { .. });
-            let service_endpoint_recovery = matches!(&command, Command::ServiceEndpointDown(_));
+
             let refresh_startup_target = match &command {
                 Command::Reconcile
                 | Command::ReconcileSource
@@ -149,7 +148,9 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
                 ),
                 _ => false,
             };
-            let result = lifecycle.execute_lower(operation_id, command).await;
+            let outcome = lifecycle.execute_lower(operation_id, command).await;
+            let service_reconnected = matches!(outcome, Ok(true));
+            let result = outcome.map(|_| ());
             if refresh_startup_target {
                 progress
                     .refresh_startup_retry_target_after_reconcile(lifecycle, &result)
@@ -164,11 +165,8 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
                 lifecycle.as_ref().core.as_ref().outcome_uncertain(),
                 &result,
             );
-            let recovered = service_endpoint_recovery
-                && result.is_ok()
-                && lifecycle.take_service_recovery_reconnected();
             result.map(|()| ApplicationCommandOutcome::Settled {
-                service_reconnected: recovered,
+                service_reconnected,
             })
         }
     }

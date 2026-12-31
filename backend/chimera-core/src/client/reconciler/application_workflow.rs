@@ -1,11 +1,15 @@
 //! The existing application transaction owner, shared by the reconciler.
 pub use super::workflow_progress::RecoveryContext;
+#[cfg(feature = "test-support")]
 use super::{
-    application_command::ApplicationCommandHost,
+    application_command::ApplicationCommandHost, startup_policy::StartupReport,
+    workflow_mutation::MutationReceipt,
+};
+use super::{
     inputs::RuntimeInputs,
     mailbox::CoreLifecycleStatus,
-    startup_policy::{StartupReport, StartupWorkflowState},
-    workflow_mutation::{AppliedCandidate, CheckRecord, KnownRuntimeState, MutationReceipt},
+    startup_policy::StartupWorkflowState,
+    workflow_mutation::{AppliedCandidate, CheckRecord, KnownRuntimeState},
 };
 use crate::client::{
     core_lifecycle::{command::Command, status::CoreStatusSnapshot},
@@ -13,13 +17,14 @@ use crate::client::{
 };
 use chimera_config::profile::Profiles;
 use chimera_core_manager::OperationId;
-use std::{
-    collections::HashMap,
-    sync::{Arc, atomic::AtomicBool},
-};
+use std::sync::Arc;
+#[cfg(feature = "test-support")]
+use std::{collections::HashMap, sync::atomic::AtomicBool};
+#[cfg(feature = "test-support")]
 use tokio::sync::Mutex;
 
 /// Existing lower owner supplies lifecycle commands and Profile recovery.
+#[cfg(feature = "test-support")]
 #[async_trait::async_trait]
 pub trait ApplicationLifecycleHost: ApplicationCommandHost + ProfileRuntime {
     fn startup_owner_unproven_handle(&self) -> Arc<AtomicBool>;
@@ -66,6 +71,7 @@ pub trait ProfileRuntime: Send + Sync + 'static {
     fn request_runtime_rebuild(&self);
 }
 
+#[cfg(feature = "test-support")]
 pub struct ApplicationWorkflow<L> {
     pub outcomes: Arc<Mutex<HashMap<OperationId, MutationReceipt>>>,
     pub notifications: Option<Arc<dyn crate::client::effects::ports::CommitNotifications>>,
@@ -75,6 +81,7 @@ pub struct ApplicationWorkflow<L> {
     lifecycle: Option<Arc<L>>,
 }
 
+#[cfg(feature = "test-support")]
 impl<L: ApplicationLifecycleHost> ApplicationWorkflow<L> {
     pub fn progress(&self) -> &super::workflow_progress::WorkflowProgress {
         &self.progress
@@ -190,35 +197,8 @@ impl<L: ApplicationLifecycleHost> ApplicationWorkflow<L> {
         })
     }
 
-    pub fn take_service_recovery_reconnected(&self) -> bool {
-        self.lifecycle.as_ref().is_some_and(|lifecycle| {
-            ApplicationCommandHost::take_service_recovery_reconnected(lifecycle.as_ref())
-        })
-    }
-
     pub fn recovery_command_allowed(&self, command: &Command<L::SystemProxy>) -> bool {
-        use super::workflow_progress::RecoveryCommand;
-        let command = match command {
-            Command::CacheStartupUnsettled { .. } => RecoveryCommand::SourceOnly,
-            Command::PatchApplicationConfig {
-                patch,
-                service_connected,
-                ..
-            } if !crate::state::mutation::impact::application_patch_requires_reconcile(
-                patch,
-                *service_connected,
-            ) =>
-            {
-                RecoveryCommand::SourceOnly
-            }
-            Command::RecoverCore
-            | Command::Reconcile
-            | Command::ReconcileSource
-            | Command::ScriptStorageCommitted { .. } => RecoveryCommand::RecoverRuntime,
-            Command::RecoverStartup { .. } => RecoveryCommand::RecoverStartup,
-            _ => RecoveryCommand::Other,
-        };
-        self.progress.recovery_command_allowed(command)
+        recovery_command_allowed(&self.progress, command)
     }
 
     pub fn new(
@@ -345,7 +325,89 @@ type ProxyHandle = crate::client::system_proxy::SystemProxyClient;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 type ProxyHandle = ();
 type Lifecycle = crate::client::core_lifecycle::CoreLifecycleWorkflow;
-pub type NativeApplicationWorkflow = ApplicationWorkflow<Lifecycle>;
+fn recovery_command_allowed<P>(
+    progress: &super::workflow_progress::WorkflowProgress,
+    command: &Command<P>,
+) -> bool {
+    use super::workflow_progress::RecoveryCommand;
+    let command = match command {
+        Command::CacheStartupUnsettled { .. } => RecoveryCommand::SourceOnly,
+        Command::PatchApplicationConfig {
+            patch,
+            service_connected,
+            ..
+        } if !crate::state::mutation::impact::application_patch_requires_reconcile(
+            patch,
+            *service_connected,
+        ) =>
+        {
+            RecoveryCommand::SourceOnly
+        }
+        Command::RecoverCore
+        | Command::Reconcile
+        | Command::ReconcileSource
+        | Command::ScriptStorageCommitted { .. } => RecoveryCommand::RecoverRuntime,
+        Command::RecoverStartup { .. } => RecoveryCommand::RecoverStartup,
+        _ => RecoveryCommand::Other,
+    };
+    progress.recovery_command_allowed(command)
+}
+
+/// The native worker owns the lifecycle for the entire mailbox round.
+/// Only the isolated mutation fixture allows a detached workflow.
+pub struct NativeApplicationWorkflow {
+    lifecycle: Lifecycle,
+    progress: super::workflow_progress::WorkflowProgress,
+    notifications: Arc<dyn CommitNotifications>,
+}
+
+impl NativeApplicationWorkflow {
+    pub fn new(lifecycle: Lifecycle, notifications: Arc<dyn CommitNotifications>) -> Self {
+        let mut progress = super::workflow_progress::WorkflowProgress::new(Default::default());
+        progress.startup =
+            StartupWorkflowState::with_owner_signal(lifecycle.startup_owner_unproven_handle());
+        Self {
+            lifecycle,
+            progress,
+            notifications,
+        }
+    }
+
+    async fn execute(
+        &mut self,
+        operation_id: OperationId,
+        command: Command<ProxyHandle>,
+    ) -> anyhow::Result<bool> {
+        use super::application_command::{ApplicationCommandOutcome, execute_application_command};
+        match execute_application_command(
+            &mut self.progress,
+            &self.lifecycle,
+            // Desktop setup owns the full startup publication, including failures.
+            None,
+            operation_id,
+            command,
+        )
+        .await?
+        {
+            ApplicationCommandOutcome::Settled {
+                service_reconnected,
+            } => Ok(service_reconnected),
+            ApplicationCommandOutcome::RecoverPrevious => {
+                if let Some(id) = super::reestablish::reconciled_native_attempt(
+                    self.progress.live.as_ref(),
+                    self.lifecycle.core.outcome_uncertain()
+                        || self.lifecycle.startup_owner_unproven(),
+                )? {
+                    self.lifecycle.discard_profile_runtime(&id).await;
+                    self.progress.live = None;
+                    self.progress.deferred = None;
+                    self.progress.publish_recovery_context().await;
+                }
+                Ok(false)
+            }
+        }
+    }
+}
 
 #[async_trait::async_trait]
 impl super::worker::WorkerWorkflow<Command<ProxyHandle>> for NativeApplicationWorkflow {
@@ -354,53 +416,46 @@ impl super::worker::WorkerWorkflow<Command<ProxyHandle>> for NativeApplicationWo
         operation_id: OperationId,
         command: Command<ProxyHandle>,
     ) -> anyhow::Result<bool> {
-        self.execute_lifecycle(operation_id, command).await
+        self.execute(operation_id, command).await
     }
-
     async fn recover_worker_panic(&mut self, message: String) {
-        self.mark_recovery_required(message).await;
+        self.progress.mark_recovery_required(message).await;
     }
-
     fn take_terminal(&self) -> super::worker::WorkerTerminal {
-        self.lifecycle().take_terminal()
+        self.lifecycle.take_terminal()
     }
-
     fn observe_worker(&self) -> super::worker::WorkerEvidence {
         super::worker::WorkerEvidence {
-            lower_outcome_uncertain: self.lifecycle().outcome_uncertain(),
-            startup_owner_unproven: self.startup_owner_unproven(),
-            service_restart_policy: self.lifecycle().service_restart_policy(),
+            lower_outcome_uncertain: self.lifecycle.outcome_uncertain(),
+            startup_owner_unproven: self.progress.startup_owner_unproven(),
+            service_restart_policy: self.lifecycle.service_restart_policy(),
         }
     }
-
     async fn probe_worker_service(
         &self,
     ) -> anyhow::Result<chimera_ipc::types::StatusInfo<'static>> {
-        self.lifecycle().probe_service().await
+        self.lifecycle.probe_service().await
     }
 }
 
 #[async_trait::async_trait]
 impl super::actor_state::MailboxWorkflow<ProxyHandle> for NativeApplicationWorkflow {
     type Lifecycle = Lifecycle;
-
     fn lifecycle(&self) -> &Self::Lifecycle {
-        ApplicationWorkflow::lifecycle(self)
+        &self.lifecycle
     }
     fn progress(&self) -> &super::workflow_progress::WorkflowProgress {
-        ApplicationWorkflow::progress(self)
+        &self.progress
     }
     fn progress_mut(&mut self) -> &mut super::workflow_progress::WorkflowProgress {
-        ApplicationWorkflow::progress_mut(self)
+        &mut self.progress
     }
     fn recovery_command_allowed(&self, command: &Command<ProxyHandle>) -> bool {
-        ApplicationWorkflow::recovery_command_allowed(self, command)
+        recovery_command_allowed(&self.progress, command)
     }
-
     async fn service_release_observation(&self) -> super::release::ReleaseObservation {
-        self.lifecycle().service_release_observation().await
+        self.lifecycle.service_release_observation().await
     }
-
     fn reject_workflow_command(command: &mut Command<ProxyHandle>, error: &anyhow::Error) {
         // A production actor must reject injected fixture commands even if
         // Cargo feature unification enables their wire representation.
@@ -425,31 +480,28 @@ impl super::actor_state::MailboxWorkflow<ProxyHandle> for NativeApplicationWorkf
         Ok(())
     }
 
-    fn lifecycle_handle(&self) -> Arc<Self::Lifecycle> {
-        ApplicationWorkflow::lifecycle_handle(self)
-    }
-
     fn install_candidate_gate(
         &self,
         gate: Arc<super::check::CandidateCheck>,
     ) -> anyhow::Result<()> {
-        self.lifecycle().install_checked_gate(gate)
+        self.lifecycle.install_checked_gate(gate)
     }
 
     async fn effect_port_binding(
         &self,
     ) -> Option<chimera_config::runtime::executor::ResolvedPortBindings> {
-        self.lifecycle().effect_port_binding().await
+        self.lifecycle.effect_port_binding().await
     }
 
     fn runtime_bound(
         &self,
         ports: Option<chimera_config::runtime::executor::ResolvedPortBindings>,
     ) {
-        ApplicationWorkflow::runtime_bound(self, ports);
+        self.notifications.runtime_bound(ports, false);
     }
 
     async fn service_endpoint_recovery_due(&self) -> bool {
-        ApplicationWorkflow::service_endpoint_recovery_due(self).await
+        !self.progress.has_unresolved_attempt()
+            && self.lifecycle.service_endpoint_recovery_due().await
     }
 }

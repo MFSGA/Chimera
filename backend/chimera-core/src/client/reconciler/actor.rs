@@ -104,11 +104,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
         myself: ActorRef<Self::Msg>,
         args: Self::Arguments,
     ) -> Result<Self::State, ActorProcessingErr> {
-        let initial_app = args
-            .workflow
-            .lifecycle()
-            .as_ref()
-            .startup_application_config();
+        let initial_app = args.workflow.lifecycle().as_ref().application.get_typed();
         let initial_run = match initial_app.core_run_intent {
             chimera_config::application::CoreRunIntent::Running => RunIntent::Running,
             chimera_config::application::CoreRunIntent::Stopped => RunIntent::Stopped,
@@ -242,11 +238,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     // session. Only an explicit Start changes the stored choice.
                     if let Some(active) = state.mailbox.active.as_mut()
                         && matches!(active.trigger, Trigger::BinaryReplaced { .. })
-                        && lifecycle
-                            .as_ref()
-                            .convergence_progress()
-                            .lock()
-                            .binary_restart
+                        && lifecycle.as_ref().progress.lock().binary_restart
                     {
                         state.runtime.run_intent = RunIntent::Running;
                         active.trigger = Trigger::BinaryReplaced { restart: true };
@@ -288,7 +280,8 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     state.runtime.service_release_debt.observe_preference(
                         lifecycle
                             .as_ref()
-                            .startup_application_config()
+                            .application
+                            .get_typed()
                             .enable_service_mode,
                     );
                     state.runtime.observe_round_connection(&round);
@@ -361,13 +354,13 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     let (failed, retry) = super::completion::settle_completed(
                         &mut state.mailbox,
                         &mut state.runtime,
-                        state
+                        &state
                             .workflow
                             .as_ref()
                             .expect("completed workflow was restored")
                             .lifecycle()
                             .as_ref()
-                            .convergence_progress(),
+                            .progress,
                         &state.reconciler,
                         round,
                         active.response,
@@ -386,7 +379,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                             .expect("completed workflow was restored")
                             .lifecycle()
                             .as_ref()
-                            .convergence_progress()
+                            .progress
                             .lock()
                             .attempt();
                         context.hold_reportable(&conclusion, attempt).await;
@@ -693,20 +686,15 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                 }
             }
             Message::DeferredRetry { digest } => {
-                // Take the same lifecycle Arc before borrowing its progress
-                // mutably. The worker owns it whenever workflow is absent.
-                let lifecycle = state.workflow.as_ref().map(W::lifecycle_handle);
-                let workflow =
-                    state
-                        .workflow
-                        .as_mut()
-                        .zip(lifecycle.as_ref())
-                        .map(|(workflow, lifecycle)| {
-                            (
-                                workflow.progress_mut(),
-                                lifecycle.as_ref().as_ref().core.as_ref(),
-                            )
-                        });
+                let core = state
+                    .workflow
+                    .as_ref()
+                    .map(|workflow| workflow.lifecycle().as_ref().core.clone());
+                let workflow = state
+                    .workflow
+                    .as_mut()
+                    .zip(core.as_deref())
+                    .map(|(workflow, core)| (workflow.progress_mut(), core));
                 if let Some(next_attempt) =
                     super::dispatch::dispatch_deferred_retry(&mut state.mailbox, workflow, &digest)
                         .await

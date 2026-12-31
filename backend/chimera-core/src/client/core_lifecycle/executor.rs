@@ -24,7 +24,7 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
     operation_id: chimera_core_manager::OperationId,
     command: Command<H::SystemProxy>,
     extension_state: &mut H::ExtensionState,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let host = extension.lifecycle();
     // Reference's explicit interruption does not invalidate a confirmed
     // runtime selection or start another apply/recovery round.
@@ -50,7 +50,7 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
             None
         };
         let _ = reply.send(failure);
-        return Ok(());
+        return Ok(false);
     }
     host.clear_round_effects();
     host.progress.lock().clear_pending();
@@ -64,6 +64,7 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
     if !prepared_selection_candidate && !matches!(&command, Command::ApplyChecked { .. }) {
         host.progress.lock().invalidate_selection();
     }
+    let mut service_reconnected = false;
     let result = match command {
         Command::RecoverCore => {
             host.reconcile_with_trigger(operation_id, Trigger::CoreChanged)
@@ -140,7 +141,7 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
                 || host.progress.lock().run
                     != Some(crate::client::reconciler::plan::RunIntent::Running)
             {
-                return Ok(());
+                return Ok(false);
             }
             // A previously missing selected executable can now satisfy a pending start.
             host.reconcile_with_trigger(operation_id, Trigger::BinaryReplaced { restart: true })
@@ -156,18 +157,10 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
                 .await
         }
         Command::MaintainServiceRelease => host.maintain_service_release().await,
-        Command::ServiceEndpointDown(mut transition) => {
-            match host.report_service_endpoint_down(transition.as_mut()).await {
-                Ok(recovered) => {
-                    if recovered {
-                        host.service_recovery_reconnected
-                            .store(true, Ordering::Release);
-                    }
-                    Ok(())
-                }
-                Err(error) => Err(error),
-            }
-        }
+        Command::ServiceEndpointDown(mut transition) => host
+            .report_service_endpoint_down(transition.as_mut())
+            .await
+            .map(|recovered| service_reconnected = recovered),
         command => extension.execute_extension(command, extension_state).await,
     };
 
@@ -175,5 +168,5 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
         host.progress.lock().invalidate_selection();
     }
     host.refresh_service_recovery_host().await;
-    result
+    result.map(|()| service_reconnected)
 }

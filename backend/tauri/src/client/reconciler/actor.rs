@@ -54,6 +54,7 @@ pub(in crate::client) async fn spawn_with_profiles_and_content(
     _runtime_paths: RuntimePaths,
     installer: Arc<dyn ports::BinaryInstaller>,
     service: Arc<dyn ports::ServiceLifecyclePort>,
+    notifications: Arc<dyn chimera_core::client::effects::ports::CommitNotifications>,
     shutdown: CancellationToken,
     tasks: &TaskTracker,
 ) -> anyhow::Result<RuntimeReconcilerClient> {
@@ -67,6 +68,7 @@ pub(in crate::client) async fn spawn_with_profiles_and_content(
             core,
             installer,
             service,
+            notifications,
             profiles_dir: crate::utils::dirs::app_profiles_dir,
             host: host_hooks(),
             shutdown,
@@ -91,6 +93,7 @@ pub(in crate::client) async fn spawn_with_profiles_and_content(
     runtime_paths: RuntimePaths,
     installer: Arc<dyn ports::BinaryInstaller>,
     service: Arc<dyn ports::ServiceLifecyclePort>,
+    _notifications: Arc<dyn chimera_core::client::effects::ports::CommitNotifications>,
     shutdown: CancellationToken,
     tasks: &TaskTracker,
 ) -> anyhow::Result<RuntimeReconcilerClient> {

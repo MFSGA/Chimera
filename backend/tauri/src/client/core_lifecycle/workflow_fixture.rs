@@ -211,13 +211,13 @@ impl CoreLifecycleWorkflow {
     pub(in crate::client) fn convergence_authority(
         &self,
     ) -> Option<&dyn crate::client::reconciler::authority::RuntimeSourceAuthority> {
-        self.shared.convergence_authority()
+        self.shared.source_authority.as_deref()
     }
 
     pub(in crate::client) fn convergence_candidate_check(
         &self,
     ) -> Option<&crate::client::reconciler::check::CandidateCheck> {
-        self.shared.convergence_candidate_check()
+        self.shared.checked_gate.get().map(|gate| gate.as_ref())
     }
 
     pub(in crate::client) fn stage_prepared_outcome(
@@ -255,6 +255,7 @@ impl CoreLifecycleWorkflow {
             startup_retry_target,
         )
         .await
+        .map(|_| ())
     }
 
     pub(in crate::client) async fn execute_with_operation_id(
@@ -262,7 +263,7 @@ impl CoreLifecycleWorkflow {
         operation_id: chimera_core_manager::OperationId,
         command: Command,
         #[cfg(test)] startup_retry_target: &mut Option<StartupRetryTarget>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         #[cfg(test)]
         let refresh_startup_retry_identity =
             matches!(&command, Command::PatchApplicationConfig { .. });
@@ -297,6 +298,8 @@ impl CoreLifecycleWorkflow {
             startup_retry_target,
         )
         .await;
+        let service_reconnected = matches!(result, Ok(true));
+        let result = result.map(|_| ());
         #[cfg(test)]
         {
             if refresh_startup_target {
@@ -307,7 +310,7 @@ impl CoreLifecycleWorkflow {
                     .await;
             }
         }
-        result
+        result.map(|_| service_reconnected)
     }
 
     /// A source-only application patch can still change the committed startup

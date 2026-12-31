@@ -991,3 +991,9 @@ Native composition observes ServiceActor directly and allocates no legacy watch.
 ### Runtime publication and rollback (L2, same ref)
 
 Use ref RuntimeSnapshotStore watch ownership and RuntimeLifecycleState for live reads. Keep RuntimeCheckpoint for rollback only. Its restore reuses the allocator, never restoring a historical revision counter. ConfirmedRuntime gates inspection and publication with one acceptance check. Retry selects the exact artifact from the receipt, never an equal-digest promoted allocation. The desktop host verifies the actual bytes and still fences transitions, unlike ref's more permissive inspection reads. Test-only unbound publication remains for isolated recovery fixtures. Native desktop compilation, 50 runtime/local host tests and explicit retry without another Core apply passed. Revert the store and its readers together.
+
+### Native workflow ownership (L2, same ref)
+
+The native worker owns CoreLifecycleWorkflow directly, borrowing progress and the core for retry. Optional lifecycle, detached mutation maps and ProfileRuntime forwarding are confined to test-support. Service recovery returns its result through the executing command instead of a separate atomic flag. Read committed sources and convergence state directly. Retain the short progress locks while lower helpers still borrow the workflow across async operations.
+
+Pass the shared commit sink to the native worker for confirmed port updates, as ref notify_bound does. Desktop setup remains the sole full startup publisher, even after a failed startup. Review found that passing the sink to CacheStartupUnsettled as well could run full effects twice. The actorless integration fixture supplies a test-only watch. Four desktop tests passed, including one native checked commit binding notification, shutdown binding, recovery budget and concurrent startup. No OS proxy or Service changed. Revert composition, commands and worker together.

@@ -48,7 +48,6 @@ pub struct CoreLifecycleWorkflow {
     pub service_failed: Arc<AtomicU64>,
     pub service_status: Option<watch::Receiver<ServiceHostStatus>>,
     pub recovery: parking_lot::Mutex<ServiceRecovery>,
-    pub service_recovery_reconnected: AtomicBool,
     pub closing: CancellationToken,
     pub(super) profiles_dir: Arc<dyn Fn() -> anyhow::Result<std::path::PathBuf> + Send + Sync>,
     pub(in crate::client) legacy_service_connected: fn() -> bool,
@@ -292,7 +291,6 @@ impl CoreLifecycleWorkflow {
             service_failed: Arc::new(AtomicU64::new(0)),
             service_status: None,
             recovery: parking_lot::Mutex::new(ServiceRecovery::default()),
-            service_recovery_reconnected: AtomicBool::new(false),
             closing: CancellationToken::new(),
             profiles_dir: Arc::new(|| anyhow::bail!("managed profile directory is not installed")),
             legacy_service_connected: || false,
@@ -401,18 +399,6 @@ impl CoreLifecycleWorkflow {
             .map(|profiles| *profiles.load().version.as_ref())
     }
 
-    pub fn convergence_authority(
-        &self,
-    ) -> Option<&dyn crate::client::reconciler::authority::RuntimeSourceAuthority> {
-        self.source_authority.as_deref()
-    }
-
-    pub fn convergence_candidate_check(
-        &self,
-    ) -> Option<&crate::client::reconciler::check::CandidateCheck> {
-        self.checked_gate.get().map(Arc::as_ref)
-    }
-
     pub fn stage_prepared_outcome(
         &self,
         outcome: Option<crate::client::reconciler::mutation::ApplyOutcome>,
@@ -422,14 +408,6 @@ impl CoreLifecycleWorkflow {
 
     pub fn stage_connection_effect(&self, effect: CheckedConnectionEffect) {
         self.terminal.lock().connection_effect = Some(effect);
-    }
-
-    pub fn convergence_core(&self) -> &dyn CoreLifecyclePort {
-        self.core.as_ref()
-    }
-
-    pub fn convergence_progress(&self) -> &parking_lot::Mutex<RuntimeProgress> {
-        &self.progress
     }
 
     pub fn canonical_convergence_session(&self) -> bool {
@@ -486,11 +464,6 @@ impl CoreLifecycleWorkflow {
     pub fn service_recovery_blocks_handoff(&self) -> bool {
         let degraded = self.recovery_incomplete();
         self.recovery.lock().blocks_handoff(degraded)
-    }
-
-    pub fn take_service_recovery_reconnected(&self) -> bool {
-        self.service_recovery_reconnected
-            .swap(false, Ordering::AcqRel)
     }
 
     pub async fn settle_service_recovery_action(&self) -> bool {

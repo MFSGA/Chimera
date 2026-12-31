@@ -225,9 +225,7 @@ impl chimera_core::client::reconciler::actor_state::MailboxWorkflow<ProxyHandle>
         let _ = command;
         Ok(())
     }
-    fn lifecycle_handle(&self) -> Arc<Self::Lifecycle> {
-        ApplicationWorkflow::lifecycle_handle(self)
-    }
+
     fn install_candidate_gate(
         &self,
         gate: Arc<chimera_core::client::reconciler::check::CandidateCheck>,

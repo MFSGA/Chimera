@@ -13291,8 +13291,10 @@ async fn installed_production_authority_verifies_real_source_before_core_submit(
     let events = Arc::new(Mutex::new(Vec::new()));
     let tasks = TaskTracker::new();
     let shutdown = CancellationToken::new();
+    let bindings = Arc::new(RecordingRuntimeBindings::default());
     let client = chimera_core::client::reconciler::composition::spawn_native_reconciler(
         chimera_core::client::reconciler::composition::NativeReconcilerArgs {
+            notifications: bindings.clone(),
             core: Arc::new(ExactCheckedCore {
                 submits: submits.clone(),
             }),
@@ -13330,6 +13332,11 @@ async fn installed_production_authority_verifies_real_source_before_core_submit(
         .apply_checked_committed(SourceDomain::Profiles, 0, target.clone())
         .await
         .unwrap();
+    assert_eq!(
+        bindings.ports.lock().unwrap().as_slice(),
+        &[None],
+        "publish the observed binding once after applying the checked source"
+    );
     assert_eq!(submits.lock().unwrap().len(), 1);
     assert_eq!(submits.lock().unwrap()[0].0, target);
 

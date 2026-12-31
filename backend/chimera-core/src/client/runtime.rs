@@ -5,7 +5,9 @@ mod paths;
 pub use paths::*;
 
 use super::clash_info::ClashInfo;
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
+#[cfg(any(test, feature = "test-support"))]
+use anyhow::{Context, bail};
 use chimera_config::application::ClashCore;
 
 use chimera_profile_transform::PostProcessingOutput;

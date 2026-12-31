@@ -394,7 +394,7 @@ impl chimera_core::client::reconciler::application_command::ApplicationCommandHo
         &self,
         operation_id: chimera_core_manager::OperationId,
         command: CoreCommand,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         #[cfg(test)]
         {
             self.execute_with_operation_id(operation_id, command, &mut None)
@@ -409,8 +409,5 @@ impl chimera_core::client::reconciler::application_command::ApplicationCommandHo
         &self,
     ) -> Option<chimera_config::runtime::executor::ResolvedPortBindings> {
         ProfileRuntime::effect_port_binding(self).await
-    }
-    fn take_service_recovery_reconnected(&self) -> bool {
-        self.shared_state().take_service_recovery_reconnected()
     }
 }

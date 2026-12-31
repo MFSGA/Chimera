@@ -350,7 +350,12 @@ impl ChimeraClient {
     pub async fn try_new<N, F, Fut, T>(args: ClientSetupArgs<N, F>) -> Result<(Self, T)>
     where
         N: effects::ports::CommitNotifications,
-        F: FnOnce(ApplicationClient, ClashConfigClient, profiles::ProfilesClient) -> Fut,
+        F: FnOnce(
+            ApplicationClient,
+            ClashConfigClient,
+            profiles::ProfilesClient,
+            Arc<dyn effects::ports::CommitNotifications>,
+        ) -> Fut,
         Fut: std::future::Future<
                 Output = Result<(
                     Arc<reconciler::facade::Handle>,
@@ -446,6 +451,7 @@ impl ChimeraClient {
             typed.application.clone(),
             typed.clash_config.clone(),
             typed_profiles.clone(),
+            commit_notifications.clone(),
         )
         .await?;
         let outcomes: Arc<dyn crate::state::mutation::ports::OutcomeRecord> =

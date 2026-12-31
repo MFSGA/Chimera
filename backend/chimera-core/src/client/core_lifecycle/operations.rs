@@ -26,12 +26,6 @@ impl CoreLifecycleWorkflow {
             .await
     }
 
-    pub fn convergence_clash(&self) -> anyhow::Result<chimera_config::clash::config::ClashConfig> {
-        self.clash.get()
-    }
-    pub fn startup_application_config(&self) -> ChimeraAppConfig {
-        self.application.get_typed()
-    }
     pub async fn reconcile(&self) -> anyhow::Result<()> {
         self.reconcile_with_trigger(
             chimera_core_manager::OperationId::generate(),
@@ -688,13 +682,6 @@ pub type Command = super::command::Command<crate::client::system_proxy::SystemPr
 pub type Command = super::command::Command<()>;
 
 impl CoreLifecycleWorkflow {
-    pub async fn execute_command(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        command: Command,
-    ) -> anyhow::Result<()> {
-        super::executor::execute(self, operation_id, command, &mut ()).await
-    }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     async fn disable_stale_system_proxy(
         &self,
@@ -724,6 +711,7 @@ impl CoreLifecycleWorkflow {
     }
 }
 
+#[cfg(feature = "test-support")]
 #[async_trait::async_trait]
 impl crate::client::reconciler::application_workflow::ProfileRuntime for CoreLifecycleWorkflow {
     fn status(&self) -> crate::client::reconciler::mailbox::CoreLifecycleStatus {
@@ -875,6 +863,7 @@ impl crate::client::core_lifecycle::executor::LifecycleHost for CoreLifecycleWor
     }
 }
 
+#[cfg(feature = "test-support")]
 #[async_trait::async_trait]
 impl crate::client::reconciler::application_workflow::ApplicationLifecycleHost
     for CoreLifecycleWorkflow
@@ -903,16 +892,13 @@ impl crate::client::reconciler::application_command::ApplicationCommandHost
         &self,
         operation_id: chimera_core_manager::OperationId,
         command: Command,
-    ) -> anyhow::Result<()> {
-        self.execute_command(operation_id, command).await
+    ) -> anyhow::Result<bool> {
+        super::executor::execute(self, operation_id, command, &mut ()).await
     }
     async fn effect_port_binding(
         &self,
     ) -> Option<chimera_config::runtime::executor::ResolvedPortBindings> {
         CoreLifecycleWorkflow::effect_port_binding(self).await
-    }
-    fn take_service_recovery_reconnected(&self) -> bool {
-        self.take_service_recovery_reconnected()
     }
 }
 

@@ -35,7 +35,7 @@ impl<'a> StartupExecutor<'a> {
         let lifecycle = self.host;
         let core = lifecycle.core.as_ref();
         self.startup.mark_owner_unproven();
-        let app = lifecycle.startup_application_config();
+        let app = lifecycle.application.get_typed();
         let current = match core.status().await {
             Ok(current) => current,
             Err(error) => {
@@ -517,7 +517,7 @@ impl<'a> StartupExecutor<'a> {
         // A stopped intent still needs the normal Service/Local ownership
         // checks and retirement. Neither receipt reuse nor a fresh apply may
         // select the running target on this boot.
-        let stopped = lifecycle.convergence_progress().lock().stopped(&app);
+        let stopped = lifecycle.progress.lock().stopped(&app);
         let allow_receipt_reuse = allow_receipt_reuse && !stopped;
         // Recovery uses the shared S3/S4 executor after S2 has proved
         // either selected owner. The existing Service handback branch below
@@ -668,7 +668,7 @@ impl<'a> StartupExecutor<'a> {
             lifecycle
                 .startup_reconcile_application(
                     operation_id,
-                    lifecycle.startup_application_config(),
+                    lifecycle.application.get_typed(),
                     desired == ExecutionHost::Service,
                 )
                 .await
@@ -722,7 +722,7 @@ impl<'a> StartupExecutor<'a> {
                         result = lifecycle
                             .startup_reconcile_application_after_service_release(
                                 operation_id,
-                                lifecycle.startup_application_config(),
+                                lifecycle.application.get_typed(),
                                 recovery_target.as_deref(),
                             )
                             .await;
@@ -805,7 +805,7 @@ impl<'a> StartupExecutor<'a> {
         };
         if outcome == StartupOutcome::Ready
             && (observation.desired == crate::actor_v2::endpoint::ExecutionHost::Service
-                || !lifecycle.startup_application_config().enable_service_mode)
+                || !lifecycle.application.get_typed().enable_service_mode)
         {
             lifecycle.set_startup_failed_generation(0);
         }
@@ -871,7 +871,7 @@ impl<'a> StartupExecutor<'a> {
         if core.outcome_uncertain() {
             return false;
         }
-        let app = lifecycle.startup_application_config();
+        let app = lifecycle.application.get_typed();
         let Ok(current) = core.status().await else {
             return false;
         };

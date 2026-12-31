@@ -71,8 +71,8 @@ pub async fn reconcile_with_trigger(
     {
         return Ok(());
     }
-    let clash = host.convergence_clash()?;
-    let app = host.startup_application_config();
+    let clash = host.clash.get()?;
+    let app = host.application.get_typed();
     let target_core = app.core;
     if let Some(before) = host.convergence_profiles_version() {
         // Capture both the authoritative committed document and its managed
@@ -106,22 +106,17 @@ pub async fn reconcile_with_trigger(
         let applied = match planned {
             CommittedRound::Settled(result) => {
                 if result.is_err() {
-                    host.convergence_progress().lock().invalidate_selection();
+                    host.progress.lock().invalidate_selection();
                 }
                 result
             }
             CommittedRound::Apply | CommittedRound::LegacyRecovery => {
-                let admitted =
-                    host.convergence_progress()
-                        .lock()
-                        .allow(&target, execution_host, trigger);
+                let admitted = host.progress.lock().allow(&target, execution_host, trigger);
                 match admitted {
                     Ok(()) => {
                         // The actual Core attempt is staged, never recorded
                         // as Applied/Refused before Completed's final fence.
-                        host.convergence_progress()
-                            .lock()
-                            .stage(target.clone(), execution_host);
+                        host.progress.lock().stage(target.clone(), execution_host);
                         let prepared = match run_type {
                             RunType::Normal => {
                                 host.try_reconcile_prepared_local(
@@ -146,7 +141,7 @@ pub async fn reconcile_with_trigger(
                             CommittedPreparedDispatch::LegacyRecovery => {
                                 // Only a missing/unproven legacy S3/S4
                                 // plan may use inline Core reconciliation.
-                                host.convergence_progress().lock().invalidate_selection();
+                                host.progress.lock().invalidate_selection();
                                 let (app, clash, current, content) = inputs.into_parts()?;
                                 host.core
                                     .as_ref()
@@ -207,20 +202,15 @@ pub async fn reconcile_with_trigger(
         let handled_by_plan = matches!(&planned, CommittedRound::Settled(_));
         let result = match planned {
             CommittedRound::Settled(result) => {
-                host.convergence_progress().lock().invalidate_selection();
+                host.progress.lock().invalidate_selection();
                 result
             }
             CommittedRound::Apply | CommittedRound::LegacyRecovery => {
-                let admitted =
-                    host.convergence_progress()
-                        .lock()
-                        .allow(&target, execution_host, trigger);
+                let admitted = host.progress.lock().allow(&target, execution_host, trigger);
                 match admitted {
                     Ok(()) => {
-                        host.convergence_progress().lock().invalidate_selection();
-                        host.convergence_progress()
-                            .lock()
-                            .stage(target.clone(), execution_host);
+                        host.progress.lock().invalidate_selection();
+                        host.progress.lock().stage(target.clone(), execution_host);
                         host.core
                             .as_ref()
                             .reconcile(clash, target_core, run_type)
@@ -249,10 +239,7 @@ pub async fn retry_deferred_profiles(
     expected_digest: &str,
 ) -> anyhow::Result<()> {
     let inputs = host
-        .capture_committed_profile_inputs_for(
-            host.startup_application_config(),
-            host.convergence_clash()?,
-        )
+        .capture_committed_profile_inputs_for(host.application.get_typed(), host.clash.get()?)
         .await?;
     if inputs.checked_target_key()? != expected_digest {
         return Ok(());
@@ -280,12 +267,10 @@ pub async fn retry_deferred_profiles(
         {
             CommittedRound::Settled(result) => result,
             CommittedRound::Apply => {
-                host.convergence_progress().lock().allow(
-                    expected_digest,
-                    execution_host,
-                    Trigger::Retry,
-                )?;
-                host.convergence_progress()
+                host.progress
+                    .lock()
+                    .allow(expected_digest, execution_host, Trigger::Retry)?;
+                host.progress
                     .lock()
                     .stage(expected_digest.to_owned(), execution_host);
                 host.try_reconcile_deferred_prepared(
@@ -381,7 +366,7 @@ pub async fn fallback_after_service_refusal(
     let local = host
         .startup_reconcile_application_after_service_release(
             operation_id,
-            host.startup_application_config(),
+            host.application.get_typed(),
             Some(target),
         )
         .await;

@@ -44,7 +44,7 @@ pub async fn apply_checked_runtime(
     authority: Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>,
     interrupt_mode: bool,
 ) -> anyhow::Result<()> {
-    let previous = lifecycle.convergence_progress().lock().selection();
+    let previous = lifecycle.progress.lock().selection();
     let result = apply_checked(
         lifecycle.core.as_ref(),
         operation_id,
@@ -60,10 +60,7 @@ pub async fn apply_checked_runtime(
     .await;
     match result {
         Ok((selection, interruption, context, replaced)) => {
-            lifecycle
-                .convergence_progress()
-                .lock()
-                .set_selection(selection);
+            lifecycle.progress.lock().set_selection(selection);
             // The worker cannot know about source notices that reached
             // the Actor after its final read. Defer the one-shot mode
             // effect to Completed; only that mailbox can settle it.
@@ -77,10 +74,7 @@ pub async fn apply_checked_runtime(
             Ok(())
         }
         Err(error) => {
-            lifecycle
-                .convergence_progress()
-                .lock()
-                .invalidate_selection();
+            lifecycle.progress.lock().invalidate_selection();
             Err(error)
         }
     }
@@ -97,8 +91,8 @@ pub async fn reconcile_prepared_selected_with_policy(
     if lifecycle.core.as_ref().outcome_uncertain() {
         return None;
     }
-    let authority = lifecycle.convergence_authority()?;
-    let gate = lifecycle.convergence_candidate_check()?;
+    let authority = lifecycle.source_authority.as_deref()?;
+    let gate = lifecycle.checked_gate.get().map(|gate| gate.as_ref())?;
     let before = lifecycle.core.as_ref().status().await.ok()?;
     if before.run_type != run_type {
         return None;
@@ -139,10 +133,7 @@ pub async fn reconcile_prepared_selected_with_policy(
             // Upstream selection.interruption accepts an unknown prior
             // selection. It must not block a valid live apply or invent
             // a Mode/Profile change when the old selection is unknown.
-            (
-                Some(receipt),
-                lifecycle.convergence_progress().lock().selection(),
-            )
+            (Some(receipt), lifecycle.progress.lock().selection())
         }
         CoreState::Stopped(_) if current_receipt.is_none() => (None, None),
         _ => return None,
@@ -257,7 +248,7 @@ pub async fn reconcile_prepared_selected_with_policy(
             return Err(anyhow::Error::new(CommittedTargetAdvanced)
                 .context("committed selection or policy advanced after prepared Core apply"));
         }
-        lifecycle.convergence_progress().lock().set_selection(Some(candidate.selection));
+        lifecycle.progress.lock().set_selection(Some(candidate.selection));
         if let Some(change) = candidate.interruption {
             lifecycle.stage_connection_effect(CheckedConnectionEffect {
                 change,
@@ -269,10 +260,7 @@ pub async fn reconcile_prepared_selected_with_policy(
     }
     .await;
     if result.is_err() {
-        lifecycle
-            .convergence_progress()
-            .lock()
-            .invalidate_selection();
+        lifecycle.progress.lock().invalidate_selection();
     }
     Some(result)
 }

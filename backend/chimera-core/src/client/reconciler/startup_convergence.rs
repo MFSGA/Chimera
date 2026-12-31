@@ -37,10 +37,10 @@ pub async fn try_startup_prepared_selected(
     app: &ChimeraAppConfig,
     run_type: RunType,
 ) -> Option<anyhow::Result<()>> {
-    if !host.canonical_convergence_session() || host.convergence_authority().is_none() {
+    if !host.canonical_convergence_session() || host.source_authority.as_deref().is_none() {
         return None;
     }
-    let clash = match host.convergence_clash() {
+    let clash = match host.clash.get() {
         Ok(clash) => clash,
         Err(error) => return Some(Err(error)),
     };
@@ -70,7 +70,7 @@ pub async fn recover_committed_startup(
     observed: &CoreStatusSnapshot,
 ) -> Option<anyhow::Result<()>> {
     if !host.canonical_convergence_session()
-        || host.convergence_authority().is_none()
+        || host.source_authority.as_deref().is_none()
         || observed.run_type == RunType::Elevated
         || observed.state_changed_at == 0
     {
@@ -78,9 +78,8 @@ pub async fn recover_committed_startup(
     }
     let selected_host = crate::client::reconciler::proof::host_for(observed.run_type);
     let result = async {
-        let clash = host.convergence_clash()?;
-        let (target, inputs) =
-            capture_target(host, host.startup_application_config(), clash).await?;
+        let clash = host.clash.get()?;
+        let (target, inputs) = capture_target(host, host.application.get_typed(), clash).await?;
         if !same_core_status(observed, &host.core.as_ref().status().await?) {
             return Err(
                 crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
@@ -100,14 +99,10 @@ pub async fn recover_committed_startup(
         {
             CommittedRound::Settled(result) => result,
             CommittedRound::Apply => {
-                host.convergence_progress().lock().allow(
-                    &target,
-                    selected_host,
-                    Trigger::Startup,
-                )?;
-                host.convergence_progress()
+                host.progress
                     .lock()
-                    .stage(target.clone(), selected_host);
+                    .allow(&target, selected_host, Trigger::Startup)?;
+                host.progress.lock().stage(target.clone(), selected_host);
                 super::apply_executor::reconcile_prepared_selected_with_policy(
                     host,
                     operation_id,
@@ -140,7 +135,7 @@ pub async fn recover_committed_startup(
     }
     .await;
     if result.is_err() {
-        host.convergence_progress().lock().invalidate_selection();
+        host.progress.lock().invalidate_selection();
     }
     host.refresh_service_recovery_host().await;
     Some(result)
@@ -164,7 +159,7 @@ pub async fn reconcile_application_after_service_release(
     {
         return Err(CommittedTargetAdvanced.into());
     }
-    let clash = host.convergence_clash()?;
+    let clash = host.clash.get()?;
     if allow_legacy_fixture && state.profiles.is_none() {
         if let Some(target) = expected_target {
             state

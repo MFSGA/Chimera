@@ -51,7 +51,7 @@ pub trait MailboxWorkflow<P: Send + 'static>:
     async fn service_release_observation(&self) -> super::release::ReleaseObservation;
     fn reject_workflow_command(command: &mut Command<P>, error: &anyhow::Error);
     fn admit_workflow_command(&self, command: &Command<P>) -> anyhow::Result<()>;
-    fn lifecycle_handle(&self) -> Arc<Self::Lifecycle>;
+
     fn install_candidate_gate(&self, gate: Arc<super::check::CandidateCheck>)
     -> anyhow::Result<()>;
     async fn effect_port_binding(
@@ -487,7 +487,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         }
 
         {
-            let mut progress = workflow.lifecycle().as_ref().convergence_progress().lock();
+            let mut progress = workflow.lifecycle().as_ref().progress.lock();
             progress.run = Some(self.runtime.run_intent);
             progress.binary_restart = false;
         }

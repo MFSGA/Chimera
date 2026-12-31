@@ -36,6 +36,7 @@ pub struct NativeReconcilerArgs<'a> {
     pub core: Arc<dyn crate::client::core_lifecycle::ports::CoreLifecyclePort>,
     pub installer: Arc<dyn crate::client::core_lifecycle::ports::BinaryInstaller>,
     pub service: Arc<dyn crate::client::core_lifecycle::ports::ServiceLifecyclePort>,
+    pub notifications: Arc<dyn crate::client::effects::ports::CommitNotifications>,
     pub profiles_dir: fn() -> anyhow::Result<std::path::PathBuf>,
     pub host: super::actor_state::HostHooks,
     pub shutdown: tokio_util::sync::CancellationToken,
@@ -60,6 +61,7 @@ pub async fn spawn_native_reconciler(
         installer,
         service,
         profiles_dir,
+        notifications,
         host,
         shutdown,
         tasks,
@@ -76,6 +78,14 @@ pub async fn spawn_native_reconciler(
             )) as Arc<dyn super::authority::RuntimeSourceAuthority>
         });
 
+    // Actorless integration fixtures still drive the legacy probe explicitly.
+    #[cfg(feature = "test-support")]
+    let service_status = service
+        .actor_status_updates()
+        .is_none()
+        .then(crate::actor_v2::service_status::ServiceHostWatch::new);
+    #[cfg(not(feature = "test-support"))]
+    let service_status = None;
     let lifecycle = crate::client::core_lifecycle::CoreLifecycleWorkflow::new(
         application.clone(),
         clash,
@@ -91,7 +101,7 @@ pub async fn spawn_native_reconciler(
     let startup_owner_unproven = lifecycle.startup_owner_unproven_handle();
     let service_failed_generation = lifecycle.service_failed_generation_handle();
     let workflow =
-        super::application_workflow::NativeApplicationWorkflow::with_lifecycle(lifecycle);
+        super::application_workflow::NativeApplicationWorkflow::new(lifecycle, notifications);
     NativeReconcilerClient::spawn(
         super::client::SpawnArgs {
             application,
@@ -99,7 +109,7 @@ pub async fn spawn_native_reconciler(
             host,
             core,
             service,
-            service_status: None,
+            service_status,
             source_authority,
             startup_owner_unproven,
             service_failed_generation,

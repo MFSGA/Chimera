@@ -128,7 +128,7 @@ where
         connection_effect,
     } = terminal;
     if source_advanced && active.checked_apply {
-        host.convergence_progress().lock().invalidate_selection();
+        host.progress.lock().invalidate_selection();
     }
     let runtime_binding =
         if refresh_effect_ports(reconciled, service_observed, shutdown, source_advanced) {
@@ -144,8 +144,8 @@ where
     let round = Round::observe(
         host.core.as_ref(),
         || host.startup_target_identity(),
-        host.convergence_progress(),
-        host.convergence_authority(),
+        &host.progress,
+        host.source_authority.as_deref(),
         || connection_effect,
         &result,
         active.trigger,

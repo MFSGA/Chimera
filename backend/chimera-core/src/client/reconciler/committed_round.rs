@@ -120,7 +120,7 @@ pub async fn planned_committed_round(
         } else {
             false
         };
-        let previous = lifecycle.convergence_progress().lock().attempt();
+        let previous = lifecycle.progress.lock().attempt();
         // Read the same ServiceActor-owned evidence as StartupWorkflow. Its
         // epoch/readiness and the selected Core state form ONE ref Facts round
         // instead of permitting S3 to bypass a pending S2 owner transition.
@@ -180,7 +180,7 @@ pub async fn planned_committed_round(
         }
         if canonical_session {
             let desired = super::workflow::desired_host(
-                &lifecycle.startup_application_config(),
+                &lifecycle.application.get_typed(),
                 &service,
                 service_generation,
                 lifecycle.startup_failed_generation(),
@@ -304,12 +304,7 @@ pub async fn planned_committed_round(
                         lifecycle.core.as_ref(),
                         || lifecycle.startup_target_identity(),
                         || lifecycle.service_evidence(),
-                        || {
-                            lifecycle
-                                .convergence_progress()
-                                .lock()
-                                .invalidate_selection()
-                        },
+                        || lifecycle.progress.lock().invalidate_selection(),
                         target,
                         &observed,
                         receipt.as_ref(),

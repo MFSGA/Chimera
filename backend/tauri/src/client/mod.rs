@@ -401,7 +401,10 @@ impl ChimeraClient {
             let tasks = tasks.clone();
             move |application: ApplicationClient,
                   clash: chimera_core::client::clash_config::ClashConfigClient,
-                  typed_profiles: profiles::ProfilesClient| async move {
+                  typed_profiles: profiles::ProfilesClient,
+                  notifications: Arc<
+                dyn chimera_core::client::effects::ports::CommitNotifications,
+            >| async move {
                 let clash_config = ClashConfigClient::from_shared(clash);
                 let content_reader = typed_profiles.content_reader().with_script_storage_revision(
             chimera_core::client::reconciler::preparation::ScriptStorageRevisionReader::from_storage(script_storage.as_ref()),
@@ -419,6 +422,7 @@ impl ChimeraClient {
                         crate::adapters::elevation::InteractiveElevationConsent,
                     ))),
                     service,
+                    notifications,
                     shutdown.clone(),
                     &tasks,
                 )
