@@ -2321,5 +2321,16 @@
   "section_window_open_in_main": "在主視窗開啟",
   "section_window_default": "預設開啟方式",
   "section_window_unsaved_message": "此頁面有尚未儲存的變更，確定要捨棄嗎？",
-  "section_window_open_failed": "無法在其他視窗開啟此頁面"
+  "section_window_open_failed": "無法在其他視窗開啟此頁面",
+  "error_runtime_core_reason_operation_conflict": "另一個核心操作正在進行",
+  "error_runtime_core_reason_binary_not_found": "找不到核心程式",
+  "error_runtime_core_invalid_record": "核心檔案驗證失敗，請重新下載。",
+  "error_runtime_core_service_not_ready": "請更新服務。若服務缺少此核心，請先使用隨附的核心啟用服務模式，再重新安裝校驗碼已簽署的版本。",
+  "error_runtime_core_unknown_build": "此組建尚未通過驗證，請選擇已驗證的版本。",
+  "error_runtime_core_too_old": "核心版本過舊，無法搭配此應用程式使用。",
+  "error_runtime_core_too_new": "核心版本過新，目前的應用程式尚未支援。",
+  "error_runtime_core_unsupported_slot": "此平台不支援此核心。",
+  "error_runtime_core_invalid_policy": "無法驗證更新的相容性資訊。",
+  "error_runtime_core_no_common_release": "沒有同時相容於兩個應用程式版本的已驗證核心。",
+  "settings_clash_core_manager_bundled": "隨附"
 }

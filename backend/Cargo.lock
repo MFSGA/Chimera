@@ -1908,6 +1908,7 @@ dependencies = [
  "chimera-paths",
  "chimera-profile-transform",
  "chimera-service-core-metadata",
+ "hex",
  "mockall",
  "semver 1.0.28",
  "serde",

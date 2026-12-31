@@ -2420,5 +2420,16 @@
   "section_window_open_in_main": "Открыть в главном окне",
   "section_window_default": "Способ открытия",
   "section_window_unsaved_message": "На этой странице есть несохранённые изменения. Отменить их?",
-  "section_window_open_failed": "Не удалось открыть страницу в другом окне"
+  "section_window_open_failed": "Не удалось открыть страницу в другом окне",
+  "error_runtime_core_reason_operation_conflict": "выполняется другая операция ядра",
+  "error_runtime_core_reason_binary_not_found": "исполняемый файл ядра не найден",
+  "error_runtime_core_invalid_record": "Проверка файла ядра не пройдена. Скачайте его заново.",
+  "error_runtime_core_service_not_ready": "Обновите службу. Если в ней нет этого ядра, включите режим службы со встроенным ядром и переустановите сборку с подписанной контрольной суммой.",
+  "error_runtime_core_unknown_build": "Эта сборка ещё не проверена. Выберите проверенную версию.",
+  "error_runtime_core_too_old": "Версия ядра слишком старая для этого приложения.",
+  "error_runtime_core_too_new": "Версия ядра слишком новая для этого приложения.",
+  "error_runtime_core_unsupported_slot": "Это ядро недоступно на данной платформе.",
+  "error_runtime_core_invalid_policy": "Не удалось проверить сведения о совместимости обновления.",
+  "error_runtime_core_no_common_release": "Нет проверенного ядра, совместимого с обеими версиями приложения.",
+  "settings_clash_core_manager_bundled": "В комплекте"
 }

@@ -1,18 +1,29 @@
 import {
+  ClashCores,
   createCommandTransport,
   nativeCommands as rpc,
   rpcDomainError,
+  type CoreSlotSummary,
   type FirstRunStatus,
 } from '@chimera/interface';
+import {
+  Alert,
+  AlertContent,
+  AlertDescription,
+  AlertTitle,
+} from '@chimera/ui/alert';
+import { Badge } from '@chimera/ui/badge';
 import { Button } from '@chimera/ui/button';
 import { Checkbox } from '@chimera/ui/checkbox';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
+import WarningRounded from '~icons/material-symbols/warning-rounded';
 import { FormEvent, useEffect, useId, useState } from 'react';
 import { useLanguage } from '@/components/providers/language-provider';
 import { UsageNoticeContent } from '@/components/usage-notice/usage-notice-content';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import { m } from '@/paraglide/messages';
+import { coreBlockMessage } from '@/utils/core-compatibility';
 import { windowBoot } from '@/utils/window-boot';
 import {
   AcceptedNoticeActions,
@@ -49,6 +60,67 @@ function ErrorNote({ error }: { error: string }) {
     >
       {error}
     </p>
+  );
+}
+
+export function useFirstRunCore() {
+  return useQuery({
+    queryKey: ['list_core_slots_summary'],
+    queryFn: () =>
+      createCommandTransport().invoke<CoreSlotSummary[]>(
+        'list_core_slots_summary',
+      ),
+    networkMode: 'always',
+    select: (rows) => rows.find((row) => row.selected),
+    retry: false,
+  });
+}
+
+function AcceptedCoreStatus() {
+  const { data: slot } = useFirstRunCore();
+
+  if (!slot) {
+    return null;
+  }
+
+  const coreName =
+    Object.entries(ClashCores).find(([id]) => id === slot.core)?.[1] ??
+    slot.core;
+
+  if (slot.blocked) {
+    return (
+      <Alert
+        variant="tonal"
+        tone="warning"
+        icon={<WarningRounded />}
+        data-slot="first-run-core"
+      >
+        <AlertContent>
+          <AlertTitle>{coreName}</AlertTitle>
+          <AlertDescription className="wrap-anywhere">
+            {coreBlockMessage(slot.blocked)}
+          </AlertDescription>
+        </AlertContent>
+      </Alert>
+    );
+  }
+
+  return (
+    <div
+      data-slot="first-run-core"
+      className="bg-surface-container-lowest dark:bg-surface-container rounded-large flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-sm"
+    >
+      <span className="font-medium wrap-anywhere tabular-nums">
+        {coreName}
+        {slot.version ? ` · ${slot.version}` : ''}
+      </span>
+
+      {slot.source === 'bundled' && (
+        <Badge variant="neutral" size="sm">
+          {m.settings_clash_core_manager_bundled()}
+        </Badge>
+      )}
+    </div>
   );
 }
 
@@ -156,6 +228,7 @@ export function UsageNoticePage() {
               <p className="text-on-surface-variant text-sm">
                 {m.first_run_notice_accepted()}
               </p>
+              <AcceptedCoreStatus />
             </div>
           ) : (
             <label

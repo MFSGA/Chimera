@@ -1,5 +1,6 @@
 {
   "_version": 1,
+  "activity": {"core_blocked":"コアの互換性チェックに合格しませんでした。設定のコア管理を確認してください。"},
   "section": {
     "dashboard": "概要",
     "proxies": "プロキシ",

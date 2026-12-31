@@ -1702,6 +1702,29 @@ export type BackgroundChangeOrigin =
   /**  A tray item or a global shortcut changing the transparent proxy. */
   | 'action_transparent_proxy';
 
+/**  A failed comparison with a syntactically valid policy. */
+export type BlockReason =
+  /**  A conflicting core change or application handoff is in progress. */
+  | 'busy'
+  /**  No installed or bundled program. */
+  | 'missing'
+  /**  Stable version falls below the inclusive minimum. */
+  | 'too_old'
+  /**  Stable version meets or exceeds the exclusive ceiling. */
+  | 'too_new'
+  /**  Alpha build has not been verified. */
+  | 'unknown_build'
+  /**  Local identity or executable cannot be confirmed. */
+  | 'invalid_record'
+  /**  The policy explicitly disables this slot. */
+  | 'unsupported_slot'
+  /**  Target declaration is unavailable or invalid. */
+  | 'invalid_policy'
+  /**  No verifiable version is currently available for both applications. */
+  | 'no_common_release'
+  /**  Service version, policy or stored binary is not ready. */
+  | 'service_not_ready';
+
 export type BlockedItem = {
   /**  The logical key, or the physical path when it has no valid key. */
   item: string;
@@ -3374,6 +3397,29 @@ export type CoreLogSummaryQuery = {
 export type CoreLogsChangedEvent = CoreLogStatus;
 
 export type CoreRunIntent = 'running' | 'stopped';
+
+export type CoreSlotSummary =
+  CoreSlotSummary_Serialize | CoreSlotSummary_Deserialize;
+
+export type CoreSlotSummary_Deserialize = {
+  core: ClashCore_Deserialize;
+  selected: boolean;
+  version: string | null;
+  source: CoreSource;
+  blocked: BlockReason | null;
+  unanchored: boolean;
+};
+
+export type CoreSlotSummary_Serialize = {
+  core: ClashCore_Serialize;
+  selected: boolean;
+  version: string | null;
+  source: CoreSource;
+  blocked: BlockReason | null;
+  unanchored: boolean;
+};
+
+export type CoreSource = 'bundled' | 'managed' | 'missing' | 'invalid';
 
 export type CoreState = 'Running' | { Stopped: string | null };
 

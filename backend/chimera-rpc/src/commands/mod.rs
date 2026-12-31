@@ -134,6 +134,8 @@ mod schema_tests {
             commands::system::core::get_config_features,
             commands::system::core::get_core_status_summary,
             commands::system::core::clash_api_get_version,
+            commands::system::core::list_core_slots,
+            commands::system::core::list_core_slots_summary,
             commands::system::core::get_core_status,
             commands::system::core::get_core_agent_skills,
             commands::system::core::get_core_agent_skills_summary,

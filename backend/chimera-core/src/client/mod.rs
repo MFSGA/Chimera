@@ -45,6 +45,7 @@ mod error;
 
 pub use error::{ClashReadError, CoreLogReadError, ProfileSyncReadError};
 pub mod convergence;
+pub mod core_catalog;
 pub mod first_run;
 pub mod rule_provider_content;
 

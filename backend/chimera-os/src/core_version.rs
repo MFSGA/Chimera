@@ -1,6 +1,10 @@
 //! Sidecar version probes using a shell-provided executable source.
 
-use std::sync::Arc;
+use chimera_contracts::{
+    core_compat::{BinarySha256, BlockReason, CoreIdentity},
+    core_version::ResolvedCore,
+};
+use std::{fs::File, path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use chimera_config::application::ClashCore;
@@ -16,21 +20,7 @@ pub struct SidecarCoreVersionReader {
 }
 
 impl SidecarCoreVersionReader {
-    pub fn new(executable_source: Arc<dyn CoreVersionExecutableSource>) -> Self {
-        Self { executable_source }
-    }
-}
-
-#[async_trait]
-impl CoreVersionReader for SidecarCoreVersionReader {
-    async fn read(&self, core: ClashCore) -> Result<String, CoreVersionError> {
-        let argument = match core {
-            ClashCore::ClashRs
-            | ClashCore::ClashRsAlpha
-            | ClashCore::ChimeraClient
-            | ClashCore::ChimeraClientAlpha => "-V",
-            _ => "-v",
-        };
+    fn binary_path(&self, core: ClashCore) -> Result<PathBuf, CoreVersionError> {
         let executable = self.executable_source.current_exe(core)?;
         let directory = executable.parent().expect("the executable has a parent");
         let directory = if directory.ends_with("deps") {
@@ -47,15 +37,80 @@ impl CoreVersionReader for SidecarCoreVersionReader {
         if binary.extension().is_some_and(|ext| ext == "exe") {
             binary.set_extension("");
         }
+        Ok(binary)
+    }
+    async fn probe(core: ClashCore, path: PathBuf) -> Result<ResolvedCore, BlockReason> {
+        let binary = path.clone();
+        let digest = tokio::task::spawn_blocking(move || {
+            let meta = std::fs::symlink_metadata(&binary)?;
+            if !meta.is_file() {
+                return Err(std::io::Error::other("expected an ordinary executable"));
+            }
+            BinarySha256::read(File::open(binary)?)
+        })
+        .await
+        .map_err(|error| match error.try_into_panic() {
+            Ok(payload) => std::panic::resume_unwind(payload),
+            Err(cancelled) => cancelled,
+        })
+        .map_err(|_| BlockReason::InvalidRecord)?
+        .map_err(|_| BlockReason::InvalidRecord)?;
+        let mut command = tokio::process::Command::new(&path);
+        #[cfg(windows)]
+        command.creation_flags(0x08000000);
+        let argument = chimera_contracts::core_compat::version_flag(core);
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            command.arg(argument).kill_on_drop(true).output(),
+        )
+        .await
+        .map_err(|_| BlockReason::InvalidRecord)?
+        .map_err(|_| BlockReason::InvalidRecord)?;
+        if !output.status.success() {
+            return Err(BlockReason::InvalidRecord);
+        }
+        let banner = std::str::from_utf8(&output.stdout).map_err(|_| BlockReason::InvalidRecord)?;
+        let identity = CoreIdentity::from_banner(core, digest, banner, None)
+            .map_err(|_| BlockReason::InvalidRecord)?;
+        Ok(ResolvedCore {
+            path,
+            identity,
+            provenance: None,
+        })
+    }
+
+    pub fn new(executable_source: Arc<dyn CoreVersionExecutableSource>) -> Self {
+        Self { executable_source }
+    }
+}
+
+#[async_trait]
+impl CoreVersionReader for SidecarCoreVersionReader {
+    async fn resolve(&self, core: ClashCore) -> Result<ResolvedCore, BlockReason> {
+        let path = self
+            .binary_path(core)
+            .map_err(|_| BlockReason::InvalidRecord)?;
+        match path.try_exists() {
+            Ok(true) => Self::probe(core, path).await,
+            Ok(false) => Err(BlockReason::Missing),
+            Err(_) => Err(BlockReason::InvalidRecord),
+        }
+    }
+    async fn read(&self, core: ClashCore) -> Result<String, CoreVersionError> {
+        let argument = chimera_contracts::core_compat::version_flag(core);
+        let binary = self.binary_path(core)?;
         let mut command = tokio::process::Command::new(binary);
         #[cfg(windows)]
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW, as tauri-plugin-shell does.
-        let output = command
-            .arg(argument)
-            .output()
-            .await
-            .map_err(anyhow::Error::from)
-            .context(RunCoreVersionSnafu { core })?;
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            command.arg(argument).kill_on_drop(true).output(),
+        )
+        .await
+        .map_err(anyhow::Error::from)
+        .context(RunCoreVersionSnafu { core })?
+        .map_err(anyhow::Error::from)
+        .context(RunCoreVersionSnafu { core })?;
         ensure!(output.status.success(), CoreVersionExitSnafu { core });
         core_version::parse_version(core, &String::from_utf8_lossy(&output.stdout))
     }

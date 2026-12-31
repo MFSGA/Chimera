@@ -1,5 +1,6 @@
 {
   "_version": 1,
+  "activity": {"core_blocked":"코어가 호환성 검사를 통과하지 못했습니다. 설정에서 코어 관리를 확인하세요."},
   "section": {
     "dashboard": "대시보드",
     "proxies": "프록시",

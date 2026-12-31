@@ -2321,5 +2321,16 @@
   "section_window_open_in_main": "在主窗口打开",
   "section_window_default": "默认打开方式",
   "section_window_unsaved_message": "此页面有未保存的更改，确定要放弃吗？",
-  "section_window_open_failed": "无法在其他窗口打开此页面"
+  "section_window_open_failed": "无法在其他窗口打开此页面",
+  "error_runtime_core_reason_operation_conflict": "另一个内核操作正在进行",
+  "error_runtime_core_reason_binary_not_found": "找不到内核程序",
+  "error_runtime_core_invalid_record": "内核文件校验失败，请重新下载。",
+  "error_runtime_core_service_not_ready": "请更新服务。如果服务缺少此内核，请先使用随包内核启用服务模式，再重新安装校验和已签名的版本。",
+  "error_runtime_core_unknown_build": "此构建尚未通过验证，请选择已验证的版本。",
+  "error_runtime_core_too_old": "内核版本过低，无法与此应用配合使用。",
+  "error_runtime_core_too_new": "内核版本过高，当前应用尚不支持。",
+  "error_runtime_core_unsupported_slot": "此平台不支持该内核。",
+  "error_runtime_core_invalid_policy": "无法验证更新的兼容性信息。",
+  "error_runtime_core_no_common_release": "没有同时兼容两个应用版本的已验证内核。",
+  "settings_clash_core_manager_bundled": "随包"
 }

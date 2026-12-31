@@ -89,3 +89,23 @@ pub async fn stop_core(client: RpcState<'_, ChimeraClient>) -> Result {
     client.stop_core().await?;
     Ok(())
 }
+
+use chimera_core::client::core_catalog::{CoreSlot, CoreSlotSummary};
+#[chimera_rpc::rpc(query, expose = [], sensitive)]
+#[specta::specta]
+pub async fn list_core_slots(client: RpcState<'_, ChimeraClient>) -> Result<Vec<CoreSlot>> {
+    Ok(client.list_core_slots().await?)
+}
+
+#[chimera_rpc::rpc(query, expose = [])]
+#[specta::specta]
+pub async fn list_core_slots_summary(
+    client: RpcState<'_, ChimeraClient>,
+) -> Result<Vec<CoreSlotSummary>> {
+    Ok(client
+        .list_core_slots()
+        .await?
+        .into_iter()
+        .map(|slot| slot.summary)
+        .collect())
+}

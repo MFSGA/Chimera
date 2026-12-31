@@ -13,6 +13,9 @@ use strum::{AsRefStr, Display, EnumString, IntoStaticStr};
     Serialize,
     PartialEq,
     Eq,
+    PartialOrd,
+    Ord,
+    strum::VariantArray,
     Type,
     Display,
     AsRefStr,
@@ -39,6 +42,35 @@ pub enum ClashCore {
 }
 
 impl ClashCore {
+    /// Only these products share ref's signed release domains.
+    pub const fn has_compatibility_policy(self) -> bool {
+        matches!(
+            self,
+            Self::ClashRs | Self::ClashRsAlpha | Self::Mihomo | Self::MihomoAlpha
+        )
+    }
+    pub fn is_alpha(self) -> bool {
+        self.binary_name().ends_with("-alpha")
+    }
+
+    /// Manifest resource ID shared by both release channels.
+    #[must_use]
+    pub fn resource_id(self) -> String {
+        self.binary_name()
+            .trim_end_matches("-alpha")
+            .replace('-', "_")
+    }
+
+    /// Mandatory tag for both base and specialized variants.
+    #[must_use]
+    pub fn channel_tag(self) -> &'static str {
+        if self.is_alpha() {
+            "channel:alpha"
+        } else {
+            "channel:stable"
+        }
+    }
+
     /// The name of the installed core binary, without the platform suffix.
     /// Kept distinct from Display as in ref; Chimera adds two Client variants.
     pub fn binary_name(&self) -> &'static str {

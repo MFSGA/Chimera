@@ -1,5 +1,6 @@
 {
   "_version": 1,
+  "activity": {"core_blocked":"当前内核未通过兼容性检查，请在设置中查看内核管理。"},
   "section": {
     "dashboard": "概览",
     "proxies": "代理",

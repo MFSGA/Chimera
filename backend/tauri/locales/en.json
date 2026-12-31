@@ -1,5 +1,6 @@
 {
   "_version": 1,
+  "activity": {"core_blocked":"The selected core did not pass the compatibility check. Check the core manager in Settings."},
   "section": {
     "dashboard": "Dashboard",
     "proxies": "Proxies",

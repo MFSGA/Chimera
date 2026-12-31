@@ -2321,5 +2321,16 @@
   "section_window_open_in_main": "メインウィンドウで開く",
   "section_window_default": "既定の開き方",
   "section_window_unsaved_message": "このページには保存されていない変更があります。破棄してもよろしいですか？",
-  "section_window_open_failed": "別のウィンドウでページを開けませんでした"
+  "section_window_open_failed": "別のウィンドウでページを開けませんでした",
+  "error_runtime_core_reason_operation_conflict": "別のコア操作が進行中です",
+  "error_runtime_core_reason_binary_not_found": "コアの実行ファイルが見つかりません",
+  "error_runtime_core_invalid_record": "コアの検証に失敗しました。再ダウンロードしてください。",
+  "error_runtime_core_service_not_ready": "サービスを更新してください。このコアがサービスにない場合は、同梱のコアでサービスモードを有効にし、署名済みチェックサムのあるビルドを再インストールしてください。",
+  "error_runtime_core_unknown_build": "このビルドは未検証です。検証済みの版を選んでください。",
+  "error_runtime_core_too_old": "コアが古すぎるため、このアプリでは使えません。",
+  "error_runtime_core_too_new": "コアが新しすぎるため、このアプリでは使えません。",
+  "error_runtime_core_unsupported_slot": "この環境ではこのコアを使えません。",
+  "error_runtime_core_invalid_policy": "更新の互換性情報を検証できませんでした。",
+  "error_runtime_core_no_common_release": "両方のアプリで使える検証済みの版がありません。",
+  "settings_clash_core_manager_bundled": "同梱"
 }

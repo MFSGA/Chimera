@@ -46,5 +46,16 @@
   "section_window_open_in_main": "메인 창에서 열기",
   "section_window_default": "기본 열기 방식",
   "section_window_unsaved_message": "이 페이지에 저장하지 않은 변경 사항이 있습니다. 취소하시겠습니까?",
-  "section_window_open_failed": "다른 창에서 페이지를 열 수 없습니다"
+  "section_window_open_failed": "다른 창에서 페이지를 열 수 없습니다",
+  "error_runtime_core_reason_operation_conflict": "다른 코어 작업이 진행 중입니다",
+  "error_runtime_core_reason_binary_not_found": "코어 실행 파일을 찾을 수 없습니다",
+  "error_runtime_core_invalid_record": "코어 파일 검증에 실패했습니다. 다시 다운로드하세요.",
+  "error_runtime_core_service_not_ready": "서비스를 업데이트하세요. 서비스에 이 코어가 없으면 번들 코어로 서비스 모드를 켠 뒤 서명된 체크섬이 있는 빌드를 다시 설치하세요.",
+  "error_runtime_core_unknown_build": "검증되지 않은 빌드입니다. 검증된 버전을 선택하세요.",
+  "error_runtime_core_too_old": "이 앱에서 사용하기에는 코어 버전이 너무 낮습니다.",
+  "error_runtime_core_too_new": "이 앱에서 사용하기에는 코어 버전이 너무 높습니다.",
+  "error_runtime_core_unsupported_slot": "이 플랫폼에서는 이 코어를 사용할 수 없습니다.",
+  "error_runtime_core_invalid_policy": "업데이트 호환성 정보를 확인할 수 없습니다.",
+  "error_runtime_core_no_common_release": "두 앱 버전에서 모두 사용할 수 있는 검증된 코어가 없습니다.",
+  "settings_clash_core_manager_bundled": "기본 제공"
 }

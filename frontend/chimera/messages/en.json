@@ -2402,5 +2402,16 @@
   "section_window_open_in_main": "Open in Main Window",
   "section_window_default": "Open By Default",
   "section_window_unsaved_message": "This page has unsaved changes, are you sure you want to discard them?",
-  "section_window_open_failed": "The page could not be opened in another window"
+  "section_window_open_failed": "The page could not be opened in another window",
+  "error_runtime_core_reason_operation_conflict": "another core operation is in progress",
+  "error_runtime_core_reason_binary_not_found": "the core binary was not found",
+  "error_runtime_core_invalid_record": "The core file failed verification. Download it again.",
+  "error_runtime_core_service_not_ready": "Update the service. If it lacks this core, enable service mode with a bundled core and reinstall the signed build.",
+  "error_runtime_core_unknown_build": "This build has not been approved. Choose a verified release.",
+  "error_runtime_core_too_old": "The core is too old for this app.",
+  "error_runtime_core_too_new": "The core is too new for this app.",
+  "error_runtime_core_unsupported_slot": "This core is unavailable on this platform.",
+  "error_runtime_core_invalid_policy": "The update compatibility information could not be verified.",
+  "error_runtime_core_no_common_release": "No verified release works with both app versions.",
+  "settings_clash_core_manager_bundled": "Bundled"
 }

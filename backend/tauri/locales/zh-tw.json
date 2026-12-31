@@ -1,5 +1,6 @@
 {
   "_version": 1,
+  "activity": {"core_blocked":"目前的核心未通過相容性檢查，請在設定中查看核心管理。"},
   "section": {
     "dashboard": "儀表板",
     "proxies": "Proxy",

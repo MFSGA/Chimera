@@ -99,7 +99,37 @@ fn request_entry(app: &AppHandle, trigger: EntryTrigger) -> Result<Option<Window
             windows.open(&FirstRunWindow, None)?;
             return Ok(None);
         }
-        EntryWindow::Nothing => return Ok(None),
+        EntryWindow::Nothing => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if app
+                    .state::<ChimeraClient>()
+                    .selected_core_block()
+                    .await
+                    .is_some()
+                {
+                    let windows = app.state::<WindowManager>();
+                    if ![
+                        MAIN_WINDOW_LABEL,
+                        LEGACY_WINDOW_LABEL,
+                        FIRST_RUN_WINDOW_LABEL,
+                    ]
+                    .iter()
+                    .any(|label| windows.is_wanted(label))
+                    {
+                        crate::log_err!(
+                            crate::ipc::system::os::show_native_notification(
+                                app.clone(),
+                                crate::consts::APP_NAME.to_string(),
+                                Some(rust_i18n::t!("activity.core_blocked").into_owned())
+                            )
+                            .await
+                        );
+                    }
+                }
+            });
+            return Ok(None);
+        }
         EntryWindow::Main => {}
     }
     let Some(window_type) = selected_window(&config, trigger, pending) else {
@@ -132,10 +162,29 @@ fn request_entry(app: &AppHandle, trigger: EntryTrigger) -> Result<Option<Window
 }
 
 async fn complete_handoff(app: &AppHandle, presentation: WindowPresentation) -> Result<()> {
+    let from_notice = app
+        .state::<WindowManager>()
+        .is_wanted(FIRST_RUN_WINDOW_LABEL);
     open_then_dismiss(presentation.wait(), || {
         app.state::<WindowManager>().close(FIRST_RUN_WINDOW_LABEL);
     })
-    .await
+    .await?;
+    if from_notice
+        && app
+            .state::<ChimeraClient>()
+            .app_config_snapshot()
+            .window_type
+            == WindowType::Main
+        && app
+            .state::<ChimeraClient>()
+            .selected_core_block()
+            .await
+            .is_some()
+        && app.state::<WindowManager>().is_wanted(MAIN_WINDOW_LABEL)
+    {
+        super::section_windows::open_in_main(app, "/main/settings/clash/core-manager")?;
+    }
+    Ok(())
 }
 async fn open_then_dismiss(
     presentation: impl std::future::Future<Output = Result<()>>,

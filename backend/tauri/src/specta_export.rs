@@ -402,6 +402,7 @@ pub(crate) fn build_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<crate::ipc::system::os::NativeDialogButtons>()
         .typ::<crate::window::boot::WindowBoot>()
         .typ::<chimera_config::application::NavigationSection>()
+        .typ::<chimera_core::client::core_catalog::CoreSlotSummary>()
         .typ::<chimera_rpc_protocol::RpcDescribeResponse>()
         .typ::<chimera_config::application::ApplicationSettings>()
         .typ::<chimera_config::profile::ProfilesListing>()
