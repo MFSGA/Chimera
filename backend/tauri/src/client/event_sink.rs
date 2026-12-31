@@ -35,18 +35,6 @@ pub struct ConfigurationStatusSummaryChanged(
 );
 
 pub(crate) trait UiEventSink: Send + Sync + 'static {
-    fn configuration_status_changed(
-        &self,
-        _status: &chimera_core::client::configuration::ConfigurationStatus,
-    ) {
-    }
-
-    fn configuration_status_summary_changed(
-        &self,
-        _status: chimera_core::client::configuration_observation::ConfigurationStatusSummary,
-    ) {
-    }
-
     fn core_status_changed(&self, _status: chimera_core::actor_v2::router::CoreStatusInfo) {}
 
     fn state_changed(&self, state: StateChanged) {
@@ -145,30 +133,6 @@ impl<R: Runtime> TauriUiEventSink<R> {
 }
 
 impl<R: Runtime> UiEventSink for TauriUiEventSink<R> {
-    fn configuration_status_changed(
-        &self,
-        status: &chimera_core::client::configuration::ConfigurationStatus,
-    ) {
-        if let Err(error) = self.rpc_events.publish_serialized(
-            chimera_rpc_protocol::EventName::ConfigurationStatusChanged,
-            status,
-        ) {
-            tracing::warn!(%error, "local RPC configuration status publication failed");
-        }
-    }
-
-    fn configuration_status_summary_changed(
-        &self,
-        status: chimera_core::client::configuration_observation::ConfigurationStatusSummary,
-    ) {
-        if let Err(error) = self.rpc_events.publish_serialized(
-            chimera_rpc_protocol::EventName::ConfigurationStatusSummaryChanged,
-            &status,
-        ) {
-            tracing::warn!(%error, "RPC configuration status summary publication failed");
-        }
-    }
-
     fn state_changed(&self, state: StateChanged) {
         use chimera_core::client::UiEventSink as _;
 

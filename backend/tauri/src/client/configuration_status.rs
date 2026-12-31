@@ -59,52 +59,35 @@ impl ChimeraClient {
     }
 
     pub(crate) fn start_configuration_status_observer(&self) -> bool {
-        let Some((reconciler, effects, sources, refused, evictions)) =
-            self.inner.shared.subscribe_configuration_changes()
-        else {
+        // Configuration events belong to RPC. Only refresh the legacy proxy view here.
+        let Some(mut rounds) = self.inner.reconciler().subscribe_reconciler() else {
             return true;
         };
         let shutdown = self.shutdown_child_token();
         let client = self.clone();
-        // The source write may precede the applied runtime. Keep the desktop
-        // refresh tied to completed rounds, including coalesced watch updates.
-        let rounds = reconciler.clone();
         let mut last_round = rounds
-            .borrow()
+            .borrow_and_update()
             .recent
             .back()
             .map(|round| round.operation_id);
         self.spawn_tracked(async move {
-            chimera_core::client::configuration_status::observe_configuration_status(
-                reconciler,
-                sources,
-                effects,
-                refused,
-                evictions,
-                shutdown,
-                || {
-                    let status = client.configuration_status();
-                    client.inner.ui_sink.configuration_status_changed(&status);
-                    status
-                },
-                |summary| {
-                    let completed = rounds
-                        .borrow()
-                        .recent
-                        .back()
-                        .map(|round| round.operation_id);
-                    if completed != last_round {
-                        last_round = completed;
-                        client.inner.shared.proxies().invalidate();
-                        client.inner.ui_sink.refresh_clash();
-                    }
-                    client
-                        .inner
-                        .ui_sink
-                        .configuration_status_summary_changed(summary)
-                },
-            )
-            .await;
+            loop {
+                tokio::select! {
+                    biased;
+                    () = shutdown.cancelled() => break,
+                    result = rounds.changed() => if result.is_err() { break; }
+                }
+                let completed = rounds
+                    .borrow_and_update()
+                    .recent
+                    .back()
+                    .map(|round| round.operation_id);
+                if completed != last_round {
+                    last_round = completed;
+                    client.inner.shared.proxies().invalidate();
+                    client.inner.ui_sink.refresh_clash();
+                }
+            }
         })
     }
 }

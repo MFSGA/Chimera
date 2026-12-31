@@ -435,3 +435,20 @@ passed one RPC and seven desktop adapter tests. They cover pre-poll writes
 and isolation of native aliases. Independent static review found no blocker.
 Live windows, HTTP delivery, lag recovery and other platforms remain unverified.
 Revert this batch together to restore the old listener without changing data.
+
+### Configuration forwarding after client construction (L2)
+
+Use ref beddab47874580f81b70664d37dd92d0a626d428, mapping
+`nyanpasu-rpc/src/forward.rs` to `chimera-rpc/src/forward.rs`.
+Subscribe before polling, publish full and summary from one snapshot and
+use the setup task lifetime. Initial state comes from the status query.
+Remove the duplicate desktop publisher. Keep a round-only observer for
+legacy proxy invalidation until the legacy view consumes shared state.
+Unavailable optional watches stay pending because mobile lacks desktop
+effects and partial clients may lack candidates. A mobile snapshot uses
+the same empty effects projection as before. No wire or permission changes.
+
+Independent static review found no blocker. From backend,
+`cargo test --offline --locked -p chimera -p chimera-core -p chimera-rpc --lib -- configuration_status shared_facade_owns_real_handles adapters::event_delivery::`
+passed seven desktop and three core tests. No RPC test matched and live
+delivery was not exercised. Revert this commit as a unit to restore desktop publication.

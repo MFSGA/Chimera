@@ -1,5 +1,5 @@
 //! Publishes the application's shared observations on the [`EventBus`], so
-//! every frontend of every shell receives them: core and
+//! every frontend of every shell receives them: configuration status, core and
 //! service status, proxy changes, the Clash stream and the core log status, and
 //! changes to the frontend's key-value storage.
 //!
@@ -22,7 +22,7 @@ use chimera_rpc_protocol::{
 };
 use chimera_runtime_values::{
     core_status::CoreStatusInfo,
-    observation::{CoreStatusSummary, ServiceStatusSummary},
+    observation::{ConfigurationStatusSummary, CoreStatusSummary, ServiceStatusSummary},
     storage::StorageRevision,
 };
 use serde::Serialize;
@@ -67,6 +67,7 @@ pub fn forwarders(
     ui: Arc<dyn UiEventSink>,
 ) -> Vec<Forwarder> {
     vec![
+        Box::pin(configuration_status(client.clone(), events.clone())),
         Box::pin(core_status(client, events.clone())),
         Box::pin(proxy_changes(client, ui)),
         Box::pin(service_status(client, events.clone())),
@@ -86,6 +87,52 @@ async fn sync_status(client: ChimeraClient, events: EventBus) {
         publish(&events, EventName::SyncStatusChanged, &current);
         if status.changed().await.is_err() {
             break;
+        }
+    }
+}
+
+async fn optional_change<T>(
+    source: &mut Option<tokio::sync::watch::Receiver<T>>,
+) -> Result<(), tokio::sync::watch::error::RecvError> {
+    match source {
+        Some(rx) => rx.changed().await,
+        None => std::future::pending().await,
+    }
+}
+
+fn configuration_status(
+    client: ChimeraClient,
+    events: EventBus,
+) -> impl Future<Output = ()> + Send + use<> {
+    let changes = client.subscribe_configuration_changes();
+    async move {
+        let Some((mut reconciler, mut effects, mut sources, mut refused, mut evictions)) = changes
+        else {
+            return;
+        };
+        loop {
+            let changed = tokio::select! {
+                result = reconciler.changed() => result,
+                result = optional_change(&mut effects) => result,
+                result = sources.changed() => result,
+                result = refused.changed() => result,
+                // A row stops offering a candidate the session dropped.
+                result = optional_change(&mut evictions) => result,
+            };
+            if changed.is_err() {
+                break;
+            }
+            // One read feeds both views, so they describe the same convergence.
+            let Ok(status) = client.configuration_status_snapshot() else {
+                tracing::warn!("configuration owners unavailable during forwarding");
+                break;
+            };
+            publish(&events, EventName::ConfigurationStatusChanged, &status);
+            publish(
+                &events,
+                EventName::ConfigurationStatusSummaryChanged,
+                &ConfigurationStatusSummary::from(&status),
+            );
         }
     }
 }

@@ -158,59 +158,6 @@ pub fn configuration_status(
     }
 }
 
-/// Read owner snapshots after watch changes, and publish only the closed summary.
-pub async fn observe_configuration_status(
-    mut reconciler: tokio::sync::watch::Receiver<ReconcilerStatus>,
-    mut sources: tokio::sync::watch::Receiver<SourcesSnapshot>,
-    mut effects: Option<tokio::sync::watch::Receiver<EffectsSnapshot>>,
-    mut refused: tokio::sync::watch::Receiver<super::refused_changes::RefusedChangesSnapshot>,
-    mut evictions: Option<tokio::sync::watch::Receiver<u64>>,
-    shutdown: tokio_util::sync::CancellationToken,
-    mut snapshot: impl FnMut() -> ConfigurationStatus,
-    mut publish: impl FnMut(super::configuration_observation::ConfigurationStatusSummary),
-) {
-    use super::configuration_observation::ConfigurationStatusSummary;
-    // Consume initial values before listening; the first emitted
-    // frame is a complete snapshot, not a partially populated delta.
-    reconciler.borrow_and_update();
-    sources.borrow_and_update();
-    refused.borrow_and_update();
-    if let Some(effects) = effects.as_mut() {
-        effects.borrow_and_update();
-    }
-    if let Some(rx) = evictions.as_mut() {
-        rx.borrow_and_update();
-    }
-    publish(ConfigurationStatusSummary::from(&snapshot()));
-    loop {
-        let changed = tokio::select! {
-                   biased;
-                   () = shutdown.cancelled() => break,
-                   result = reconciler.changed() => result,
-                   result = sources.changed() => result,
-        result=refused.changed()=>result,
-                   result = async {
-                       match evictions.as_mut() {
-                           Some(rx) => rx.changed().await,
-                           None => std::future::pending().await,
-                       }
-                   } => result,
-                   result = async {
-                       match effects.as_mut() {
-                           Some(effects) => effects.changed().await,
-                           None => std::future::pending().await,
-                       }
-                   } => result,
-               };
-        if changed.is_err() || shutdown.is_cancelled() {
-            break;
-        }
-        let status = snapshot();
-        // Ordinary windows get only the closed, diagnostic-free summary.
-        publish(ConfigurationStatusSummary::from(&status));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

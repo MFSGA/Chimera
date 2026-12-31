@@ -889,12 +889,20 @@ impl ChimeraClient {
     pub fn configuration_status_snapshot(&self) -> Result<configuration::ConfigurationStatus> {
         let evictions = self.candidate_evictions();
         let status = self.runtime_reconciler()?.reconciler_status();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let effects = self
             .inner
             .effects
             .as_ref()
             .context("effects owner is not connected")?
             .snapshot();
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let effects = self
+            .inner
+            .effects
+            .as_ref()
+            .map(|effects| effects.snapshot())
+            .unwrap_or_default();
         let profiles = self.profiles_client()?;
         let versions = configuration::SourceVersions {
             application: self.application().snapshot().version,
