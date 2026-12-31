@@ -1173,6 +1173,7 @@
   "connections_field_rule": "Rule",
   "connections_field_rule_payload": "Rule Payload",
   "connections_field_network": "Network",
+  "connections_field_network_paths": "Network paths",
   "connections_field_type": "Type",
   "connections_field_host": "Host",
   "connections_field_source_ip": "Source IP",

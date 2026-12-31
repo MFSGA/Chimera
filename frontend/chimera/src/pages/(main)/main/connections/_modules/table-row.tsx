@@ -10,6 +10,7 @@ import CloseRounded from '~icons/material-symbols/close-rounded';
 import { sentenceCase } from 'change-case';
 import dayjs from 'dayjs';
 import { ComponentProps, memo } from 'react';
+import { ConnectionDetailValue } from '@/components/connections/connection-detail-value';
 import {
   RegisterContextMenu,
   RegisterContextMenuContent,
@@ -42,6 +43,8 @@ const FIELD_LABELS = {
   rule: m.connections_field_rule,
   rulePayload: m.connections_field_rule_payload,
   network: m.connections_field_network,
+  networkPaths: m.connections_field_network_paths,
+  network_paths: m.connections_field_network_paths,
   type: m.connections_field_type,
   host: m.connections_field_host,
   sourceIP: m.connections_field_source_ip,
@@ -86,8 +89,8 @@ function fieldLabel(key: string) {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function formatValue(key: string, value: any): React.ReactNode {
-  if (Array.isArray(value)) {
-    return <span>{value.join(' / ')}</span>;
+  if (value !== null && typeof value === 'object') {
+    return <ConnectionDetailValue value={value} label={fieldLabel} />;
   }
 
   const k = key.toLowerCase();
@@ -111,11 +114,6 @@ function formatValue(key: string, value: any): React.ReactNode {
     }
   }
 
-  // An unknown (`_extra`) field's value can itself be a nested JSON object.
-  if (value !== null && typeof value === 'object') {
-    return <span>{JSON.stringify(value)}</span>;
-  }
-
   return <span>{String(value)}</span>;
 }
 
@@ -133,10 +131,12 @@ const RowRender = memo(function RowRender({
 
   return (
     <>
-      <div className="w-fit text-sm font-semibold">{fieldLabel(label)}</div>
+      <div className="text-on-surface-variant text-sm font-medium wrap-anywhere">
+        {fieldLabel(label)}
+      </div>
       <div
         className={cn(
-          'text-sm break-all',
+          'min-w-0 text-sm wrap-anywhere',
           (key === 'id' ||
             key.includes('ip') ||
             key.includes('port') ||
@@ -265,7 +265,7 @@ export const ConnectionDetailModal = memo(function ConnectionDetailModal({
     >
       <ModalContent>
         {detail && (
-          <Card divider className="flex max-w-[80vw] min-w-96 flex-col">
+          <Card divider className="flex w-[34rem] max-w-[92vw] flex-col">
             <CardHeader className="flex-row items-center gap-2">
               <ModalTitle>{m.connections_view_details()}</ModalTitle>
 
@@ -278,7 +278,7 @@ export const ConnectionDetailModal = memo(function ConnectionDetailModal({
 
             <CardContent asChild className="p-0">
               <ScrollArea className="max-h-[70vh] select-text">
-                <div className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 p-4">
+                <div className="grid grid-cols-[minmax(0,26%)_minmax(0,1fr)] gap-x-4 gap-y-2.5 p-4">
                   {detail.fields.map(([key, value]) => (
                     <RowRender key={key} label={key} value={value} />
                   ))}

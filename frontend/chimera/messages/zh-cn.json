@@ -1155,6 +1155,7 @@
   "connections_field_rule": "规则",
   "connections_field_rule_payload": "规则内容",
   "connections_field_network": "网络",
+  "connections_field_network_paths": "网络路径",
   "connections_field_type": "类型",
   "connections_field_host": "主机",
   "connections_field_source_ip": "源 IP",

@@ -1155,6 +1155,7 @@
   "connections_field_rule": "路由規則",
   "connections_field_rule_payload": "路由規則內容",
   "connections_field_network": "網路",
+  "connections_field_network_paths": "網路路徑",
   "connections_field_type": "類型",
   "connections_field_host": "主機",
   "connections_field_source_ip": "來源 IP",

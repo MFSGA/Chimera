@@ -6,6 +6,7 @@ import dayjs from 'dayjs';
 import { filesize } from 'filesize';
 import * as React from 'react';
 import * as m from '@/paraglide/messages';
+import { ConnectionDetailValue } from './connection-detail-value';
 
 export type ConnectionDetailDialogProps = { item?: Connection.Item } & Omit<
   BaseDialogProps,
@@ -18,8 +19,8 @@ const isDisplayValue = (value: unknown) => {
 };
 
 const formatValue = (key: string, value: unknown): React.ReactElement => {
-  if (Array.isArray(value)) {
-    return <span>{value.join(' / ')}</span>;
+  if (value !== null && typeof value === 'object') {
+    return <ConnectionDetailValue value={value} />;
   }
 
   const normalizedKey = key.toLowerCase();
@@ -68,10 +69,14 @@ function Row({ label, value }: { label: string; value: unknown }) {
 
   return (
     <>
-      <div className="w-fit font-bold">{sentenceCase(label)}</div>
+      <div className="w-fit font-bold">
+        {key === 'networkpaths' || key === 'network_paths'
+          ? m.connections_field_network_paths()
+          : sentenceCase(label)}
+      </div>
       <div
         className={cn(
-          'overflow',
+          'min-w-0 wrap-anywhere',
           (key === 'id' ||
             key.includes('ip') ||
             key.includes('port') ||
