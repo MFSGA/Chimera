@@ -253,12 +253,6 @@ jobs:
           node-version-file: package.json
           cache: 'pnpm'
 
-      - name: Install Deno
-        if: env.RUN == 'true'
-        uses: denoland/setup-deno@v2.0.5
-        with:
-          deno-version: v2.x
-
       - name: Install dependencies
         if: env.RUN == 'true'
         run: pnpm install --frozen-lockfile
@@ -402,12 +396,6 @@ jobs:
           node-version-file: package.json
           cache: 'pnpm'
 
-      - name: Install Deno
-        if: env.RUN == 'true'
-        uses: denoland/setup-deno@v2.0.5
-        with:
-          deno-version: v2.x
-
       - name: Install dependencies
         if: env.RUN == 'true'
         run: pnpm install --frozen-lockfile
@@ -524,12 +512,6 @@ jobs:
           node-version-file: package.json
           cache: 'pnpm'
 
-      - name: Install Deno
-        if: env.RUN == 'true'
-        uses: denoland/setup-deno@v2.0.5
-        with:
-          deno-version: v2.x
-
       - name: Install dependencies
         if: env.RUN == 'true'
         run: pnpm install --frozen-lockfile
@@ -555,7 +537,7 @@ jobs:
 
       - name: Test service sidecar integrity
         if: startsWith(matrix.targets.os, 'ubuntu-') && (env.BACKEND == 'true' || env.SCRIPTS == 'true')
-        run: deno test --allow-read --allow-write scripts/deno/utils/sidecar-integrity_test.ts
+        run: node --test scripts/src/prepare/sidecar-integrity_test.ts
 
       - name: Test release draft preflight
         if: startsWith(matrix.targets.os, 'ubuntu-') && env.SCRIPTS == 'true'

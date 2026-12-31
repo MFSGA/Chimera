@@ -40,7 +40,6 @@ function stageTable(env: NodeJS.ProcessEnv) {
   const suite = env.E2E_SUITE ?? '';
   const primary = Object.hasOwn(e2eSuites, suite) ? suite : 'unknown';
   const stages = [
-    ['Install Deno', env.E2E_DENO],
     ['Rust cache', env.E2E_CACHE],
     ['Install dependencies', env.E2E_DEPENDENCIES],
     ['Runtime pin', env.E2E_RUNTIME],

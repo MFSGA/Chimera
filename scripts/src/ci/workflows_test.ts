@@ -126,30 +126,12 @@ test('the YAML digest override matches the pinned Specta fork and requires manua
   assert.equal(revisions.size, 1);
 });
 
-test('frozen Deno tests use their own lock without importing pnpm workspace versions', () => {
+test('manifest and preflight tests run through Node', () => {
   const { scripts } = JSON.parse(
     readFileSync(path.join(WORKSPACE_ROOT, 'package.json'), 'utf8'),
   );
-  for (const command of ['test:manifest', 'test:release-preflight']) {
-    const args = scripts[command].split(' ');
-    assert.ok(args.includes('--frozen'), command);
-    assert.equal(
-      args[args.indexOf('--config') + 1],
-      'scripts/src/ci/deno.jsonc',
-    );
-  }
-  const lock = JSON.parse(
-    readFileSync(new URL('./deno.lock', import.meta.url), 'utf8'),
-  );
-  assert.equal(lock.workspace.packageJson, undefined);
-  assert.ok(
-    lock.workspace.dependencies.some((dep: string) =>
-      dep.startsWith('jsr:@std/path@'),
-    ),
-  );
-  assert.ok(
-    Object.keys(lock.specifiers).every((dep) => !dep.startsWith('npm:')),
-  );
+  for (const command of ['test:manifest', 'test:release-preflight'])
+    assert.ok(scripts[command].startsWith('node --test '), command);
 });
 
 test('the job summary flags edited branches without publishing raw Renovate data or treating missing reports as zero', async () => {
@@ -438,7 +420,7 @@ test('nightly NSIS and x64 AppImage are re-signed between packaging and upload',
   assert.ok(!mac.some((step) => step.run?.includes('sign:nightly-updater')));
 });
 
-// Exercise the real credential guard without invoking Deno or an upload.
+// Exercise the real credential guard without performing an upload.
 test('only configured nightlies enable mirror uploads and only successful uploads send results', async (t) => {
   const cwd = await mkdtemp(path.join(tmpdir(), 'chimera-mirror-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
@@ -469,17 +451,13 @@ test('only configured nightlies enable mirror uploads and only successful upload
         results?.if &&
         warning?.if,
     );
-    const setup = steps.find((step) => step.id === 'archive_setup');
-    assert.equal(Boolean(setup), platform === 'linux');
     assert.equal(upload.id, 'archive_upload');
     assert.equal(results.id, 'archive_results');
     for (const step of steps.filter(
       (step) =>
-        step.uses?.startsWith('actions/upload-artifact@') ||
-        step.uses?.startsWith('denoland/setup-deno@') ||
-        step === upload,
+        step.uses?.startsWith('actions/upload-artifact@') || step === upload,
     )) {
-      if (step === setup || step === upload || step === results)
+      if (step === upload || step === results)
         assert.equal(step['continue-on-error'], true);
       else assert.equal(step['continue-on-error'], undefined);
     }
@@ -527,39 +505,29 @@ test('only configured nightlies enable mirror uploads and only successful upload
       );
       if (!enabled) assert.match(stdout, /::notice::Skipping/);
       const env = { ...job.env, ARCHIVE_UPLOAD_ENABLED: String(enabled) };
-      if (setup) {
-        assert.ok(setup.if);
-        assert.equal(render(setup.if, { inputs, env }), String(enabled));
-      }
-      for (const [setupOutcome, uploadOutcome, resultOutcome] of [
-        ['success', 'success', 'success'],
-        ['success', 'failure', 'skipped'],
-        ['success', 'success', 'failure'],
-        ['skipped', 'skipped', 'skipped'],
-        ...(setup ? [['failure', 'skipped', 'skipped']] : []),
+
+      for (const [uploadOutcome, resultOutcome] of [
+        ['success', 'success'],
+        ['failure', 'skipped'],
+        ['success', 'failure'],
+        ['skipped', 'skipped'],
       ]) {
         const ctx = {
           inputs,
           env,
           steps: {
-            archive_setup: { outcome: setupOutcome },
             archive_upload: { outcome: uploadOutcome },
             archive_results: { outcome: resultOutcome },
           },
         };
-        assert.equal(
-          render(upload.if, ctx),
-          String(enabled && (!setup || setupOutcome === 'success')),
-        );
+        assert.equal(render(upload.if, ctx), String(enabled));
         assert.equal(
           render(results.if, ctx),
           String(enabled && uploadOutcome === 'success'),
         );
         assert.equal(
           render(warning.if, ctx),
-          String(
-            [setupOutcome, uploadOutcome, resultOutcome].includes('failure'),
-          ),
+          String([uploadOutcome, resultOutcome].includes('failure')),
         );
       }
     }

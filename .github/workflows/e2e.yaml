@@ -85,12 +85,6 @@ jobs:
           node-version-file: package.json
           cache: 'pnpm'
 
-      - name: Install Deno
-        id: deno
-        uses: denoland/setup-deno@v2.0.5
-        with:
-          deno-version: v2.x
-
       - uses: Swatinem/rust-cache@v2.9.3
         name: Cache Rust dependencies
         id: rust-cache
@@ -163,7 +157,6 @@ jobs:
       - name: Summarize E2E results
         if: ${{ always() && steps.node.outcome == 'success' }}
         env:
-          E2E_DENO: ${{ steps.deno.outcome }}
           E2E_CACHE: ${{ steps.rust-cache.outcome }}
           E2E_DEPENDENCIES: ${{ steps.dependencies.outcome }}
           E2E_RUNTIME: ${{ steps.runtime.outcome }}
