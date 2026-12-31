@@ -49,6 +49,7 @@ pub async fn create_main_window(webview: Webview, windows: State<'_, WindowManag
         first_run::open_app_entry_and_wait(webview.app_handle(), EntryTrigger::User).await?;
     } else {
         windows.open_presented(&MainWindow)?.wait().await?;
+        section_windows::restore(webview.app_handle());
     }
     Ok(())
 }

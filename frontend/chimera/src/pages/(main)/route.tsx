@@ -36,8 +36,8 @@ function RouteComponent() {
 
   return (
     <ChimeraUpdateProvider>
-      <ContextMenuProvider>
-        <SectionWindowsProvider>
+      <SectionWindowsProvider>
+        <ContextMenuProvider>
           <div
             className={cn(
               'flex max-h-dvh min-h-dvh flex-col overflow-hidden',
@@ -80,8 +80,8 @@ function RouteComponent() {
               )}
             </div>
           </div>
-        </SectionWindowsProvider>
-      </ContextMenuProvider>
+        </ContextMenuProvider>
+      </SectionWindowsProvider>
     </ChimeraUpdateProvider>
   );
 }

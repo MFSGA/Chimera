@@ -593,3 +593,7 @@ L2, ref 14b32ed5 permission, registry, HTTP routes and local control → same mo
 ### feat(window): open navigation sections in independent desktop windows
 
 L2, ref 14b32ed5 section_open, session_state, desktop/section_windows, window/kinds, system/window and section-windows-provider → Chimera equivalents. Preserve legacy and agent, use existing event bus and actor. Restore Last windows on main entry. Confirm moving an active page until the draft registry is shared. Dedicated desktop-only event and commands. Offline config, window, permission table and event tests passed after extending the pinned desktop-only event list from three to four. UI typecheck and binding generation passed. No native multi-window run. Revert this batch to roll back, older config ignores new fields.
+
+### fix(window): restore sections on UI switch and expose page preferences
+
+Independent review of 39a1cfda identified the menu portal outside SectionWindowsProvider and an explicit legacy → main path skipping restore. Restore after confirmed presentation and place the provider around the portal. Copy the tray/section-open settings rows and route from ref 14b32ed5. UI typecheck passed. Revert before the section batch.

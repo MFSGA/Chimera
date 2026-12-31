@@ -1,4 +1,4 @@
-import { useSetting } from '@chimera/interface';
+import { isTauri, useSetting } from '@chimera/interface';
 import { createFileRoute } from '@tanstack/react-router';
 import { ProviderCapabilities } from '@/components/auth/provider-capabilities';
 import { ReadOnlyScope } from '@/components/auth/read-only-scope';
@@ -8,6 +8,10 @@ import { isMacOS, OS } from '@/consts';
 import { m } from '@/paraglide/messages';
 import { SettingsGroup, SettingsLabel } from '../../_modules/settings-card';
 import { SettingsLinkRow } from '../../_modules/settings-link-row';
+import {
+  SectionOpenDefaultRow,
+  SectionOpenPagesEntry,
+} from './_modules/section-open-behavior';
 import TrayLeftClickActionSelector from './_modules/tray-left-click-action';
 import TrayMenuModeSelector from './_modules/tray-menu-mode';
 import TrayProxiesSelector from './_modules/tray-proxies-selector';
@@ -51,6 +55,15 @@ function RouteComponent() {
               </SettingsGroup>
             </div>
 
+            {isTauri() && (
+              <div data-slot="section-settings-container">
+                <SettingsLabel>{m.section_open_title()}</SettingsLabel>
+                <SettingsGroup>
+                  <SectionOpenDefaultRow />
+                  <SectionOpenPagesEntry />
+                </SettingsGroup>
+              </div>
+            )}
             <div data-slot="window-settings-container">
               <SettingsLabel>{m.settings_chimera_window_close()}</SettingsLabel>
 

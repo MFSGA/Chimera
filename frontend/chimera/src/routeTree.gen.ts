@@ -104,6 +104,7 @@ import { Route as mainMainSettingsSystemServiceIndexRouteImport } from './pages/
 import { Route as mainMainSettingsChimeraInterfaceCustomCssIndexRouteImport } from './pages/(main)/main/settings/chimera/interface/custom-css/index'
 import { Route as mainMainSettingsChimeraInterfacePresetsIndexRouteImport } from './pages/(main)/main/settings/chimera/interface/presets/index'
 import { Route as mainMainSettingsChimeraTrayIconIndexRouteImport } from './pages/(main)/main/settings/chimera/tray/icon/index'
+import { Route as mainMainSettingsChimeraTraySectionOpenIndexRouteImport } from './pages/(main)/main/settings/chimera/tray/section-open/index'
 
 const legacyRouteRoute = legacyRouteRouteImport.update({
   id: '/(legacy)',
@@ -637,6 +638,12 @@ const mainMainSettingsChimeraTrayIconIndexRoute =
     path: '/icon/',
     getParentRoute: () => mainMainSettingsChimeraTrayRouteRoute,
   } as any)
+const mainMainSettingsChimeraTraySectionOpenIndexRoute =
+  mainMainSettingsChimeraTraySectionOpenIndexRouteImport.update({
+    id: '/section-open/',
+    path: '/section-open/',
+    getParentRoute: () => mainMainSettingsChimeraTrayRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof legacyIndexRoute
@@ -732,6 +739,7 @@ export interface FileRoutesByFullPath {
   '/main/settings/chimera/interface/custom-css/': typeof mainMainSettingsChimeraInterfaceCustomCssIndexRoute
   '/main/settings/chimera/interface/presets/': typeof mainMainSettingsChimeraInterfacePresetsIndexRoute
   '/main/settings/chimera/tray/icon/': typeof mainMainSettingsChimeraTrayIconIndexRoute
+  '/main/settings/chimera/tray/section-open/': typeof mainMainSettingsChimeraTraySectionOpenIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof legacyIndexRoute
@@ -810,6 +818,7 @@ export interface FileRoutesByTo {
   '/main/settings/chimera/interface/custom-css': typeof mainMainSettingsChimeraInterfaceCustomCssIndexRoute
   '/main/settings/chimera/interface/presets': typeof mainMainSettingsChimeraInterfacePresetsIndexRoute
   '/main/settings/chimera/tray/icon': typeof mainMainSettingsChimeraTrayIconIndexRoute
+  '/main/settings/chimera/tray/section-open': typeof mainMainSettingsChimeraTraySectionOpenIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -908,6 +917,7 @@ export interface FileRoutesById {
   '/(main)/main/settings/chimera/interface/custom-css/': typeof mainMainSettingsChimeraInterfaceCustomCssIndexRoute
   '/(main)/main/settings/chimera/interface/presets/': typeof mainMainSettingsChimeraInterfacePresetsIndexRoute
   '/(main)/main/settings/chimera/tray/icon/': typeof mainMainSettingsChimeraTrayIconIndexRoute
+  '/(main)/main/settings/chimera/tray/section-open/': typeof mainMainSettingsChimeraTraySectionOpenIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -1005,6 +1015,7 @@ export interface FileRouteTypes {
     | '/main/settings/chimera/interface/custom-css/'
     | '/main/settings/chimera/interface/presets/'
     | '/main/settings/chimera/tray/icon/'
+    | '/main/settings/chimera/tray/section-open/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -1083,6 +1094,7 @@ export interface FileRouteTypes {
     | '/main/settings/chimera/interface/custom-css'
     | '/main/settings/chimera/interface/presets'
     | '/main/settings/chimera/tray/icon'
+    | '/main/settings/chimera/tray/section-open'
   id:
     | '__root__'
     | '/(legacy)'
@@ -1180,6 +1192,7 @@ export interface FileRouteTypes {
     | '/(main)/main/settings/chimera/interface/custom-css/'
     | '/(main)/main/settings/chimera/interface/presets/'
     | '/(main)/main/settings/chimera/tray/icon/'
+    | '/(main)/main/settings/chimera/tray/section-open/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1858,6 +1871,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof mainMainSettingsChimeraTrayIconIndexRouteImport
       parentRoute: typeof mainMainSettingsChimeraTrayRouteRoute
     }
+    '/(main)/main/settings/chimera/tray/section-open/': {
+      id: '/(main)/main/settings/chimera/tray/section-open/'
+      path: '/section-open'
+      fullPath: '/main/settings/chimera/tray/section-open/'
+      preLoaderRoute: typeof mainMainSettingsChimeraTraySectionOpenIndexRouteImport
+      parentRoute: typeof mainMainSettingsChimeraTrayRouteRoute
+    }
   }
 }
 
@@ -2041,6 +2061,7 @@ const mainMainSettingsChimeraInterfaceRouteRouteWithChildren =
 interface mainMainSettingsChimeraTrayRouteRouteChildren {
   mainMainSettingsChimeraTrayIndexRoute: typeof mainMainSettingsChimeraTrayIndexRoute
   mainMainSettingsChimeraTrayIconIndexRoute: typeof mainMainSettingsChimeraTrayIconIndexRoute
+  mainMainSettingsChimeraTraySectionOpenIndexRoute: typeof mainMainSettingsChimeraTraySectionOpenIndexRoute
 }
 
 const mainMainSettingsChimeraTrayRouteRouteChildren: mainMainSettingsChimeraTrayRouteRouteChildren =
@@ -2049,6 +2070,8 @@ const mainMainSettingsChimeraTrayRouteRouteChildren: mainMainSettingsChimeraTray
       mainMainSettingsChimeraTrayIndexRoute,
     mainMainSettingsChimeraTrayIconIndexRoute:
       mainMainSettingsChimeraTrayIconIndexRoute,
+    mainMainSettingsChimeraTraySectionOpenIndexRoute:
+      mainMainSettingsChimeraTraySectionOpenIndexRoute,
   }
 
 const mainMainSettingsChimeraTrayRouteRouteWithChildren =
