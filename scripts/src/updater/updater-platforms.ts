@@ -1,9 +1,15 @@
+import { selectDeclaration, type UpdateChannel } from './core-compat.ts';
 import {
   matchStableUpdaterAsset,
   type UpdaterPlatform,
 } from './updater-manifest.ts';
 
+export function targetsForArchive(name: string) {
+  const match = matchStableUpdaterAsset(name, name.includes('fixed-webview'));
+  return match?.kind === 'url' ? match.targets : [];
+}
 export type ReleaseAsset = {
+  digest?: string | null;
   name: string;
   browser_download_url: string;
 };
@@ -53,6 +59,7 @@ export async function collectUpdaterPlatforms(
   loadSignature: (url: string) => Promise<string>,
   announcedVersion: string,
   fixedWebview = false,
+  channel?: UpdateChannel,
 ): Promise<Record<string, UpdaterPlatform>> {
   const byName = new Map(assets.map((asset) => [asset.name, asset]));
   const platforms: Record<string, UpdaterPlatform> = {};
@@ -67,11 +74,26 @@ export async function collectUpdaterPlatforms(
       await loadSignature(signatureAsset.browser_download_url)
     ).trim();
     assertSignedVersion(asset.name, signature, announcedVersion);
+    const declarations = byName.get(asset.name + '.core-compat.json');
+    if (channel && !declarations)
+      throw new Error('Missing core policy for ' + asset.name);
+    const policies: unknown =
+      channel && declarations
+        ? JSON.parse(await loadSignature(declarations.browser_download_url))
+        : undefined;
     for (const target of match.targets) {
       if (platforms[target]) {
         throw new Error(`multiple updater assets for ${target}`);
       }
       platforms[target] = { signature, url: asset.browser_download_url };
+      if (channel)
+        platforms[target].core_compat = selectDeclaration(
+          policies,
+          announcedVersion,
+          channel,
+          target,
+          asset.digest,
+        );
     }
   }
   return platforms;

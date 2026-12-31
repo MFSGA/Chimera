@@ -1,4 +1,8 @@
+import type { SignedCorePolicy } from './core-compat.ts';
+
 export type UpdaterPlatform = {
+  core_compat?: SignedCorePolicy;
+  core_compat_beta?: SignedCorePolicy;
   signature: string;
   url: string;
 };

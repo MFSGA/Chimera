@@ -1,6 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { context, getOctokit } from '@actions/github';
+import semver from 'semver';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import {
@@ -8,6 +9,7 @@ import {
   resolveReleaseByTag,
 } from '../../github-release.ts';
 import { colorize, consola } from '../shared/logger.ts';
+import { selectDeclaration } from './core-compat.ts';
 import {
   assertUpdaterManifest,
   matchStableUpdaterAsset,
@@ -16,6 +18,7 @@ import {
 } from './updater-manifest.ts';
 
 const UPDATE_TAG_NAME = 'updater';
+
 const UPDATE_JSON_FILE = 'update.json';
 const UPDATE_JSON_PROXY = 'update-proxy.json';
 const UPDATE_FIXED_WEBVIEW_FILE = 'update-fixed-webview.json';
@@ -116,7 +119,31 @@ async function resolveUpdater() {
         tag,
         name,
       );
+      const sidecar = latestRelease.assets.find(
+        (a) => a.name === name + '.core-compat.json',
+      );
+      if (!sidecar) throw new Error('Missing core policy for ' + name);
+      const policies: unknown = JSON.parse(
+        await fetchReleaseAssetSignature(sidecar.url, token),
+      );
+      const channel = semver.prerelease(tag) ? 'beta' : 'stable';
       for (const target of match.targets) {
+        Object.assign(updateData.platforms[target], {
+          core_compat: selectDeclaration(
+            policies,
+            tag,
+            channel,
+            target,
+            asset.digest,
+          ),
+          core_compat_beta: selectDeclaration(
+            policies,
+            tag,
+            'beta',
+            target,
+            asset.digest,
+          ),
+        });
         updateData.platforms[target].url = downloadUrl;
       }
       return;

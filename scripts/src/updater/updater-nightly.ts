@@ -229,6 +229,7 @@ export async function createNightlyUpdaterPayloads(
     signatureOf,
     version,
     fixedWebview,
+    'nightly',
   );
   const updateData = {
     version,

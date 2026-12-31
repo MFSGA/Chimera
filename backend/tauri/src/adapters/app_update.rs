@@ -93,12 +93,12 @@ impl AppUpdateBackend for TauriAppUpdateBackend {
                 if let Ok(Some(proxy)) = self.system_proxy.system_proxy() {
                     builder = builder.proxy(proxy.parse().context("invalid system proxy")?);
                 }
-                offered = builder.build()?.check().await?;
+                offered = builder.build()?.check().await?.map(|update| (update, feed));
                 if offered.is_some() {
                     break;
                 }
             }
-            let Some(mut update) = offered else {
+            let Some((mut update, channel)) = offered else {
                 return Ok(None);
             };
             // The check has a total deadline; package downloads only have connection
@@ -113,7 +113,16 @@ impl AppUpdateBackend for TauriAppUpdateBackend {
                 .and_then(|value| value["pubkey"].as_str())
                 .context(BlockReason::InvalidPolicy)?;
             let declaration = declaration::verify(
-                &update.raw_json["platforms"][&update.target]["core_compat"],
+                &update.raw_json["platforms"][&update.target][if channel
+                    == chimera_config::application::ReleaseChannel::Beta
+                    && update.raw_json["platforms"][&update.target]
+                        .get("core_compat_beta")
+                        .is_some()
+                {
+                    "core_compat_beta"
+                } else {
+                    "core_compat"
+                }],
                 key,
                 &update.version,
                 channel,

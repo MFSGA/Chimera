@@ -89,23 +89,9 @@ pub fn setup(
         .get_mut("updater")
         .context(LocateUpdaterConfigurationSnafu)?["endpoints"] =
         serde_json::to_value(update_endpoints(metadata.release_channel, metadata))?;
-    let mut updater = tauri_plugin_updater::Builder::new();
-    if let Some(target) = updater_target(metadata)? {
-        updater = updater.target(target);
-    }
-    Ok(updater)
-}
-
-// Chimera publishes separate fixed-runtime manifests with standard platform
-// keys. Pin that key even when the installed app falls back to system WebView2.
-fn updater_target(metadata: &BundleMetadata) -> std::result::Result<Option<String>, Error> {
-    use snafu::OptionExt as _;
-    if metadata.is_fixed_webview {
-        return tauri_plugin_updater::target()
-            .context(ResolveUpdaterTargetSnafu)
-            .map(Some);
-    }
-    Ok(None)
+    // Fixed WebView uses its own feed with the same OS-architecture keys.
+    let target = tauri_plugin_updater::target().context(ResolveUpdaterTargetSnafu)?;
+    Ok(tauri_plugin_updater::Builder::new().target(target))
 }
 
 pub(super) fn is_portable(executable_dir: &Path) -> bool {

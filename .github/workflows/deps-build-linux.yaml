@@ -240,6 +240,13 @@ jobs:
             fi
           done
 
+      - name: Sign core compatibility declarations
+        if: ${{ inputs.arch == 'x86_64' }}
+        run: node scripts/src/release/sign-core-compat.ts ${{ inputs.nightly && '--nightly' || '' }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+
       - name: Upload AppImage to Github Artifact
         if: ${{ inputs.arch == 'x86_64' }}
         uses: actions/upload-artifact@v7.0.2
@@ -248,6 +255,7 @@ jobs:
           path: |
             ./backend/target/**/*.AppImage
             ./backend/target/**/*.AppImage.sig
+            ./backend/target/**/bundle/**/*.core-compat.json
             ./backend/target/**/*.AppImage.tar.gz
             ./backend/target/**/*.AppImage.tar.gz.sig
 

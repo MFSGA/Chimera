@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
@@ -13,12 +14,37 @@ import {
   resolveShortHash,
   resolveUpdater,
 } from './updater-nightly.ts';
+import { targetsForArchive } from './updater-platforms.ts';
 
 const exec = promisify(execFile);
 
+function declaration(url: string, app = '0.15.3-alpha+abcdef0') {
+  const name = path.basename(url).replace('.core-compat.json', '');
+  const policy = JSON.parse(
+    readFileSync(new URL('../../../core-compat.json', import.meta.url), 'utf8'),
+  );
+  return JSON.stringify(
+    Object.fromEntries(
+      targetsForArchive(name).map((target) => [
+        'nightly/' + target,
+        {
+          signature: 'fixture',
+          payload: JSON.stringify({
+            ...policy,
+            app,
+            target,
+            channel: 'nightly',
+            package_sha256: 'a'.repeat(64),
+          }),
+        },
+      ]),
+    ),
+  );
+}
 function assets(names: string[]) {
   return names.map((name, index) => ({
     id: index + 1,
+    digest: 'sha256:' + 'a'.repeat(64),
     name,
     browser_download_url: `https://github.com/MFSGA/Chimera/releases/download/pre-release/${name}`,
   }));
@@ -34,7 +60,9 @@ const stableNames = [
 const fixedNames = ['Chimera_0.27.1_x64-fixed-webview-setup.exe'];
 
 function paired(names: string[]) {
-  return assets(names.flatMap((name) => [name, `${name}.sig`]));
+  return assets(
+    names.flatMap((name) => [name, `${name}.sig`, name + '.core-compat.json']),
+  );
 }
 
 // Model the Tauri envelope, independently of asset mapping. The signer
@@ -106,6 +134,7 @@ test('standard updater builds all platform entries and valid proxied URLs', asyn
     'abcdef0',
     false,
     async (url) => {
+      if (url.endsWith('.json')) return declaration(url);
       signatures.push(url);
       return signature();
     },
@@ -139,7 +168,7 @@ test('fixed WebView updater accepts only fixed assets and fails on missing signa
     '0.15.3',
     'abcdef0',
     true,
-    async () => signature(),
+    async (url) => (url.endsWith('.json') ? declaration(url) : signature()),
   );
   assert.ok(result.updateData.platforms['windows-x86_64']);
   assert.equal(result.updateData.platforms['darwin'], undefined);
@@ -149,7 +178,7 @@ test('fixed WebView updater accepts only fixed assets and fails on missing signa
       '0.15.3',
       'abcdef0',
       true,
-      async () => signature(),
+      async (url) => (url.endsWith('.json') ? declaration(url) : signature()),
     ),
     /missing updater signature/,
   );
@@ -162,7 +191,7 @@ test('missing targets and duplicate updater assets cause failure before publishi
       '0.15.3',
       'abcdef0',
       false,
-      async () => signature(),
+      async (url) => (url.endsWith('.json') ? declaration(url) : signature()),
     ),
     /missing updater platform/,
   );
@@ -172,7 +201,7 @@ test('missing targets and duplicate updater assets cause failure before publishi
       '0.15.3',
       'abcdef0',
       true,
-      async () => signature(),
+      async (url) => (url.endsWith('.json') ? declaration(url) : signature()),
     ),
     /multiple updater assets/,
   );
@@ -195,11 +224,13 @@ test('nightly feeds reject installer versions and a different seven-digit build 
         '0e1f88a',
         name === fixedNames[0],
         async (url) =>
-          signature(
-            url.endsWith('/' + name + '.sig')
-              ? version
-              : '0.15.3-alpha+0e1f88a',
-          ),
+          url.endsWith('.json')
+            ? declaration(url, '0.15.3-alpha+0e1f88a')
+            : signature(
+                url.endsWith('/' + name + '.sig')
+                  ? version
+                  : '0.15.3-alpha+0e1f88a',
+              ),
       ),
       {
         message: `Signed version mismatch for ${name}: ${version} != v0.15.3-alpha+0e1f88a`,

@@ -220,6 +220,12 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
 
+      - name: Sign core compatibility declarations
+        run: node scripts/src/release/sign-core-compat.ts ${{ inputs.nightly && '--nightly' || '' }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+
       - name: Upload NSIS Installer
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -228,6 +234,7 @@ jobs:
             ./backend/target/**/bundle/**/*.exe
             ./backend/target/**/bundle/**/*.zip
             ./backend/target/**/bundle/**/*.zip.sig
+            ./backend/target/**/bundle/**/*.core-compat.json
             ./backend/target/**/bundle/**/*.sig
 
       - name: Create portable archive

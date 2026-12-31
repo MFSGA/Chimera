@@ -51,19 +51,8 @@ async function main() {
 
   // Installer versions differ from the release version for Windows and RPM/DEB.
   // Bind updater signatures to the version compiled as CHIMERA_VERSION instead.
-  const tauriCli = checkMacos
-    ? undefined
-    : createRequire(import.meta.url).resolve('@tauri-apps/cli/tauri.js');
   for (const archive of archives) {
-    if (tauriCli) {
-      const result = await runCommand(process.execPath, {
-        args: [tauriCli, 'signer', 'sign', '--app-version', version, archive],
-        cwd: workspaceRoot,
-        stdout: 'null',
-        stderr: 'inherit',
-      });
-      if (!result.success) throw new Error(`Failed to sign ${archive}`);
-    }
+    if (!checkMacos) await signFile(archive, version);
     // Fail the build before uploading a stale sidecar or advancing pre-release.
     assertSignedVersion(
       archive,
@@ -78,4 +67,22 @@ if (import.meta.main) {
     console.error(err);
     process.exit(1);
   });
+}
+
+export async function signFile(archive: string, version: string) {
+  const tauriCli = createRequire(import.meta.url).resolve(
+    '@tauri-apps/cli/tauri.js',
+  );
+  const result = await runCommand(process.execPath, {
+    args: [tauriCli, 'signer', 'sign', '--app-version', version, archive],
+    cwd: process.cwd(),
+    stdout: 'null',
+    stderr: 'inherit',
+  });
+  if (!result.success) throw new Error(`Failed to sign ${archive}`);
+  assertSignedVersion(
+    archive,
+    (await readFile(archive + '.sig', 'utf8')).trim(),
+    version,
+  );
 }
