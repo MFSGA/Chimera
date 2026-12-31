@@ -1,3 +1,4 @@
+use super::CoreLifecycleWorkflow;
 use chimera_core_manager::OperationId;
 
 use crate::{
@@ -21,39 +22,43 @@ struct PreparedInterruption {
     source: Result<Option<ApiClient>, ApiError>,
 }
 
-/// Ref preparation captures the old instance before any Core submission.
-pub async fn prepare_apply(
-    core: &(impl super::ports::CoreLifecyclePort + ?Sized),
-    operation_id: OperationId,
-    options: RuntimeApplyOptions,
-) -> RuntimeApplyContext {
-    let interruption = match options.interrupt_connections {
-        Some(scope) => Some(PreparedInterruption {
-            scope,
-            source: core.capture_interruption_source().await,
-        }),
-        None => None,
-    };
-    RuntimeApplyContext {
-        operation_id,
-        interruption,
-    }
-}
-
-pub async fn finish_interruption(context: RuntimeApplyContext, replaced: bool) -> Option<ApiError> {
-    if !replaced && let Some(interruption) = context.interruption {
-        let result = match interruption.source {
-            Ok(Some(source)) => interrupt_connections(&source, &interruption.scope).await,
-            Ok(None) => Ok(()),
-            Err(error) => Err(error),
+impl CoreLifecycleWorkflow {
+    pub async fn prepare_apply(
+        core: &(impl super::ports::CoreLifecyclePort + ?Sized),
+        operation_id: OperationId,
+        options: RuntimeApplyOptions,
+    ) -> RuntimeApplyContext {
+        let interruption = match options.interrupt_connections {
+            Some(scope) => Some(PreparedInterruption {
+                scope,
+                source: core.api_client_if_running().await,
+            }),
+            None => None,
         };
-        if let Err(error) = &result {
-            tracing::warn!(operation_id = ?context.operation_id, %error,
-                    "runtime applied, but source-instance connection interruption failed");
+        RuntimeApplyContext {
+            operation_id,
+            interruption,
         }
-        result.err()
-    } else {
-        None
+    }
+
+    pub async fn finish_interruption(
+        context: RuntimeApplyContext,
+        replaced: bool,
+    ) -> Option<ApiError> {
+        if !replaced && let Some(interruption) = context.interruption {
+            let result = match interruption.source {
+                Ok(Some(source)) => interrupt_connections(&source, &interruption.scope).await,
+                Ok(None) => Ok(()),
+                Err(error) => Err(error),
+            };
+            if let Err(error) = &result {
+                tracing::warn!(operation_id = ?context.operation_id, %error,
+                    "runtime applied, but source-instance connection interruption failed");
+            }
+            result.err()
+        } else {
+            None
+        }
     }
 }
 
@@ -80,7 +85,11 @@ mod tests {
             operation_id: OperationId::generate(),
             interruption: None,
         };
-        assert!(finish_interruption(context, false).await.is_none());
+        assert!(
+            CoreLifecycleWorkflow::finish_interruption(context, false)
+                .await
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -92,7 +101,11 @@ mod tests {
                 source: Ok(None),
             }),
         };
-        assert!(finish_interruption(context, false).await.is_none());
+        assert!(
+            CoreLifecycleWorkflow::finish_interruption(context, false)
+                .await
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -105,7 +118,7 @@ mod tests {
             }),
         };
         assert!(matches!(
-            finish_interruption(context, false).await,
+            CoreLifecycleWorkflow::finish_interruption(context, false).await,
             Some(ApiError::Stale)
         ));
     }
@@ -140,7 +153,11 @@ mod tests {
                 source: Ok(Some(source)),
             }),
         };
-        assert!(finish_interruption(context, false).await.is_none());
+        assert!(
+            CoreLifecycleWorkflow::finish_interruption(context, false)
+                .await
+                .is_none()
+        );
         let request = tokio::time::timeout(std::time::Duration::from_secs(3), server)
             .await
             .unwrap()
@@ -157,6 +174,10 @@ mod tests {
                 source: Err(ApiError::Stale),
             }),
         };
-        assert!(finish_interruption(context, true).await.is_none());
+        assert!(
+            CoreLifecycleWorkflow::finish_interruption(context, true)
+                .await
+                .is_none()
+        );
     }
 }

@@ -704,3 +704,17 @@ override it. This difference can go once all hosts use the same timeout.
 Preserve phases, failure retries, ownership checks and public RPC contracts.
 Check desktop test compilation and service command fixtures without running a
 daemon. Roll back by reverting the dispatch change.
+
+### Runtime application and binary replacement (L2)
+
+Pinned ref 14b32ed5 client/core_lifecycle/{apply,workflow}.rs and
+client/reconciler/{apply,workflow}.rs map to Chimera's same modules plus
+core_lifecycle/{binary,executor}.rs. Capture the previous controller before
+submission. Read current status before consulting the confirmed receipt.
+Return RestartIntent to the command executor. Preserve explicit stops and
+retry a pending start without claiming a restart. Preserve all five submission
+outcomes, including the desktop settlement's product identity check. Keep
+direct endpoint handling until it supplies router snapshots. The local-only
+ConfigCheckFailed exception for a missing or invalid installation matches
+ref workflow.rs lines 573–584. No changes to RPC, bundles or the host.
+21 focused fixture and unit tests passed. Revert this batch for rollback.

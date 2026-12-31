@@ -432,7 +432,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     /// Capture the *previous* running Core's instance-bound API before
     /// replacing/patching it. Missing proof is not a license to interrupt
     /// whichever Core happens to be running after the apply.
-    async fn capture_interruption_source(
+    async fn api_client_if_running(
         &self,
     ) -> Result<Option<crate::actor_v2::api::ApiClient>, crate::actor_v2::api::ApiError> {
         Err(crate::actor_v2::api::ApiError::Unavailable(

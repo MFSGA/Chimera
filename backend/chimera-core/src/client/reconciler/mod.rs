@@ -265,12 +265,8 @@ impl RuntimeReconcilerClient {
     /// A disconnected projection can still carry the last instance's kind.
     /// Resolve only from the same live observation used for binary replacement.
     pub fn applied_core_kind(&self) -> Option<chimera_core_manager::CoreKind> {
-        use super::runtime_recovery::{ObservedRuntime, confirmed_apply_kind};
-        let observed = ObservedRuntime::from_status(&self.core_status()?);
-        observed.applied_kind.or_else(|| {
-            let receipt = self.snapshot_store()?.last_confirmed_runtime_receipt()?;
-            confirmed_apply_kind(&receipt, &observed)
-        })
+        super::runtime_recovery::ObservedRuntime::from_status(&self.core_status()?)
+            .confirmed_applied_kind(|| self.snapshot_store()?.last_confirmed_runtime_receipt())
     }
 
     pub async fn install_service(&self) -> anyhow::Result<()> {

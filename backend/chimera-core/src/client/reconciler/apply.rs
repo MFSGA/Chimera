@@ -332,9 +332,12 @@ impl CheckedConnectionEffect {
     pub async fn finish(self) -> Option<chimera_contracts::runtime::Degradation> {
         match self.replaced {
             Some(replaced) => {
-                crate::client::core_lifecycle::apply::finish_interruption(self.context, replaced)
-                    .await
-                    .map(|error| Self::from_error(self.change, error))
+                crate::client::core_lifecycle::CoreLifecycleWorkflow::finish_interruption(
+                    self.context,
+                    replaced,
+                )
+                .await
+                .map(|error| Self::from_error(self.change, error))
             }
             None => Some(Self::degradation(
                 self.change,
@@ -435,10 +438,7 @@ pub async fn submit_prepared(
                 })
             } else if let Some(cause) = error.downcast_ref::<CoreError>() {
                 Some(if core.outcome_uncertain() {
-                    ApplyOutcome::Unknown(Arc::new(RuntimeError::SubmissionUnobserved {
-                        candidate_snapshot_id: None,
-                        failure: core_failure(cause.clone()),
-                    }))
+                    unknown_outcome(cause.clone())
                 } else {
                     not_submitted_outcome(cause.clone())
                 })
@@ -556,25 +556,12 @@ pub fn prepared_submission_outcome(
                 product,
             ))
         }
-        PreparedSubmission::RolledBack(outcome) => Some(ApplyOutcome::Refused {
-            cause: Arc::new(RuntimeError::CoreRolledBack {
-                candidate_snapshot_id: None,
-                reason: outcome.failed_apply.clone(),
-            }),
-        }),
+        PreparedSubmission::RolledBack(outcome) => {
+            Some(rolled_back_outcome(outcome.failed_apply.clone()))
+        }
         PreparedSubmission::NotSubmitted(error) => Some(not_submitted_outcome(error.clone())),
-        PreparedSubmission::Unchanged(error) => Some(ApplyOutcome::Refused {
-            cause: Arc::new(RuntimeError::ApplyRuntime {
-                candidate_snapshot_id: None,
-                failure: core_failure(error.clone()),
-            }),
-        }),
-        PreparedSubmission::Unknown(error) => Some(ApplyOutcome::Unknown(Arc::new(
-            RuntimeError::SubmissionUnobserved {
-                candidate_snapshot_id: None,
-                failure: core_failure(error.clone()),
-            },
-        ))),
+        PreparedSubmission::Unchanged(error) => Some(unchanged_outcome(error.clone())),
+        PreparedSubmission::Unknown(error) => Some(unknown_outcome(error.clone())),
     }
 }
 
@@ -585,25 +572,35 @@ pub fn submission_outcome(result: ReconcileResult, product: Arc<RuntimeSnapshot>
             product,
             report: Box::new(report),
         }),
-        ReconcileResult::RolledBack(report) => ApplyOutcome::Refused {
-            cause: Arc::new(RuntimeError::CoreRolledBack {
-                candidate_snapshot_id: None,
-                reason: report.failed_apply,
-            }),
-        },
-        ReconcileResult::Unknown(uncertain) => {
-            ApplyOutcome::Unknown(Arc::new(RuntimeError::SubmissionUnobserved {
-                candidate_snapshot_id: None,
-                failure: core_failure(uncertain.error),
-            }))
-        }
+        ReconcileResult::RolledBack(report) => rolled_back_outcome(report.failed_apply),
+        ReconcileResult::Unknown(uncertain) => unknown_outcome(uncertain.error),
         ReconcileResult::NotSubmitted(error) => not_submitted_outcome(error),
-        ReconcileResult::Unchanged(error) => ApplyOutcome::Refused {
-            cause: Arc::new(RuntimeError::ApplyRuntime {
-                candidate_snapshot_id: None,
-                failure: core_failure(error),
-            }),
-        },
+        ReconcileResult::Unchanged(error) => unchanged_outcome(error),
+    }
+}
+
+fn rolled_back_outcome(reason: Option<String>) -> ApplyOutcome {
+    ApplyOutcome::Refused {
+        cause: Arc::new(RuntimeError::CoreRolledBack {
+            reason,
+            candidate_snapshot_id: None,
+        }),
+    }
+}
+
+fn unknown_outcome(error: CoreError) -> ApplyOutcome {
+    ApplyOutcome::Unknown(Arc::new(RuntimeError::SubmissionUnobserved {
+        candidate_snapshot_id: None,
+        failure: core_failure(error),
+    }))
+}
+
+fn unchanged_outcome(error: CoreError) -> ApplyOutcome {
+    ApplyOutcome::Refused {
+        cause: Arc::new(RuntimeError::ApplyRuntime {
+            candidate_snapshot_id: None,
+            failure: core_failure(error),
+        }),
     }
 }
 
@@ -646,7 +643,7 @@ pub async fn apply_checked(
         };
         // Capture only the pre-apply instance-bound controller. A failed
         // capture is a post-commit effect degradation, not a Core refusal.
-        let context = crate::client::core_lifecycle::apply::prepare_apply(
+        let context = crate::client::core_lifecycle::CoreLifecycleWorkflow::prepare_apply(
             core,
             operation_id,
             crate::client::core_lifecycle::apply::RuntimeApplyOptions {

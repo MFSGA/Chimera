@@ -33,6 +33,14 @@ pub struct ObservedRuntime {
 }
 
 impl ObservedRuntime {
+    pub(super) fn confirmed_applied_kind(
+        &self,
+        receipt: impl FnOnce() -> Option<std::sync::Arc<RuntimeApplyReceipt>>,
+    ) -> Option<CoreKind> {
+        self.applied_kind
+            .or_else(|| confirmed_apply_kind(receipt()?.as_ref(), self))
+    }
+
     pub fn from_status(status: &CoreStatusProjection) -> Self {
         // Disconnected projections may still carry the last cached snapshot.
         let snapshot = matches!(status.connectivity, EndpointConnectivity::Connected)

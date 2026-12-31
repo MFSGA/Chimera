@@ -339,7 +339,7 @@ impl CoreLifecyclePort for LegacyCoreBridge {
             .await
     }
 
-    async fn capture_interruption_source(
+    async fn api_client_if_running(
         &self,
     ) -> Result<Option<chimera_core::actor_v2::api::ApiClient>, chimera_core::actor_v2::api::ApiError>
     {

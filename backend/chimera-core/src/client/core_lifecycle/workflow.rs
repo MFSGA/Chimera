@@ -60,6 +60,18 @@ pub struct CoreLifecycleWorkflow {
 use super::{ServiceOperation, executor::LifecycleHost};
 
 impl CoreLifecycleWorkflow {
+    pub(super) async fn refresh_status(
+        host: &(impl LifecycleHost + ?Sized),
+    ) -> anyhow::Result<Option<crate::actor_v2::CoreStatusProjection>> {
+        Ok(host.core().refresh_status().await.map_err(|error| {
+            Arc::new(
+                chimera_contracts::runtime_error::RuntimeError::RefreshStatus {
+                    failure: crate::client::runtime_error::core_failure(error),
+                },
+            )
+        })?)
+    }
+
     // The desktop lease serializes daemon operations with the existing
     // service manager. Keep it alive through readiness and host confirmation.
     pub(super) async fn execute(
@@ -72,13 +84,7 @@ impl CoreLifecycleWorkflow {
             command,
             ServiceOperation::Update | ServiceOperation::Uninstall
         ) {
-            let on_service = match host.core().refresh_status().await.map_err(|error| {
-                Arc::new(
-                    chimera_contracts::runtime_error::RuntimeError::RefreshStatus {
-                        failure: crate::client::runtime_error::core_failure(error),
-                    },
-                )
-            })? {
+            let on_service = match Self::refresh_status(host).await? {
                 Some(status) => status.host == ExecutionHost::Service,
                 None => host.core().status().await?.run_type == super::status::RunType::Service,
             };

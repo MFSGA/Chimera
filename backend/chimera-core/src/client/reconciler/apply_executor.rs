@@ -225,7 +225,7 @@ pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
                 .into(),
             );
         }
-        let context = crate::client::core_lifecycle::apply::prepare_apply(lifecycle.core(), operation_id,
+        let context = crate::client::core_lifecycle::CoreLifecycleWorkflow::prepare_apply(lifecycle.core(), operation_id,
             crate::client::core_lifecycle::apply::RuntimeApplyOptions {
                 interrupt_connections: candidate.interruption.map(|_| crate::connections::ConnectionScope::All),
             },

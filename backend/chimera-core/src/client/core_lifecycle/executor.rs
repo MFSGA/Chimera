@@ -98,7 +98,7 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
             crate::client::reconciler::apply::CheckedConnectionEffect {
                 change: crate::client::reconciler::committed::SelectionChange::Mode,
                 replaced: Some(false),
-                context: super::apply::prepare_apply(
+                context: CoreLifecycleWorkflow::prepare_apply(
                     host.core(),
                     operation_id,
                     super::apply::RuntimeApplyOptions {
@@ -193,7 +193,22 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
                 let _ = degradations.send(result);
             }),
         Command::ReplaceCoreBinary(artifact) => {
-            super::binary::replace_binary(host, operation_id, artifact).await
+            use super::workflow::RestartIntent;
+            let desired_core = host.application_config().core;
+            let restart = CoreLifecycleWorkflow::replace_binary(host, &artifact).await?;
+            if restart == RestartIntent::Owed {
+                host.progress().lock().binary_restart = true;
+                artifact.progress.restarting();
+            } else if desired_core != artifact.target
+                || host.progress().lock().run
+                    != Some(crate::client::reconciler::plan::RunIntent::Running)
+            {
+                return Ok(());
+            }
+            // A previously missing selected executable can now satisfy a pending start.
+            host.reconcile_with_trigger(operation_id, Trigger::BinaryReplaced { restart: true })
+                .await?;
+            Ok(())
         }
         Command::Service {
             operation,
