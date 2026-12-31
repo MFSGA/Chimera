@@ -69,14 +69,43 @@ test('prepare task registry includes supported cores and resources', () => {
   );
 });
 
-test('prepare task selection excludes Windows resources on other platforms', () => {
-  const tasks = createTasks('darwin');
-
-  assert.deepEqual(
-    selectPrepareTasks(tasks, 'darwin').map((task) => task.name),
-    tasks.filter((task) => !task.winOnly).map((task) => task.name),
-  );
-  assert.equal(selectPrepareTasks(tasks, 'win32').length, tasks.length);
+test('default preparation includes stable Mihomo and leaves Alpha on demand', () => {
+  const common = [
+    'clash',
+    'mihomo',
+    'clash-rs',
+    'clash-rs-alpha',
+    'chimera-client',
+    'chimera-client-alpha',
+    'chimera-service',
+    'mmdb',
+    'geoip',
+    'geosite',
+  ];
+  for (const platform of ['linux', 'darwin', 'win32']) {
+    const selected = selectPrepareTasks(createTasks(platform), platform);
+    const expected =
+      platform === 'win32'
+        ? [
+            'clash',
+            'mihomo',
+            'clash-rs',
+            'clash-rs-alpha',
+            'chimera-client',
+            'chimera-client-alpha',
+            'wintun',
+            'chimera-service',
+            'mmdb',
+            'geoip',
+            'geosite',
+            'enableLoopback',
+          ]
+        : common;
+    assert.deepEqual(
+      selected.map(({ name }) => name),
+      expected,
+    );
+  }
 });
 
 test(

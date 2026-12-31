@@ -1754,3 +1754,8 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - 在修正 Local 清单后的源码（`4eb871ec`）上运行协议测试，`operation_receivers_decode_existing_success_values` 的 `get_configuration_status` 健康响应比既有契约多了 `candidate_snapshot_id: null`。固定版 ref 的 `RuntimeConvergence` 对空值使用 `skip_serializing_if`。
 - 保留原契约断言，按 ref 省略空值。进入 `backend/` 执行 `cargo test -p chimera-rpc-protocol --lib` 和 `cargo test -p chimera-runtime-values --lib runtime_candidate_preserves`，核对缺失、显式空值和有效 ID。变更序列化规则时同步生成 TypeScript 绑定。
+
+### 2026-12-31 · 默认构建不依赖滚动版 Mihomo Alpha
+
+- `20a444bf` 的 [CI](https://github.com/MFSGA/Chimera/actions/runs/52977528740) 六个作业和 [Windows E2E](https://github.com/MFSGA/Chimera/actions/runs/52977528736) 都在准备阶段下载 Mihomo Alpha 收到 404。桌面测试尚未启动，无失败画面。排查时 Prerelease-Alpha 只有 toolchain、vendor 和 version.txt，版本文件存在不能证明平台包可用。
+- 按 ref `14b32ed5` 仅默认捆绑稳定版 Mihomo，同步准备任务、Tauri、资源检查和署名清单。保留 Alpha 按需解析和托管安装，缺包时不能冒用稳定版。用 `pnpm test:prepare:node` 检查三平台选择、显式解析及打包夹具，另跑 `pnpm typecheck:prepare` 和 `pnpm test:credits`。夹具不验证真实下载或安装。回退时还原同一提交的清单和任务选择，先确认各平台归档已恢复。

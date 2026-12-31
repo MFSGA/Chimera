@@ -30,7 +30,7 @@ name = 'mihomo'
 kind = 'sidecar'
 homepage = 'https://github.com/MetaCubeX/mihomo'
 license = 'GPL-3.0-only'
-bundles = ['sidecar/mihomo', 'sidecar/mihomo-alpha']
+bundles = ['sidecar/mihomo']
 notes = 'License of the Meta and Alpha release branches.'
 
 [[component]]

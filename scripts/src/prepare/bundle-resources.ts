@@ -11,7 +11,6 @@ import { WORKSPACE_ROOT } from '../shared/repo-paths.ts';
 export const BUNDLE_SIDECARS = [
   'clash',
   'mihomo',
-  'mihomo-alpha',
   'clash-rs',
   'clash-rs-alpha',
   'chimera-client',

@@ -189,5 +189,9 @@ export function createPrepareTasks({
 }
 
 export function selectPrepareTasks(tasks: Task[], platform: string): Task[] {
-  return tasks.filter((task) => !task.winOnly || platform === 'win32');
+  // Keep the rolling resolver available for explicit requests only.
+  return tasks.filter(
+    (task) =>
+      task.name !== 'mihomo-alpha' && (!task.winOnly || platform === 'win32'),
+  );
 }

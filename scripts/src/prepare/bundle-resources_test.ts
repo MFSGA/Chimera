@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { WORKSPACE_ROOT } from '../shared/repo-paths.ts';
-import { checkBundleResources } from './bundle-resources.ts';
+import { BUNDLE_SIDECARS, checkBundleResources } from './bundle-resources.ts';
 
 // Use the shipped configuration and skill, but supply a private, single-target
 // set of prepared files. No downloads, binaries, installer or container run.
@@ -42,6 +42,8 @@ async function fixture(t: TestContext, target: string) {
     await mkdir(path.dirname(destination), { recursive: true });
     await writeFile(destination, content);
   };
+  assert(!BUNDLE_SIDECARS.includes('mihomo-alpha'));
+  assert(!config.bundle.externalBin.includes('sidecar/mihomo-alpha'));
   await put('tauri.conf.json', JSON.stringify(config));
   await cp(
     path.join(WORKSPACE_ROOT, 'skills/chimera-cli'),
