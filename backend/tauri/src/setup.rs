@@ -391,7 +391,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
             &activity,
             owners,
             local,
-            Arc::new(crate::core::service::control::HealthMonitorStopAdapter::new(adapter)),
+            adapter,
             Arc::new(
                 crate::core::actor_v2::service_endpoint_factory::ipc_service_endpoint_factory(
                     service_ipc,

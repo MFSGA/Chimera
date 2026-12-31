@@ -53,7 +53,7 @@ impl CoreLifecycleWorkflow {
         }
         let preferred = RunType::classify(
             application.enable_service_mode,
-            (self.legacy_service_connected)(),
+            self.service_usable_now() == Some(true),
         );
         if preferred != RunType::Service {
             return Ok(preferred);

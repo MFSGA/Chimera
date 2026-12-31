@@ -632,9 +632,7 @@ impl RuntimeReconcilerClient {
             installer,
             service,
         )
-        .with_host_inputs(crate::utils::dirs::app_profiles_dir, || {
-            crate::core::service::ipc::get_ipc_state().is_connected()
-        })
+        .with_host_inputs(crate::utils::dirs::app_profiles_dir)
         .with_shutdown(shutdown.child_token())
         .with_service_status(service_status_rx.clone())
         .with_profile_content_reader(content_reader)

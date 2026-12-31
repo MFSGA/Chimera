@@ -1214,6 +1214,24 @@ async fn the_health_check_probes_while_on_and_publishes_only_changes() {
         "a steady daemon is not republished"
     );
 
+    // Same version and phase, different installation. The desktop must
+    // receive the new directory to withdraw the former ownership proof.
+    *daemon.installed_for.lock().unwrap() = "other-installation";
+    check(&client);
+    assert!(client.command_settled().await.unwrap());
+    assert!(status.has_changed().unwrap());
+    assert_eq!(
+        status
+            .borrow_and_update()
+            .server
+            .as_ref()
+            .unwrap()
+            .runtime_infos
+            .nyanpasu_config_dir
+            .as_ref(),
+        std::path::Path::new("other-installation"),
+    );
+
     daemon.state.lock().unwrap().1 = false;
     check(&client);
     assert!(client.command_settled().await.unwrap());

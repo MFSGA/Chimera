@@ -294,13 +294,11 @@ impl RuntimeReconcilerClient {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn request_service_endpoint_down_if(
         &self,
         still_current: impl Fn() -> bool + Send + 'static,
     ) {
-        #[cfg(not(any(test, feature = "test-support")))]
-        let owner = &self.0.lifecycle;
-        #[cfg(any(test, feature = "test-support"))]
         let Some(owner) = self.lifecycle() else {
             return;
         };

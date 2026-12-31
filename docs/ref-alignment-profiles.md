@@ -1345,3 +1345,47 @@ outcome as other configuration clients. No privileged actions or real
 core launch. Native check and the two isolated change_core tests passed on
 the default stack, including postcommit failure. Independent review found
 no remaining direct production caller. Revert this commit as one unit.
+
+### Service ownership and configuration sources (L2, base 82d8196d)
+
+Use the clean gitlink 14b32ed567f3f9768c01167e67f9758da279625b and
+Chimera runtime 2845e427. Map ref backend/nyanpasu-core/src to
+backend/chimera-core/src, NyanpasuAppConfig to ChimeraAppConfig, retaining
+the Service wire directory names. Map ref tauri/src/ipc/system/service.rs
+to the service commands in tauri/src/ipc.rs. Both desktop presentations
+continue through the existing service-mutation commands. Agent diagnostics
+read the same observed status. No changes to the public wire, permissions,
+distribution, data format or UI flows. No live host or daemon mutations.
+
+- Follow actor_v2/service_actor and client/reconciler/mod.rs for daemon
+  probes, readiness and connection retries. Remove the desktop monitor
+  and retire command forwarding through the transition lease.
+- Follow client/core_lifecycle/workflow.rs, reconciler/startup.rs and
+  plan.rs for host-specific proof. Retain refusal of a foreign instance,
+  unresolved operations, and Windows TUN preflight.
+- Follow client/clash_config.rs and state application and Clash transactions
+  for one checked configuration source, preserving rollback and receipts.
+- Accept only with native and fixture compilation, scoped Rust checks of
+  refusal, handoff, retry and commit behavior, and independent diff review.
+  Roll back signed batches newest first. New permissions, migrations or
+  changes to privileged operations require separate approval.
+
+#### One daemon health monitor
+
+Remove the desktop startup probe loop and the monitor stop adapter. Feed
+the OS adapter into ServiceActor directly. Keep the extra config and data
+directory comparison because this installation can share a daemon binary
+and version with a different desktop. A change to just the installation
+must reach consumers. Revisit when the actor itself isolates instances.
+The old monitor helpers exercised in test fixtures do not establish
+production health. Keep the Windows preflight and stop/uninstall checks.
+
+Native desktop and both crates' all-feature test checks compiled. Passed
+offline locked chimera-core --lib filters the_health_check_probes_while_on
+(including a same-version directory change), observer_ignores_repeated_probes,
+native_restart_preserves_single_service_actor_command_boundary, and
+chimera --lib --all-features filters production_service_status_uses_ref,
+ref_service_actor_is_the_source, foreign_runtime_cannot_claim_ready and
+preflight_rejects_handoff. The restart fixture checks the legacy test
+adapter. Independent review prompted a guarded Windows retry. No Windows
+execution, privileged command or UI interaction was exercised.

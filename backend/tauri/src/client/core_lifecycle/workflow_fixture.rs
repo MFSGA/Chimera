@@ -87,10 +87,7 @@ impl CoreLifecycleWorkflow {
                     installer,
                     service,
                 )
-                .with_host_inputs(
-                    move || Ok(profiles_dir.path().to_owned()),
-                    || crate::core::service::ipc::get_ipc_state().is_connected(),
-                )
+                .with_host_inputs(move || Ok(profiles_dir.path().to_owned()))
                 .with_legacy_fixture(),
             ),
             #[cfg(test)]

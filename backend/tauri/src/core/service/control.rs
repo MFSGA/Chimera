@@ -3,9 +3,13 @@
 //! Production Service mutations use `chimera_os::service::OsServiceProcessControl`,
 //! constructed in `setup.rs` with the shared `chimera_paths::PathResolver`.
 
-use std::{sync::Arc, time::Duration};
+#[cfg(test)]
+use std::sync::Arc;
+use std::time::Duration;
 
-use chimera_contracts::service::{ServiceCommandError, ServiceProcessControl};
+use chimera_contracts::service::ServiceCommandError;
+#[cfg(test)]
+use chimera_contracts::service::ServiceProcessControl;
 use chimera_core::actor_v2::service_process::parse_service_status;
 use chimera_os::service;
 
@@ -30,11 +34,13 @@ pub(crate) async fn probe_service_status()
 /// Chimera's legacy IPC health loop must be retired after a successful OS stop
 /// or uninstall. Keep this notification at the shell boundary; all actual
 /// service process commands remain owned by the upstream-shaped OS adapter.
+#[cfg(test)]
 pub(crate) struct HealthMonitorStopAdapter {
     process: Arc<dyn ServiceProcessControl>,
     on_stopped: Arc<dyn Fn() + Send + Sync>,
 }
 
+#[cfg(test)]
 impl HealthMonitorStopAdapter {
     pub(crate) fn new(process: Arc<dyn ServiceProcessControl>) -> Self {
         Self {
@@ -44,6 +50,7 @@ impl HealthMonitorStopAdapter {
     }
 }
 
+#[cfg(test)]
 #[async_trait::async_trait]
 impl ServiceProcessControl for HealthMonitorStopAdapter {
     async fn probe(&self) -> Result<String, ServiceCommandError> {

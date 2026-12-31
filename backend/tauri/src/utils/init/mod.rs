@@ -322,11 +322,3 @@ pub fn init_resources(app_dir: &Path, res_dir: Option<&Path>) -> Result<()> {
 
     Ok(())
 }
-
-/// initialize service resources
-/// after tauri setup
-#[tracing::instrument(skip(client))]
-pub async fn init_service(client: crate::client::ChimeraClient) -> Result<()> {
-    crate::core::service::init_service(client).await?;
-    Ok(())
-}

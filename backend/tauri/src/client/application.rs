@@ -169,7 +169,7 @@ impl ChimeraClient {
             .shared
             .patch_application_validated_with(
                 patch,
-                crate::core::service::ipc::get_ipc_state().is_connected(),
+                self.service_status().is_ready(),
                 self.inner.checked_gate.is_some(),
                 |patch| {
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -230,7 +230,7 @@ impl ChimeraClient {
             #[cfg(target_os = "macos")]
             {
                 let app = self.get_app_config().await?;
-                let service_connected = crate::core::service::ipc::get_ipc_state().is_connected();
+                let service_connected = self.service_status().is_ready();
                 if !(app.enable_service_mode && service_connected) {
                     let core: chimera_utils::core::CoreType = (&app.core).into();
                     tokio::task::spawn_blocking(move || {
@@ -402,10 +402,10 @@ fn plan_verge_patch(
 use chimera_core::client::application_operations::validate_windows_service_mode_tun_transition;
 
 async fn apply_verge_runtime_change(client: &ChimeraClient, plan: &VergePatchPlan) -> Result<()> {
-    let ipc_state = crate::core::service::ipc::get_ipc_state();
+    let status = client.service_status();
 
     if let Some(service_mode) = plan.service_mode
-        && ipc_state.is_connected()
+        && status.is_ready()
     {
         log::debug!(target: "app", "change service mode to {}", service_mode);
         client.reconcile_after_config_change().await?;
@@ -552,7 +552,7 @@ async fn patch_legacy_uncoordinated(client: &ChimeraClient, patch: IVerge) -> Re
             .enable_service_mode
             .or(base.enable_service_mode)
             .unwrap_or(false),
-        crate::core::service::ipc::get_ipc_state().is_connected(),
+        client.service_status().is_ready(),
     ) {
         let core = application_patch
             .clash_core

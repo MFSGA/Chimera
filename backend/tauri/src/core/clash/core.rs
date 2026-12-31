@@ -44,10 +44,12 @@ use crate::{
 pub use chimera_core::client::core_lifecycle::status::RunType;
 
 fn legacy_run_type(enable_service: bool) -> RunType {
-    RunType::classify(
-        enable_service,
-        crate::core::service::ipc::get_ipc_state().is_connected(),
-    )
+    use tauri::Manager;
+    let connected = crate::core::handle::Handle::app_handle().is_some_and(|app| {
+        app.try_state::<crate::client::ChimeraClient>()
+            .is_some_and(|client| client.service_status().is_ready())
+    });
+    RunType::classify(enable_service, connected)
 }
 
 fn configured_run_type() -> RunType {

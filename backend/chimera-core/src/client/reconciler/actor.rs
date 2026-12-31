@@ -206,7 +206,12 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                 if matches!(&request.command, Command::ServiceEndpointDown(_)) {
                     state.service_recovery_inflight = true;
                 }
-                let service_connected = (state.host.legacy_service_connected)();
+                let service_connected =
+                    matches!(&request.command, Command::PatchApplicationConfig { .. })
+                        && state
+                            .service
+                            .actor_status()
+                            .is_some_and(|status| status.is_ready());
                 match state
                     .runtime
                     .request(&mut state.mailbox, request, service_connected)

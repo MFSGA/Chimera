@@ -111,7 +111,33 @@ async fn converge_core_to_service_host_locked(
     if !actor_service_core_running(&before)
         && let Err(error) = client.reconcile_core().await
     {
-        ipc::request_reconcile(client);
+        // Do not turn a refused handoff into a retry against a different owner.
+        let shutdown = client.shutdown_child_token();
+        let ready = client.service_status();
+        if ready.is_ready()
+            && !shutdown.is_cancelled()
+            && let Ok(Ok(status)) = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                client.refreshed_routed_core_status(),
+            )
+            .await
+            && status.host == ExecutionHost::Local
+            && !matches!(
+                status.connectivity,
+                EndpointConnectivity::HandingOff { .. } | EndpointConnectivity::ShutDown
+            )
+            && client
+                .get_app_config()
+                .await
+                .is_ok_and(|app| app.enable_service_mode)
+            && !shutdown.is_cancelled()
+            && {
+                let current = client.service_status();
+                current.is_ready() && current.ready_generation == ready.ready_generation
+            }
+        {
+            client.request_runtime_rebuild();
+        }
         return Err(error).context("failed to hand off the core to Chimera Service");
     }
 
@@ -172,139 +198,4 @@ pub(crate) async fn ensure_tun_host_ready(
             .await
             .context("Windows TUN Service host preflight failed")
     }
-}
-
-/// Retire the health monitor while holding the host lock used by its probe.
-/// The Service lifecycle actor acquires that lock again for its own transition.
-async fn retire_health_check_before_service_transition() -> u64 {
-    let _transition = HOST_TRANSITION_LOCK.lock().await;
-    ipc::retire_health_check()
-}
-
-/// Execute an explicit daemon start after retiring any prior health round, then
-/// converge the core to the Service host when Service Mode is desired. The
-/// lifecycle actor owns the actual host-transition lock for the Service command.
-pub(crate) async fn start_service_and_converge(
-    client: &crate::client::ChimeraClient,
-) -> anyhow::Result<()> {
-    let expected_epoch = retire_health_check_before_service_transition().await;
-    let result = client.start_service().await;
-    if result.is_ok() {
-        ipc::ensure_health_check_for_epoch(client.clone(), expected_epoch).await;
-    } else {
-        restore_health_check_if_running(client, expected_epoch).await;
-    }
-    result
-}
-
-/// Restarting the daemon is allowed while TUN is enabled, but the whole restart
-/// and Service-host restoration must be one serialized transition. Otherwise a
-/// transient Disconnected health event can race the restart and launch a local
-/// core with a still-enabled Windows TUN configuration.
-pub(crate) async fn restart_service_and_converge(
-    client: &crate::client::ChimeraClient,
-) -> anyhow::Result<()> {
-    let expected_epoch = retire_health_check_before_service_transition().await;
-    let result = client.restart_service().await;
-    if result.is_ok() {
-        ipc::ensure_health_check_for_epoch(client.clone(), expected_epoch).await;
-    } else {
-        restore_health_check_if_running(client, expected_epoch).await;
-    }
-    result
-}
-
-pub(crate) async fn stop_service_and_converge(
-    client: &crate::client::ChimeraClient,
-) -> anyhow::Result<()> {
-    let expected_epoch = retire_health_check_before_service_transition().await;
-    let result = client.stop_service().await;
-    if result.is_err() {
-        restore_health_check_if_running(client, expected_epoch).await;
-    }
-    result
-}
-
-pub(crate) async fn uninstall_service_and_converge(
-    client: &crate::client::ChimeraClient,
-) -> anyhow::Result<()> {
-    let expected_epoch = retire_health_check_before_service_transition().await;
-    let result = client.uninstall_service().await;
-    if result.is_err() {
-        restore_health_check_if_running(client, expected_epoch).await;
-    }
-    result
-}
-
-pub(crate) async fn install_service_and_converge(
-    client: &crate::client::ChimeraClient,
-) -> anyhow::Result<()> {
-    let expected_epoch = retire_health_check_before_service_transition().await;
-    let result = client.install_service().await;
-    if result.is_ok() {
-        ipc::ensure_health_check_for_epoch(client.clone(), expected_epoch).await;
-    } else {
-        restore_health_check_if_running(client, expected_epoch).await;
-    }
-    result
-}
-
-async fn restore_health_check_if_running(
-    client: &crate::client::ChimeraClient,
-    expected_epoch: u64,
-) {
-    let should_start = {
-        let _transition = HOST_TRANSITION_LOCK.lock().await;
-        if ipc::service_transition_epoch() != expected_epoch {
-            return;
-        }
-        match control::probe_service_status().await {
-            Ok(status) => matches!(status.status, chimera_ipc::types::ServiceStatus::Running),
-            Err(error) => {
-                tracing::warn!(%error, "could not determine Service status after a failed transition");
-                // Keep an observer alive after a transient probe error. Its
-                // own fail-closed probe loop can retry without mutating host state.
-                true
-            }
-        }
-    };
-    if should_start {
-        ipc::ensure_health_check_for_epoch(client.clone(), expected_epoch).await;
-    }
-}
-
-pub async fn init_service(client: crate::client::ChimeraClient) -> anyhow::Result<()> {
-    let enable_service_mode = client
-        .get_app_config()
-        .await
-        .context("failed to read typed Service Mode preference before monitor setup")?
-        .enable_service_mode;
-    if !enable_service_mode {
-        return Ok(());
-    }
-
-    let monitor_epoch = {
-        let _transition = HOST_TRANSITION_LOCK.lock().await;
-        if let Ok(status) = control::probe_service_status().await
-            && matches!(status.status, chimera_ipc::types::ServiceStatus::Running)
-        {
-            // The UI remains available while the daemon probe runs; re-read the
-            // setting before starting a long-lived background monitor.
-            let mode_enabled = client
-                .get_app_config()
-                .await
-                .context("failed to re-read typed Service Mode preference after daemon probe")?
-                .enable_service_mode;
-            mode_enabled.then(ipc::service_transition_epoch)
-        } else {
-            None
-        }
-    };
-
-    // The old monitor may need the host lock to finish retiring. Never wait for
-    // it while this startup probe still owns that lock.
-    if let Some(expected_epoch) = monitor_epoch {
-        ipc::ensure_health_check_for_epoch(client, expected_epoch).await;
-    }
-    Ok(())
 }

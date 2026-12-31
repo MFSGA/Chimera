@@ -841,6 +841,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         );
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn request_service_endpoint_down_if(
         &self,
         still_current: impl Fn() -> bool + Send + 'static,

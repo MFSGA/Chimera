@@ -505,7 +505,19 @@ impl ServiceActorState {
             current.phase == published
                 && current.compat == compat
                 && result.as_ref().ok().is_none_or(|info| {
-                    info.status == current.status && info.version == current.version
+                    info.status == current.status
+                        && info.version == current.version
+                        && info.server.as_ref().map(|s| {
+                            (
+                                &s.runtime_infos.nyanpasu_config_dir,
+                                &s.runtime_infos.nyanpasu_data_dir,
+                            )
+                        }) == current.server.as_ref().map(|s| {
+                            (
+                                &s.runtime_infos.nyanpasu_config_dir,
+                                &s.runtime_infos.nyanpasu_data_dir,
+                            )
+                        })
                 })
         };
         if !unchanged {

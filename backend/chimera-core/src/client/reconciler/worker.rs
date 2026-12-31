@@ -306,6 +306,7 @@ pub fn schedule_startup_recovery<M: ractor::Message, C: Send + 'static>(
 
 /// A stale health observation cannot enqueue recovery after another owner
 /// took the host lease. Use the shared OperationId generator and the existing mailbox.
+#[cfg(any(test, feature = "test-support"))]
 pub async fn request_service_endpoint_down_if<M: ractor::Message, C: Send + 'static>(
     actor_ref: ActorRef<M>,
     service: Arc<dyn ServiceLifecyclePort>,

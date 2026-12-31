@@ -31,7 +31,6 @@ use std::{
 #[derive(Clone, Copy)]
 pub struct HostHooks {
     pub legacy_runtime_owned: fn(&chimera_ipc::types::StatusInfo<'_>) -> bool,
-    pub legacy_service_connected: fn() -> bool,
     pub checked_clash_notice: fn(Result<(), String>),
 }
 

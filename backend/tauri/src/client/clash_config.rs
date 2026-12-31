@@ -35,8 +35,8 @@ impl ChimeraClient {
                 use crate::utils::dirs::check_core_permission;
                 let current_core = Config::verge().data().clash_core.unwrap_or_default();
                 let current_core: chimera_utils::core::CoreType = (&current_core).into();
-                let service_state = crate::core::service::ipc::get_ipc_state();
-                if !service_state.is_connected()
+                let service_state = self.service_status();
+                if !service_state.is_ready()
                     && check_core_permission(&current_core)
                         .inspect_err(|e| {
                             log::error!(target: "app", "clash core is not granted the necessary permissions, grant it: {e:?}");
@@ -67,7 +67,7 @@ impl ChimeraClient {
     ) -> Result<ClashCommitReport> {
         let expected_sources = self.committed_runtime_source_versions();
         let application = self.get_app_config().await?;
-        let service_connected = crate::core::service::ipc::get_ipc_state().is_connected();
+        let service_connected = self.service_status().is_ready();
         let candidate_patch = patch.clone();
         self.clash_config_owner()
             .patch_validated_with(
@@ -182,7 +182,7 @@ impl ChimeraClient {
             && checked_raw_clash_patch_eligible(
                 &patch,
                 &self.get_app_config().await?,
-                crate::core::service::ipc::get_ipc_state().is_connected(),
+                self.service_status().is_ready(),
             )
             && self.inner.checked_gate.is_some()
         {

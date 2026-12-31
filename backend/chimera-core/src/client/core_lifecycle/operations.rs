@@ -255,8 +255,10 @@ impl CoreLifecycleWorkflow {
                 )
                 })?;
             let target_core = app.core;
-            let run_type =
-                RunType::classify(app.enable_service_mode, (self.legacy_service_connected)());
+            let run_type = RunType::classify(
+                app.enable_service_mode,
+                self.service_usable_now() == Some(true),
+            );
             self.core
                 .validate_profile_runtime(
                     clash.clone(),
@@ -571,7 +573,7 @@ impl crate::client::reconciler::application_workflow::ProfileRuntime for CoreLif
         crate::client::reconciler::workflow_mutation::CheckRecord,
     )> {
         CoreLifecycleWorkflow::prepare_profile_runtime(self, inputs, operation_id, || {
-            (self.legacy_service_connected)()
+            self.service_usable_now() == Some(true)
         })
         .await
     }

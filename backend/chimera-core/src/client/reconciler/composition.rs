@@ -94,7 +94,7 @@ pub async fn spawn_native_reconciler(
         installer,
         service,
     )
-    .with_host_inputs(profiles_dir, host.legacy_service_connected)
+    .with_host_inputs(profiles_dir)
     .with_shutdown(shutdown.child_token())
     .with_profile_content_reader(content_reader)
     .with_source_authority(source_authority);

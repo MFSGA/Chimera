@@ -58,7 +58,6 @@ pub struct CoreLifecycleWorkflow {
     pub closing: CancellationToken,
     pub(in crate::client) profiles_dir:
         Arc<dyn Fn() -> anyhow::Result<std::path::PathBuf> + Send + Sync>,
-    pub(in crate::client) legacy_service_connected: fn() -> bool,
     pub(in crate::client) allow_legacy_fixture: bool,
 }
 
@@ -488,17 +487,14 @@ impl CoreLifecycleWorkflow {
             recovery: parking_lot::Mutex::new(ServiceRecovery::default()),
             closing: CancellationToken::new(),
             profiles_dir: Arc::new(|| anyhow::bail!("managed profile directory is not installed")),
-            legacy_service_connected: || false,
             allow_legacy_fixture: false,
         }
     }
     pub fn with_host_inputs(
         mut self,
         profiles_dir: impl Fn() -> anyhow::Result<std::path::PathBuf> + Send + Sync + 'static,
-        legacy_service_connected: fn() -> bool,
     ) -> Self {
         self.profiles_dir = Arc::new(profiles_dir);
-        self.legacy_service_connected = legacy_service_connected;
         self
     }
 

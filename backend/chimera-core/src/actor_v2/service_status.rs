@@ -88,6 +88,14 @@ pub struct ServiceHostStatus {
 }
 
 impl ServiceHostStatus {
+    /// The desktop may use a compatible daemon only when it serves this installation.
+    pub fn is_ready(&self) -> bool {
+        self.runtime_owned
+            && self.phase == ServicePhase::Ready
+            && self.status == chimera_ipc::types::ServiceStatus::Running
+            && compat::allows_service_backend(&self.compat)
+    }
+
     pub fn probing() -> Self {
         Self {
             name: std::borrow::Cow::Borrowed("chimera-service"),

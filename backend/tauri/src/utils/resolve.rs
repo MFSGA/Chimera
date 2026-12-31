@@ -18,7 +18,6 @@ use crate::{
     },
     desktop::first_run::{self, EntryTrigger},
     log_err,
-    utils::init,
     window::{
         WindowManager,
         kinds::{EditorWindow, EditorWindowType},
@@ -94,7 +93,7 @@ pub fn wait_for_frontend_ready(label: &str, timeout: Duration) -> bool {
     true
 }
 
-/// Keep old window listeners and Service preparation at the desktop boundary.
+/// Keep legacy window listeners and port resolution at the desktop boundary.
 fn prepare_desktop(app: &mut App) {
     handle::Handle::global().init(app.app_handle().clone());
     crate::consts::setup_app_handle(app.app_handle().clone());
@@ -115,9 +114,6 @@ fn prepare_desktop(app: &mut App) {
 
     let client = app.state::<crate::client::ChimeraClient>();
     tauri::async_runtime::block_on(async {
-        if let Err(error) = init::init_service(client.inner().clone()).await {
-            tracing::warn!(%error, "Service startup preparation failed");
-        }
         log_err!(crate::client::ports::resolve_random_mixed_port(&client).await);
     });
 }

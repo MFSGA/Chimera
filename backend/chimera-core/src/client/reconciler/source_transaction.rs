@@ -304,7 +304,7 @@ impl CoreLifecycleWorkflow {
         let target_core = app.core;
         let run_type = crate::client::core_lifecycle::status::RunType::classify(
             app.enable_service_mode,
-            (self.legacy_service_connected)(),
+            self.service_usable_now() == Some(true),
         );
         self.core
             .reconcile_with_profile_source(

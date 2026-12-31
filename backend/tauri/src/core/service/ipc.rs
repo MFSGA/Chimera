@@ -5,9 +5,6 @@ use atomic_enum::atomic_enum;
 use chimera_ipc::types::ServiceStatus;
 use serde::Serialize;
 use tokio::sync::{MutexGuard, Notify};
-use tracing::instrument;
-
-use crate::client::ChimeraClient;
 
 use chimera_core::{
     actor_v2::{
@@ -234,42 +231,6 @@ pub(crate) fn mark_disconnected_now() {
     IPC_STATE.store(IpcState::Disconnected, Ordering::SeqCst);
 }
 
-pub(super) fn set_ipc_state(state: IpcState, client: &ChimeraClient) {
-    IPC_STATE.store(state, Ordering::Relaxed);
-    on_ipc_state_changed(state, client, None);
-}
-
-fn dispatch_disconnected(client: &ChimeraClient, health_round: Option<u64>) -> bool {
-    if IPC_STATE
-        .compare_exchange(
-            IpcState::Connected,
-            IpcState::Disconnected,
-            Ordering::SeqCst,
-            Ordering::Relaxed,
-        )
-        .is_ok()
-    {
-        on_ipc_state_changed(IpcState::Disconnected, client, health_round);
-        true
-    } else {
-        false
-    }
-}
-
-fn dispatch_connected(client: &ChimeraClient, health_round: Option<u64>) {
-    if IPC_STATE
-        .compare_exchange(
-            IpcState::Disconnected,
-            IpcState::Connected,
-            Ordering::SeqCst,
-            Ordering::Relaxed,
-        )
-        .is_ok()
-    {
-        on_ipc_state_changed(IpcState::Connected, client, health_round)
-    }
-}
-
 /// Service IPC is a health observation, not a second owner for core host
 /// selection. Trigger a reconcile only when the committed ref CoreActor host
 /// disagrees with Service availability. A degraded endpoint retains its
@@ -296,92 +257,6 @@ fn should_rebuild_for_ipc_event(
     observed_state == current_state && should_rebuild_for_ipc_transition(observed_state, projection)
 }
 
-#[instrument(skip(client))]
-fn on_ipc_state_changed(state: IpcState, client: &ChimeraClient, health_round: Option<u64>) {
-    tracing::info!("IPC state changed: {:?}", state);
-    let client = client.clone();
-    let shutdown = client.shutdown_child_token();
-    let _ = client.clone().spawn_tracked(async move {
-        let Some(_transition) = acquire_host_transition(
-            &shutdown,
-            health_round,
-            &HEALTH_ROUNDS,
-            &KILL_FLAG,
-            &HEALTH_CHECK_WAKE,
-            &super::HOST_TRANSITION_LOCK,
-        )
-        .await
-        else {
-            return;
-        };
-
-        let enabled_service = match client.get_app_config().await {
-            Ok(config) => config.enable_service_mode,
-            Err(error) => {
-                tracing::warn!(
-                    "failed to read Service Mode during service IPC transition: {error}"
-                );
-                return;
-            }
-        };
-        if !enabled_service || shutdown.is_cancelled() {
-            return;
-        }
-
-        let current_state = get_ipc_state();
-        if current_state != state {
-            tracing::debug!(
-                observed = ?state,
-                current = ?current_state,
-                "discarding stale service IPC transition"
-            );
-            return;
-        }
-
-        let Some(status) = await_core_status_or_shutdown(
-            &shutdown,
-            client.refreshed_routed_core_status(),
-            IPC_TRANSITION_CORE_STATUS_TIMEOUT,
-        )
-        .await
-        else {
-            return;
-        };
-        let status = match status {
-            Ok(status) => status,
-            Err(err) => {
-                tracing::warn!("failed to read ref CoreActor during service IPC transition: {err}");
-                return;
-            }
-        };
-
-        // refresh_status is asynchronous; Service may have changed again
-        // while its Core endpoint answered. Never act on the earlier
-        // current_state sample after that await.
-        let latest_state = get_ipc_state();
-        if !shutdown.is_cancelled()
-            && !health_round.is_some_and(health_round_retired)
-            && should_rebuild_for_ipc_event(state, latest_state, &status)
-        {
-            tracing::info!(
-                host = ?status.host,
-                generation = status.generation,
-                connectivity = ?status.connectivity,
-                "Marking runtime dirty due to Service IPC host mismatch"
-            );
-            client.request_runtime_rebuild();
-        }
-    });
-}
-
-/// Preserve the health-check recovery behavior after a synchronous Service
-/// transition has already updated `IPC_STATE` but the immediate core handoff
-/// failed. This deliberately reuses the same guarded reconcile path rather
-/// than introducing a second host-switch implementation.
-pub(crate) fn request_reconcile(client: &ChimeraClient) {
-    on_ipc_state_changed(get_ipc_state(), client, None);
-}
-
 fn claim_health_check(running: &AtomicBool) -> bool {
     running
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -390,125 +265,6 @@ fn claim_health_check(running: &AtomicBool) -> bool {
 
 fn health_round_retired(round: u64) -> bool {
     KILL_FLAG.load(Ordering::Acquire) || !HEALTH_ROUNDS.is_current(round)
-}
-
-fn spawn_health_check(client: ChimeraClient) {
-    KILL_FLAG.store(false, Ordering::Release);
-    let round = HEALTH_ROUNDS
-        .set_enabled(true)
-        .expect("a started health monitor owns an enabled round");
-    notify_health_check_changed();
-    // Keep admission owned until the task exits, including on unwind.
-    struct RunningGuard;
-    impl Drop for RunningGuard {
-        fn drop(&mut self) {
-            HEALTH_ROUNDS.set_enabled(false);
-            HEALTH_CHECK_RUNNING.store(false, Ordering::Release);
-            notify_health_check_changed();
-        }
-    }
-
-    let shutdown = client.shutdown_child_token();
-    if !client.clone().spawn_tracked(async move {
-        let _running = RunningGuard;
-        let mut warned_ineligible = false;
-        loop {
-            if shutdown.is_cancelled() || health_round_retired(round) {
-                // A successful stop/uninstall invalidates this round. Its late
-                // exit must not overwrite a newer synchronous host handoff or
-                // a replacement monitor's IPC state.
-                break;
-            }
-            let Some(_transition) = acquire_host_transition(
-                &shutdown,
-                Some(round),
-                &HEALTH_ROUNDS,
-                &KILL_FLAG,
-                &HEALTH_CHECK_WAKE,
-                &super::HOST_TRANSITION_LOCK,
-            )
-            .await
-            else {
-                break;
-            };
-            // Let a started health transition finish before AppShutdown begins
-            // core cleanup; cancellation is observed between complete probes.
-            let (next_warned, endpoint_down) =
-                health_check(warned_ineligible, &client, round).await;
-            drop(_transition);
-            if endpoint_down && !shutdown.is_cancelled() && !health_round_retired(round) {
-                // Endpoint recovery takes its own Service transition lease, so
-                // submit it only after releasing the probe's host lock. Do not
-                // keep shutdown draining on a lease that has not been acquired.
-                let recovery_shutdown = shutdown.clone();
-                tokio::select! {
-                    biased;
-                    _ = shutdown.cancelled() => break,
-                    _ = client.request_service_endpoint_down_if(move || {
-                        !recovery_shutdown.is_cancelled() && !health_round_retired(round)
-                    }) => {}
-                }
-            }
-            warned_ineligible = next_warned;
-            tokio::select! {
-                biased;
-                _ = shutdown.cancelled() => break,
-                _ = HEALTH_CHECK_WAKE.notified() => {
-                    if health_round_retired(round) {
-                        break;
-                    }
-                }
-                _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {}
-            }
-        }
-    }) {
-        HEALTH_ROUNDS.set_enabled(false);
-        HEALTH_CHECK_RUNNING.store(false, Ordering::Release);
-        notify_health_check_changed();
-    }
-}
-
-pub(crate) async fn ensure_health_check_for_epoch(client: ChimeraClient, expected_epoch: u64) {
-    let shutdown = client.shutdown_child_token();
-    loop {
-        if shutdown.is_cancelled() || service_transition_epoch() != expected_epoch {
-            return;
-        }
-        if claim_health_check(&HEALTH_CHECK_RUNNING) {
-            let transition = tokio::select! {
-                biased;
-                _ = shutdown.cancelled() => None,
-                transition = super::HOST_TRANSITION_LOCK.lock() => Some(transition),
-            };
-            let Some(_transition) = transition else {
-                HEALTH_ROUNDS.set_enabled(false);
-                HEALTH_CHECK_RUNNING.store(false, Ordering::Release);
-                notify_health_check_changed();
-                return;
-            };
-            if shutdown.is_cancelled() || service_transition_epoch() != expected_epoch {
-                HEALTH_ROUNDS.set_enabled(false);
-                HEALTH_CHECK_RUNNING.store(false, Ordering::Release);
-                notify_health_check_changed();
-                return;
-            }
-            spawn_health_check(client);
-            return;
-        }
-        if !KILL_FLAG.load(Ordering::Acquire) {
-            return;
-        }
-        if !wait_for_health_monitor_retirement(
-            &HEALTH_CHECK_RUNNING,
-            &KILL_FLAG,
-            &HEALTH_CHECK_CHANGED,
-            &shutdown,
-        )
-        .await
-        {
-            return;
-        }
-    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -538,61 +294,6 @@ fn target_ipc_state(
         _ => IpcState::Disconnected,
     };
     (state, compat)
-}
-
-#[instrument(skip(client))]
-async fn health_check(warned: bool, client: &ChimeraClient, round: u64) -> (bool, bool) {
-    match super::control::probe_service_status().await {
-        Ok(info) => {
-            if !HEALTH_ROUNDS.is_current(round) {
-                return (warned, false);
-            }
-            let runtime_owned = super::is_service_runtime_owned(&info);
-            let (state, compat) = target_ipc_state(&info, runtime_owned);
-            let ineligible_but_running =
-                info.status == ServiceStatus::Running && (state == IpcState::Disconnected);
-            let (level, next_warned) =
-                next_ineligible_warning_state(warned, ineligible_but_running);
-
-            match level {
-                WarnLevel::Warn => tracing::warn!(
-                    ?compat,
-                    runtime_owned,
-                    "service daemon is ineligible; core will continue on local backend"
-                ),
-                WarnLevel::Debug => tracing::debug!(
-                    ?compat,
-                    runtime_owned,
-                    "service daemon remains ineligible; core will continue on local backend"
-                ),
-                WarnLevel::Silent => {}
-            }
-
-            let endpoint_down = match state {
-                IpcState::Connected => {
-                    dispatch_connected(client, Some(round));
-                    false
-                }
-                IpcState::Disconnected => dispatch_disconnected(client, Some(round)),
-            };
-            #[cfg(test)]
-            if HEALTH_ROUNDS.is_current(round) {
-                client.observe_service_status(info);
-            }
-            (next_warned, endpoint_down)
-        }
-        Err(e) => {
-            if !HEALTH_ROUNDS.is_current(round) {
-                return (warned, false);
-            }
-            tracing::error!("IPC health check failed: {}", e);
-            #[cfg(test)]
-            client.observe_service_probe_failure();
-            let endpoint_down = dispatch_disconnected(client, Some(round));
-            let (_, next_warned) = next_ineligible_warning_state(warned, false);
-            (next_warned, endpoint_down)
-        }
-    }
 }
 
 #[cfg(test)]

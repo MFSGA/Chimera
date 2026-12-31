@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use sysproxy::Sysproxy;
 use tauri::{AppHandle, Manager};
 
-use crate::{client::ChimeraClient, config::core::Config, core::service};
+use crate::{client::ChimeraClient, config::core::Config};
 
 use super::{
     core_probe,
@@ -283,7 +283,7 @@ fn summarize_service(
     failures: &mut Vec<AgentProbeFailure>,
 ) -> AgentServiceSnapshot {
     let desired_enabled = verge.enable_service_mode.unwrap_or(false);
-    let ipc_connected = service::ipc::get_ipc_state().is_connected();
+    let ipc_connected = status.is_ready();
     if matches!(status.phase, ServicePhase::Probing | ServicePhase::Unknown) {
         failures.push(AgentProbeFailure {
             code: AgentProbeCode::ServiceStatusUnavailable,

@@ -1072,7 +1072,6 @@ use chimera_core::storage::frontend::{
 
 pub mod service {
     use super::{ChimeraClient, Result, State};
-    use crate::core::service;
 
     async fn ensure_service_can_stop_for_tun(client: &ChimeraClient) -> Result {
         #[cfg(target_os = "windows")]
@@ -1121,33 +1120,33 @@ pub mod service {
     #[tauri::command]
     #[specta::specta]
     pub async fn install_service(client: State<'_, ChimeraClient>) -> Result {
-        service::install_service_and_converge(&client).await?;
+        client.install_service().await?;
         Ok(())
     }
     #[tauri::command]
     #[specta::specta]
     pub async fn uninstall_service(client: State<'_, ChimeraClient>) -> Result {
         ensure_service_can_stop_for_tun(&client).await?;
-        service::uninstall_service_and_converge(&client).await?;
+        client.uninstall_service().await?;
         Ok(())
     }
     #[tauri::command]
     #[specta::specta]
     pub async fn start_service(client: State<'_, ChimeraClient>) -> Result {
-        service::start_service_and_converge(&client).await?;
+        client.start_service().await?;
         Ok(())
     }
     #[tauri::command]
     #[specta::specta]
     pub async fn stop_service(client: State<'_, ChimeraClient>) -> Result {
         ensure_service_can_stop_for_tun(&client).await?;
-        service::stop_service_and_converge(&client).await?;
+        client.stop_service().await?;
         Ok(())
     }
     #[tauri::command]
     #[specta::specta]
     pub async fn restart_service(client: State<'_, ChimeraClient>) -> Result {
-        service::restart_service_and_converge(&client).await?;
+        client.restart_service().await?;
         Ok(())
     }
 }

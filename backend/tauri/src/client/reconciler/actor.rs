@@ -29,7 +29,6 @@ pub(crate) use fixture::RuntimeReconcilerClient;
 fn host_hooks() -> chimera_core::client::reconciler::actor_state::HostHooks {
     chimera_core::client::reconciler::actor_state::HostHooks {
         legacy_runtime_owned: crate::core::service::is_service_runtime_owned,
-        legacy_service_connected: || crate::core::service::ipc::get_ipc_state().is_connected(),
         checked_clash_notice: |notice| {
             #[cfg(not(test))]
             crate::core::handle::Handle::notice_message(&crate::core::handle::Message::SetConfig(
@@ -144,10 +143,12 @@ impl ChimeraClient {
             .observe_service_probe_failure();
     }
 
+    #[cfg(test)]
     pub(crate) async fn request_service_endpoint_down(&self) {
         self.request_service_endpoint_down_if(|| true).await;
     }
 
+    #[cfg(test)]
     pub(crate) async fn request_service_endpoint_down_if<F>(&self, still_current: F)
     where
         F: Fn() -> bool + Send + 'static,
