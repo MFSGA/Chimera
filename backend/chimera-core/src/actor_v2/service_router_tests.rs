@@ -543,6 +543,48 @@ async fn the_version_gate_fails_closed() {
 }
 
 #[tokio::test]
+async fn readiness_waits_for_ipc_but_preflight_never_starts_a_daemon() {
+    use crate::client::reconciler::service_observer::project_actor_service_status_with_ownership;
+    let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
+    let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
+        .await
+        .unwrap();
+    let starts = daemon.starts.load(Ordering::SeqCst);
+    let updates = daemon.updates.load(Ordering::SeqCst);
+    let initial = probes(&daemon);
+    daemon.probe_blind.store(true, Ordering::SeqCst);
+    let project = |status: &ServiceHostStatus| {
+        let projected =
+            project_actor_service_status_with_ownership(status, status.server.is_some());
+        daemon.probe_blind.store(false, Ordering::SeqCst);
+        projected
+    };
+    client
+        .wait_until_ready(std::time::Duration::from_secs(2), true, project)
+        .await
+        .unwrap();
+    assert!(probes(&daemon) >= initial + 2);
+    daemon.state.lock().unwrap().1 = false;
+    let before = probes(&daemon);
+    let error = client
+        .wait_until_ready(std::time::Duration::from_secs(2), true, project)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("requires a running Service"));
+    assert_eq!(probes(&daemon), before + 1);
+    assert_eq!(daemon.starts.load(Ordering::SeqCst), starts);
+    assert_eq!(daemon.updates.load(Ordering::SeqCst), updates);
+    assert!(
+        daemon
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|call| *call == "probe")
+    );
+}
+
+#[tokio::test]
 async fn uninstall_refuses_while_the_daemon_owns_a_running_core() {
     let daemon = FakeDaemon::new(true, true, REQUIRED_SERVICE_MIN);
     daemon.set_detail(Some(CoreStateDetail::Running { epoch: 1, pid: 42 }));

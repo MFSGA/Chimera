@@ -11,7 +11,7 @@ use chimera_core::actor_v2::{
 };
 use chimera_ipc::types::{ServiceStatus, StatusInfo};
 
-pub(super) fn project_actor_service_status(actor: &ActorServiceStatus) -> ServiceHostStatus {
+pub(crate) fn project_actor_service_status(actor: &ActorServiceStatus) -> ServiceHostStatus {
     let info = StatusInfo {
         name: actor.name.clone(),
         version: actor.version.clone(),

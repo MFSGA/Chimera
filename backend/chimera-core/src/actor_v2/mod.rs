@@ -51,6 +51,7 @@ pub mod service_policy;
 pub mod service_process;
 pub mod service_router;
 pub mod service_status;
+#[cfg(any(test, feature = "test-support"))]
 pub mod service_transition;
 
 use std::{sync::Arc, time::Duration};

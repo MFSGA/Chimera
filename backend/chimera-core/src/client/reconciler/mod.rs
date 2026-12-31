@@ -122,7 +122,7 @@ fn refuse(command: Command, error: &anyhow::Error) {
 }
 
 /// The actor's own watch is the only source for shared service reads.
-/// Existing lifecycle commands still cross the desktop transition port.
+/// Service and binary changes share the installation handoff gate.
 pub struct RuntimeReconcilerClient(Arc<ClientInner>);
 #[cfg(not(any(test, feature = "test-support")))]
 use {super::runtime, mailbox::CoreLifecycleStatus, tokio::sync::broadcast};
@@ -135,7 +135,7 @@ struct ClientInner {
     reconciler: watch::Receiver<ReconcilerStatus>,
     service_status: watch::Receiver<ServiceHostStatus>,
     lifecycle: Arc<facade::Handle>,
-    _service: ServiceClient,
+    service: ServiceClient,
 }
 #[cfg(not(any(test, feature = "test-support")))]
 impl RuntimeReconcilerClient {
@@ -153,7 +153,7 @@ impl RuntimeReconcilerClient {
             reconciler: lifecycle.reconciler.clone(),
             service_status: service.subscribe(),
             lifecycle,
-            _service: service,
+            service,
         }))
     }
     pub(super) fn lifecycle(&self) -> &Arc<facade::Handle> {
@@ -273,6 +273,37 @@ impl RuntimeReconcilerClient {
     }
 }
 impl RuntimeReconcilerClient {
+    /// Windows requires an already running, owned Service before enabling TUN.
+    /// Refuse a concurrent service action or app upgrade without waiting inside
+    /// the lifecycle mailbox.
+    #[cfg(windows)]
+    pub fn reserve_tun_preflight(
+        &self,
+    ) -> Result<tokio::sync::OwnedRwLockWriteGuard<()>, chimera_contracts::core_compat::BlockReason>
+    {
+        self.0
+            .handoff
+            .clone()
+            .try_write_owned()
+            .map_err(|_| chimera_contracts::core_compat::BlockReason::Busy)
+    }
+
+    #[cfg(windows)]
+    pub async fn wait_for_service_ready(
+        &self,
+        timeout: std::time::Duration,
+        project: impl Fn(&ServiceHostStatus) -> crate::actor_v2::service_status::ServiceHostStatus,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.0.service.command_settled().await?,
+            "a previous Service command is unresolved"
+        );
+        self.0
+            .service
+            .wait_until_ready(timeout, true, project)
+            .await
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     fn commands(&self) -> anyhow::Result<&facade::Handle> {
         self.0

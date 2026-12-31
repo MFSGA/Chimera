@@ -1310,6 +1310,36 @@ impl ServiceClient {
         .await
     }
 
+    /// Wait for IPC after an explicit Start, or require an already running
+    /// daemon for TUN preflight. A running process can precede its IPC server.
+    pub(crate) async fn wait_until_ready(
+        &self,
+        timeout: std::time::Duration,
+        require_running: bool,
+        project: impl Fn(&ServiceHostStatus) -> super::service_status::ServiceHostStatus,
+    ) -> anyhow::Result<()> {
+        tokio::time::timeout(timeout, async {
+            loop {
+                let status = project(&self.probe().await?);
+                anyhow::ensure!(
+                    !require_running || status.status == ServiceStatus::Running,
+                    "Windows TUN requires a running Service"
+                );
+                if status.is_ready() {
+                    return Ok(());
+                }
+                anyhow::ensure!(
+                    status.phase != ServicePhase::Exhausted
+                        && !(status.phase == ServicePhase::Incompatible
+                            && status.compat != ServiceCompat::Unknown)
+                        && !(status.server.is_some() && !status.runtime_owned),
+                    "Service is incompatible, belongs to another instance, or has exhausted recovery"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+        }).await.map_err(|_| anyhow::anyhow!("Service did not become ready in time"))?
+    }
+
     pub fn status(&self) -> ServiceHostStatus {
         self.status_rx.borrow().clone()
     }

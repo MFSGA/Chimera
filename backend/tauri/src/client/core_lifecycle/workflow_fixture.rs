@@ -760,7 +760,11 @@ impl chimera_core::client::core_lifecycle::executor::LifecycleHost for CoreLifec
                 transition,
             } => {
                 let report = self
-                    .startup_reconcile(operation_id, transition, startup_retry_target)
+                    .startup_reconcile(
+                        operation_id,
+                        transition.expect("injected startup lease"),
+                        startup_retry_target,
+                    )
                     .await;
                 match report.outcome.failure_reason() {
                     Some(reason) => Err(anyhow::anyhow!(reason.to_owned())),
@@ -773,7 +777,11 @@ impl chimera_core::client::core_lifecycle::executor::LifecycleHost for CoreLifec
                 transition,
             } => {
                 let report = self
-                    .recover_startup(operation_id, transition, startup_retry_target)
+                    .recover_startup(
+                        operation_id,
+                        transition.expect("injected startup lease"),
+                        startup_retry_target,
+                    )
                     .await;
                 match report.outcome.failure_reason() {
                     Some(reason) => Err(anyhow::anyhow!(reason.to_owned())),
@@ -787,7 +795,12 @@ impl chimera_core::client::core_lifecycle::executor::LifecycleHost for CoreLifec
                 transition,
             } => {
                 let report = self
-                    .retry_startup(operation_id, identity, transition, startup_retry_target)
+                    .retry_startup(
+                        operation_id,
+                        identity,
+                        transition.expect("injected retry lease"),
+                        startup_retry_target,
+                    )
                     .await;
                 match report.outcome.failure_reason() {
                     Some(reason) => Err(anyhow::anyhow!(reason.to_owned())),

@@ -191,6 +191,7 @@ pub struct PreparedRuntime {
     pub target: Option<String>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[async_trait]
 pub trait ServiceTransitionLease: Send {
     async fn report_endpoint_down(&mut self) -> anyhow::Result<()> {
@@ -205,6 +206,9 @@ pub trait ServiceTransitionLease: Send {
     async fn confirm_ready(&mut self, timeout: std::time::Duration) -> anyhow::Result<()>;
     async fn confirm_stopped(&mut self) -> anyhow::Result<()>;
 }
+
+#[cfg(any(test, feature = "test-support"))]
+pub type FixtureTransition = Option<Box<dyn ServiceTransitionLease>>;
 
 pub struct ManagedInstall {
     pub candidate: chimera_updater::PreparedCoreBinary,
@@ -276,12 +280,14 @@ pub trait ServiceLifecyclePort: Send + Sync + 'static {
         };
         service.command_settled().await.unwrap_or(false)
     }
+    #[cfg(any(test, feature = "test-support"))]
     async fn report_endpoint_down(
         &self,
         transition: &mut dyn ServiceTransitionLease,
     ) -> anyhow::Result<()> {
         transition.report_endpoint_down().await
     }
+    #[cfg(any(test, feature = "test-support"))]
     fn restart_policy(&self) -> crate::actor_v2::service_policy::ServiceRestartPolicySnapshot {
         let status = self.service_client().map(|service| service.status());
         crate::actor_v2::service_policy::ServiceRestartPolicySnapshot {
@@ -291,12 +297,32 @@ pub trait ServiceLifecyclePort: Send + Sync + 'static {
             }),
         }
     }
-    async fn begin_transition(&self) -> anyhow::Result<Box<dyn ServiceTransitionLease>>;
+    #[cfg(any(test, feature = "test-support"))]
+    async fn begin_transition(&self) -> anyhow::Result<Box<dyn ServiceTransitionLease>> {
+        anyhow::bail!("no injected Service transition")
+    }
     /// Try to acquire the host transition lease without waiting. This is for
     /// work running inside the serialized CoreLifecycle actor: waiting here
     /// could deadlock behind a transition caller queued on that same actor.
+    #[cfg(any(test, feature = "test-support"))]
     async fn try_begin_transition(&self) -> anyhow::Result<Box<dyn ServiceTransitionLease>> {
         anyhow::bail!("this Service adapter does not support nonblocking transitions")
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl dyn ServiceLifecyclePort {
+    /// A Cargo feature can be unified into a normal desktop build. Only an
+    /// injected adapter without a native Service actor may acquire a test lease.
+    pub async fn fixture_transition(&self, nonblocking: bool) -> anyhow::Result<FixtureTransition> {
+        if self.service_client().is_some() {
+            return Ok(None);
+        }
+        if nonblocking {
+            self.try_begin_transition().await.map(Some)
+        } else {
+            self.begin_transition().await.map(Some)
+        }
     }
 }
 

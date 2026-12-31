@@ -425,37 +425,52 @@ impl CoreLifecycleWorkflow {
         let (service_before, generation_before) = self.service_evidence().await;
         anyhow::ensure!(
             observation(false, true, &service_before) == ReleaseObservation::Owed,
-            "Service daemon stopped-owner evidence was lost before acquiring the transition lease"
+            "Service daemon stopped-owner evidence was lost before release"
         );
-        // Nonblocking lock acquisition preserves ServiceActor -> CoreLifecycle
-        // ordering: a UI command can hold this lock while awaiting our mailbox.
-        let mut lease = self.try_begin_service_transition().await?;
-        let local_after_lease = self.core_status().await?;
         anyhow::ensure!(
-            same_core_status(&before, &local_after_lease)
-                && matches!(local_after_lease.state, CoreState::Running),
+            self.startup_service_command_settled().await && !self.outcome_uncertain(),
+            "Service release requires a settled owner"
+        );
+        #[cfg(any(test, feature = "test-support"))]
+        let mut lease = self.try_begin_service_transition().await?;
+        let local_now = self.core_status().await?;
+        anyhow::ensure!(
+            same_core_status(&before, &local_now) && matches!(local_now.state, CoreState::Running),
             "Local Core instance changed before the queued Service release was admitted"
         );
         anyhow::ensure!(
             self.service_release_observation().await == ReleaseObservation::Owed,
-            "Service owner evidence changed after acquiring the transition lease"
+            "Service owner evidence changed before release"
         );
-        let (service_after_lease, generation_after_lease) = self.service_evidence().await;
+        let (service_now, generation_now) = self.service_evidence().await;
         anyhow::ensure!(
             same_release_owner(
                 &service_before,
                 generation_before,
-                &service_after_lease,
-                generation_after_lease,
+                &service_now,
+                generation_now,
             ),
             "Service daemon owner or readiness generation changed before the queued release"
         );
-        // The lease proves the stop still targets the same stopped, locally
-        // owned daemon. A newer readiness generation must use a new release
-        // decision rather than reusing an older convergence observation.
-        self.recovery.lock().suppress();
-        lease.stop_daemon().await?;
-        lease.confirm_stopped().await?;
+        // This is maintenance, not a user stop. Do not submit another runtime.
+        if let Some(core) = &self.shared_core {
+            let mut core = core.lock().await;
+            self.execute_service(&mut core, super::ServiceOperation::Stop)
+                .await?;
+            anyhow::ensure!(core.daemon_not_running().await?, "Service is still running");
+        } else {
+            #[cfg(not(any(test, feature = "test-support")))]
+            anyhow::bail!("Service release requires a Core owner");
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                self.recovery.lock().suppress();
+                let lease = lease
+                    .as_deref_mut()
+                    .ok_or_else(|| anyhow::anyhow!("missing fixture transition"))?;
+                lease.stop_daemon().await?;
+                lease.confirm_stopped().await?;
+            }
+        }
         let (after, _) = self.service_evidence().await;
         anyhow::ensure!(
             matches!(

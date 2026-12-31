@@ -17,8 +17,9 @@ use crate::actor_v2::{
 };
 use crate::client::core_lifecycle::{command::Command, ports::ServiceLifecyclePort};
 use ractor::{ActorRef, RpcReplyPort};
+#[cfg(any(test, feature = "test-support"))]
+use std::collections::VecDeque;
 use std::{
-    collections::VecDeque,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -73,7 +74,9 @@ pub struct RuntimeReconcilerMailbox<W: Send + 'static, P: Send + 'static> {
     pub startup_report: Option<Arc<super::startup_policy::StartupReport>>,
     pub workflow: Option<W>,
     pub pending_mutation_connection: Option<(W, RpcReplyPort<anyhow::Result<()>>)>,
+    #[cfg(any(test, feature = "test-support"))]
     pub pending_startup_retry_lease_failures: VecDeque<(String, String)>,
+    #[cfg(any(test, feature = "test-support"))]
     pub startup_retry_lease_failure_observer: Option<tokio::sync::oneshot::Sender<()>>,
     #[cfg(any(test, feature = "test-support"))]
     pub service_status: Option<ServiceHostWatch>,
@@ -275,13 +278,10 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         let startup_owner_unproven = self.mailbox.startup_owner_unproven_shared.clone();
         schedule_startup_recovery(
             myself.clone(),
+            #[cfg(any(test, feature = "test-support"))]
             self.service.clone(),
             self.startup_recovery_pending.clone(),
             move || startup_owner_unproven.load(Ordering::Acquire),
-            |operation_id, transition| Command::RecoverStartup {
-                operation_id,
-                transition,
-            },
             Message::Request,
             |succeeded| Message::StartupRecoveryFinished { succeeded },
         );
@@ -293,8 +293,8 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         super::dispatch::publish_maintenance(&self.runtime, &self.reconciler);
     }
 
-    /// Shared S2 admission barrier. A Startup recovery worker may hold the
-    /// Service transition lease *outside* the CoreLifecycle mailbox; startup
+    /// Shared S2 admission barrier. A startup recovery request may still be
+    /// waiting for a reply from the CoreLifecycle mailbox. Startup
     /// and follow-up owner commands may also be queued behind another action.
     /// Neither a readiness event nor a source notification can infer an
     /// established owner before those transitions have settled.
@@ -331,7 +331,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
 
     /// A Service readiness update can itself resolve a previously blocked
     /// S2 owner step (for example, the other daemon stopped externally). If
-    /// no leased handoff is queued, ask the *existing* source planner to check
+    /// no handoff is queued, ask the *existing* source planner to check
     /// the latest committed target again. Keep the continuation latched until
     /// a verified round succeeds. Unreadable or still-owned Service evidence
     /// is rejected by S2; this is not permission to start Core.
@@ -347,8 +347,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         self.mark_runtime_dirty(myself);
     }
 
-    /// DirtyTick may have fired while an independently acquired Startup
-    /// transition lease was still outstanding. Keep its latest-target intent
+    /// DirtyTick may have fired during startup ownership verification. Keep its latest-target intent
     /// rather than dropping it or submitting Core early; a successful owner
     /// recovery or later independent Service evidence rearms one coalesced tick.
     pub fn rearm_deferred_dirty_after_owner(&mut self, myself: &ActorRef<Message<W, P>>) {
@@ -372,6 +371,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
             self.workflow
                 .as_ref()
                 .map(|workflow| (workflow.progress(), workflow.lifecycle())),
+            #[cfg(any(test, feature = "test-support"))]
             self.service.as_ref(),
         )
         .await
@@ -382,7 +382,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
 
     pub fn reject(&mut self, request: Request<Command<P>>, error: anyhow::Error) {
         let mut request = request;
-        if matches!(&request.command, Command::ServiceEndpointDown(_)) {
+        if matches!(&request.command, Command::ServiceEndpointDown(..)) {
             self.service_recovery_inflight = false;
         }
         W::reject_workflow_command(&mut request.command, &error);

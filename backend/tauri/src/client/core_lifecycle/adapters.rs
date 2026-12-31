@@ -2,7 +2,9 @@
 
 use async_trait::async_trait;
 
-use super::ports::{ServiceLifecyclePort, ServiceTransitionLease};
+use super::ports::ServiceLifecyclePort;
+#[cfg(test)]
+use super::ports::ServiceTransitionLease;
 
 #[cfg(test)]
 struct FixtureServiceTransition {
@@ -69,6 +71,7 @@ impl ServiceLifecyclePort for CoreFacade {
         }
     }
 
+    #[cfg(test)]
     async fn begin_transition(&self) -> anyhow::Result<Box<dyn ServiceTransitionLease>> {
         #[cfg(test)]
         if self.preparation_session().is_none() {
@@ -80,6 +83,7 @@ impl ServiceLifecyclePort for CoreFacade {
         self.service_transition(false).await
     }
 
+    #[cfg(test)]
     async fn try_begin_transition(&self) -> anyhow::Result<Box<dyn ServiceTransitionLease>> {
         #[cfg(test)]
         if self.preparation_session().is_none() {

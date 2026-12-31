@@ -112,9 +112,12 @@ impl std::fmt::Debug for CoreFacade {
     }
 }
 
+#[cfg(test)]
 pub use chimera_core::actor_v2::service_transition::ServiceTransition;
+#[cfg(test)]
 use chimera_core::actor_v2::service_transition::ServiceTransitionHooks;
 
+#[cfg(test)]
 fn service_transition_hooks() -> ServiceTransitionHooks {
     ServiceTransitionHooks {
         wait_until_ready: |timeout| {
@@ -1268,6 +1271,7 @@ impl CoreFacade {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn service_transition(
         &self,
         nonblocking: bool,

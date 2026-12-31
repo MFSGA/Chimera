@@ -21,7 +21,7 @@ use chimera_core_manager::{CoreError, CoreErrorKind};
 pub struct OwnershipTransitionPending {
     pub reason: String,
     /// Only a concrete ref S2 owner step authorizes scheduling a transition.
-    /// A generic Waiting observation must not acquire a Service lease.
+    /// A generic Waiting observation does not require a Service handoff.
     pub plan: Option<crate::client::reconciler::plan::OwnerPlan>,
 }
 
@@ -249,7 +249,7 @@ pub fn legacy_error_verdict(
     }
 }
 
-/// Both the startup lease and ordinary reconcile must honour the same host restriction.
+/// Both startup and ordinary reconciliation must honour the same host restriction.
 pub(super) fn permits_local_fallback(error: &anyhow::Error, uncertain: bool) -> bool {
     if error.chain().any(|cause| {
         cause

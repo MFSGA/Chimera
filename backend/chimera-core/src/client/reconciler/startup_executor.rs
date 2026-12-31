@@ -494,7 +494,7 @@ impl CoreLifecycleWorkflow {
         let allow_receipt_reuse = allow_receipt_reuse && !stopped;
         // Recovery uses the shared S3/S4 executor after S2 has proved
         // either selected owner. The existing Service handback branch below
-        // consumes its refusal while this same transition lease is held.
+        // consumes its refusal within the same serialized round.
         let recovery_target = if !stopped
             && desired == ExecutionHost::Service
             && lifecycle.canonical_convergence_session()

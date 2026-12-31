@@ -5,15 +5,17 @@ use super::{
     completion::{
         HandoffContinuation, RebuildAction, checked_clash_notice, rebuild_after_completion,
     },
-    dispatch::{
-        RequestAdmission, apply_pending_startup_retry_lease_failures,
-        record_startup_retry_lease_failure,
-    },
+    dispatch::RequestAdmission,
     mailbox::{CoreLifecycleStatus, DirtyTick, Mailbox, MailboxTimers},
     plan::{RunIntent, Trigger},
     status::ReconcilerStatus,
-    worker::{WorkerCompletion, spawn_service_recovery_lease, spawn_startup_retry_lease},
+    worker::WorkerCompletion,
     workflow::RuntimeReconcilerState,
+};
+#[cfg(any(test, feature = "test-support"))]
+use super::{
+    dispatch::{apply_pending_startup_retry_lease_failures, record_startup_retry_lease_failure},
+    worker::{spawn_service_recovery_lease, spawn_startup_retry_lease},
 };
 #[cfg(any(test, feature = "test-support"))]
 use crate::actor_v2::service_status::ServiceHostWatch;
@@ -21,8 +23,9 @@ use crate::client::core_lifecycle::{
     RECOVERY_INTERVAL, command::Command, ports::ServiceLifecyclePort,
 };
 use ractor::{Actor, ActorProcessingErr, ActorRef};
+#[cfg(any(test, feature = "test-support"))]
+use std::collections::VecDeque;
 use std::{
-    collections::VecDeque,
     marker::PhantomData,
     sync::{
         Arc,
@@ -136,7 +139,9 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
             workflow: Some(args.workflow),
             host: args.host,
             pending_mutation_connection: None,
+            #[cfg(any(test, feature = "test-support"))]
             pending_startup_retry_lease_failures: VecDeque::new(),
+            #[cfg(any(test, feature = "test-support"))]
             startup_retry_lease_failure_observer: None,
             #[cfg(any(test, feature = "test-support"))]
             service_status: args.service_status,
@@ -203,7 +208,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                 let _ = reply.send(result);
             }
             Message::Request(request) => {
-                if matches!(&request.command, Command::ServiceEndpointDown(_)) {
+                if matches!(&request.command, Command::ServiceEndpointDown(..)) {
                     state.service_recovery_inflight = true;
                 }
                 let service_connected =
@@ -349,6 +354,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     {
                         application_workflow.runtime_bound(ports);
                     }
+                    #[cfg(any(test, feature = "test-support"))]
                     apply_pending_startup_retry_lease_failures(
                         state.workflow.as_mut().map(W::progress_mut),
                         &mut state.pending_startup_retry_lease_failures,
@@ -532,18 +538,26 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     state.runtime.service_recovery_maintenance =
                         Some("Service endpoint recovery is in progress".into());
                     state.publish_maintenance();
-                    let service = state.service.clone();
-                    let actor = myself.clone();
-                    let operation_id = chimera_core_manager::OperationId::generate();
-                    spawn_service_recovery_lease(
-                        actor,
-                        service,
-                        operation_id,
-                        Message::Request,
-                        || Message::ServiceRecoveryLeaseFailed,
-                    );
+                    #[cfg(not(any(test, feature = "test-support")))]
+                    state.push_background(Command::ServiceEndpointDown());
+                    #[cfg(any(test, feature = "test-support"))]
+                    if state.service.service_client().is_some() {
+                        state.push_background(Command::ServiceEndpointDown(None));
+                    } else {
+                        let service = state.service.clone();
+                        let actor = myself.clone();
+                        let operation_id = chimera_core_manager::OperationId::generate();
+                        spawn_service_recovery_lease(
+                            actor,
+                            service,
+                            operation_id,
+                            Message::Request,
+                            || Message::ServiceRecoveryLeaseFailed,
+                        );
+                    }
                 }
             }
+            #[cfg(any(test, feature = "test-support"))]
             Message::ServiceRecoveryLeaseFailed => {
                 state.service_recovery_inflight = false;
                 state.runtime.service_recovery_maintenance =
@@ -663,7 +677,8 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     StartupRetryAdmission::Reschedule(deadline) => {
                         state.schedule_startup_retry(&myself, identity, deadline)
                     }
-                    StartupRetryAdmission::AcquireLease => {
+                    #[cfg(any(test, feature = "test-support"))]
+                    StartupRetryAdmission::Ready if state.service.service_client().is_none() => {
                         let service = state.service.clone();
                         let actor = myself.clone();
                         let operation_id = chimera_core_manager::OperationId::generate();
@@ -681,8 +696,25 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                             },
                         );
                     }
+                    StartupRetryAdmission::Ready => {
+                        let operation_id = chimera_core_manager::OperationId::generate();
+                        state.mailbox.pending.push_back(super::mailbox::Request {
+                            command: Command::RetryStartup {
+                                operation_id,
+                                identity,
+                                #[cfg(any(test, feature = "test-support"))]
+                                transition: None,
+                            },
+                            response: super::mailbox::Response {
+                                id: operation_id,
+                                reply: None,
+                            },
+                            deferred_retry: None,
+                        });
+                    }
                 }
             }
+            #[cfg(any(test, feature = "test-support"))]
             Message::StartupRetryLeaseFailed {
                 identity,
                 reason,
@@ -739,7 +771,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
         state.timers.cancel();
-        // The workflow (and its transaction/Service lease) is moved into the
+        // The workflow (and its transaction) is moved into the
         // active task. An unexpected Actor stop cannot drop that owner while
         // it might still be mutating Core or committing a profile decision.
         // The outcome is unproven because its Completed message was not

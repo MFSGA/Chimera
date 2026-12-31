@@ -153,7 +153,7 @@ impl CoreLifecycleWorkflow {
 }
 
 impl CoreLifecycleWorkflow {
-    /// The caller holds the original transition lease and has already proved Service release.
+    /// The active startup round has already proved Service release.
     pub async fn reconcile_application_after_service_release(
         &self,
         operation_id: chimera_core_manager::OperationId,
@@ -219,7 +219,7 @@ impl CoreLifecycleWorkflow {
                     .is_some(),
                 "authoritative source cannot prove the released Service fallback target"
             );
-            // The caller holds the transition lease and has *already* proved
+            // The current startup round has *already* proved
             // that the rejected Service Core was released. Preserve this
             // evidence when selecting Local; do not submit via the router's
             // old combined host-handoff + inline-build path.

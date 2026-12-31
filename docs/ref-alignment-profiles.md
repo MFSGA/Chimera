@@ -1399,3 +1399,27 @@ workflow. Preserve retryability and operation identity internally and
 disclose only the category on the public surface. No new callable RPC.
 The all-features Specta update_typescript_bindings generator passed.
 Independent review checked the four generated alternatives and projection.
+
+#### Serialize Service management in the lifecycle round
+
+Use ref client/core_lifecycle/workflow::execute and actor_v2/facade for
+daemon commands. ActorClient and the reconciler now queue start, stop,
+retry and recovery without a desktop host lock. Preserve the existing
+update handoff reservation. On Windows its exclusive side also protects
+TUN preflight against concurrent recovery. The reservation ends when
+preflight finishes. It does not cover the subsequent configuration commit.
+Ready must be compatible and owned. Wait for pending IPC within the caller
+budget, reject a stopped daemon on preflight and keep the verified local
+handback after a stop. Retain the fixture lease only for injected adapters
+without a Service actor. Cargo feature unification cannot select it on
+the real desktop. Remove it once these injection tests use an actor.
+
+Both native and all-feature checks compiled. Locked offline tests passed
+on chimera-core --lib (readiness_waits_for_ipc, queued_service_or_stop_precedes)
+and chimera --lib --all-features (service_owner_refuses_update_and_uninstall,
+stop_service_hands_core_back, start_and_restart_service_confirm_ready,
+startup_lease_failure_caches_an_unsettled, startup_retry_lease_failure_is_drained,
+typescript_bindings_are_fresh). Independent review led to the above fixture
+and preflight fences and to distinguishing manual command priority from
+source notification deferral. Verified that case with MarkDirty. These
+fixtures do not exercise Windows, a real daemon, a real network or the UI.

@@ -149,14 +149,26 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
         Command::Service {
             _lease,
             operation,
+            #[cfg(any(test, feature = "test-support"))]
             mut transition,
         } => {
-            host.execute(operation_id, operation, transition.as_mut())
-                .await
+            host.execute(
+                operation_id,
+                operation,
+                #[cfg(any(test, feature = "test-support"))]
+                &mut transition,
+            )
+            .await
         }
         Command::MaintainServiceRelease => host.maintain_service_release().await,
+        #[cfg(not(any(test, feature = "test-support")))]
+        Command::ServiceEndpointDown() => host
+            .recover_service_endpoint()
+            .await
+            .map(|recovered| service_reconnected = recovered),
+        #[cfg(any(test, feature = "test-support"))]
         Command::ServiceEndpointDown(mut transition) => host
-            .report_service_endpoint_down(transition.as_mut())
+            .report_service_endpoint_down(&mut transition)
             .await
             .map(|recovered| service_reconnected = recovered),
         command => extension.execute_extension(command, extension_state).await,

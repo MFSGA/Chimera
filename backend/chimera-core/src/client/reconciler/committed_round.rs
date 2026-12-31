@@ -320,9 +320,8 @@ impl CoreLifecycleWorkflow {
                     let refusal =
                         anyhow::anyhow!("previously refused committed Service target: {target}");
                     if trigger == Trigger::Startup {
-                        // ApplicationWorkflow already holds the Service lease.
-                        // Its single existing handback branch handles this
-                        // positively refused target, without recursive locking.
+                        // The active startup round owns the handback for
+                        // this positively refused target.
                         Ok(CommittedRound::Settled(Err(refusal)))
                     } else {
                         Ok(CommittedRound::Settled(

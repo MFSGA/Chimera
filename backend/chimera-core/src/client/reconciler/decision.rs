@@ -77,7 +77,7 @@ pub fn s3_replanned_stopped_owner_ready(
 /// ServiceActor's Ready generation is authoritative, but the same generation
 /// alone does not prove unchanged ownership while a daemon transitions.
 /// Compare the full typed evidence and the selected Core identity as well.
-/// This is read-only; acquiring a transition lease and mutating hosts remain
+/// This is read-only; proving ownership and mutating hosts remain
 /// responsibilities of the single CoreLifecycle actor.
 pub fn stable_owner_facts(
     before_core: &CoreStatusSnapshot,

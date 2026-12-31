@@ -17,8 +17,10 @@ pub(crate) use super::reconciler::{
 };
 pub(in crate::client) use workflow::{Command, CoreLifecycleWorkflow};
 
+#[cfg(test)]
+pub(crate) use ports::ServiceTransitionLease;
 #[allow(unused_imports)]
 pub(crate) use ports::{
     BinaryInstallProgress, CoreLifecyclePort, CoreStatusSnapshot, PreparedCoreBinary,
-    RunningConfigPort, RuntimeTransformDiagnostics, ServiceLifecyclePort, ServiceTransitionLease,
+    RunningConfigPort, RuntimeTransformDiagnostics, ServiceLifecyclePort,
 };

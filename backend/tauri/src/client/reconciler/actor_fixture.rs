@@ -1037,7 +1037,7 @@ impl RuntimeReconcilerClient {
                     .execute(
                         Command::StartupReconcile {
                             operation_id,
-                            transition,
+                            transition: Some(transition),
                         },
                         startup_state.retry_target_mut(),
                     )
@@ -1455,7 +1455,7 @@ impl RuntimeReconcilerClient {
                     .execute(
                         Command::RecoverStartup {
                             operation_id,
-                            transition,
+                            transition: Some(transition),
                         },
                         startup_state.retry_target_mut(),
                     )
@@ -1541,7 +1541,7 @@ impl RuntimeReconcilerClient {
                 self.execute(Command::Service {
                     _lease: Arc::new(_lease),
                     operation,
-                    transition,
+                    transition: Some(transition),
                 })
                 .await
             }

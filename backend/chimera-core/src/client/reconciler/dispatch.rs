@@ -12,10 +12,7 @@ use super::{
 };
 #[cfg(any(test, feature = "test-support"))]
 use crate::actor_v2::service_policy::ServicePhase;
-use crate::client::core_lifecycle::{
-    command::{Command, runtime_trigger},
-    ports::ServiceTransitionLease,
-};
+use crate::client::core_lifecycle::command::{Command, runtime_trigger};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -46,7 +43,7 @@ pub fn request_kind<P>(command: &Command<P>) -> RequestKind {
         Command::StartupReconcile { .. }
             | Command::RecoverStartup { .. }
             | Command::RetryStartup { .. }
-            | Command::ServiceEndpointDown(_)
+            | Command::ServiceEndpointDown(..)
     ) {
         RequestKind::StartupOwner
     } else {
@@ -74,7 +71,7 @@ impl RuntimeReconcilerState {
                 &request.command,
                 Command::RecoverStartup { .. }
                     | Command::RetryStartup { .. }
-                    | Command::ServiceEndpointDown(_)
+                    | Command::ServiceEndpointDown(..)
                     | Command::FollowService { .. }
                     | Command::ReconcileSource
                     | Command::Reconcile
@@ -302,7 +299,7 @@ pub fn prepare_round<P>(
     let service_mutation = matches!(
         &request.command,
         Command::Service { .. }
-            | Command::ServiceEndpointDown(_)
+            | Command::ServiceEndpointDown(..)
             | Command::StartupReconcile { .. }
             | Command::FollowService { .. }
             | Command::RecoverStartup { .. }
@@ -313,7 +310,7 @@ pub fn prepare_round<P>(
         Command::Service { operation, .. } if !matches!(operation, ServiceOperation::Install)
     );
     let recover = matches!(&request.command, Command::RecoverCore);
-    let service_endpoint_recovery = matches!(&request.command, Command::ServiceEndpointDown(_));
+    let service_endpoint_recovery = matches!(&request.command, Command::ServiceEndpointDown(..));
     let progress = match &request.command {
         Command::ReplaceCoreBinary(artifact, _) => Some(artifact.progress.clone()),
         _ => None,
@@ -368,7 +365,7 @@ impl<P> Mailbox<Command<P>> {
         });
     }
 
-    /// S2 owner transition may already hold a Service lease outside the queue.
+    /// Only these rounds drain a source notification deferred until handoff.
     pub fn owner_transition_pending(&self, startup_recovery_pending: &AtomicBool) -> bool {
         startup_recovery_pending.load(Ordering::Acquire)
             || self.pending.iter().any(|request| {
@@ -394,6 +391,11 @@ impl<P> Mailbox<Command<P>> {
             && !self.owner_unproven()
             && self.active.is_none()
             && !self.owner_transition_pending(startup_recovery_pending)
+            // Respect queued manual work without deferring committed sources
+            // to a command which will never complete an owner handoff.
+            && !self.pending.iter().any(|request| matches!(
+                &request.command, Command::Service { .. } | Command::StopCore | Command::Shutdown
+            ))
     }
 
     pub fn push_background(&mut self, command: Command<P>) -> bool {
@@ -433,7 +435,8 @@ impl<P> Mailbox<Command<P>> {
     pub fn enqueue_follow_service(
         &mut self,
         runtime: &mut RuntimeReconcilerState,
-        transition: Box<dyn ServiceTransitionLease>,
+        #[cfg(any(test, feature = "test-support"))]
+        transition: crate::client::core_lifecycle::ports::FixtureTransition,
     ) {
         if self.queue_full() {
             tracing::warn!("dropping Service owner follow-up because the lifecycle queue is full");
@@ -443,10 +446,11 @@ impl<P> Mailbox<Command<P>> {
         }
         runtime.service_handoff_maintenance = Some("Service owner handoff is pending".into());
         let operation_id = chimera_core_manager::OperationId::generate();
-        // The lease is already held; run before later Core mutations.
+        // Complete ownership verification before later Core mutations.
         self.pending.push_front(Request {
             command: Command::FollowService {
                 operation_id,
+                #[cfg(any(test, feature = "test-support"))]
                 transition,
             },
             response: Response {
@@ -489,8 +493,7 @@ impl<P> Mailbox<Command<P>> {
     }
 }
 
-/// Service follow-up holds the existing host lease before enqueueing a
-/// transition. Recheck the exact owner evidence after acquiring it.
+/// The worker checks the current host and run intent again before handoff.
 pub async fn follow_service<P>(
     mailbox: &mut Mailbox<Command<P>>,
     runtime: &mut RuntimeReconcilerState,
@@ -499,6 +502,7 @@ pub async fn follow_service<P>(
         &super::workflow_progress::WorkflowProgress,
         &impl AsRef<crate::client::core_lifecycle::CoreLifecycleWorkflow>,
     )>,
+    #[cfg(any(test, feature = "test-support"))]
     service: &dyn crate::client::core_lifecycle::ports::ServiceLifecyclePort,
 ) -> bool {
     if !mailbox.owner_followup_allowed(runtime, startup_recovery_pending) {
@@ -510,7 +514,8 @@ pub async fn follow_service<P>(
     if !progress.service_host_change_due(lifecycle.as_ref()).await {
         return false;
     }
-    let transition = match service.try_begin_transition().await {
+    #[cfg(any(test, feature = "test-support"))]
+    let transition = match service.fixture_transition(true).await {
         Ok(transition) => transition,
         Err(error) => {
             tracing::debug!(%error, "Service owner follow-up deferred while a transition is active");
@@ -520,10 +525,15 @@ pub async fn follow_service<P>(
             return true;
         }
     };
+    #[cfg(any(test, feature = "test-support"))]
     if !progress.service_host_change_due(lifecycle.as_ref()).await {
         return false;
     }
-    mailbox.enqueue_follow_service(runtime, transition);
+    mailbox.enqueue_follow_service(
+        runtime,
+        #[cfg(any(test, feature = "test-support"))]
+        transition,
+    );
     true
 }
 
@@ -566,11 +576,11 @@ pub async fn dispatch_deferred_retry<P>(
     None
 }
 
-/// Startup timers must not acquire a new host lease after StopCore.
+/// A startup timer must not restart the Core after StopCore.
 pub enum StartupRetryAdmission {
     Ignore,
     Reschedule(tokio::time::Instant),
-    AcquireLease,
+    Ready,
 }
 
 pub fn admit_startup_retry<P>(
@@ -586,13 +596,18 @@ pub fn admit_startup_retry<P>(
     {
         return StartupRetryAdmission::Ignore;
     }
+    if mailbox.queue_full() {
+        return StartupRetryAdmission::Reschedule(
+            tokio::time::Instant::now() + super::mailbox::DIRTY_WINDOW,
+        );
+    }
     let Some(progress) = progress else {
         return StartupRetryAdmission::Reschedule(
             tokio::time::Instant::now() + super::mailbox::DIRTY_WINDOW,
         );
     };
     if progress.startup_retry_due(identity) && progress.begin_startup_retry(identity) {
-        StartupRetryAdmission::AcquireLease
+        StartupRetryAdmission::Ready
     } else {
         StartupRetryAdmission::Ignore
     }
@@ -607,6 +622,7 @@ pub fn publish_maintenance(
     reconciler.send_modify(|status| status.set_maintenance(reason));
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn record_startup_retry_lease_failure(
     workflow: Option<&mut super::workflow_progress::WorkflowProgress>,
     pending: &mut std::collections::VecDeque<(String, String)>,
@@ -620,6 +636,7 @@ pub fn record_startup_retry_lease_failure(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn apply_pending_startup_retry_lease_failures(
     workflow: Option<&mut super::workflow_progress::WorkflowProgress>,
     pending: &mut std::collections::VecDeque<(String, String)>,
@@ -652,6 +669,42 @@ mod tests {
                 reply: None,
             },
             deferred_retry: None,
+        }
+    }
+
+    #[test]
+    fn queued_service_or_stop_precedes_automatic_owner_followup() {
+        let mut mailbox = mailbox();
+        let mut runtime = RuntimeReconcilerState::default();
+        runtime.run_intent = RunIntent::Running;
+        let pending = AtomicBool::new(false);
+        assert!(mailbox.owner_followup_allowed(&runtime, &pending));
+        let handoff = Arc::new(tokio::sync::RwLock::new(()));
+        for command in [
+            Command::Service {
+                operation: crate::client::core_lifecycle::ServiceOperation::Update,
+                _lease: Arc::new(handoff.try_read_owned().unwrap()),
+                transition: None,
+            },
+            Command::StopCore,
+        ] {
+            mailbox.pending.push_back(request(command));
+            assert!(!mailbox.owner_followup_allowed(&runtime, &pending));
+            use super::super::source_dispatch::{SourceAction, SourceDispatchFacts};
+            let result = runtime.dispatch_source_committed(
+                SourceDomain::Application,
+                chimera_state_engine::Version::new(7),
+                true,
+                false,
+                SourceDispatchFacts {
+                    owner_transition_pending: mailbox.owner_transition_pending(&pending),
+                    ..Default::default()
+                },
+            );
+            assert!(matches!(result.action, SourceAction::MarkDirty));
+            assert!(!runtime.source_after_handoff);
+            mailbox.pending.pop_front();
+            assert!(mailbox.owner_followup_allowed(&runtime, &pending));
         }
     }
 

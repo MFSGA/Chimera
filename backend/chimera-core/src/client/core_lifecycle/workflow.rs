@@ -2,9 +2,9 @@
 use crate::actor_v2::{endpoint::ExecutionHost, service_policy::ServicePhase};
 use chimera_core_manager::CoreKind;
 
-use super::ports::{
-    BinaryInstaller, CoreLifecyclePort, ServiceLifecyclePort, ServiceTransitionLease,
-};
+#[cfg(any(test, feature = "test-support"))]
+use super::ports::FixtureTransition;
+use super::ports::{BinaryInstaller, CoreLifecyclePort, ServiceLifecyclePort};
 #[cfg(any(test, feature = "test-support"))]
 use crate::actor_v2::service_status::ServiceHostStatus;
 use crate::client::reconciler::{
@@ -54,6 +54,7 @@ pub struct CoreLifecycleWorkflow {
     service_failed: watch::Sender<Option<u64>>,
     #[cfg(any(test, feature = "test-support"))]
     pub service_status: Option<watch::Receiver<ServiceHostStatus>>,
+    pub(in crate::client) handoff: Arc<tokio::sync::RwLock<()>>,
     pub recovery: parking_lot::Mutex<ServiceRecovery>,
     pub closing: CancellationToken,
     pub(in crate::client) profiles_dir:
@@ -399,45 +400,135 @@ impl CoreLifecycleWorkflow {
             .map_err(Into::into)
     }
 
-    // The desktop lease serializes daemon operations with the existing
-    // service manager. Keep it alive through readiness and host confirmation.
+    /// The reconciler owns the complete daemon action. Never hold the facade
+    /// mutex while reconciling the follow-up runtime on the same owner.
     pub(super) async fn execute(
         &self,
         operation_id: chimera_core_manager::OperationId,
         command: ServiceOperation,
-        transition: &mut dyn ServiceTransitionLease,
+        #[cfg(any(test, feature = "test-support"))] transition: &mut FixtureTransition,
     ) -> anyhow::Result<()> {
-        if matches!(
-            command,
-            ServiceOperation::Update | ServiceOperation::Uninstall
-        ) {
-            let on_service = match self.refresh_status().await? {
-                Some(status) => status.host == ExecutionHost::Service,
-                None => self.core_status().await?.run_type == super::status::RunType::Service,
-            };
+        let service_generation = self
+            .router
+            .as_ref()
+            .map(|router| router.status())
+            .filter(|status| status.host == ExecutionHost::Service)
+            .map(|status| status.generation);
+        if let Some(owner) = &self.shared_core {
             anyhow::ensure!(
-                !on_service,
-                chimera_contracts::runtime_error::RuntimeError::ServiceHostsCore
+                self.startup_service_command_settled().await && !self.outcome_uncertain(),
+                "a previous Core or Service action is unresolved"
             );
+            self.execute_service(&mut *owner.lock().await, command)
+                .await?;
+        } else {
+            #[cfg(not(any(test, feature = "test-support")))]
+            anyhow::bail!("Service command requires the shared Core owner");
+            #[cfg(any(test, feature = "test-support"))]
+            self.execute_fixture_service(
+                command,
+                transition
+                    .as_deref_mut()
+                    .ok_or_else(|| anyhow::anyhow!("missing fixture transition"))?,
+            )
+            .await?;
         }
         match command {
-            ServiceOperation::Install => transition.install_daemon().await,
             ServiceOperation::Start | ServiceOperation::Restart => {
-                self.start_service(
+                self.after_service_start(
                     operation_id,
+                    #[cfg(any(test, feature = "test-support"))]
                     transition,
-                    matches!(command, ServiceOperation::Restart),
-                    std::time::Duration::from_secs(8),
                 )
                 .await
             }
-            ServiceOperation::Stop => self.stop_service(operation_id, transition).await,
-            ServiceOperation::Update => {
-                transition.update_daemon().await?;
+            ServiceOperation::Stop | ServiceOperation::Uninstall => {
+                self.after_service_stop(
+                    operation_id,
+                    service_generation,
+                    #[cfg(any(test, feature = "test-support"))]
+                    transition,
+                )
+                .await
+            }
+            ServiceOperation::Install | ServiceOperation::Update => Ok(()),
+        }
+    }
+
+    pub(super) async fn execute_service(
+        &self,
+        core: &mut crate::actor_v2::facade::CoreFacade,
+        command: ServiceOperation,
+    ) -> Result<(), chimera_contracts::runtime_error::RuntimeError> {
+        use crate::client::runtime_error;
+        use chimera_contracts::runtime_error::{
+            InstallServiceSnafu, RestartServiceSnafu, ServiceHostsCoreSnafu, StartServiceSnafu,
+            StopServiceSnafu, UninstallServiceSnafu, UpdateServiceSnafu,
+        };
+        use snafu::{ResultExt as _, ensure};
+        match command {
+            ServiceOperation::Install => {
+                core.install_service()
+                    .await
+                    .map_err(runtime_error::core_failure)
+                    .context(InstallServiceSnafu)?;
+                Ok(())
+            }
+            ServiceOperation::Start => {
+                core.start_service()
+                    .await
+                    .map_err(runtime_error::core_failure)
+                    .context(StartServiceSnafu)?;
                 self.recovery.lock().rearm();
                 Ok(())
             }
-            ServiceOperation::Uninstall => self.uninstall_service(operation_id, transition).await,
+            ServiceOperation::Stop => {
+                self.recovery.lock().suppress();
+                core.stop_service()
+                    .await
+                    .map_err(runtime_error::core_failure)
+                    .context(StopServiceSnafu)?;
+                Ok(())
+            }
+            ServiceOperation::Restart => {
+                core.stop_service()
+                    .await
+                    .map_err(runtime_error::core_failure)
+                    .context(RestartServiceSnafu)?;
+                core.start_service()
+                    .await
+                    .map_err(runtime_error::core_failure)
+                    .context(RestartServiceSnafu)?;
+                self.recovery.lock().rearm();
+                Ok(())
+            }
+            ServiceOperation::Update => {
+                ensure!(
+                    core.core_status().host != ExecutionHost::Service,
+                    ServiceHostsCoreSnafu
+                );
+                core.update_service()
+                    .await
+                    .map_err(runtime_error::core_failure)
+                    .context(UpdateServiceSnafu)?;
+                self.recovery.lock().rearm();
+                Ok(())
+            }
+            ServiceOperation::Uninstall => {
+                ensure!(
+                    core.core_status().host != ExecutionHost::Service,
+                    ServiceHostsCoreSnafu
+                );
+                // Past the ownership guard the intent is committed, so a
+                // half-finished uninstall still suppresses recovery. A refusal
+                // above changed nothing and must leave the policy alone.
+                self.recovery.lock().suppress();
+                core.uninstall_service()
+                    .await
+                    .map_err(runtime_error::core_failure)
+                    .context(UninstallServiceSnafu)?;
+                Ok(())
+            }
         }
     }
 }
@@ -484,6 +575,7 @@ impl CoreLifecycleWorkflow {
             service_failed: watch::Sender::new(None),
             #[cfg(any(test, feature = "test-support"))]
             service_status: None,
+            handoff: Default::default(),
             recovery: parking_lot::Mutex::new(ServiceRecovery::default()),
             closing: CancellationToken::new(),
             profiles_dir: Arc::new(|| anyhow::bail!("managed profile directory is not installed")),
@@ -779,22 +871,34 @@ impl CoreLifecycleWorkflow {
         true
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn report_service_endpoint_down(
         &self,
-        transition: &mut dyn ServiceTransitionLease,
+        transition: &mut FixtureTransition,
     ) -> anyhow::Result<bool> {
         if self.shared_core.is_none() {
-            self.service.report_endpoint_down(transition).await?;
+            self.service
+                .report_endpoint_down(
+                    transition
+                        .as_deref_mut()
+                        .ok_or_else(|| anyhow::anyhow!("missing fixture transition"))?,
+                )
+                .await?;
             return Ok(false);
         }
         self.recover_service_endpoint().await
     }
 
-    async fn recover_service_endpoint(&self) -> anyhow::Result<bool> {
+    pub(super) async fn recover_service_endpoint(&self) -> anyhow::Result<bool> {
         if !self.recovery_due() {
             return Ok(false);
         }
         let Some(core) = &self.shared_core else {
+            return Ok(false);
+        };
+        // A Windows TUN preflight or update handoff has exclusive ownership.
+        // A skipped tick must not consume an attempt or start a stopped daemon.
+        let Ok(_reservation) = self.handoff.try_read() else {
             return Ok(false);
         };
         // Recheck after acquiring the only owner. Queued ticks cannot spend
@@ -825,18 +929,22 @@ impl CoreLifecycleWorkflow {
     }
 
     pub async fn try_release_service_owner(&self) -> Result<ServiceEvidence, String> {
-        let _transition = self.service.try_begin_transition().await.map_err(|error| {
-            format!("could not acquire the Service transition lease: {error:#}")
-        })?;
+        #[cfg(any(test, feature = "test-support"))]
+        let _transition = self
+            .service
+            .fixture_transition(true)
+            .await
+            .map_err(|error| {
+                format!("could not acquire the Service transition lease: {error:#}")
+            })?;
         let result = self.release_service_owner().await;
         self.refresh_service_recovery_host().await;
         result
     }
 
-    pub async fn try_begin_service_transition(
-        &self,
-    ) -> anyhow::Result<Box<dyn ServiceTransitionLease>> {
-        self.service.try_begin_transition().await
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn try_begin_service_transition(&self) -> anyhow::Result<FixtureTransition> {
+        self.service.fixture_transition(true).await
     }
 
     pub async fn startup_service_command_settled(&self) -> bool {

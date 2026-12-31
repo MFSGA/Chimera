@@ -24,7 +24,7 @@ pub(crate) mod profiles;
 pub(crate) mod reconciler;
 pub mod runtime;
 pub(crate) mod runtime_recovery;
-mod service_status;
+pub(crate) mod service_status;
 mod session_state;
 mod system_dns;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

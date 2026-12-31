@@ -348,10 +348,13 @@ impl CoreLifecycleWorkflow {
         Ok(())
     }
 
-    /// Release only the observed instance-owned Service Core. The caller holds
-    /// the Service transition lease. Re-observe after a conditional retirement;
+    /// Release only the observed instance-owned Service Core in this round.
+    /// Re-observe after a conditional retirement;
     /// an unreadable or uncertain result cannot authorize Local execution.
     pub async fn release_service_owner(&self) -> Result<ServiceEvidence, String> {
+        if !self.startup_service_command_settled().await || self.outcome_uncertain() {
+            return Err("a previous Core or Service action is unresolved".into());
+        }
         let (service, _) = self.service_evidence().await;
         match &service {
             ServiceEvidence::CoreRunning { .. } => {

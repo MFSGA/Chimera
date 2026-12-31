@@ -68,6 +68,7 @@ pub enum Message<W, P> {
     #[cfg(feature = "test-support")]
     ServiceProbeFailed,
     ServiceRecoveryTick,
+    #[cfg(any(test, feature = "test-support"))]
     ServiceRecoveryLeaseFailed,
     RecoverCore,
     /// Ref RuntimeGate::committed: observe the durable source version.
@@ -121,6 +122,7 @@ pub enum Message<W, P> {
     StartupRetryDue {
         identity: String,
     },
+    #[cfg(any(test, feature = "test-support"))]
     StartupRetryLeaseFailed {
         identity: String,
         reason: String,
@@ -222,6 +224,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
             observe_service,
         } = args;
         let lifecycle = workflow.lifecycle().as_ref();
+        let handoff = lifecycle.handoff.clone();
         let application = lifecycle.application.clone();
         let core = lifecycle.core.clone();
         let service = lifecycle.service.clone();
@@ -293,7 +296,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
         }
         let service_followup_actor = actor_ref.clone();
         let client = Self {
-            handoff: Default::default(),
+            handoff,
             actor_ref,
             status,
             reconciler,
@@ -537,7 +540,8 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
             return Ok(completed_from_startup_report(report));
         }
         let operation_id = id;
-        let transition = match self.service.begin_transition().await {
+        #[cfg(any(test, feature = "test-support"))]
+        let transition = match self.service.fixture_transition(false).await {
             Ok(transition) => transition,
             Err(error) => {
                 let reason = format!("could not acquire the Service transition lease: {error:#}");
@@ -547,6 +551,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
                     .map(completed_from_startup_report);
             }
         };
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(report) = self.cached_startup_report().await? {
             return Ok(completed_from_startup_report(report));
         }
@@ -555,6 +560,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
                 id,
                 Command::StartupReconcile {
                     operation_id,
+                    #[cfg(any(test, feature = "test-support"))]
                     transition,
                 },
                 timeout,
@@ -717,13 +723,14 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         &self,
         operation_id: chimera_core_manager::OperationId,
     ) -> anyhow::Result<()> {
+        #[cfg(any(test, feature = "test-support"))]
         let Self { service, .. } = self;
 
-        // Keep host-lock-before-mailbox ordering, matching every
-        // Service transition and the initial StartupReconcile path.
-        let transition = service.begin_transition().await?;
+        #[cfg(any(test, feature = "test-support"))]
+        let transition = service.fixture_transition(false).await?;
         self.execute(Command::RecoverStartup {
             operation_id,
+            #[cfg(any(test, feature = "test-support"))]
             transition,
         })
         .await
@@ -829,13 +836,10 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         let client = self.clone();
         super::worker::schedule_startup_recovery(
             self.actor_ref.clone(),
+            #[cfg(any(test, feature = "test-support"))]
             self.service.clone(),
             self.startup_recovery_pending.clone(),
             move || client.startup_recovery_needed(),
-            |operation_id, transition| Command::RecoverStartup {
-                operation_id,
-                transition,
-            },
             Message::Request,
             |succeeded| Message::StartupRecoveryFinished { succeeded },
         );
@@ -850,7 +854,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
             self.actor_ref.clone(),
             self.service.clone(),
             still_current,
-            Command::ServiceEndpointDown,
+            |lease| Command::ServiceEndpointDown(Some(lease)),
             Message::Request,
         )
         .await;
@@ -895,12 +899,14 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
             .clone()
             .try_read_owned()
             .map_err(|_| chimera_contracts::core_compat::BlockReason::Busy)?;
-        let transition = self.service.begin_transition().await?;
+        #[cfg(any(test, feature = "test-support"))]
+        let transition = self.service.fixture_transition(false).await?;
         self.submit_as(
             id,
             Command::Service {
                 _lease: Arc::new(_lease),
                 operation,
+                #[cfg(any(test, feature = "test-support"))]
                 transition,
             },
         )

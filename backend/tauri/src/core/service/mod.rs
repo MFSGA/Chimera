@@ -1,34 +1,42 @@
 use std::path::PathBuf;
 
+#[cfg(windows)]
 use anyhow::Context;
+#[cfg(any(windows, test))]
 use chimera_core::actor_v2::{
     endpoint::ExecutionHost,
     router::{CoreStatusProjection, EndpointConnectivity},
 };
+#[cfg(any(windows, test))]
 use chimera_ipc::api::status::CoreStateDetail;
 use chimera_ipc::types::StatusInfo;
+#[cfg(test)]
 use once_cell::sync::Lazy;
 
-use crate::utils::dirs::{app_config_dir, app_data_dir, app_install_dir};
+#[cfg(test)]
+use crate::utils::dirs::app_install_dir;
+use crate::utils::dirs::{app_config_dir, app_data_dir};
 
+#[cfg(test)]
 pub mod control;
+#[cfg(test)]
 pub mod ipc;
 
 #[cfg(test)]
 #[path = "service_host_tests.rs"]
 mod host_tests;
 
+#[cfg(test)]
 const SERVICE_NAME: &str = "chimera-service";
 
+#[cfg(test)]
 static SERVICE_PATH: Lazy<PathBuf> = Lazy::new(|| {
     let app_path = app_install_dir().unwrap();
     app_path.join(format!("{}{}", SERVICE_NAME, std::env::consts::EXE_SUFFIX))
 });
 
-/// Serialize explicit Local <-> Service core handoffs with health-check driven
-/// reconciliation. This is intentionally narrower than upstream's ServiceActor:
-/// Chimera only needs one transition owner here to keep the privileged Windows
-/// TUN host stable while the legacy service backend remains in place.
+/// Only injected manager tests simulate the retired host lock.
+#[cfg(test)]
 pub(crate) static HOST_TRANSITION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn normalize_path(path: &std::path::Path) -> PathBuf {
@@ -68,6 +76,7 @@ pub fn is_service_runtime_owned(status: &StatusInfo<'_>) -> bool {
 /// Windows TUN preflight is a privileged host proof, not a request to
 /// prefer the Service run type. The ref router must report a connected and
 /// running endpoint with a stable process identity.
+#[cfg(any(windows, test))]
 fn actor_core_running(status: &CoreStatusProjection) -> bool {
     matches!(status.connectivity, EndpointConnectivity::Connected)
         && status.snapshot.as_ref().is_some_and(|snapshot| {
@@ -80,16 +89,23 @@ fn actor_core_running(status: &CoreStatusProjection) -> bool {
         })
 }
 
+#[cfg(any(windows, test))]
 fn actor_service_core_running(status: &CoreStatusProjection) -> bool {
     status.host == ExecutionHost::Service && actor_core_running(status)
 }
 
+#[cfg(windows)]
 async fn converge_core_to_service_host_locked(
     client: &crate::client::ChimeraClient,
     ready_timeout: std::time::Duration,
     require_running_before: bool,
 ) -> anyhow::Result<()> {
-    ipc::wait_until_ready(ready_timeout)
+    let service = client.runtime_reconciler();
+    service
+        .wait_for_service_ready(
+            ready_timeout,
+            crate::client::service_status::project_actor_service_status,
+        )
         .await
         .context("Chimera Service backend did not become ready")?;
 
@@ -144,7 +160,11 @@ async fn converge_core_to_service_host_locked(
     // Re-probe after the handoff. A daemon that disappears during rebuild must
     // never be treated as a valid privileged host merely because the core start
     // call itself returned successfully.
-    ipc::wait_until_ready(std::time::Duration::from_secs(5))
+    service
+        .wait_for_service_ready(
+            std::time::Duration::from_secs(5),
+            crate::client::service_status::project_actor_service_status,
+        )
         .await
         .context("Chimera Service became unavailable during core handoff")?;
     let after = client
@@ -173,6 +193,7 @@ pub(crate) async fn ensure_tun_host_ready(
 
     #[cfg(target_os = "windows")]
     {
+        let _transition = client.runtime_reconciler().reserve_tun_preflight()?;
         let service_mode = client
             .get_app_config()
             .await
@@ -180,18 +201,6 @@ pub(crate) async fn ensure_tun_host_ready(
             .enable_service_mode;
         if !service_mode {
             anyhow::bail!("TUN on Windows requires Service Mode to be enabled");
-        }
-
-        let _transition = HOST_TRANSITION_LOCK.lock().await;
-        let observation = ipc::refresh_state_now()
-            .await
-            .context("failed to probe Chimera Service for TUN")?;
-        if !observation.is_ready()
-            && observation.status != chimera_ipc::types::ServiceStatus::Running
-        {
-            anyhow::bail!(
-                "Chimera Service must already be running before Windows TUN can be enabled"
-            );
         }
 
         converge_core_to_service_host_locked(client, std::time::Duration::from_secs(3), true)

@@ -1,5 +1,7 @@
 //! Shared lifecycle commands. Only the system proxy handle is host-specific.
-use super::ports::{PreparedCoreBinary, ServiceTransitionLease};
+#[cfg(any(test, feature = "test-support"))]
+use super::ports::FixtureTransition;
+use super::ports::PreparedCoreBinary;
 use crate::client::reconciler::{plan::Trigger, workflow::AdmissionCommand};
 use chimera_config::application::ChimeraAppConfigPatch;
 #[cfg(any(test, feature = "test-support"))]
@@ -47,20 +49,24 @@ pub enum Command<P> {
     /// Re-evaluate the runtime owner after Service readiness changes.
     FollowService {
         operation_id: chimera_core_manager::OperationId,
-        transition: Box<dyn ServiceTransitionLease>,
+        #[cfg(any(test, feature = "test-support"))]
+        transition: FixtureTransition,
     },
     StartupReconcile {
         operation_id: chimera_core_manager::OperationId,
-        transition: Box<dyn ServiceTransitionLease>,
+        #[cfg(any(test, feature = "test-support"))]
+        transition: FixtureTransition,
     },
     RecoverStartup {
         operation_id: chimera_core_manager::OperationId,
-        transition: Box<dyn ServiceTransitionLease>,
+        #[cfg(any(test, feature = "test-support"))]
+        transition: FixtureTransition,
     },
     RetryStartup {
         operation_id: chimera_core_manager::OperationId,
         identity: String,
-        transition: Box<dyn ServiceTransitionLease>,
+        #[cfg(any(test, feature = "test-support"))]
+        transition: FixtureTransition,
     },
     CacheStartupUnsettled {
         operation_id: chimera_core_manager::OperationId,
@@ -102,9 +108,10 @@ pub enum Command<P> {
     Service {
         _lease: Arc<tokio::sync::OwnedRwLockReadGuard<()>>,
         operation: super::ServiceOperation,
-        transition: Box<dyn ServiceTransitionLease>,
+        #[cfg(any(test, feature = "test-support"))]
+        transition: FixtureTransition,
     },
-    ServiceEndpointDown(Box<dyn ServiceTransitionLease>),
+    ServiceEndpointDown(#[cfg(any(test, feature = "test-support"))] FixtureTransition),
 }
 
 impl<P> Command<P> {

@@ -42,12 +42,9 @@ pub fn observation(
     }
 }
 
-/// The daemon-stop command is queued after the Local Core converges, but
-/// acquiring the Service transition lease may race a daemon restart, a new
-/// Ready generation, or another instance's ownership. A generic "stopped"
-/// answer is not sufficient: only the *same* proven daemon generation may
-/// consume the queued release intent. The Service transition lease then
-/// excludes further operations while the stop is performed.
+/// A daemon restart or another instance can invalidate the initial
+/// observation while release is pending. The same proven generation must
+/// still own the stopped Core when the serialized round commits the stop.
 pub fn same_release_owner(
     before: &ServiceEvidence,
     before_generation: u64,

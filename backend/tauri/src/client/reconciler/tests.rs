@@ -9524,16 +9524,16 @@ async fn late_startup_recovery_after_explicit_stop_cannot_restart_core() {
         .execute(Command::RetryStartup {
             operation_id: chimera_core_manager::OperationId::generate(),
             identity: "stale-after-stop".into(),
-            transition: Box::new(RecordingServiceTransition {
+            transition: Some(Box::new(RecordingServiceTransition {
                 events: events.clone(),
-            }),
+            })),
         })
         .await
         .unwrap();
     client
         .execute(Command::FollowService {
             operation_id: chimera_core_manager::OperationId::generate(),
-            transition: Box::new(RecordingServiceTransition { events }),
+            transition: Some(Box::new(RecordingServiceTransition { events })),
         })
         .await
         .unwrap();

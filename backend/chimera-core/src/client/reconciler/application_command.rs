@@ -33,7 +33,8 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
     match command {
         Command::StartupReconcile {
             operation_id,
-            transition: _transition,
+            #[cfg(any(test, feature = "test-support"))]
+                transition: _transition,
         } => {
             let report = progress
                 .startup_reconcile(operation_id, lifecycle.as_ref())
@@ -45,7 +46,8 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
         }
         Command::RecoverStartup {
             operation_id,
-            transition: _transition,
+            #[cfg(any(test, feature = "test-support"))]
+                transition: _transition,
         } => {
             let report = progress
                 .recover_startup(operation_id, lifecycle.as_ref())
@@ -58,7 +60,8 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
         Command::RetryStartup {
             operation_id,
             identity,
-            transition: _transition,
+            #[cfg(any(test, feature = "test-support"))]
+                transition: _transition,
         } => {
             let report = progress
                 .retry_startup(operation_id, identity, lifecycle.as_ref())
@@ -70,7 +73,8 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
         }
         Command::FollowService {
             operation_id,
-            transition: _transition,
+            #[cfg(any(test, feature = "test-support"))]
+                transition: _transition,
         } => {
             progress
                 .follow_service(operation_id, lifecycle.as_ref())

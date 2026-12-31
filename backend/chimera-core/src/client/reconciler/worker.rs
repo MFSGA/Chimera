@@ -4,10 +4,12 @@
 use super::mailbox::{OperationId, Request, Response};
 #[cfg(any(test, feature = "test-support"))]
 use crate::actor_v2::service_policy::ServiceRestartPolicySnapshot;
+#[cfg(any(test, feature = "test-support"))]
 use crate::client::core_lifecycle::{
     RECOVERY_INTERVAL,
-    ports::{BinaryInstallProgress, ServiceLifecyclePort, ServiceTransitionLease},
+    ports::{ServiceLifecyclePort, ServiceTransitionLease},
 };
+use crate::client::core_lifecycle::{command::Command, ports::BinaryInstallProgress};
 use ractor::{ActorRef, rpc::CallResult};
 use std::{
     panic::AssertUnwindSafe,
@@ -19,6 +21,7 @@ use std::{
 };
 
 pub const CALL_WAIT: Duration = Duration::from_secs(180);
+#[cfg(any(test, feature = "test-support"))]
 const STARTUP_RECOVERY_LEASE_ATTEMPTS: usize = 3;
 
 pub struct WorkerPlan {
@@ -225,15 +228,12 @@ impl Drop for PendingRecovery {
     }
 }
 
-pub fn schedule_startup_recovery<M: ractor::Message, C: Send + 'static>(
+pub fn schedule_startup_recovery<M: ractor::Message, P: Send + 'static>(
     actor_ref: ActorRef<M>,
-    service: Arc<dyn ServiceLifecyclePort>,
+    #[cfg(any(test, feature = "test-support"))] service: Arc<dyn ServiceLifecyclePort>,
     startup_recovery_pending: Arc<AtomicBool>,
     is_needed: impl Fn() -> bool + Send + Sync + 'static,
-    command: impl FnOnce(chimera_core_manager::OperationId, Box<dyn ServiceTransitionLease>) -> C
-    + Send
-    + 'static,
-    request: impl FnOnce(Request<C>) -> M + Send + 'static,
+    request: impl FnOnce(Request<Command<P>>) -> M + Send + 'static,
     finished: impl FnOnce(bool) -> M + Send + 'static,
 ) {
     if startup_recovery_pending
@@ -246,49 +246,51 @@ pub fn schedule_startup_recovery<M: ractor::Message, C: Send + 'static>(
     let pending_guard = PendingRecovery(startup_recovery_pending);
     tokio::spawn(async move {
         let result = async {
-            for attempt in 0..STARTUP_RECOVERY_LEASE_ATTEMPTS {
-                // Acquire the host lease before asking the serialized actor to
-                // run recovery, preserving the global host-lock/mailbox order.
-                let transition = match service.begin_transition().await {
-                    Ok(transition) => transition,
-                    Err(error) if attempt + 1 < STARTUP_RECOVERY_LEASE_ATTEMPTS => {
-                        tracing::debug!(%error, "startup owner recovery lease busy; retrying");
-                        tokio::time::sleep(RECOVERY_INTERVAL).await;
-                        continue;
+            #[cfg(any(test, feature = "test-support"))]
+            let transition = {
+                let mut remaining = STARTUP_RECOVERY_LEASE_ATTEMPTS;
+                loop {
+                    match service.fixture_transition(false).await {
+                        Ok(transition) => break transition,
+                        Err(error) if remaining > 1 => {
+                            remaining -= 1;
+                            tracing::debug!(%error, "fixture Service transition busy; retrying");
+                            tokio::time::sleep(RECOVERY_INTERVAL).await;
+                        }
+                        Err(error) => return Err(error),
                     }
-                    Err(error) => return Err(error),
-                };
-                if !is_needed() {
-                    return Ok(());
                 }
-                let operation_id = chimera_core_manager::OperationId::generate();
-                return match actor_ref
-                    .call(
-                        |reply| {
-                            request(Request {
-                                command: command(
-                                    chimera_core_manager::OperationId::generate(),
-                                    transition,
-                                ),
-                                response: Response {
-                                    id: operation_id,
-                                    reply: Some(reply),
-                                },
-                                deferred_retry: None,
-                            })
-                        },
-                        Some(CALL_WAIT),
-                    )
-                    .await?
-                {
-                    CallResult::Success(result) => result,
-                    CallResult::Timeout => Err(anyhow::anyhow!("startup owner recovery timed out")),
-                    CallResult::SenderError => {
-                        Err(anyhow::anyhow!("startup owner recovery reply was dropped"))
-                    }
-                };
+            };
+            if !is_needed() {
+                return Ok(());
             }
-            unreachable!("startup recovery lease retry loop always returns or exhausts")
+            let operation_id = chimera_core_manager::OperationId::generate();
+            return match actor_ref
+                .call(
+                    |reply| {
+                        request(Request {
+                            command: Command::RecoverStartup {
+                                operation_id,
+                                #[cfg(any(test, feature = "test-support"))]
+                                transition,
+                            },
+                            response: Response {
+                                id: operation_id,
+                                reply: Some(reply),
+                            },
+                            deferred_retry: None,
+                        })
+                    },
+                    Some(CALL_WAIT),
+                )
+                .await?
+            {
+                CallResult::Success(result) => result,
+                CallResult::Timeout => Err(anyhow::anyhow!("startup owner recovery timed out")),
+                CallResult::SenderError => {
+                    Err(anyhow::anyhow!("startup owner recovery reply was dropped"))
+                }
+            };
         }
         .await;
         drop(pending_guard);
@@ -346,6 +348,7 @@ pub async fn request_service_endpoint_down_if<M: ractor::Message, C: Send + 'sta
 /// Lease acquisition must run outside the mailbox: an already queued
 /// lifecycle operation may still own the lease. Only the original mailbox
 /// can admit the command after acquisition.
+#[cfg(any(test, feature = "test-support"))]
 pub fn spawn_service_recovery_lease<P: Send + 'static, M: ractor::Message>(
     actor: ActorRef<M>,
     service: Arc<dyn ServiceLifecyclePort>,
@@ -360,7 +363,7 @@ pub fn spawn_service_recovery_lease<P: Send + 'static, M: ractor::Message>(
         match service.begin_transition().await {
             Ok(transition) => {
                 let request = Request {
-                    command: Command::ServiceEndpointDown(transition),
+                    command: Command::ServiceEndpointDown(Some(transition)),
                     response: Response {
                         id: operation_id,
                         reply: None,
@@ -379,6 +382,7 @@ pub fn spawn_service_recovery_lease<P: Send + 'static, M: ractor::Message>(
     });
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn spawn_startup_retry_lease<P: Send + 'static, M: ractor::Message>(
     actor: ActorRef<M>,
     service: Arc<dyn ServiceLifecyclePort>,
@@ -397,7 +401,7 @@ pub fn spawn_startup_retry_lease<P: Send + 'static, M: ractor::Message>(
                     command: Command::RetryStartup {
                         operation_id,
                         identity,
-                        transition,
+                        transition: Some(transition),
                     },
                     response: Response {
                         id: operation_id,

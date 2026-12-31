@@ -364,10 +364,8 @@ impl CoreLifecycleWorkflow {
             return Err(refusal);
         }
 
-        // Keep the nonblocking Service transition lease across both release
-        // and the Local apply. Dropping it between those operations would let
-        // another owner start Service after the release proof but before Local
-        // finished, violating ref's single-owner handoff ordering.
+        // The source and stopped-owner proof may have changed during the failed apply.
+        #[cfg(any(test, feature = "test-support"))]
         let _transition =
             self.try_begin_service_transition()
                 .await
@@ -381,8 +379,9 @@ impl CoreLifecycleWorkflow {
         }
         if !self.startup_service_refusal_stopped().await {
             return Err(ServiceFallbackDeferred {
-                reason: format!("{refusal}; Service stopped-owner proof changed while acquiring the transition lease"),
-            }.into());
+                reason: format!("{refusal}; Service stopped-owner proof changed before fallback"),
+            }
+            .into());
         }
         let (_, generation) = self.service_evidence().await;
         let released =
