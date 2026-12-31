@@ -470,3 +470,17 @@ checkout, so registering windows pointing to those missing pages is deferred.
 From backend, `cargo test --offline --locked -p chimera --lib -- window::kinds:: window::table:: desktop::first_run:: utils::resolve::tests:: specta_export::tests::typescript_bindings_are_fresh`
 passed 30 checks including exact generated binding freshness. No real
 webview session. Revert the window commit together with its export changes.
+
+#### Correction to window registration
+
+Independent review identified that the list also builds the compatibility
+invoke handler. Do not deploy d89f29a0 alone. Seven schema wrappers were
+removed, but live direct invokes must still go through the RPC bridge.
+Use renamed runtime wrappers with the original Tauri method names and keep
+the actual functions for the schema collector. Independent re-review
+confirmed the native permission and audit path. The four focused tests
+`window_invocations_use_the_audited_bridge`, `transport_only_registers_call_rpc`,
+`migrated_native_commands_are_desktop_only` and `typescript_bindings_are_fresh`
+passed with `cargo test --offline --locked -p chimera --lib --` followed by
+these filters. These inspect registration, not live webview calls.
+Roll back the two window commits together.

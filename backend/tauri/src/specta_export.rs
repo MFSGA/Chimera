@@ -119,7 +119,14 @@ macro_rules! compatibility_commands {
 // The single-file interface still contains both call_rpc and typed commands.
 // Keep their export order while the latter migrate to the shared registry.
 macro_rules! command_list {
-    ($collect:ident, [$($transport:tt)*], $($command_root:ident $(:: $command_path:ident)*),* $(,)?) => {
+    ($collect:ident, [$($transport:tt)*], [
+        $( $create_editor_window:ident )::+,
+        $( $create_main_window:ident )::+,
+        $( $create_legacy_window:ident )::+,
+        $( $quit_application:ident )::+,
+        $( $report_window_ready:ident )::+,
+        $( $restart_application:ident )::+,
+        $( $save_window_size_state:ident )::+], $($command_root:ident $(:: $command_path:ident)*),* $(,)?) => {
         $collect![
             crate::greet,
             crate::ipc::get_sys_proxy,
@@ -186,7 +193,7 @@ macro_rules! command_list {
             crate::ipc::read_profile_file,
             crate::ipc::save_profile_file,
             crate::ipc::create_profile,
-            crate::ipc::system::window::create_editor_window,
+            $( $create_editor_window )::+,
             crate::ipc::get_verge_config,
             crate::ipc::get_app_config,
             crate::ipc::get_remote_access_settings,
@@ -324,13 +331,13 @@ macro_rules! command_list {
             crate::ipc::service::start_service,
             crate::ipc::service::stop_service,
             crate::ipc::service::restart_service,
-            crate::ipc::system::window::save_window_size_state,
-            crate::ipc::system::window::create_main_window,
+            $( $save_window_size_state )::+,
+            $( $create_main_window )::+,
             crate::unified_rpc::compat::copy_clash_env,
-            crate::ipc::system::window::quit_application,
-            crate::ipc::system::window::restart_application,
-            crate::ipc::system::window::create_legacy_window,
-            crate::ipc::system::window::report_window_ready,
+            $( $quit_application )::+,
+            $( $restart_application )::+,
+            $( $create_legacy_window )::+,
+            $( $report_window_ready )::+,
             crate::ipc::get_app_startup_status,
             $($command_root $(::$command_path)*),*
         ]
@@ -338,9 +345,29 @@ macro_rules! command_list {
 }
 
 macro_rules! desktop_commands {
-    ($collect:ident, [$($transport:tt)*]) => {{
+    (schema_commands, [$($transport:tt)*]) => {
+        desktop_commands!(@list schema_commands, [$($transport)*], [
+            crate::ipc::system::window::create_editor_window,
+            crate::ipc::system::window::create_main_window,
+            crate::ipc::system::window::create_legacy_window,
+            crate::ipc::system::window::quit_application,
+            crate::ipc::system::window::report_window_ready,
+            crate::ipc::system::window::restart_application,
+            crate::ipc::system::window::save_window_size_state])
+    };
+    ($runtime:ident, []) => {
+        desktop_commands!(@list $runtime, [], [
+            crate::unified_rpc::compat::direct_create_editor_window,
+            crate::unified_rpc::compat::direct_create_main_window,
+            crate::unified_rpc::compat::direct_create_legacy_window,
+            crate::unified_rpc::compat::direct_quit_application,
+            crate::unified_rpc::compat::direct_report_window_ready,
+            crate::unified_rpc::compat::direct_restart_application,
+            crate::unified_rpc::compat::direct_save_window_size_state])
+    };
+    (@list $collect:ident, [$($transport:tt)*], $windows:tt) => {{
         #[cfg(feature = "agent")]
-        let commands = command_list![$collect, [$($transport)*],
+        let commands = command_list![$collect, [$($transport)*], $windows,
             features::agent::commands::agent_get_manifest,
             features::agent::commands::agent_get_audit_history,
             features::agent::commands::agent_capture_diagnostic_history,
@@ -355,7 +382,7 @@ macro_rules! desktop_commands {
             features::agent::commands::agent_cancel_network_action,
         ];
         #[cfg(not(feature = "agent"))]
-        let commands = command_list![$collect, [$($transport)*],];
+        let commands = command_list![$collect, [$($transport)*], $windows,];
         commands
     }};
 }
@@ -415,6 +442,26 @@ mod tests {
             .prefix(".specta-check-")
             .tempdir_in(interface_directory)
             .expect("failed to create bindings temp directory")
+    }
+
+    #[test]
+    fn window_invocations_use_the_audited_bridge() {
+        macro_rules! paths {
+            ($($path:path),* $(,)?) => { [$(stringify!($path).replace(' ', "")),*] };
+        }
+        let commands = desktop_commands!(paths, []);
+        for name in [
+            "create_editor_window",
+            "create_main_window",
+            "create_legacy_window",
+            "report_window_ready",
+            "save_window_size_state",
+            "quit_application",
+            "restart_application",
+        ] {
+            assert!(commands.contains(&format!("crate::unified_rpc::compat::direct_{name}")));
+            assert!(!commands.contains(&format!("crate::ipc::system::window::{name}")));
+        }
     }
 
     #[test]
