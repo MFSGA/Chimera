@@ -174,7 +174,13 @@ impl ChimeraClient {
         let clash = self.get_clash_config()?;
         let receipt = match self.observe_runtime_baseline().await? {
             KnownRuntimeState::Applied(receipt) => Some(receipt),
-            KnownRuntimeState::Stopped => self.core().last_confirmed_runtime_receipt(),
+            #[cfg(any(test, feature = "test-support"))]
+            KnownRuntimeState::Stopped => match &self.inner.runtime_host {
+                Some(host) => host.last_confirmed_runtime_receipt(),
+                None => self.core().last_confirmed_runtime_receipt(),
+            },
+            #[cfg(not(any(test, feature = "test-support")))]
+            KnownRuntimeState::Stopped => self.inner.runtime_host.last_confirmed_runtime_receipt(),
             KnownRuntimeState::NeverApplied => None,
         };
         Ok(crate::client::ports::effective_mixed_port(

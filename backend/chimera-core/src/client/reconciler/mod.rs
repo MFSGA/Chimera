@@ -239,7 +239,7 @@ impl RuntimeReconcilerClient {
         #[cfg(feature = "test-support")]
         return self.lifecycle()?.snapshot_store();
         #[cfg(not(feature = "test-support"))]
-        self.lifecycle()?.snapshot_store().cloned()
+        self.lifecycle()?.snapshot_store()
     }
 
     pub fn runtime(&self) -> super::runtime::RuntimeLifecycleState {

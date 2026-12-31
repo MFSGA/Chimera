@@ -75,7 +75,7 @@ impl RuntimePreparationSession {
     /// Both preparation and Reconciler observe the existing Core owner's
     /// store; the session never constructs a parallel runtime authority.
     pub fn snapshot_store(&self) -> super::runtime::RuntimeSnapshotStore {
-        self.ports.runtime().clone()
+        self.ports.runtime()
     }
 }
 
@@ -89,8 +89,8 @@ impl SessionPortResolver {
         Self { runtime }
     }
 
-    pub(crate) fn runtime(&self) -> &super::runtime::RuntimeSnapshotStore {
-        &self.runtime
+    pub(crate) fn runtime(&self) -> super::runtime::RuntimeSnapshotStore {
+        self.runtime.clone()
     }
 
     /// Resolves the ports a candidate runtime would bind. The baseline is the

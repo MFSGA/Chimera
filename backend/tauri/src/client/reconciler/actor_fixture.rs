@@ -1650,7 +1650,7 @@ impl chimera_core::client::reconciler::facade::RuntimeReconciler for RuntimeReco
 
     fn snapshot_store(&self) -> Option<chimera_core::client::runtime::RuntimeSnapshotStore> {
         match self.0.as_ref() {
-            ClientInner::Actor(client) => client.snapshot_store().cloned(),
+            ClientInner::Actor(client) => client.snapshot_store(),
             ClientInner::Direct { core, .. } => core
                 .runtime_preparation_session()
                 .map(|session| session.snapshot_store()),

@@ -89,7 +89,7 @@ impl<W: Send + 'static> RuntimeReconciler for ActorClient<W, ProxyHandle> {
     }
 
     fn snapshot_store(&self) -> Option<crate::client::runtime::RuntimeSnapshotStore> {
-        ActorClient::snapshot_store(self).cloned()
+        ActorClient::snapshot_store(self)
     }
 
     fn runtime(&self) -> crate::client::runtime::RuntimeLifecycleState {

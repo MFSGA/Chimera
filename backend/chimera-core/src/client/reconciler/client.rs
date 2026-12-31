@@ -226,7 +226,12 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
         let startup_owner_unproven = lifecycle.startup_owner_unproven_handle();
         let service_failed_generation = lifecycle.service_failed.subscribe();
         let ports = lifecycle.ports.clone();
-        let recovery_notify = core.recovery_notify();
+        let recovery_notify = lifecycle
+            .runtime_host
+            .as_ref()
+            .map(|host| host.recovery_notify());
+        #[cfg(any(test, feature = "test-support"))]
+        let recovery_notify = recovery_notify.or_else(|| core.recovery_notify());
         let service_actor_updates = observe_service
             .then(|| service.actor_status_updates())
             .flatten();
@@ -587,7 +592,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         })
     }
 
-    pub fn snapshot_store(&self) -> Option<&crate::client::runtime::RuntimeSnapshotStore> {
+    pub fn snapshot_store(&self) -> Option<crate::client::runtime::RuntimeSnapshotStore> {
         Some(self.ports.as_ref()?.runtime())
     }
 

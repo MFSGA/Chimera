@@ -37,7 +37,13 @@ impl StaleProxyAction<'_> {
         let clash = self.clash.get().map_err(|error| {
             crate::client::system_proxy::SystemProxyActionError::Failed(error.to_string())
         })?;
-        let receipt = self.core.last_confirmed_runtime_receipt();
+        let receipt = match self.core.runtime_host() {
+            Some(host) => host.last_confirmed_runtime_receipt(),
+            #[cfg(any(test, feature = "test-support"))]
+            None => self.core.last_confirmed_runtime_receipt(),
+            #[cfg(not(any(test, feature = "test-support")))]
+            None => return Err(crate::client::system_proxy::SystemProxyActionError::StateChanged),
+        };
         let effective_mixed_port =
             crate::client::ports::effective_mixed_port(receipt.as_deref(), &clash);
         if effective_mixed_port != Some(expected_port) {

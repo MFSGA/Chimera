@@ -38,10 +38,12 @@ pub struct CoreLifecycleWorkflow {
     pub source_authority:
         Option<Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>>,
     pub core: Arc<dyn CoreLifecyclePort>,
-    runtime_host: Option<Arc<crate::actor_v2::local_runtime::LocalRuntimeHost>>,
+    pub(in crate::client) runtime_host:
+        Option<Arc<crate::actor_v2::local_runtime::LocalRuntimeHost>>,
     pub(super) router: Option<crate::actor_v2::CoreClient>,
     shared_core: Option<super::ports::SharedCore>,
     pub(in crate::client) candidates: Option<crate::client::reconciler::apply::CandidateContext>,
+    runtime: Option<RuntimeSnapshotStore>,
     pub(in crate::client) ports: Option<Arc<crate::client::ports::SessionPortResolver>>,
     pub installer: Arc<dyn BinaryInstaller>,
     pub service: Arc<dyn ServiceLifecyclePort>,
@@ -157,10 +159,10 @@ impl CoreLifecycleWorkflow {
         spec: chimera_core_manager::CoreSpec,
     ) -> anyhow::Result<RuntimeSubmission> {
         let core = &self.core;
-        let baseline = self.ports.as_ref().and_then(|ports| {
-            let store = ports.runtime();
-            Some((store, store.last_confirmed_runtime_receipt()?))
-        });
+        let baseline = self
+            .runtime
+            .as_ref()
+            .and_then(|store| Some((store, store.last_confirmed_runtime_receipt()?)));
         let result = core.reconcile_prepared_submission(prepared, spec).await;
         // The new instance may already own the same port numbers. Neither a
         // lost reply nor an unobservable terminal proves the old binding.
@@ -304,6 +306,7 @@ impl CoreLifecycleWorkflow {
             router: core.core_router(),
             shared_core: core.shared_core(),
             candidates,
+            runtime: session.as_ref().map(|session| session.snapshot_store()),
             ports: session.map(|session| session.ports),
             core,
             installer,
@@ -465,12 +468,11 @@ impl CoreLifecycleWorkflow {
 
     pub fn pending_runtime_product_target(&self) -> Option<String> {
         #[cfg(any(test, feature = "test-support"))]
-        if self.ports.is_none() {
+        if self.runtime.is_none() {
             return self.core.pending_runtime_product_target();
         }
-        self.ports
+        self.runtime
             .as_ref()?
-            .runtime()
             .pending_confirmed_product()?
             .0
             .target

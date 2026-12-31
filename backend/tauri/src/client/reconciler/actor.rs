@@ -173,7 +173,7 @@ impl ChimeraClient {
     pub(crate) fn runtime_transform_diagnostics(
         &self,
     ) -> anyhow::Result<Option<RuntimeTransformDiagnostics>> {
-        self.inner.shared.core().runtime_transform_diagnostics()
+        self.inner.shared.runtime_transform_diagnostics()
     }
 
     /// Ref: selecting a core is an Application source transaction, not a

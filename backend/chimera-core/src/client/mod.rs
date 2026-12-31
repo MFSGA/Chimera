@@ -1106,6 +1106,18 @@ impl ChimeraClient {
     pub fn session_state(&self) -> &SessionStateClient {
         &self.inner.session_state
     }
+    pub fn runtime_transform_diagnostics(
+        &self,
+    ) -> anyhow::Result<Option<core_lifecycle::ports::RuntimeTransformDiagnostics>> {
+        #[cfg(any(test, feature = "test-support"))]
+        let Some(store) = self.inner.reconciler.snapshot_store() else {
+            return self.core().runtime_transform_diagnostics();
+        };
+        #[cfg(not(any(test, feature = "test-support")))]
+        let store = self.inner.reconciler.snapshot_store();
+        Ok(store.runtime_transform_diagnostics())
+    }
+
     pub(in crate::client) async fn active_runtime_receipt(
         &self,
     ) -> anyhow::Result<Option<Arc<crate::client::runtime::RuntimeApplyReceipt>>> {
@@ -1514,11 +1526,7 @@ impl ChimeraClient {
         &self,
     ) -> anyhow::Result<chimera_ipc::api::network::transparent_proxy::NetworkTransparentProxyStatus>
     {
-        if let Some(core) = self.core_api() {
-            return Ok(core.transparent_proxy_status().await?);
-        }
-        // Test-only legacy lifecycle injection.
-        self.core().transparent_proxy_status().await
+        Ok(self.inner.core_api.transparent_proxy_status().await?)
     }
 
     pub fn get_app_config(&self) -> Result<ChimeraAppConfig> {
@@ -1676,10 +1684,7 @@ impl ChimeraClient {
     pub async fn refreshed_routed_core_status(
         &self,
     ) -> Result<crate::actor_v2::router::CoreStatusProjection> {
-        let core = self
-            .core_api()
-            .ok_or_else(|| anyhow::anyhow!("the ref Core Actor is unavailable"))?;
-        Ok(core.refresh_status().await?)
+        Ok(self.inner.core_api.refresh_status().await?)
     }
 
     pub async fn flush_system_dns_cache(&self) -> anyhow::Result<()> {
@@ -2110,6 +2115,31 @@ struct FixtureCoreApi {
 }
 #[cfg(any(test, feature = "test-support"))]
 impl FixtureCoreApi {
+    async fn transparent_proxy_status(
+        &self,
+    ) -> anyhow::Result<chimera_ipc::api::network::transparent_proxy::NetworkTransparentProxyStatus>
+    {
+        if let Some(core) = &self.router {
+            return Ok(core.transparent_proxy_status().await?);
+        }
+        self.port.transparent_proxy_status().await
+    }
+    async fn api_client_if_running(
+        &self,
+    ) -> anyhow::Result<Option<crate::actor_v2::api::ApiClient>> {
+        if let Some(core) = &self.router {
+            return Ok(core.api_client_if_running().await?);
+        }
+        Ok(Some(self.api_client().await?))
+    }
+    async fn refresh_status(&self) -> anyhow::Result<crate::actor_v2::CoreStatusProjection> {
+        let core = self
+            .router
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("the ref Core Actor is unavailable"))?;
+        Ok(core.refresh_status().await?)
+    }
+
     async fn api_client(
         &self,
     ) -> Result<crate::actor_v2::api::ApiClient, crate::actor_v2::api::ApiError> {

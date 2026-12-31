@@ -1,10 +1,9 @@
 //! Shared CoreLifecycle execution over the existing source and host ports.
 //! Production and fixture callers use one state and one convergence implementation.
 use super::command::ApplicationPatchResult;
-use super::{
-    CoreLifecycleWorkflow,
-    status::{CoreStatusSnapshot, RunType},
-};
+#[cfg(feature = "test-support")]
+use super::status::CoreStatusSnapshot;
+use super::{CoreLifecycleWorkflow, status::RunType};
 use crate::client::reconciler::{
     inputs::RuntimeInputs, plan::Trigger, release::ReleaseObservation,
 };

@@ -117,13 +117,11 @@ impl ChimeraClient {
     pub async fn clash_api_client(&self) -> Result<ApiClient> {
         // Desktop callers explicitly requesting a running controller need a
         // fresh stop check. Ordinary operations use the actor lease directly.
-        if let Some(core) = self.core_api() {
-            return core
-                .api_client_if_running()
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("the Core actor confirmed the core is stopped"));
-        }
-        Ok(self.inner.core_api.api_client().await?)
+        self.inner
+            .core_api
+            .api_client_if_running()
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("the Core actor confirmed the core is stopped"))
     }
 
     pub async fn clash_configs(&self) -> Result<ClashApiConfig> {

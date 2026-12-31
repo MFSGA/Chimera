@@ -251,6 +251,17 @@ impl LocalRuntimeHost {
         }
     }
 
+    pub(crate) fn last_confirmed_runtime_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {
+        let expected_host = match self.run_type() {
+            RunType::Normal => ExecutionHost::Local,
+            RunType::Service => ExecutionHost::Service,
+            RunType::Elevated => return None,
+        };
+        self.runtime
+            .last_confirmed_runtime_receipt()
+            .filter(|receipt| receipt.host == expected_host)
+    }
+
     pub fn confirmed_runtime_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {
         self.runtime.last_confirmed_runtime_receipt()
     }
@@ -1417,7 +1428,7 @@ impl LocalRuntimeHost {
     }
 
     pub fn promoted_runtime_snapshot(&self) -> Option<Arc<RuntimeSnapshot>> {
-        self.runtime.snapshot().promoted
+        self.runtime.read().promoted
     }
 
     pub fn candidate_context(&self) -> Option<crate::client::reconciler::apply::CandidateContext> {
@@ -1455,7 +1466,7 @@ impl LocalRuntimeHost {
     }
 
     pub fn runtime_transform_failure(&self) -> Option<RuntimeTransformFailure> {
-        self.runtime.snapshot().last_transform_failure
+        self.runtime.last_transform_failure()
     }
 
     pub fn effective_clash_info(&self) -> ClashInfo {

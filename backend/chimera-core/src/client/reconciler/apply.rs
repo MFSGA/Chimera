@@ -408,7 +408,28 @@ impl crate::client::core_lifecycle::CoreLifecycleWorkflow {
         {
             return Ok(false);
         }
-        self.core.republish_pending_runtime_product(&pending).await
+        let Some(runtime) = self.runtime_host.as_ref() else {
+            #[cfg(any(test, feature = "test-support"))]
+            return self.core.republish_pending_runtime_product(&pending).await;
+            #[cfg(not(any(test, feature = "test-support")))]
+            return Ok(false);
+        };
+        let Some(accepted) = self.active_runtime_receipt().await? else {
+            return Ok(false);
+        };
+        if accepted.target.as_deref() != Some(pending.as_str()) {
+            return Ok(false);
+        }
+        if !runtime.republish_pending_runtime_product(&accepted).await? {
+            return Ok(false);
+        }
+        anyhow::ensure!(
+            self.active_runtime_receipt()
+                .await?
+                .is_some_and(|current| Arc::ptr_eq(&current, &accepted)),
+            "the active Core receipt changed while repairing runtime product publication"
+        );
+        Ok(true)
     }
 }
 

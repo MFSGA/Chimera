@@ -1,14 +1,13 @@
 use super::status::{CoreStatusSnapshot, RunType};
 use crate::client::runtime::RuntimeApplyReceipt;
+#[cfg(any(test, feature = "test-support"))]
+use crate::client::{reconciler::reestablish::KnownRuntimeState, runtime::RuntimeSnapshot};
 use crate::{
     clash::api::ClashRuntimeConfig,
     client::{
         artifact_snapshot::PostProcessingOutput,
-        reconciler::{
-            check_record::CheckRecord,
-            reestablish::{AppliedCandidate, KnownRuntimeState},
-        },
-        runtime::{RuntimeSnapshot, ScriptType},
+        reconciler::{check_record::CheckRecord, reestablish::AppliedCandidate},
+        runtime::ScriptType,
     },
 };
 use async_trait::async_trait;
@@ -346,6 +345,7 @@ pub trait CoreLifecyclePort: Send + Sync {
         anyhow::bail!("this core lifecycle adapter does not support transparent capture")
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn transparent_proxy_status(
         &self,
     ) -> anyhow::Result<chimera_ipc::api::network::transparent_proxy::NetworkTransparentProxyStatus>
@@ -661,6 +661,7 @@ pub trait CoreLifecyclePort: Send + Sync {
         );
         Ok(())
     }
+    #[cfg(any(test, feature = "test-support"))]
     async fn confirmed_runtime_receipt(&self) -> anyhow::Result<Option<Arc<RuntimeApplyReceipt>>> {
         Ok(None)
     }
@@ -676,6 +677,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     ) -> anyhow::Result<Option<chimera_ipc::api::core::v2::CoreEffectiveConfig>> {
         Ok(None)
     }
+    #[cfg(any(test, feature = "test-support"))]
     fn last_confirmed_runtime_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {
         None
     }
@@ -701,15 +703,20 @@ pub trait CoreLifecyclePort: Send + Sync {
             KnownRuntimeState::Stopped | KnownRuntimeState::NeverApplied => self.stop().await,
         }
     }
-    fn recovery_notify(&self) -> Option<Arc<tokio::sync::Notify>>;
+    #[cfg(any(test, feature = "test-support"))]
+    fn recovery_notify(&self) -> Option<Arc<tokio::sync::Notify>> {
+        None
+    }
     fn outcome_uncertain(&self) -> bool {
         false
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn runtime_transform_diagnostics(&self) -> anyhow::Result<Option<RuntimeTransformDiagnostics>> {
         Ok(None)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn promoted_runtime_snapshot(&self) -> Option<Arc<RuntimeSnapshot>> {
         None
     }
@@ -725,6 +732,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     fn pending_runtime_product_target(&self) -> Option<String> {
         None
     }
+    #[cfg(any(test, feature = "test-support"))]
     async fn republish_pending_runtime_product(&self, _target: &str) -> anyhow::Result<bool> {
         Ok(false)
     }

@@ -526,15 +526,45 @@ impl RuntimeSnapshotStore {
 
     /// Live ref-shaped view: invalidated or transitioning records are not
     /// active inspections. Transaction snapshots retain the recovery baseline.
+    pub(crate) fn last_transform_failure(&self) -> Option<RuntimeTransformFailure> {
+        self.0.borrow().last_transform_failure.clone()
+    }
+
+    pub(super) fn runtime_transform_diagnostics(
+        &self,
+    ) -> Option<super::core_lifecycle::ports::RuntimeTransformDiagnostics> {
+        use super::core_lifecycle::ports::{
+            RuntimeTransformDiagnostics, RuntimeTransformFailureDiagnostics,
+        };
+        let state = self.0.borrow();
+        let snapshot = state.accepted()?.applied()?;
+        let failure = state.last_transform_failure.as_ref().map(|failure| {
+            RuntimeTransformFailureDiagnostics {
+                attempt_revision: failure.attempt_revision.get(),
+                transform_uid: failure.transform_uid.clone(),
+                scope_uid: failure.scope_uid.clone(),
+                script_type: failure.script_type.clone(),
+                message: failure.message.clone(),
+            }
+        });
+        Some(RuntimeTransformDiagnostics {
+            revision: snapshot.revision.get(),
+            output: snapshot.postprocessing_output.clone(),
+            failure,
+        })
+    }
+
     pub fn read(&self) -> RuntimeLifecycleState {
         let state = self.0.borrow();
-        let confirmed = state.accepted();
+        let confirmed = state.confirmed.as_ref().filter(|_| !state.transition);
         RuntimeLifecycleState {
             promoted: state.promoted.clone(),
-            applied: confirmed.and_then(ConfirmedRuntime::applied),
+            applied: confirmed
+                .filter(|c| c.available && matches!(c.inspection, InspectionState::Ready))
+                .and_then(|c| c.artifact.clone()),
             pending: confirmed
-                .filter(|record| record.inspection == InspectionState::Pending)
-                .and_then(|record| record.artifact.clone()),
+                .filter(|c| c.available && matches!(c.inspection, InspectionState::Pending))
+                .and_then(|c| c.artifact.clone()),
         }
     }
 
@@ -596,7 +626,11 @@ impl RuntimeSnapshotStore {
 
     pub fn accepted_binding(&self) -> Option<Arc<RuntimeApplyReceipt>> {
         let state = self.0.borrow();
-        state.accepted().map(|record| record.receipt.clone())
+        (!state.transition)
+            .then(|| state.confirmed.as_ref())
+            .flatten()
+            .filter(|record| record.available)
+            .map(|record| record.receipt.clone())
     }
 
     pub fn last_confirmed_runtime_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {

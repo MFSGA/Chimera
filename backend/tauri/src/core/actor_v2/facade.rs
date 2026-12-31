@@ -28,7 +28,6 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
 use anyhow::Context;
@@ -38,13 +37,11 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::{api::ApiClient, endpoint::CoreStatusSnapshot};
 use crate::{
-    client::runtime::{RuntimeApplyReceipt, RuntimeSnapshot, RuntimeTransformFailure},
     config::{chimera::ClashCore, clash::ClashInfo, core::Config},
     core::{
         clash::core::{CoreManager, RunType},
         connection_interruption::ConnectionInterruptionService,
     },
-    enhance::PostProcessingOutput,
     log_err,
 };
 
@@ -121,8 +118,14 @@ fn service_transition_hooks() -> ServiceTransitionHooks {
     }
 }
 
-use crate::client::core_lifecycle::ports::{
-    CoreLifecyclePort, RuntimeTransformDiagnostics, RuntimeTransformFailureDiagnostics,
+use crate::client::core_lifecycle::ports::CoreLifecyclePort;
+#[cfg(test)]
+use crate::{
+    client::{
+        core_lifecycle::ports::{RuntimeTransformDiagnostics, RuntimeTransformFailureDiagnostics},
+        runtime::{RuntimeApplyReceipt, RuntimeSnapshot, RuntimeTransformFailure},
+    },
+    enhance::PostProcessingOutput,
 };
 
 #[async_trait::async_trait]
@@ -590,6 +593,7 @@ impl CoreLifecyclePort for CoreFacade {
         .await?;
         Ok(())
     }
+    #[cfg(test)]
     async fn transparent_proxy_status(
         &self,
     ) -> anyhow::Result<chimera_ipc::api::network::transparent_proxy::NetworkTransparentProxyStatus>
@@ -676,6 +680,7 @@ impl CoreLifecyclePort for CoreFacade {
         }
         result
     }
+    #[cfg(test)]
     fn promoted_runtime_snapshot(&self) -> Option<Arc<RuntimeSnapshot>> {
         if let Some(local_runtime) = self.local_runtime.as_ref() {
             return local_runtime.promoted_runtime_snapshot();
@@ -689,29 +694,6 @@ impl CoreLifecyclePort for CoreFacade {
         self.local_runtime
             .as_ref()
             .and_then(|runtime| runtime.candidate_context())
-    }
-    /// Ref-style publication retry. Never replay a Core submission: validate
-    /// the currently selected host's authoritative accepted receipt instead.
-    async fn republish_pending_runtime_product(&self, target: &str) -> anyhow::Result<bool> {
-        let Some(runtime) = self.local_runtime.as_ref() else {
-            return Ok(false);
-        };
-        let Some(accepted) = self.active_runtime_receipt().await? else {
-            return Ok(false);
-        };
-        if accepted.target.as_deref() != Some(target) {
-            return Ok(false);
-        }
-        if !runtime.republish_pending_runtime_product(&accepted).await? {
-            return Ok(false);
-        }
-        anyhow::ensure!(
-            self.active_runtime_receipt()
-                .await?
-                .is_some_and(|current| Arc::ptr_eq(&current, &accepted)),
-            "the active Core receipt changed while repairing runtime product publication"
-        );
-        Ok(true)
     }
     fn effective_clash_info(&self) -> ClashInfo {
         if let Some(local_runtime) = self.local_runtime.as_ref() {
@@ -826,6 +808,7 @@ impl CoreLifecyclePort for CoreFacade {
     /// Last confirmed receipt for the currently selected host. It is useful
     /// after a clean stop when recovering a stale host proxy, but does not
     /// prove that the core is currently running.
+    #[cfg(test)]
     fn last_confirmed_runtime_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {
         let local_runtime = self.local_runtime.as_ref()?;
         let expected_host = match local_runtime.run_type() {
@@ -1046,10 +1029,12 @@ impl CoreLifecyclePort for CoreFacade {
         Ok(())
     }
 
+    #[cfg(test)]
     fn recovery_notify(&self) -> Option<Arc<tokio::sync::Notify>> {
         Some(self.recovery_notify())
     }
 
+    #[cfg(test)]
     fn runtime_transform_diagnostics(&self) -> anyhow::Result<Option<RuntimeTransformDiagnostics>> {
         let core = self;
         let failure =
@@ -1072,6 +1057,7 @@ impl CoreLifecyclePort for CoreFacade {
 }
 
 impl CoreFacade {
+    #[cfg(test)]
     async fn active_runtime_receipt(&self) -> anyhow::Result<Option<Arc<RuntimeApplyReceipt>>> {
         let (Some(runtime), Some(router)) = (&self.local_runtime, &self.core_router) else {
             return Ok(None);
@@ -1311,6 +1297,7 @@ impl CoreFacade {
             .map_err(|error| anyhow::anyhow!(error.message))
     }
 
+    #[cfg(test)]
     pub(crate) fn recovery_notify(&self) -> Arc<tokio::sync::Notify> {
         if let Some(local_runtime) = self.local_runtime.as_ref()
             && local_runtime.is_local()
@@ -1320,6 +1307,7 @@ impl CoreFacade {
         self.manager.recovery_notify()
     }
 
+    #[cfg(test)]
     pub(crate) fn runtime_transform_output(&self) -> Option<(u64, PostProcessingOutput)> {
         if let Some(local_runtime) = self.local_runtime.as_ref() {
             return local_runtime.runtime_transform_output();
@@ -1327,6 +1315,7 @@ impl CoreFacade {
         self.manager.runtime_transform_output()
     }
 
+    #[cfg(test)]
     pub(crate) fn runtime_transform_failure(&self) -> Option<RuntimeTransformFailure> {
         if let Some(local_runtime) = self.local_runtime.as_ref() {
             return local_runtime.runtime_transform_failure();
@@ -1449,7 +1438,7 @@ mod tests {
     use super::*;
     use chimera_core::actor_v2::service_process::{ServiceCommandError, ServiceProcessControl};
     use chimera_core_manager::{CoreError, CoreErrorKind};
-    use std::sync::atomic::AtomicUsize;
+    use std::{sync::atomic::AtomicUsize, time::Duration};
 
     #[tokio::test]
     async fn local_operation_registry_preserves_core_stop_error_classification() {

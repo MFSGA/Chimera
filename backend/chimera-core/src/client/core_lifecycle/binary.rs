@@ -45,8 +45,13 @@ impl super::CoreLifecycleWorkflow {
     ) -> anyhow::Result<RestartIntent> {
         let (not_proven_stopped, active_kind) = if let Some(status) = self.refresh_status().await? {
             let observed = crate::client::runtime_recovery::ObservedRuntime::from_status(&status);
-            let applied_kind =
-                observed.confirmed_applied_kind(|| self.core.last_confirmed_runtime_receipt());
+            let applied_kind = observed.confirmed_applied_kind(|| match &self.runtime_host {
+                Some(host) => host.last_confirmed_runtime_receipt(),
+                #[cfg(any(test, feature = "test-support"))]
+                None => self.core.last_confirmed_runtime_receipt(),
+                #[cfg(not(any(test, feature = "test-support")))]
+                None => None,
+            });
             let not_proven_stopped = !matches!(
                 observed.state,
                 Some(chimera_ipc::api::status::CoreStateDetail::Stopped { .. })
