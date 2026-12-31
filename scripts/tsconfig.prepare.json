@@ -20,6 +20,8 @@
     "src/prepare/*.ts",
     "src/shared/*.ts",
     "github-api.ts",
+    "github-api_test.ts",
+    "src/ci/release-preflight_test.ts",
     "src/release/portable.ts",
     "src/release/prepare-fixed-webview.ts",
     "src/release/generate-completions.ts"

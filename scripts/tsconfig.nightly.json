@@ -7,6 +7,7 @@
     "src/release/prepare-nightly_test.ts"
   ],
   "include": [
+    "src/artifacts/*.ts",
     "src/release/sign-nightly-updater.ts",
     "src/release/sign-nightly-updater_test.ts",
     "src/release/prepare-nightly.ts",
