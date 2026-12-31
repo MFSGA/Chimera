@@ -30,5 +30,21 @@
   "inspect_candidate_halted_at": "빌드가 이 단계들 이후 중단되었습니다. 다음 단계인 {step}은(는) 출력을 만들지 않았습니다:",
   "inspect_candidate_title": "후보 설정",
   "inspect_candidate_view": "이번 설정 보기",
-  "inspect_candidate_unavailable": "이 설정은 더 이상 보관되지 않습니다. 새 실패가 이전 것을 대체하며 다시 시작하면 보관되지 않습니다."
+  "inspect_candidate_unavailable": "이 설정은 더 이상 보관되지 않습니다. 새 실패가 이전 것을 대체하며 다시 시작하면 보관되지 않습니다.",
+  "section_open_title": "페이지 열기 방식",
+  "section_open_global": "기본 열기 방식",
+  "section_open_description": "새 창: 탐색 항목을 클릭하면 별도의 창에서 엽니다. 마지막 상태 유지: 종료할 때 별도의 창에 있던 페이지를 다음 시작 시 원래 위치와 크기로 복원합니다.",
+  "section_open_main": "메인 창",
+  "section_open_window": "새 창",
+  "section_open_last": "마지막 상태 유지",
+  "section_open_inherit": "기본값 따르기 ({behavior})",
+  "section_open_pages": "페이지별로 설정",
+  "section_open_pages_differ": "페이지 {count}개가 기본값과 다릅니다",
+  "section_open_pages_default": "모든 페이지가 기본값을 따릅니다",
+  "section_window_confirm_move": "이 페이지를 새 창으로 옮길까요? 저장하지 않은 변경 사항은 사라집니다.",
+  "section_window_open": "새 창에서 열기",
+  "section_window_open_in_main": "메인 창에서 열기",
+  "section_window_default": "기본 열기 방식",
+  "section_window_unsaved_message": "이 페이지에 저장하지 않은 변경 사항이 있습니다. 취소하시겠습니까?",
+  "section_window_open_failed": "다른 창에서 페이지를 열 수 없습니다"
 }

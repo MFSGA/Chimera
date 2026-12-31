@@ -324,6 +324,7 @@ pub fn broadcast_to_all_windows(
 /// What a window kind does when its window is applied. Object safe, so the
 /// manager can keep it with the window.
 pub trait WindowHooks: Send + Sync + 'static {
+    fn on_presented(&self, window: &WebviewWindow);
     fn on_dismissed(&self, window: &WebviewWindow);
 
     fn close_override(&self, settings: &WindowCloseSettings) -> WindowCloseOverride;
@@ -332,6 +333,9 @@ pub trait WindowHooks: Send + Sync + 'static {
 }
 
 impl<K: AppWindow> WindowHooks for K {
+    fn on_presented(&self, window: &WebviewWindow) {
+        AppWindow::on_presented(self, window);
+    }
     fn on_dismissed(&self, window: &WebviewWindow) {
         AppWindow::on_dismissed(self, window);
     }
@@ -409,6 +413,7 @@ pub trait AppWindow: Clone + Send + Sync + 'static {
 
     /// The window is about to go away or be hidden after being shown, whether
     /// the user closed it or the app did.
+    fn on_presented(&self, _window: &WebviewWindow) {}
     fn on_dismissed(&self, _window: &WebviewWindow) {}
 
     /// Send a message to another window

@@ -1,5 +1,16 @@
 {
   "_version": 1,
+  "section": {
+    "dashboard": "儀表板",
+    "proxies": "Proxy",
+    "profiles": "設定檔",
+    "connections": "連線",
+    "topology": "流量",
+    "rules": "路由規則",
+    "logs": "記錄",
+    "settings": "設定",
+    "providers": "資源"
+  },
   "hotkey_error": {
     "malformed_entry": "快捷鍵設定格式錯誤：%{entry}",
     "unknown_function": "未知快捷鍵操作：%{function}",

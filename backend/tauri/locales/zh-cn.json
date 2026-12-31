@@ -1,5 +1,16 @@
 {
   "_version": 1,
+  "section": {
+    "dashboard": "概览",
+    "proxies": "代理",
+    "profiles": "配置",
+    "connections": "连接",
+    "topology": "流量",
+    "rules": "规则",
+    "logs": "日志",
+    "settings": "设置",
+    "providers": "资源"
+  },
   "hotkey_error": {
     "malformed_entry": "快捷键配置格式错误：%{entry}",
     "unknown_function": "未知快捷键操作：%{function}",

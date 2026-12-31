@@ -71,6 +71,14 @@ export const nativeCommands = {
     }),
   openCandidateConfigWindow: (snapshotId: string) =>
     invoke<null>('open_candidate_config_window', { snapshotId }),
+  getDetachedSections: () =>
+    invoke<import('../bindings').NavigationSection[]>('get_detached_sections'),
+  openSectionWindow: (
+    section: import('../bindings').NavigationSection,
+    path: string | null,
+  ) => invoke<null>('open_section_window', { section, path }),
+  openSectionInMainWindow: (path: string) =>
+    invoke<null>('open_section_in_main_window', { path }),
   createMainWindow: () => invoke<null>('create_main_window'),
   createDebugTrayMenuWindow: () =>
     invoke<null>('create_debug_tray_menu_window'),

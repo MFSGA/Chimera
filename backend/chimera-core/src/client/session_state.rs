@@ -200,6 +200,31 @@ impl SessionStateClient {
         Ok(())
     }
 
+    pub fn detached_sections(
+        &self,
+    ) -> std::collections::BTreeSet<chimera_config::application::NavigationSection> {
+        self.snapshot().state.detached_sections
+    }
+    pub fn queue_section_detached(
+        &self,
+        section: chimera_config::application::NavigationSection,
+        detached: bool,
+    ) -> anyhow::Result<()> {
+        match self.inner.as_ref() {
+            SessionStateClientInner::Actor { actor_ref, .. } => actor_ref
+                .cast(SessionStateActorMessage::SetSectionDetached { section, detached })
+                .map_err(|_| anyhow::anyhow!("session state actor stopped"))?,
+            #[cfg(any(test, feature = "test-support"))]
+            SessionStateClientInner::Static { state } => {
+                if detached {
+                    state.write().detached_sections.insert(section);
+                } else {
+                    state.write().detached_sections.remove(&section);
+                }
+            }
+        }
+        Ok(())
+    }
     pub async fn patch(&self, patch: PersistentStatePatch) -> anyhow::Result<SessionStateSnapshot> {
         match self.inner.as_ref() {
             SessionStateClientInner::Actor { .. } => {
@@ -490,6 +515,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session-state.yaml");
         let persisted = PersistentState {
+            detached_sections: Default::default(),
             window_state: BTreeMap::from([(
                 WindowLabel("main".into()),
                 WindowState {
@@ -505,6 +531,7 @@ mod tests {
         std::fs::write(&path, serde_yaml::to_string(&persisted).unwrap()).unwrap();
 
         let legacy = PersistentState {
+            detached_sections: Default::default(),
             window_state: BTreeMap::from([(
                 WindowLabel("main".into()),
                 WindowState {
@@ -545,6 +572,7 @@ mod tests {
         let invalid = b"window_state: [invalid";
         std::fs::write(&path, invalid).unwrap();
         let legacy = PersistentState {
+            detached_sections: Default::default(),
             window_state: BTreeMap::from([(
                 WindowLabel("main".into()),
                 WindowState {
@@ -621,6 +649,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session-state.yaml");
         let legacy = PersistentState {
+            detached_sections: Default::default(),
             window_state: BTreeMap::from([(
                 WindowLabel("main".into()),
                 WindowState {

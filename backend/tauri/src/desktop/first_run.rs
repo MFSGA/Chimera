@@ -113,12 +113,20 @@ fn request_entry(app: &AppHandle, trigger: EntryTrigger) -> Result<Option<Window
     if trigger == EntryTrigger::User || windows.is_wanted(FIRST_RUN_WINDOW_LABEL) {
         return match window_type {
             WindowType::Legacy => windows.open_presented(&LegacyWindow).map(Some),
-            WindowType::Main => windows.open_presented(&MainWindow).map(Some),
+            WindowType::Main => {
+                let presentation = windows.open_presented(&MainWindow)?;
+                super::section_windows::restore(app);
+                Ok(Some(presentation))
+            }
         };
     }
     match window_type {
         WindowType::Legacy => windows.open(&LegacyWindow, None)?,
-        WindowType::Main => windows.open(&MainWindow, None)?,
+        WindowType::Main => {
+            let label = windows.open(&MainWindow, None)?;
+            super::section_windows::restore(app);
+            label
+        }
     };
     Ok(None)
 }
@@ -145,12 +153,7 @@ pub fn on_first_run_dismissed(app: &AppHandle) {
         crate::utils::help::quit_application(app);
     } else {
         #[cfg(target_os = "macos")]
-        if ![MAIN_WINDOW_LABEL, LEGACY_WINDOW_LABEL]
-            .iter()
-            .any(|label| app.state::<WindowManager>().is_wanted(label))
-        {
-            crate::utils::dock::macos::hide_dock_icon();
-        }
+        app.state::<WindowManager>().release_dock_icon();
     }
 }
 

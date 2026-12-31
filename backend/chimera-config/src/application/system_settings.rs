@@ -84,6 +84,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             tray_left_click_action,
             tray_normal_icon_tone,
             window_close,
+            section_open,
             network_statistic_widget,
             network_statistic_widget_logo,
             traffic_retention,
@@ -144,7 +145,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             use_legacy_ui,
             window_type,
             tray_menu_close_behavior;
-            nested: window_close,
+            nested: window_close,section_open,
         )?;
 
         Ok(Self {
@@ -244,12 +245,13 @@ mod tests {
             ("update_sources", json!([])),
             ("stun_servers", json!([])),
             ("release_channel", json!(null)),
+            ("section_open", json!({"global":"last"})),
             ("window_close", json!({"global": "hide"})),
         ]);
         fields
     }
 
-    const REFUSED: [&str; 40] = [
+    const REFUSED: [&str; 41] = [
         "hotkeys",
         "enable_service_mode",
         "profile_file_opener",
@@ -280,6 +282,7 @@ mod tests {
         "tray_menu_mode",
         "tray_left_click_action",
         "tray_normal_icon_tone",
+        "section_open",
         "window_close",
         "traffic_retention",
         "enable_local_ip_probe",
@@ -321,7 +324,7 @@ mod tests {
         // A null field of another class writes nothing, so it is accepted.
         for (field, _) in refused_fields() {
             // A nested patch is an object, never null.
-            if field != "release_channel" && field != "window_close" {
+            if field != "release_channel" && field != "window_close" && field != "section_open" {
                 body[field] = Value::Null;
             }
         }
@@ -365,6 +368,7 @@ mod tests {
         let full = serde_json::to_value(ChimeraAppConfigPatch::from(patch)).unwrap();
         let mut full = full.as_object().unwrap().clone();
         // The nested window patch serializes as an empty object: it names no leaf.
+        assert_eq!(full.remove("section_open"), Some(json!({})));
         assert_eq!(full.remove("window_close"), Some(json!({})));
         let mut keys: Vec<_> = full.keys().cloned().collect();
         keys.sort();

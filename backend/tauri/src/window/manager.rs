@@ -106,6 +106,12 @@ impl WindowManager {
     }
 
     /// The labels of the windows opened under `base_label`.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn release_dock_icon(&self) {
+        if !self.table.lock().any_wanted(uses_dock_icon) {
+            crate::utils::dock::macos::hide_dock_icon();
+        }
+    }
     pub fn instances(&self, base_label: &str) -> Vec<String> {
         self.table.lock().instances(base_label)
     }
@@ -537,12 +543,7 @@ fn apply(handle: &AppHandle, label: &str) {
 
     if actions.show {
         #[cfg(target_os = "macos")]
-        if matches!(
-            label,
-            crate::consts::MAIN_WINDOW_LABEL
-                | crate::consts::LEGACY_WINDOW_LABEL
-                | crate::consts::FIRST_RUN_WINDOW_LABEL
-        ) {
+        if uses_dock_icon(label) {
             crate::utils::dock::macos::show_dock_icon();
         }
 
@@ -550,6 +551,12 @@ fn apply(handle: &AppHandle, label: &str) {
         engine::set_in_sight(&window, true);
         trace_err!(window.unminimize(), "set win unminimize");
         let shown = window.show();
+        if shown.is_ok()
+            && window.is_visible().unwrap_or(false)
+            && !window.is_minimized().unwrap_or(true)
+        {
+            facts.hooks.on_presented(&window);
+        }
         if let Err(error) = &shown {
             tracing::warn!(%error, %label, "failed to show window");
         }
@@ -607,4 +614,16 @@ fn follow_minimized(window: &WebviewWindow) {
     } else if window.is_visible().unwrap_or(false) {
         engine::set_in_sight(window, true);
     }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn uses_dock_icon(label: &str) -> bool {
+    use crate::consts::{FIRST_RUN_WINDOW_LABEL, MAIN_WINDOW_LABEL, SECTION_WINDOW_LABEL};
+
+    matches!(
+        label,
+        crate::consts::LEGACY_WINDOW_LABEL | MAIN_WINDOW_LABEL | FIRST_RUN_WINDOW_LABEL
+    ) || label
+        .strip_prefix(SECTION_WINDOW_LABEL)
+        .is_some_and(|rest| rest.starts_with('-'))
 }

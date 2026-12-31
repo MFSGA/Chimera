@@ -989,6 +989,9 @@ export const events = {
   coreStatusChangedEvent: makeEvent<CoreStatusChangedEvent>(
     'core-status-changed-event',
   ),
+  detachedSectionsChangedEvent: makeEvent<DetachedSectionsChangedEvent>(
+    'detached-sections-changed-event',
+  ),
   schemeRequestReceivedEvent: makeEvent<SchemeRequestReceivedEvent>(
     'scheme-request-received-event',
   ),
@@ -1003,6 +1006,7 @@ export const events = {
   syncStatusChangedEvent: makeEvent<SyncStatusChanged>(
     'sync-status-changed-event',
   ),
+  windowMessageEvent: makeEvent<WindowMessageEvent>('window-message-event'),
 };
 
 /* Types */
@@ -1473,6 +1477,7 @@ export type ApplicationPreferencesPatch_Deserialize = {
   tray_left_click_action?: TrayLeftClickAction | null;
   tray_normal_icon_tone?: TrayNormalIconTone | null;
   window_close?: WindowCloseSettingsPatch_Deserialize;
+  section_open?: SectionOpenSettingsPatch_Deserialize;
   network_statistic_widget?: NetworkStatisticWidgetConfig | null;
   network_statistic_widget_logo?: NetworkStatisticWidgetLogo | null;
   traffic_retention?: TrafficRetention | null;
@@ -1523,6 +1528,7 @@ export type ApplicationPreferencesPatch_Serialize = {
   tray_left_click_action?: TrayLeftClickAction | null;
   tray_normal_icon_tone?: TrayNormalIconTone | null;
   window_close: WindowCloseSettingsPatch_Serialize;
+  section_open: SectionOpenSettingsPatch_Serialize;
   network_statistic_widget?: NetworkStatisticWidgetConfig | null;
   network_statistic_widget_logo?: NetworkStatisticWidgetLogo | null;
   traffic_retention?: TrafficRetention | null;
@@ -1590,6 +1596,7 @@ export type ApplicationSettings_Deserialize = {
   tray_left_click_action: TrayLeftClickAction;
   tray_normal_icon_tone: TrayNormalIconTone;
   window_close: WindowCloseSettings;
+  section_open: SectionOpenSettings;
   network_statistic_widget: NetworkStatisticWidgetConfig;
   network_statistic_widget_logo: NetworkStatisticWidgetLogo;
   traffic_retention: TrafficRetention;
@@ -1656,6 +1663,7 @@ export type ApplicationSettings_Serialize = {
   tray_left_click_action: TrayLeftClickAction;
   tray_normal_icon_tone: TrayNormalIconTone;
   window_close: WindowCloseSettings;
+  section_open: SectionOpenSettings;
   network_statistic_widget: NetworkStatisticWidgetConfig;
   network_statistic_widget_logo: NetworkStatisticWidgetLogo;
   traffic_retention: TrafficRetention;
@@ -1897,6 +1905,7 @@ export type ChimeraAppConfigPatch_Deserialize = {
   tray_left_click_action?: TrayLeftClickAction | null;
   tray_normal_icon_tone?: TrayNormalIconTone | null;
   window_close?: WindowCloseSettingsPatch_Deserialize;
+  section_open?: SectionOpenSettingsPatch_Deserialize;
   tray_menu_close_behavior?: TrayMenuCloseBehavior | null;
   network_statistic_widget?: NetworkStatisticWidgetConfig | null;
   network_statistic_widget_logo?: NetworkStatisticWidgetLogo | null;
@@ -1950,6 +1959,7 @@ export type ChimeraAppConfigPatch_Serialize = {
   tray_left_click_action?: TrayLeftClickAction | null;
   tray_normal_icon_tone?: TrayNormalIconTone | null;
   window_close?: WindowCloseSettingsPatch_Serialize;
+  section_open?: SectionOpenSettingsPatch_Serialize;
   tray_menu_close_behavior?: TrayMenuCloseBehavior | null;
   network_statistic_widget?: NetworkStatisticWidgetConfig | null;
   network_statistic_widget_logo?: NetworkStatisticWidgetLogo | null;
@@ -2030,6 +2040,7 @@ export type ChimeraAppConfig_Deserialize = {
   tray_normal_icon_tone?: TrayNormalIconTone;
   /**  Ref-style window close policy. A missing field preserves Destroy. */
   window_close?: WindowCloseSettings;
+  section_open?: SectionOpenSettings;
   tray_menu_close_behavior?: TrayMenuCloseBehavior;
   network_statistic_widget?: NetworkStatisticWidgetConfig;
   network_statistic_widget_logo?: NetworkStatisticWidgetLogo;
@@ -2119,6 +2130,7 @@ export type ChimeraAppConfig_Serialize = {
   tray_normal_icon_tone: TrayNormalIconTone;
   /**  Ref-style window close policy. A missing field preserves Destroy. */
   window_close: WindowCloseSettings;
+  section_open: SectionOpenSettings;
   tray_menu_close_behavior: TrayMenuCloseBehavior;
   network_statistic_widget: NetworkStatisticWidgetConfig;
   network_statistic_widget_logo: NetworkStatisticWidgetLogo;
@@ -3625,6 +3637,12 @@ export type DescribedCommand = {
   allowed: boolean;
 };
 
+/**
+ *  The set of detached pages changed. It carries nothing: a listener reads the
+ *  set again, so events and reads cannot be applied out of order.
+ */
+export type DetachedSectionsChangedEvent = null;
+
 /**  A way to slice usage: ranking, filtering and topology layers all name dimensions. */
 export type Dimension =
   /**  Derived: the process when known, else the source. */
@@ -4838,6 +4856,23 @@ export type NativeDialogButtons =
   | { type: 'yes_no_cancel_custom'; yes: string; no: string; cancel: string };
 
 export type NativeDialogKind = 'info' | 'warning' | 'error';
+
+/**
+ *  A page of the navigation bar, which can live in a window of its own.
+ *
+ *  The serialized name is also the page's path segment and its window's label
+ *  suffix.
+ */
+export type NavigationSection =
+  | 'dashboard'
+  | 'proxies'
+  | 'profiles'
+  | 'connections'
+  | 'topology'
+  | 'rules'
+  | 'logs'
+  | 'settings'
+  | 'providers';
 
 /**
  *  The persisted policy. Disabled and empty by default, so an installation
@@ -6484,6 +6519,60 @@ export type ScriptRuntime = 'javascript' | 'lua';
 
 export type ScriptType = 'javascript' | 'lua';
 
+/**  What every page follows unless it sets its own. */
+export type SectionOpenBehavior = 'main' | 'last';
+
+/**  One page's choice: follow the global behavior or set its own. */
+export type SectionOpenOverride = 'inherit' | 'main' | 'window' | 'last';
+
+/**
+ *  How each page of the navigation bar opens: a global behavior that every page
+ *  follows unless it sets its own.
+ *
+ *  A patch names only the fields it changes, like [`super::WindowCloseSettings`].
+ */
+export type SectionOpenSettings = {
+  global?: SectionOpenBehavior;
+  dashboard?: SectionOpenOverride;
+  proxies?: SectionOpenOverride;
+  profiles?: SectionOpenOverride;
+  connections?: SectionOpenOverride;
+  topology?: SectionOpenOverride;
+  rules?: SectionOpenOverride;
+  logs?: SectionOpenOverride;
+  settings?: SectionOpenOverride;
+  providers?: SectionOpenOverride;
+};
+
+export type SectionOpenSettingsPatch =
+  SectionOpenSettingsPatch_Serialize | SectionOpenSettingsPatch_Deserialize;
+
+export type SectionOpenSettingsPatch_Deserialize = {
+  global?: SectionOpenBehavior | null;
+  dashboard?: SectionOpenOverride | null;
+  proxies?: SectionOpenOverride | null;
+  profiles?: SectionOpenOverride | null;
+  connections?: SectionOpenOverride | null;
+  topology?: SectionOpenOverride | null;
+  rules?: SectionOpenOverride | null;
+  logs?: SectionOpenOverride | null;
+  settings?: SectionOpenOverride | null;
+  providers?: SectionOpenOverride | null;
+};
+
+export type SectionOpenSettingsPatch_Serialize = {
+  global?: SectionOpenBehavior | null;
+  dashboard?: SectionOpenOverride | null;
+  proxies?: SectionOpenOverride | null;
+  profiles?: SectionOpenOverride | null;
+  connections?: SectionOpenOverride | null;
+  topology?: SectionOpenOverride | null;
+  rules?: SectionOpenOverride | null;
+  logs?: SectionOpenOverride | null;
+  settings?: SectionOpenOverride | null;
+  providers?: SectionOpenOverride | null;
+};
+
 /**  Non-secret host metadata disclosed to resolved callers via `rpc_describe`. */
 export type ServerInfo = {
   kind: ServerKind;
@@ -7523,6 +7612,18 @@ export type WindowCloseSettingsPatch_Serialize = {
   main?: WindowCloseOverride | null;
   editor?: WindowCloseOverride | null;
   tray_menu?: WindowCloseOverride | null;
+};
+
+/**  Message for inter-window communication */
+export type WindowMessageEvent = {
+  /**  Source window label */
+  from: string;
+  /**  Target window label (use "*" for broadcast) */
+  to: string;
+  /**  Message type/event name */
+  event: string;
+  /**  Message payload */
+  payload: any;
 };
 
 export type WindowState = {

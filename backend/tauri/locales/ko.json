@@ -1,5 +1,16 @@
 {
   "_version": 1,
+  "section": {
+    "dashboard": "대시보드",
+    "proxies": "프록시",
+    "profiles": "프로필",
+    "connections": "연결",
+    "topology": "트래픽",
+    "rules": "규칙",
+    "logs": "로그",
+    "settings": "설정",
+    "providers": "프로바이더"
+  },
   "hotkey_error": {
     "malformed_entry": "잘못된 단축키 항목: %{entry}",
     "unknown_function": "알 수 없는 단축키 동작: %{function}",

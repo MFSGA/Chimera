@@ -1,5 +1,16 @@
 {
   "_version": 1,
+  "section": {
+    "dashboard": "Панель управления",
+    "proxies": "Прокси",
+    "profiles": "Профили",
+    "connections": "Соединения",
+    "topology": "Трафик",
+    "rules": "Правила",
+    "logs": "Журналы",
+    "settings": "Настройки",
+    "providers": "Поставщики"
+  },
   "hotkey_error": {
     "malformed_entry": "Неверный формат горячей клавиши: %{entry}",
     "unknown_function": "Неизвестное действие горячей клавиши: %{function}",

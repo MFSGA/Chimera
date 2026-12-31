@@ -72,6 +72,8 @@ fn format_bindings(path: &Path) -> io::Result<()> {
 macro_rules! desktop_events {
     () => {
         collect_events![
+            crate::desktop::section_windows::DetachedSectionsChangedEvent,
+            crate::window::WindowMessageEvent,
             crate::ipc::system::os::SchemeRequestReceivedEvent,
             crate::client::event_sink::StateChangedEvent,
             crate::client::event_sink::CoreStatusChangedEvent,
@@ -399,6 +401,7 @@ pub(crate) fn build_specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<crate::ipc::system::os::NativeDialogKind>()
         .typ::<crate::ipc::system::os::NativeDialogButtons>()
         .typ::<crate::window::boot::WindowBoot>()
+        .typ::<chimera_config::application::NavigationSection>()
         .typ::<chimera_rpc_protocol::RpcDescribeResponse>()
         .typ::<chimera_config::application::ApplicationSettings>()
         .typ::<chimera_config::profile::ProfilesListing>()

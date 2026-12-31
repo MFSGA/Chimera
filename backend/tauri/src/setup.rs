@@ -626,6 +626,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         }
         Err(error) => tracing::warn!(%error, "cannot watch the tray bar appearance"),
     }
+    app.manage(crate::desktop::section_windows::SectionWindows::default());
     app.manage(crate::window::WindowManager::new(app_handle.clone()));
     app.manage(crate::window::kinds::TrayMenuWindowController::default());
     // Construction takes the shared subscriptions before reconciliation, stream

@@ -1120,9 +1120,10 @@ fn migrated_declarations() -> Vec<Declaration> {
 fn export_new_shared_rpc_command() {
     let name = std::env::var("CHIMERA_RPC_COMMAND").expect("set CHIMERA_RPC_COMMAND");
     let declarations = migrated_declarations();
-    let mut matches = declarations
-        .iter()
-        .filter(|d| matches!(&d.item, Declared::Command(f) if f.sig.ident == name.as_str()));
+    let mut matches = declarations.iter().filter(|d| {
+        matches!(&d.item, Declared::Command(f) if f.sig.ident == name.as_str())
+            || matches!(&d.item,Declared::Resource(resource) if resource.name.value()==name)
+    });
     let declaration = matches.next().expect("unknown command");
     assert!(matches.next().is_none(), "ambiguous command");
     assert!(

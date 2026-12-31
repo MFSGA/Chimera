@@ -2305,5 +2305,21 @@
   "inspect_candidate_prechecked": "事前チェック済みの設定：コアのチェックは通過しましたが、変更の保存に失敗しました。",
   "inspect_candidate_applied_unpublished": "適用済みですが、派生ファイルの公開に失敗しました。",
   "inspect_candidate_halted": "ビルドはこれらのステップの後で停止しました。次のステップは出力を生成していません：",
-  "inspect_candidate_halted_at": "ビルドはこれらのステップの後で停止しました。次のステップ「{step}」は出力を生成していません："
+  "inspect_candidate_halted_at": "ビルドはこれらのステップの後で停止しました。次のステップ「{step}」は出力を生成していません：",
+  "section_open_title": "ページの開き方",
+  "section_open_global": "既定の開き方",
+  "section_open_description": "新しいウィンドウ：項目をクリックすると、独立したウィンドウで開きます。前回の状態：終了時に独立したウィンドウにあったページを、次回起動時に元の位置とサイズで復元します。",
+  "section_open_main": "メインウィンドウ",
+  "section_open_window": "新しいウィンドウ",
+  "section_open_last": "前回の状態",
+  "section_open_inherit": "既定に従う（{behavior}）",
+  "section_open_pages": "ページごとに設定",
+  "section_open_pages_differ": "{count} ページがデフォルトと異なります",
+  "section_open_pages_default": "すべてのページがデフォルトに従います",
+  "section_window_confirm_move": "このページを新しいウィンドウに移動しますか？未保存の変更は失われます。",
+  "section_window_open": "新しいウィンドウで開く",
+  "section_window_open_in_main": "メインウィンドウで開く",
+  "section_window_default": "既定の開き方",
+  "section_window_unsaved_message": "このページには保存されていない変更があります。破棄してもよろしいですか？",
+  "section_window_open_failed": "別のウィンドウでページを開けませんでした"
 }

@@ -11,9 +11,11 @@ mod logging;
 mod network_automation;
 mod permission;
 mod public_ip_probe;
+mod section_open;
 mod traffic;
 mod update;
 mod widget;
+pub use section_open::*;
 mod window_close;
 
 pub use clash_core::*;
@@ -302,6 +304,10 @@ pub struct ChimeraAppConfig {
     #[serde(default)]
     #[patch(attribute(specta(optional)))]
     pub window_close: WindowCloseSettings,
+    #[patch(nesting)]
+    #[serde(default)]
+    #[patch(attribute(specta(optional)))]
+    pub section_open: SectionOpenSettings,
     #[patch(attribute(specta(optional)))]
     pub tray_menu_close_behavior: TrayMenuCloseBehavior,
     #[patch(attribute(specta(optional)))]
@@ -400,6 +406,7 @@ impl Default for ChimeraAppConfig {
             tray_left_click_action: TrayLeftClickAction::default(),
             tray_normal_icon_tone: TrayNormalIconTone::default(),
             window_close: WindowCloseSettings::default(),
+            section_open: SectionOpenSettings::default(),
             tray_menu_close_behavior: TrayMenuCloseBehavior::default(),
             network_statistic_widget: NetworkStatisticWidgetConfig::default(),
             network_statistic_widget_logo: NetworkStatisticWidgetLogo::default(),

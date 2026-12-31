@@ -589,3 +589,7 @@ L2, ref 14b32ed5 window/boot, setup, main and window-boot → corresponding desk
 ### refactor(rpc): apply host transport policy to discovery and delivery
 
 L2, ref 14b32ed5 permission, registry, HTTP routes and local control → same modules. Carry HostTransportPolicy across reconstruction and event delivery. Desktop defaults to AllowAll within resource targets, capabilities and existing sensitive read gates. No Ubus in this host. No listener or permission changes at startup. Six offline permission tests passed. Revert as one batch.
+
+### feat(window): open navigation sections in independent desktop windows
+
+L2, ref 14b32ed5 section_open, session_state, desktop/section_windows, window/kinds, system/window and section-windows-provider → Chimera equivalents. Preserve legacy and agent, use existing event bus and actor. Restore Last windows on main entry. Confirm moving an active page until the draft registry is shared. Dedicated desktop-only event and commands. Offline config, window, permission table and event tests passed after extending the pinned desktop-only event list from three to four. UI typecheck and binding generation passed. No native multi-window run. Revert this batch to roll back, older config ignores new fields.

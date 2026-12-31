@@ -67,6 +67,7 @@ pub struct ApplicationPreferencesPatch {
     pub tray_left_click_action: Option<TrayLeftClickAction>,
     pub tray_normal_icon_tone: Option<TrayNormalIconTone>,
     pub window_close: WindowCloseSettingsPatch,
+    pub section_open: super::SectionOpenSettingsPatch,
     pub network_statistic_widget: Option<NetworkStatisticWidgetConfig>,
     pub network_statistic_widget_logo: Option<NetworkStatisticWidgetLogo>,
     pub traffic_retention: Option<TrafficRetention>,
@@ -126,6 +127,7 @@ impl TryFrom<ChimeraAppConfigPatch> for ApplicationPreferencesPatch {
             tray_left_click_action,
             tray_normal_icon_tone,
             window_close,
+            section_open,
             network_statistic_widget,
             network_statistic_widget_logo,
             traffic_retention,
@@ -186,6 +188,7 @@ impl TryFrom<ChimeraAppConfigPatch> for ApplicationPreferencesPatch {
             tray_left_click_action,
             tray_normal_icon_tone,
             window_close,
+            section_open,
             network_statistic_widget,
             network_statistic_widget_logo,
             traffic_retention,
@@ -230,6 +233,7 @@ impl From<ApplicationPreferencesPatch> for ChimeraAppConfigPatch {
             tray_left_click_action,
             tray_normal_icon_tone,
             window_close,
+            section_open,
             network_statistic_widget,
             network_statistic_widget_logo,
             traffic_retention,
@@ -269,6 +273,7 @@ impl From<ApplicationPreferencesPatch> for ChimeraAppConfigPatch {
             tray_left_click_action,
             tray_normal_icon_tone,
             window_close,
+            section_open,
             network_statistic_widget,
             network_statistic_widget_logo,
             traffic_retention,
@@ -449,7 +454,7 @@ mod tests {
         let full = serde_json::to_value(ChimeraAppConfigPatch::from(patch)).unwrap();
         let mut keys: Vec<_> = full.as_object().unwrap().keys().cloned().collect();
         keys.sort();
-        assert_eq!(keys, ["language", "window_close"]);
+        assert_eq!(keys, ["language", "section_open", "window_close"]);
     }
 
     #[test]

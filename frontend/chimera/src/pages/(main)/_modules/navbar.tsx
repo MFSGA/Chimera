@@ -22,9 +22,17 @@ import SettingsRounded from '~icons/material-symbols/settings-rounded';
 import SmartToyRounded from '~icons/material-symbols/smart-toy-rounded';
 import TerminalRounded from '~icons/material-symbols/terminal-rounded';
 import { ComponentProps, ReactElement, ReactNode, useMemo } from 'react';
+import {
+  RegisterContextMenu,
+  RegisterContextMenuContent,
+  RegisterContextMenuTrigger,
+} from '@/components/providers/context-menu-provider';
+import { useSectionWindows } from '@/components/providers/section-windows-provider';
 import { useUiSwitch } from '@/features/ui-switch/use-ui-switch';
 import * as m from '@/paraglide/messages';
 import type { FileRoutesByTo } from '@/routeTree.gen';
+import { sectionOfPath } from '@/utils/sections';
+import { SectionMenuItems } from './section-menu-items';
 
 function NavbarButton({
   to,
@@ -43,7 +51,10 @@ function NavbarButton({
       ? { to: section, fuzzy: true }
       : { to, params, fuzzy: true }) as Parameters<typeof matchRoute>[0],
   );
-  return (
+  const sectionWindows = useSectionWindows();
+  const page = sectionOfPath(to);
+  if (page && sectionWindows?.detached.includes(page)) return null;
+  const button = (
     <AnimatedTabsItem
       className={cn('md:min-w-max md:flex-none [&_svg]:size-5')}
       data-active={String(isActive)}
@@ -55,6 +66,15 @@ function NavbarButton({
         {children}
       </Link>
     </AnimatedTabsItem>
+  );
+  if (!page || !sectionWindows) return button;
+  return (
+    <RegisterContextMenu>
+      <RegisterContextMenuTrigger asChild>{button}</RegisterContextMenuTrigger>
+      <RegisterContextMenuContent>
+        <SectionMenuItems section={page} />
+      </RegisterContextMenuContent>
+    </RegisterContextMenu>
   );
 }
 

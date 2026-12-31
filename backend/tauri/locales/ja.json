@@ -1,5 +1,16 @@
 {
   "_version": 1,
+  "section": {
+    "dashboard": "概要",
+    "proxies": "プロキシ",
+    "profiles": "ファイル",
+    "connections": "接続",
+    "topology": "通信量",
+    "rules": "ルール",
+    "logs": "ログ",
+    "settings": "設定",
+    "providers": "リソース"
+  },
   "hotkey_error": {
     "malformed_entry": "ホットキーの項目が正しくありません: %{entry}",
     "unknown_function": "不明なホットキー操作です: %{function}",

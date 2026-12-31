@@ -11,5 +11,7 @@ use struct_patch::Patch;
 #[patch(attribute(serde_with::skip_serializing_none))]
 #[patch(attribute(derive(Debug, Default, Serialize, Deserialize, specta::Type)))]
 pub struct PersistentState {
+    #[serde(default)]
+    pub detached_sections: std::collections::BTreeSet<crate::application::NavigationSection>,
     pub window_state: BTreeMap<window::WindowLabel, window::WindowState>,
 }

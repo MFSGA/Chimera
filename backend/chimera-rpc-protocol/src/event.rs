@@ -23,12 +23,13 @@ pub enum EventName {
     SyncStatusChanged,
     StorageResync,
     StorageValueChanged,
+    DetachedSectionsChanged,
     WindowMessage,
 }
 
 impl EventName {
     /// All shared identities in desktop bridge registration order.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::AppUpdateStateChanged,
         Self::AppUpdateSummaryChanged,
         Self::ClashWs,
@@ -39,6 +40,7 @@ impl EventName {
         Self::ServiceStatusChanged,
         Self::StorageValueChanged,
         Self::StorageResync,
+        Self::DetachedSectionsChanged,
         Self::WindowMessage,
         Self::StateChanged,
         Self::ConfigurationStatusSummaryChanged,
@@ -67,6 +69,7 @@ impl EventName {
             Self::SyncStatusChanged => "sync-status-changed-event",
             Self::StorageResync => "storage-resync-event",
             Self::StorageValueChanged => "storage-value-changed-event",
+            Self::DetachedSectionsChanged => "detached-sections-changed-event",
             Self::WindowMessage => "window-message-event",
         }
     }
@@ -193,7 +196,8 @@ mod tests {
         assert!(!http.contains(&"window-message-event"));
         assert!(!http.contains(&"scheme-request-received-event"));
         assert!(!http.contains(&"sync-status-changed-event"));
-        assert_eq!(http.len(), EventName::ALL.len() - 3);
+        assert!(!http.contains(&"detached-sections-changed-event"));
+        assert_eq!(http.len(), EventName::ALL.len() - 4);
 
         let local = by_target(RpcTarget::Local);
         assert_eq!(

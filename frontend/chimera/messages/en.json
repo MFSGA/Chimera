@@ -2377,5 +2377,30 @@
   "inspect_candidate_prechecked": "Prechecked configuration: the core accepted it, but saving the change failed.",
   "inspect_candidate_applied_unpublished": "In effect, but publishing the files derived from it failed.",
   "inspect_candidate_halted": "The build stopped after these steps. The next step produced no output:",
-  "inspect_candidate_halted_at": "The build stopped after these steps. The next step, {step}, produced no output:"
+  "inspect_candidate_halted_at": "The build stopped after these steps. The next step, {step}, produced no output:",
+  "section_open_title": "Page Windows",
+  "section_open_global": "Open Pages By Default",
+  "section_open_description": "New Window opens the page in its own window when you click it. As Last Time brings back the pages that were in their own windows when you quit.",
+  "section_open_main": "Main Window",
+  "section_open_window": "New Window",
+  "section_open_last": "As Last Time",
+  "section_open_inherit": "Follow Default ({behavior})",
+  "section_open_pages": "Set pages individually",
+  "section_open_pages_differ": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} page differs from the default",
+        "countPlural=other": "{count} pages differ from the default"
+      }
+    }
+  ],
+  "section_open_pages_default": "All pages follow the default",
+  "section_window_confirm_move": "Move this page to a new window? Any unsaved changes will be lost.",
+  "section_window_open": "Open in New Window",
+  "section_window_open_in_main": "Open in Main Window",
+  "section_window_default": "Open By Default",
+  "section_window_unsaved_message": "This page has unsaved changes, are you sure you want to discard them?",
+  "section_window_open_failed": "The page could not be opened in another window"
 }

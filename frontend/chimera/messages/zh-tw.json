@@ -2305,5 +2305,21 @@
   "inspect_candidate_prechecked": "已預檢的設定：核心檢查通過，但儲存這次變更時失敗。",
   "inspect_candidate_applied_unpublished": "已生效，衍生檔案發布失敗。",
   "inspect_candidate_halted": "建置在這些步驟之後停止，下一步沒有產生輸出：",
-  "inspect_candidate_halted_at": "建置在這些步驟之後停止，下一步「{step}」沒有產生輸出："
+  "inspect_candidate_halted_at": "建置在這些步驟之後停止，下一步「{step}」沒有產生輸出：",
+  "section_open_title": "頁面開啟方式",
+  "section_open_global": "預設開啟方式",
+  "section_open_description": "新視窗：點選導覽項目時，在獨立視窗開啟。依上次狀態：結束時仍在獨立視窗的頁面，下次啟動時還原到原來的位置和大小。",
+  "section_open_main": "主視窗",
+  "section_open_window": "新視窗",
+  "section_open_last": "依上次狀態",
+  "section_open_inherit": "跟隨預設 ({behavior})",
+  "section_open_pages": "個別設定某些頁面",
+  "section_open_pages_differ": "{count} 個頁面與預設不同",
+  "section_open_pages_default": "所有頁面都跟隨預設",
+  "section_window_confirm_move": "將目前頁面移至新視窗？未儲存的變更將遺失。",
+  "section_window_open": "在新視窗開啟",
+  "section_window_open_in_main": "在主視窗開啟",
+  "section_window_default": "預設開啟方式",
+  "section_window_unsaved_message": "此頁面有尚未儲存的變更，確定要捨棄嗎？",
+  "section_window_open_failed": "無法在其他視窗開啟此頁面"
 }

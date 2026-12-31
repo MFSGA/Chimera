@@ -33,6 +33,10 @@ pub struct SessionStateActorState {
 #[derive(Debug)]
 #[allow(dead_code)]
 pub enum SessionStateActorMessage {
+    SetSectionDetached {
+        section: chimera_config::application::NavigationSection,
+        detached: bool,
+    },
     Get(RpcReplyPort<anyhow::Result<SessionStateSnapshot>>),
     Patch {
         patch: PersistentStatePatch,
@@ -150,6 +154,17 @@ impl Actor for SessionStateActor {
         match message {
             SessionStateActorMessage::Get(reply) => {
                 let _ = reply.send(Ok(Self::snapshot(state)));
+            }
+            SessionStateActorMessage::SetSectionDetached { section, detached } => {
+                let mut next = Self::snapshot(state).state;
+                let changed = if detached {
+                    next.detached_sections.insert(section)
+                } else {
+                    next.detached_sections.remove(&section)
+                };
+                if changed && let Err(error) = Self::commit(state, next).await {
+                    tracing::warn!(?section, "failed to save the detached page: {}", error);
+                }
             }
             SessionStateActorMessage::Patch { patch, reply } => {
                 let result = async {

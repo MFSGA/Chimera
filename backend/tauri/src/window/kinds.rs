@@ -90,6 +90,9 @@ impl AppWindow for MainWindow {
         "/main"
     }
 
+    fn url_with_params(&self, params: Option<&WindowParams>) -> String {
+        url_at_path(self.url(), params)
+    }
     fn config(&self) -> WindowConfig {
         WindowConfig::new()
             .singleton(true)
@@ -109,15 +112,7 @@ impl AppWindow for MainWindow {
     fn on_dismissed(&self, _window: &WebviewWindow) {
         log::debug!(target: "app", "window dismissed");
         #[cfg(target_os = "macos")]
-        if !_window
-            .state::<WindowManager>()
-            .is_wanted(crate::consts::LEGACY_WINDOW_LABEL)
-            && !_window
-                .state::<WindowManager>()
-                .is_wanted(crate::consts::FIRST_RUN_WINDOW_LABEL)
-        {
-            crate::utils::dock::macos::hide_dock_icon();
-        }
+        _window.state::<WindowManager>().release_dock_icon();
     }
 }
 
@@ -152,15 +147,95 @@ impl AppWindow for LegacyWindow {
 
     fn on_dismissed(&self, _window: &WebviewWindow) {
         #[cfg(target_os = "macos")]
-        if !_window
-            .state::<WindowManager>()
-            .is_wanted(crate::consts::MAIN_WINDOW_LABEL)
-            && !_window
-                .state::<WindowManager>()
-                .is_wanted(crate::consts::FIRST_RUN_WINDOW_LABEL)
-        {
-            crate::utils::dock::macos::hide_dock_icon();
+        _window.state::<WindowManager>().release_dock_icon();
+    }
+}
+
+use crate::desktop::section_windows;
+use chimera_config::application::NavigationSection;
+use rust_i18n::t;
+pub(crate) const PATH_PARAM: &str = "path";
+
+fn url_at_path(default: &str, params: Option<&WindowParams>) -> String {
+    params
+        .and_then(|params| params.get(PATH_PARAM))
+        .map_or(default, String::as_str)
+        .to_owned()
+}
+
+/// One page of the navigation bar in a window of its own. It loads the page's
+/// route of the main window, whose layout leaves the navigation bar out here.
+#[derive(Clone)]
+pub struct SectionWindow {
+    section: NavigationSection,
+    label: String,
+    title: String,
+    url: String,
+}
+
+impl SectionWindow {
+    pub fn new(section: NavigationSection) -> Self {
+        let name = section.as_str();
+        Self {
+            section,
+            label: format!("{}-{name}", crate::consts::SECTION_WINDOW_LABEL),
+            title: format!(
+                "{} - {}",
+                t!(format!("section.{name}")),
+                crate::consts::APP_NAME
+            ),
+            url: format!("/main/{name}"),
         }
+    }
+}
+
+impl AppWindow for SectionWindow {
+    fn label(&self) -> &str {
+        &self.label
+    }
+
+    fn title(&self) -> &str {
+        &self.title
+    }
+
+    fn url(&self) -> &str {
+        &self.url
+    }
+
+    fn url_with_params(&self, params: Option<&WindowParams>) -> String {
+        url_at_path(self.url(), params)
+    }
+
+    fn config(&self) -> WindowConfig {
+        WindowConfig::new()
+            .singleton(true)
+            .default_size(1000.0, 660.0)
+            .min_size(400.0, 600.0)
+            .center(true)
+    }
+
+    fn geometry_key(&self) -> Option<&str> {
+        Some(&self.label)
+    }
+
+    fn close_override(&self, _: &WindowCloseSettings) -> WindowCloseOverride {
+        WindowCloseOverride::Inherit
+    }
+
+    fn on_window_event(&self, window: &WebviewWindow, event: &WindowEvent) {
+        if matches!(event, WindowEvent::Destroyed) {
+            section_windows::on_destroyed(window.app_handle(), self.section);
+        }
+    }
+
+    fn on_presented(&self, window: &WebviewWindow) {
+        section_windows::on_presented(window.app_handle(), self.section);
+    }
+
+    fn on_dismissed(&self, window: &WebviewWindow) {
+        section_windows::on_dismissed(window.app_handle(), self.section);
+        #[cfg(target_os = "macos")]
+        window.state::<WindowManager>().release_dock_icon();
     }
 }
 

@@ -119,6 +119,11 @@ impl<H> Facts<H> {
 }
 
 impl<H: Clone> WindowTable<H> {
+    pub fn any_wanted(&self, matches: impl Fn(&str) -> bool) -> bool {
+        self.entries
+            .iter()
+            .any(|(label, entry)| entry.wanted && matches(label))
+    }
     pub fn window_hooks(&self) -> Vec<(String, H)> {
         self.entries
             .iter()

@@ -701,6 +701,24 @@ impl ChimeraClient {
     }
 
     /// Returns the last saved geometry for a window kind.
+    pub fn detached_sections(
+        &self,
+    ) -> std::collections::BTreeSet<chimera_config::application::NavigationSection> {
+        self.inner.session_state.detached_sections()
+    }
+
+    /// Queues a record of whether a page is in a window of its own; nothing
+    /// waits for it.
+    pub fn queue_section_detached(
+        &self,
+        section: chimera_config::application::NavigationSection,
+        detached: bool,
+    ) -> Result<()> {
+        self.inner
+            .session_state
+            .queue_section_detached(section, detached)?;
+        Ok(())
+    }
     pub fn window_geometry(
         &self,
         label: &str,

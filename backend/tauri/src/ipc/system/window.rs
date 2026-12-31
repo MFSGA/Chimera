@@ -129,3 +129,37 @@ pub async fn open_candidate_config_window(
     windows.open(&window, params)?;
     Ok(())
 }
+
+use crate::desktop::section_windows::{self, SectionWindows};
+use chimera_config::application::NavigationSection;
+#[chimera_rpc::rpc(capabilities(window), query)]
+#[tauri::command]
+#[specta::specta]
+pub async fn get_detached_sections(
+    sections: State<'_, SectionWindows>,
+) -> Result<Vec<NavigationSection>> {
+    Ok(sections.detached().into_iter().collect())
+}
+
+/// Opens a page in a window of its own, or focuses the one it has. With a
+/// path, the window goes there.
+#[chimera_rpc::rpc(capabilities(window))]
+#[tauri::command]
+#[specta::specta]
+pub async fn open_section_window(
+    app_handle: AppHandle,
+    section: NavigationSection,
+    path: Option<String>,
+) -> Result<()> {
+    section_windows::open_section(&app_handle, section, path.as_deref())?;
+    Ok(())
+}
+
+/// Shows the main window at a page, for a link in another window.
+#[chimera_rpc::rpc(capabilities(window))]
+#[tauri::command]
+#[specta::specta]
+pub async fn open_section_in_main_window(app_handle: AppHandle, path: String) -> Result<()> {
+    section_windows::open_in_main(&app_handle, &path)?;
+    Ok(())
+}

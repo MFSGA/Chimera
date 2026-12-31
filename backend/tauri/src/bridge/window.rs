@@ -77,6 +77,7 @@ pub(crate) fn persistent_state_from_legacy(legacy: &IVerge) -> anyhow::Result<Pe
     };
 
     Ok(PersistentState {
+        detached_sections: Default::default(),
         window_state: BTreeMap::from([(WindowLabel(MAIN_WINDOW_LABEL.into()), state)]),
     })
 }
