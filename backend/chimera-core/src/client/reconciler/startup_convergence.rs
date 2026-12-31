@@ -6,7 +6,6 @@ use super::{
 };
 use crate::client::core_lifecycle::{
     CoreLifecycleWorkflow,
-    ports::CoreLifecyclePort,
     status::{CoreStatusSnapshot, RunType},
 };
 use chimera_config::{application::ChimeraAppConfig, clash::config::ClashConfig};
@@ -184,7 +183,7 @@ pub async fn reconcile_application_after_service_release(
 
     if state.checked_gate.get().is_some()
         && let Some(authority) = state.source_authority.as_ref()
-        && state.core.runtime_preparation_session().is_some()
+        && state.ports.is_some()
     {
         anyhow::ensure!(
             !state.core.outcome_uncertain(),

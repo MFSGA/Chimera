@@ -3,7 +3,7 @@
 use super::command::ApplicationPatchResult;
 use super::{
     CoreLifecycleWorkflow,
-    ports::{CoreLifecyclePort, PreparedRuntime},
+    ports::PreparedRuntime,
     status::{CoreStatusSnapshot, RunType},
 };
 use crate::client::reconciler::{
@@ -662,17 +662,6 @@ impl CoreLifecycleWorkflow {
 
     pub async fn maintain_service_release(&self) -> anyhow::Result<()> {
         crate::client::reconciler::release::maintain_release_for_host(self).await
-    }
-}
-
-impl CoreLifecycleWorkflow {
-    pub async fn verified_applied_runtime(&self, observed: &CoreStatusSnapshot) -> bool {
-        crate::client::reconciler::proof::verified_applied_runtime(
-            self.core.as_ref(),
-            || self.startup_target_identity(),
-            observed,
-        )
-        .await
     }
 }
 

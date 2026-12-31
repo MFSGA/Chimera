@@ -676,6 +676,7 @@ pub trait CoreLifecyclePort: Send + Sync {
         None
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn pending_runtime_product_target(&self) -> Option<String> {
         None
     }

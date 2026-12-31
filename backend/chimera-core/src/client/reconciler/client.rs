@@ -178,7 +178,7 @@ pub struct ActorClient<W, P> {
     pub service_status: Option<tokio::sync::watch::Receiver<ServiceHostStatus>>,
     pub service: Arc<dyn ServiceLifecyclePort>,
     pub core: Arc<dyn CoreLifecyclePort>,
-    pub runtime: Option<crate::client::runtime::RuntimeSnapshotStore>,
+    pub ports: Option<Arc<crate::client::ports::SessionPortResolver>>,
     pub startup_owner_unproven: Arc<AtomicBool>,
     pub service_failed_generation: tokio::sync::watch::Receiver<Option<u64>>,
     pub startup_recovery_pending: Arc<AtomicBool>,
@@ -225,9 +225,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
         let source_authority = lifecycle.source_authority.clone();
         let startup_owner_unproven = lifecycle.startup_owner_unproven_handle();
         let service_failed_generation = lifecycle.service_failed.subscribe();
-        let runtime = core
-            .runtime_preparation_session()
-            .map(|session| session.snapshot_store());
+        let ports = lifecycle.ports.clone();
         let recovery_notify = core.recovery_notify();
         let service_actor_updates = observe_service
             .then(|| service.actor_status_updates())
@@ -288,7 +286,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
             service_status: service_status_rx.clone(),
             service,
             core,
-            runtime,
+            ports,
             startup_owner_unproven,
             service_failed_generation,
             startup_recovery_pending,
@@ -554,8 +552,10 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
                     .err()
                     .map(ToString::to_string)
                     .unwrap_or_else(|| "startup lifecycle completed without a report".into());
-                self.cache_unsettled_report(operation_id, reason, Some(CALL_WAIT))
-                    .await?
+                return self
+                    .cache_unsettled_report(operation_id, reason, Some(CALL_WAIT))
+                    .await
+                    .map(completed_from_startup_report);
             }
         };
         Ok(CompletedLifecycleOperation { result, report })
@@ -582,17 +582,17 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
     pub fn runtime_preparation_session(
         &self,
     ) -> Option<crate::client::ports::RuntimePreparationSession> {
-        let Self { core, .. } = self;
-        core.runtime_preparation_session()
+        Some(crate::client::ports::RuntimePreparationSession {
+            ports: self.ports.clone()?,
+        })
     }
 
     pub fn snapshot_store(&self) -> Option<&crate::client::runtime::RuntimeSnapshotStore> {
-        self.runtime.as_ref()
+        Some(self.ports.as_ref()?.runtime())
     }
 
     pub fn runtime(&self) -> crate::client::runtime::RuntimeLifecycleState {
-        self.runtime
-            .as_ref()
+        self.snapshot_store()
             .map(|store| store.read())
             .unwrap_or_default()
     }
@@ -949,7 +949,7 @@ impl<W: Send + 'static, P: Send + 'static> Clone for ActorClient<W, P> {
             service_status: self.service_status.clone(),
             service: self.service.clone(),
             core: self.core.clone(),
-            runtime: self.runtime.clone(),
+            ports: self.ports.clone(),
             startup_owner_unproven: self.startup_owner_unproven.clone(),
             service_failed_generation: self.service_failed_generation.clone(),
             startup_recovery_pending: self.startup_recovery_pending.clone(),

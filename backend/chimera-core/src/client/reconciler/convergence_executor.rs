@@ -8,7 +8,7 @@ use super::{
     startup::{CommittedRound, uses_committed_convergence},
     workflow::{ProfilesSourceAdvanced, desired_host},
 };
-use crate::client::core_lifecycle::{ports::CoreLifecyclePort, status::RunType};
+use crate::client::core_lifecycle::status::RunType;
 use chimera_contracts::execution_host::ExecutionHost;
 
 /// Treat Service failure for one readiness generation as a Local
@@ -63,11 +63,7 @@ pub async fn reconcile_with_trigger(
     // Ref maintain(Retry) lives with S4 apply outcome maintenance.
     // Only repair the accepted receipt's derived file, and never replay
     // old Core bytes or publish a product after its source has advanced.
-    if crate::client::reconciler::apply::retry_pending_product(host.core.as_ref(), trigger, || {
-        host.startup_target_identity()
-    })
-    .await?
-    {
+    if host.retry_pending_product(trigger).await? {
         return Ok(());
     }
     let clash = host.clash.get()?;
@@ -310,7 +306,7 @@ pub async fn fallback_after_service_refusal(
     if !super::attempt::permits_local_fallback(&refusal, host.core.as_ref().outcome_uncertain()) {
         return Err(refusal);
     }
-    if !super::proof::startup_service_refusal_stopped(host.core.as_ref()).await {
+    if !host.startup_service_refusal_stopped().await {
         return Err(refusal);
     }
 
@@ -327,7 +323,7 @@ pub async fn fallback_after_service_refusal(
     if host.startup_target_identity().await? != target {
         return Err(CommittedTargetAdvanced.into());
     }
-    if !super::proof::startup_service_refusal_stopped(host.core.as_ref()).await {
+    if !host.startup_service_refusal_stopped().await {
         return Err(ServiceFallbackDeferred {
                 reason: format!("{refusal}; Service stopped-owner proof changed while acquiring the transition lease"),
             }.into());

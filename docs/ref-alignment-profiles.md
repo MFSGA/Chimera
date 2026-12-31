@@ -1019,3 +1019,7 @@ Match ref client/mod.rs, clash_api.rs and reconciler/mod.rs. Only the applicatio
 ### Startup ownership (L2, same ref)
 
 Move startup execution and proof transitions to CoreLifecycleWorkflow. Remove StartupTransactionHost and the separate StartupExecutor object. Service reads subscribe to the same actor directly. The workflow and progress share one signal. Keep the admission fence until mailbox completion. Seven isolated startup/authority tests passed after fixing the lease failure path. No public RPC or host changes. Revert the startup and transaction files together.
+
+### Single-session proof and publication (L2, same ref)
+
+Use the lifecycle's original SessionPortResolver and candidate context throughout apply, retry, startup and completion. Resolve a pending product only from the accepted runtime store in production. Recheck its target after the asynchronous source read. Move retirement, release, quarantine and receipt verification onto the lifecycle itself. Keep independent stop and receipt evidence because the Service can update a revision without changing its process. The missing-report fallback also derives its result from the cached outcome. Eleven isolated desktop tests passed, including file-only repair and refusal of an unreadable owner. No real Service or RPC changes. Revert ownership, session and proof edits together.

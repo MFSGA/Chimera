@@ -3,7 +3,6 @@
 //! owner retirement, proof, fallback admission and reporting are shared.
 use super::{
     plan::OwnerPlan,
-    proof,
     startup_policy::{
         ServiceEvidence, StartupObservation, StartupOutcome, StartupOwnerFailure, StartupReport,
         host_for_run_type, owner_followup_required, plan_owner, runtime_evidence,
@@ -11,10 +10,7 @@ use super::{
         startup_service_fallback_refused,
     },
 };
-use crate::client::{
-    convergence::ConvergenceHealth,
-    core_lifecycle::{effective_host, ownership, ports::CoreLifecyclePort},
-};
+use crate::client::{convergence::ConvergenceHealth, core_lifecycle::effective_host};
 use chimera_ipc::api::status::CoreState;
 
 impl CoreLifecycleWorkflow {
@@ -75,13 +71,9 @@ impl CoreLifecycleWorkflow {
         }
 
         let (service, service_ready_generation) = lifecycle.service_evidence().await;
-        let (service, service_ready_generation) = match ownership::recover_service_error_stop(
-            core,
-            || lifecycle.service_evidence(),
-            service.clone(),
-            service_ready_generation,
-        )
-        .await
+        let (service, service_ready_generation) = match self
+            .recover_service_error_stop(service.clone(), service_ready_generation)
+            .await
         {
             Ok(recovered) => recovered,
             Err(failure) => {
@@ -180,14 +172,7 @@ impl CoreLifecycleWorkflow {
                 };
             }
             OwnerPlan::RetireServiceThenLocal => {
-                service = match ownership::retire_service_startup_owner(
-                    core,
-                    || lifecycle.service_evidence(),
-                    &service,
-                    false,
-                )
-                .await
-                {
+                service = match self.retire_service_startup_owner(&service, false).await {
                     Ok(service) => service,
                     Err(failure) => {
                         return self.startup_owner_failure_report(
@@ -225,14 +210,7 @@ impl CoreLifecycleWorkflow {
             OwnerPlan::HandBackToLocal => {
                 match &service {
                     ServiceEvidence::CoreRunning { .. } => {
-                        service = match ownership::retire_service_startup_owner(
-                            core,
-                            || lifecycle.service_evidence(),
-                            &service,
-                            false,
-                        )
-                        .await
-                        {
+                        service = match self.retire_service_startup_owner(&service, false).await {
                             Ok(service) => service,
                             Err(failure) => {
                                 return self.startup_owner_failure_report(
@@ -371,9 +349,7 @@ impl CoreLifecycleWorkflow {
                     };
                 }
                 if matches!(current.state, CoreState::Running) {
-                    if let Err(failure) =
-                        ownership::confirm_local_owner_stopped(core, &current).await
-                    {
+                    if let Err(failure) = self.confirm_local_owner_stopped(&current).await {
                         return self.startup_owner_failure_report(
                             operation_id,
                             StartupObservation {
@@ -385,8 +361,7 @@ impl CoreLifecycleWorkflow {
                         );
                     }
                 } else if current.state_changed_at > 0
-                    && let Err(reason) =
-                        ownership::confirm_local_stopped_baseline(core, &current).await
+                    && let Err(reason) = self.confirm_local_stopped_baseline(&current).await
                 {
                     return StartupReport {
                         operation_id,
@@ -548,14 +523,9 @@ impl CoreLifecycleWorkflow {
                 .as_ref()
                 .is_some_and(|runtime| matches!(runtime.state.as_ref(), Some(CoreState::Running)));
             if is_running {
-                match proof::recovery_receipt_matches(
-                    core,
-                    || lifecycle.startup_target_identity(),
-                    &current,
-                    desired,
-                    allow_receipt_reuse,
-                )
-                .await
+                match self
+                    .recovery_receipt_matches(&current, desired, allow_receipt_reuse)
+                    .await
                 {
                     Ok(true) => {
                         self.mark_owner_proven();
@@ -588,14 +558,7 @@ impl CoreLifecycleWorkflow {
                 }
 
                 let retired = if desired == ExecutionHost::Service {
-                    match ownership::retire_service_startup_owner(
-                        core,
-                        || lifecycle.service_evidence(),
-                        &service,
-                        true,
-                    )
-                    .await
-                    {
+                    match self.retire_service_startup_owner(&service, true).await {
                         Ok(fresh_service) => {
                             service = fresh_service;
                             Ok(())
@@ -603,7 +566,7 @@ impl CoreLifecycleWorkflow {
                         Err(failure) => Err(failure),
                     }
                 } else {
-                    ownership::confirm_local_owner_stopped(core, &current).await
+                    self.confirm_local_owner_stopped(&current).await
                 };
                 if let Err(failure) = retired {
                     return self.startup_owner_failure_report(
@@ -621,7 +584,7 @@ impl CoreLifecycleWorkflow {
                     runtime.state_changed_at > 0
                         && matches!(runtime.state.as_ref(), Some(CoreState::Stopped(_)))
                 })
-                && let Err(reason) = ownership::confirm_local_stopped_baseline(core, &current).await
+                && let Err(reason) = self.confirm_local_stopped_baseline(&current).await
             {
                 return StartupReport {
                     operation_id,
@@ -679,7 +642,7 @@ impl CoreLifecycleWorkflow {
                 .ok()
                 .map(|current| host_for_run_type(current.run_type));
             if failed_owner == Some(ExecutionHost::Service)
-                && proof::startup_service_refusal_stopped(core).await
+                && self.startup_service_refusal_stopped().await
             {
                 // A Core submission can succeed and then fail to publish
                 // RuntimeProduct. Never release a Service host still running

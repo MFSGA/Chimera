@@ -260,7 +260,7 @@ impl RuntimePreparation {
             Err(failure) => {
                 if strict_transforms {
                     crate::client::runtime_build::publish_transform_failure(
-                        &self.ports.runtime(),
+                        self.ports.runtime(),
                         &failure.error,
                         &profiles,
                         revision,

@@ -7,7 +7,7 @@ use super::{
     },
     workflow_progress::WorkflowProgress,
 };
-use crate::client::{convergence::ConvergenceHealth, core_lifecycle::ports::CoreLifecyclePort};
+use crate::client::convergence::ConvergenceHealth;
 
 use crate::client::core_lifecycle::CoreLifecycleWorkflow;
 pub fn startup_report_result(report: &StartupReport) -> anyhow::Result<()> {

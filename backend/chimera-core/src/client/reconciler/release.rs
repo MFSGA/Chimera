@@ -344,13 +344,8 @@ pub async fn service_release_observation(
     let Ok(core) = state.core.status().await else {
         return ReleaseObservation::Unproven;
     };
-    let verified_local = core.run_type == RunType::Normal
-        && super::proof::verified_applied_runtime(
-            state.core.as_ref(),
-            || state.startup_target_identity(),
-            &core,
-        )
-        .await;
+    let verified_local =
+        core.run_type == RunType::Normal && state.verified_applied_runtime(&core).await;
     if !verified_local {
         return ReleaseObservation::Unproven;
     }

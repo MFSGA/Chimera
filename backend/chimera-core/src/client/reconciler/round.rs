@@ -1,12 +1,9 @@
 //! Settlement of the single runtime owner's observed terminal.
 use super::{
     apply::{CheckedConnectionEffect, finish_connection_effect},
-    authority::RuntimeSourceAuthority,
     plan::Trigger,
-    proof::verified_applied_runtime,
     state::{RuntimeProgress, proven_selection_from_receipt},
 };
-use crate::client::core_lifecycle::ports::CoreLifecyclePort;
 
 /// One completed runtime round, observed only by the existing mailbox after
 /// the worker has joined. This object does not own or mutate a Core session.
@@ -20,12 +17,9 @@ pub struct Round {
 
 impl Round {
     #[allow(clippy::too_many_arguments)]
-    pub async fn observe<F: std::future::Future<Output = anyhow::Result<String>>>(
-        core: &(impl CoreLifecyclePort + ?Sized),
-        target_identity: impl Fn() -> F,
-        progress: &parking_lot::Mutex<RuntimeProgress>,
-        authority: Option<&dyn RuntimeSourceAuthority>,
-        take_effect: impl FnOnce() -> Option<CheckedConnectionEffect>,
+    pub async fn observe(
+        lifecycle: &crate::client::core_lifecycle::CoreLifecycleWorkflow,
+        connection_effect: Option<CheckedConnectionEffect>,
         result: &anyhow::Result<()>,
         trigger: Trigger,
         reconciled: bool,
@@ -40,7 +34,7 @@ impl Round {
         let observed_core = if result.is_ok()
             && (reconciled || matches!(trigger, Trigger::Stop | Trigger::Startup))
         {
-            core.status().await.ok()
+            lifecycle.core.status().await.ok()
         } else {
             None
         };
@@ -48,7 +42,7 @@ impl Round {
         tracing::warn!(target: "chimera::e2e_core_mailbox", stage = "completed_core_status_observed", "CoreLifecycle completion stage");
         let verified_running = if reconciled && result.is_ok() {
             if let Some(observed) = observed_core.as_ref() {
-                verified_applied_runtime(core, &target_identity, observed).await
+                lifecycle.verified_applied_runtime(observed).await
             } else {
                 false
             }
@@ -73,10 +67,14 @@ impl Round {
         // exact-version selection check and must not be reset.
         if reconciled && !checked_apply {
             if result.is_ok() && verified_running && !source_advanced && !final_uncertain {
-                let selection = proven_selection_from_receipt(core, authority).await;
-                progress.lock().set_selection(selection);
+                let selection = proven_selection_from_receipt(
+                    lifecycle.core.as_ref(),
+                    lifecycle.source_authority.as_deref(),
+                )
+                .await;
+                lifecycle.progress.lock().set_selection(selection);
             } else {
-                progress.lock().invalidate_selection();
+                lifecycle.progress.lock().invalidate_selection();
             }
         }
         #[cfg(feature = "e2e")]
@@ -87,7 +85,7 @@ impl Round {
         // superseded checked product is never an effect success.
         let mut round_connection_degradation = None;
         let mut connection_effect_observed = false;
-        if let Some(effect) = take_effect() {
+        if let Some(effect) = connection_effect {
             let issue = finish_connection_effect(
                 effect,
                 result,

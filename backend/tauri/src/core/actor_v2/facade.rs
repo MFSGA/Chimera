@@ -643,11 +643,6 @@ impl CoreLifecyclePort for CoreFacade {
             .as_ref()
             .and_then(|runtime| runtime.candidate_context())
     }
-    fn pending_runtime_product_target(&self) -> Option<String> {
-        self.local_runtime
-            .as_ref()
-            .and_then(|runtime| runtime.pending_runtime_product_target())
-    }
     /// Ref-style publication retry. Never replay a Core submission: validate
     /// the currently selected host's authoritative accepted receipt instead.
     async fn republish_pending_runtime_product(&self, target: &str) -> anyhow::Result<bool> {

@@ -19,7 +19,7 @@ use crate::{
 use chimera_contracts::runtime_error::RuntimeError;
 use chimera_core_manager::{CoreError, CoreErrorKind};
 use chimera_ipc::api::core::v2::{OperationOutputInfo, ReconcileOutcomeKind};
-use std::{future::Future, sync::Arc};
+use std::sync::Arc;
 
 use super::workflow::{WaitEvidence, naming};
 use crate::client::{
@@ -28,6 +28,7 @@ use crate::client::{
     runtime_inspection::CandidateStage,
 };
 use chimera_runtime_values::candidate::CandidateSnapshotId;
+#[derive(Clone)]
 pub struct CandidateContext {
     pub(crate) workflow: Arc<tokio::sync::Mutex<RuntimeReconciler>>,
     pub(crate) lifecycle: RuntimeSnapshotStore,
@@ -387,33 +388,28 @@ pub fn checked_mode_effect_can_finish(
 /// receipt remains owned and verified by the existing LocalRuntimeHost;
 /// this maintenance must never submit runtime bytes or allocate a revision.
 /// No automatic SourceCommitted/Tick replay of a stale pending product.
-pub async fn retry_pending_product<Read, ReadFuture>(
-    core: &(impl crate::client::core_lifecycle::ports::CoreLifecyclePort + ?Sized),
-    trigger: Trigger,
-    read_current_target: Read,
-) -> anyhow::Result<bool>
-where
-    Read: FnOnce() -> ReadFuture,
-    ReadFuture: Future<Output = anyhow::Result<String>>,
-{
-    if trigger != Trigger::Retry || core.outcome_uncertain() {
-        return Ok(false);
+impl crate::client::core_lifecycle::CoreLifecycleWorkflow {
+    pub(super) async fn retry_pending_product(&self, trigger: Trigger) -> anyhow::Result<bool> {
+        if trigger != Trigger::Retry || self.core.outcome_uncertain() {
+            return Ok(false);
+        }
+        let Some(pending) = self.pending_runtime_product_target() else {
+            return Ok(false);
+        };
+        if !self
+            .startup_target_identity()
+            .await
+            .is_ok_and(|current| current == pending)
+        {
+            return Ok(false);
+        }
+        if self.core.outcome_uncertain()
+            || self.pending_runtime_product_target().as_deref() != Some(&pending)
+        {
+            return Ok(false);
+        }
+        self.core.republish_pending_runtime_product(&pending).await
     }
-    let Some(pending) = core.pending_runtime_product_target() else {
-        return Ok(false);
-    };
-    if !read_current_target()
-        .await
-        .is_ok_and(|current| current == pending)
-    {
-        return Ok(false);
-    }
-    if core.outcome_uncertain()
-        || core.pending_runtime_product_target().as_deref() != Some(&pending)
-    {
-        return Ok(false);
-    }
-    core.republish_pending_runtime_product(&pending).await
 }
 
 /// The sole CoreLifecycle worker delegates its actual prepared submission
@@ -451,7 +447,7 @@ pub async fn submit_prepared(
             (outcome, Err(error))
         }
     };
-    let outcome = match (outcome, lifecycle.core.candidate_context(), target) {
+    let outcome = match (outcome, lifecycle.candidates.as_ref(), target) {
         (Some(outcome), Some(context), Some(target)) => {
             let mut attempts = context.workflow.lock().await;
             Some(

@@ -9,7 +9,6 @@ use super::{
     service_evidence::ServiceEvidence as ObservedServiceEvidence,
     startup::CommittedRound,
 };
-use crate::client::core_lifecycle::ports::CoreLifecyclePort;
 use chimera_contracts::execution_host::ExecutionHost;
 use chimera_ipc::api::status::CoreState;
 
@@ -111,12 +110,7 @@ pub async fn planned_committed_round(
                 })
         } else if receipt.is_some() && matches!(observed.state, CoreState::Running) {
             // Preserve the old semantics only for pre-canonical ports.
-            super::proof::verified_applied_runtime(
-                lifecycle.core.as_ref(),
-                || lifecycle.startup_target_identity(),
-                &observed,
-            )
-            .await
+            lifecycle.verified_applied_runtime(&observed).await
         } else {
             false
         };
@@ -299,12 +293,8 @@ pub async fn planned_committed_round(
                 let startup_service = (trigger == Trigger::Startup
                     && host == ExecutionHost::Service)
                     .then_some((&service, service_generation));
-                let stopped =
-                    crate::client::core_lifecycle::ownership::stop_planned_unverified_core(
-                        lifecycle.core.as_ref(),
-                        || lifecycle.startup_target_identity(),
-                        || lifecycle.service_evidence(),
-                        || lifecycle.progress.lock().invalidate_selection(),
+                let stopped = lifecycle
+                    .stop_planned_unverified_core(
                         target,
                         &observed,
                         receipt.as_ref(),

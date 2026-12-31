@@ -1387,6 +1387,7 @@ impl LocalRuntimeHost {
         })
     }
 
+    #[cfg(test)]
     pub fn pending_runtime_product_target(&self) -> Option<String> {
         let (receipt, _) = self.runtime.pending_confirmed_product()?;
         receipt.target.clone()

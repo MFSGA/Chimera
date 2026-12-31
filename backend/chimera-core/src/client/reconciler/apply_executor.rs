@@ -5,12 +5,11 @@ use super::inputs::RuntimeInputs;
 use super::{
     apply::{CheckedConnectionEffect, apply_checked, submit_prepared},
     attempt::{CommittedTargetAdvanced, OwnershipTransitionPending},
-    authority::RuntimeSourceAuthority,
     decision::{same_active_receipt, same_core_status, service_prepared_owner_proven},
     mutation::ApplyOutcome,
 };
 use crate::client::core_lifecycle::{
-    ports::{CoreLifecyclePort, PreparedCoreSettlement, PreparedRuntime},
+    ports::{PreparedCoreSettlement, PreparedRuntime},
     status::RunType,
 };
 use chimera_contracts::execution_host::ExecutionHost;

@@ -42,6 +42,8 @@ pub struct CoreLifecycleWorkflow {
     pub source_authority:
         Option<Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>>,
     pub core: Arc<dyn CoreLifecyclePort>,
+    pub(in crate::client) candidates: Option<crate::client::reconciler::apply::CandidateContext>,
+    pub(in crate::client) ports: Option<Arc<crate::client::ports::SessionPortResolver>>,
     pub installer: Arc<dyn BinaryInstaller>,
     pub service: Arc<dyn ServiceLifecyclePort>,
     startup_owner_unproven: Arc<AtomicBool>,
@@ -155,8 +157,8 @@ impl CoreLifecycleWorkflow {
         spec: chimera_core_manager::CoreSpec,
     ) -> anyhow::Result<RuntimeSubmission> {
         let core = &self.core;
-        let baseline = core.runtime_preparation_session().and_then(|session| {
-            let store = session.snapshot_store();
+        let baseline = self.ports.as_ref().and_then(|ports| {
+            let store = ports.runtime();
             Some((store.clone(), store.last_confirmed_runtime_receipt()?))
         });
         let result = core.reconcile_prepared_submission(prepared, spec).await;
@@ -285,6 +287,10 @@ impl CoreLifecycleWorkflow {
             progress: parking_lot::Mutex::new(RuntimeProgress::default()),
             terminal: parking_lot::Mutex::new(WorkerTerminal::default()),
             source_authority: None,
+            candidates: core.candidate_context(),
+            ports: core
+                .runtime_preparation_session()
+                .map(|session| session.ports),
             core,
             installer,
             service,
@@ -424,7 +430,17 @@ impl CoreLifecycleWorkflow {
     }
 
     pub fn pending_runtime_product_target(&self) -> Option<String> {
-        self.core.pending_runtime_product_target()
+        #[cfg(any(test, feature = "test-support"))]
+        if self.ports.is_none() {
+            return self.core.pending_runtime_product_target();
+        }
+        self.ports
+            .as_ref()?
+            .runtime()
+            .pending_confirmed_product()?
+            .0
+            .target
+            .clone()
     }
 
     pub fn service_restart_policy(
@@ -537,13 +553,6 @@ impl CoreLifecycleWorkflow {
             .finish_attempt(error.is_some_and(|e| !e.retryable), degraded);
     }
 
-    pub async fn release_service_owner(&self) -> Result<ServiceEvidence, String> {
-        crate::client::core_lifecycle::ownership::release_service_owner(self.core.as_ref(), || {
-            self.service_evidence()
-        })
-        .await
-    }
-
     pub async fn try_release_service_owner(&self) -> Result<ServiceEvidence, String> {
         let _transition = self.service.try_begin_transition().await.map_err(|error| {
             format!("could not acquire the Service transition lease: {error:#}")
@@ -565,15 +574,6 @@ impl CoreLifecycleWorkflow {
             self.service_status.as_ref(),
         )
         .await
-    }
-
-    /// A refused Service submission may have already applied its Core but
-    /// failed *afterwards* while promoting RuntimeProduct. The startup owner
-    /// may release Service only after a stable, non-synthetic Stopped state
-    /// with no accepted Core receipt. This independent proof also protects
-    /// other errors that arrived after a concurrent owner transition.
-    pub async fn startup_service_refusal_stopped(&self) -> bool {
-        crate::client::reconciler::proof::startup_service_refusal_stopped(self.core.as_ref()).await
     }
 
     pub async fn startup_service_command_settled(&self) -> bool {
@@ -599,12 +599,10 @@ impl CoreLifecycleWorkflow {
         Ok(())
     }
 
-    pub(super) async fn retire_unreceipted(
-        core: &(impl CoreLifecyclePort + ?Sized),
-    ) -> anyhow::Result<()> {
-        let stopped = core.stop().await;
-        if let Some(session) = core.runtime_preparation_session() {
-            session.ports.invalidate();
+    pub(in crate::client) async fn retire_unreceipted(&self) -> anyhow::Result<()> {
+        let stopped = self.core.stop().await;
+        if let Some(ports) = &self.ports {
+            ports.invalidate();
         }
         stopped
     }
@@ -621,7 +619,7 @@ impl CoreLifecycleWorkflow {
         // that a later running Try would submit. It is read-only: no Core
         // operation, no Checked inbox entry and no source mutation.
         if let Some(gate) = self.checked_gate.get()
-            && self.core.runtime_preparation_session().is_some()
+            && self.ports.is_some()
         {
             return gate.validate_stopped_profile_tcc(inputs).await;
         }
@@ -650,7 +648,7 @@ impl CoreLifecycleWorkflow {
                     ),
             )
         })?;
-        if self.core.runtime_preparation_session().is_none() {
+        if self.ports.is_none() {
             return Err(crate::client::reconciler::workflow_mutation::RuntimeCheckFailure::
                 candidate_unavailable(
                     "Profile TCC requires the active Core-owned runtime preparation session",

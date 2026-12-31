@@ -29,119 +29,119 @@ pub fn receipt_matches_target(
     receipt_matches_owner(receipt, observed_host) && receipt.target.as_deref() == Some(target)
 }
 
-use crate::client::core_lifecycle::{ports::CoreLifecyclePort, status::CoreStatusSnapshot};
+use crate::client::core_lifecycle::{CoreLifecycleWorkflow, status::CoreStatusSnapshot};
 use crate::client::reconciler::decision::same_core_status;
 use chimera_ipc::api::status::CoreState;
 use std::sync::Arc;
-
-/// Ref's applied-target proof: the Core must report the exact receipt
-/// for the current committed inputs and selected host, then remain the
-/// same instance through a second authoritative observation.
-pub async fn verified_applied_runtime<F: std::future::Future<Output = anyhow::Result<String>>>(
-    core: &(impl CoreLifecyclePort + ?Sized),
-    target_identity: impl Fn() -> F,
-    observed: &CoreStatusSnapshot,
-) -> bool {
-    if !matches!(observed.state, CoreState::Running) {
-        return false;
-    }
-    let target = match target_identity().await {
-        Ok(target) => target,
-        Err(error) => {
-            tracing::debug!(%error, "could not identify committed runtime target for proof");
+impl CoreLifecycleWorkflow {
+    /// Ref's applied-target proof: the Core must report the exact receipt
+    /// for the current committed inputs and selected host, then remain the
+    /// same instance through a second authoritative observation.
+    pub async fn verified_applied_runtime(&self, observed: &CoreStatusSnapshot) -> bool {
+        if !matches!(observed.state, CoreState::Running) {
             return false;
         }
-    };
-    let first = match core.active_runtime_receipt().await {
-        Ok(Some(receipt)) => receipt,
-        Ok(None) => return false,
-        Err(error) => {
-            tracing::debug!(%error, "could not verify active Core receipt");
+        let target = match self.startup_target_identity().await {
+            Ok(target) => target,
+            Err(error) => {
+                tracing::debug!(%error, "could not identify committed runtime target for proof");
+                return false;
+            }
+        };
+        let first = match self.core.active_runtime_receipt().await {
+            Ok(Some(receipt)) => receipt,
+            Ok(None) => return false,
+            Err(error) => {
+                tracing::debug!(%error, "could not verify active Core receipt");
+                return false;
+            }
+        };
+        if !crate::client::reconciler::proof::receipt_matches_target(
+            &first,
+            &target,
+            crate::client::reconciler::proof::host_for(observed.run_type),
+        ) {
             return false;
         }
-    };
-    if !crate::client::reconciler::proof::receipt_matches_target(
-        &first,
-        &target,
-        crate::client::reconciler::proof::host_for(observed.run_type),
-    ) {
-        return false;
+        let after = match self.core.status().await {
+            Ok(after) => after,
+            Err(_) => return false,
+        };
+        if !same_core_status(observed, &after) {
+            return false;
+        }
+        let still_active = match self.core.active_runtime_receipt().await {
+            Ok(Some(current)) => Arc::ptr_eq(&first, &current),
+            _ => false,
+        };
+        if !still_active {
+            return false;
+        }
+        self.startup_target_identity()
+            .await
+            .is_ok_and(|latest| latest == target)
     }
-    let after = match core.status().await {
-        Ok(after) => after,
-        Err(_) => return false,
-    };
-    if !same_core_status(observed, &after) {
-        return false;
-    }
-    let still_active = match core.active_runtime_receipt().await {
-        Ok(Some(current)) => Arc::ptr_eq(&first, &current),
-        _ => false,
-    };
-    if !still_active {
-        return false;
-    }
-    target_identity().await.is_ok_and(|latest| latest == target)
-}
 
-pub async fn recovery_receipt_matches<F: std::future::Future<Output = anyhow::Result<String>>>(
-    core: &(impl CoreLifecyclePort + ?Sized),
-    target_identity: impl Fn() -> F,
-    current: &CoreStatusSnapshot,
-    desired: ExecutionHost,
-    allow_receipt_reuse: bool,
-) -> Result<bool, String> {
-    if !allow_receipt_reuse || !matches!(current.state, CoreState::Running) {
-        return Ok(false);
-    }
-    let receipt = match core.active_runtime_receipt().await {
-        Ok(Some(receipt)) => receipt,
-        Ok(None) => return Ok(false),
-        Err(error) => {
-            tracing::debug!(%error, "startup recovery cannot verify an active runtime receipt");
+    pub async fn recovery_receipt_matches(
+        &self,
+        current: &CoreStatusSnapshot,
+        desired: ExecutionHost,
+        allow_receipt_reuse: bool,
+    ) -> Result<bool, String> {
+        if !allow_receipt_reuse || !matches!(current.state, CoreState::Running) {
             return Ok(false);
         }
-    };
-    let identity = match target_identity().await {
-        Ok(identity) => identity,
-        Err(error) => {
-            tracing::debug!(%error, "startup recovery cannot identify the committed runtime target");
+        let receipt = match self.core.active_runtime_receipt().await {
+            Ok(Some(receipt)) => receipt,
+            Ok(None) => return Ok(false),
+            Err(error) => {
+                tracing::debug!(%error, "startup recovery cannot verify an active runtime receipt");
+                return Ok(false);
+            }
+        };
+        let identity = match self.startup_target_identity().await {
+            Ok(identity) => identity,
+            Err(error) => {
+                tracing::debug!(%error, "startup recovery cannot identify the committed runtime target");
+                return Ok(false);
+            }
+        };
+        if receipt.host != desired
+            || receipt.run_intent != CoreRunIntent::Running
+            || receipt.target.as_deref() != Some(identity.as_str())
+        {
             return Ok(false);
         }
-    };
-    if receipt.host != desired
-        || receipt.run_intent != CoreRunIntent::Running
-        || receipt.target.as_deref() != Some(identity.as_str())
-    {
-        return Ok(false);
-    }
 
-    let observed = core.status().await.map_err(|error| {
-        format!("could not recheck the runtime after receipt verification: {error:#}")
-    })?;
-    if !same_core_status(current, &observed) {
-        return Err("the Core owner changed while the recovery receipt was being verified".into());
+        let observed = self.core.status().await.map_err(|error| {
+            format!("could not recheck the runtime after receipt verification: {error:#}")
+        })?;
+        if !same_core_status(current, &observed) {
+            return Err(
+                "the Core owner changed while the recovery receipt was being verified".into(),
+            );
+        }
+        // `CoreStatusSnapshot` intentionally carries only lifecycle state and
+        // timestamp. A shared Service Core can receive an in-place revision
+        // update without changing either, so the final proof must query the
+        // host again through the adapter that validates the complete applied
+        // revision, source hash, epoch, and core kind.
+        let revalidated =
+            self.core.active_runtime_receipt().await.map_err(|error| {
+                format!("could not revalidate the running Core receipt: {error:#}")
+            })?;
+        if !revalidated
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(&receipt, current))
+        {
+            return Ok(false);
+        }
+        Ok(self
+            .startup_target_identity()
+            .await
+            .is_ok_and(|latest| latest == identity))
     }
-    // `CoreStatusSnapshot` intentionally carries only lifecycle state and
-    // timestamp. A shared Service Core can receive an in-place revision
-    // update without changing either, so the final proof must query the
-    // host again through the adapter that validates the complete applied
-    // revision, source hash, epoch, and core kind.
-    let revalidated = core
-        .active_runtime_receipt()
-        .await
-        .map_err(|error| format!("could not revalidate the running Core receipt: {error:#}"))?;
-    if !revalidated
-        .as_ref()
-        .is_some_and(|current| Arc::ptr_eq(&receipt, current))
-    {
-        return Ok(false);
-    }
-    Ok(target_identity()
-        .await
-        .is_ok_and(|latest| latest == identity))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,24 +184,32 @@ mod tests {
 }
 
 /// Positive, stable stopped Service proof before releasing ownership.
-pub async fn startup_service_refusal_stopped(core: &(impl CoreLifecyclePort + ?Sized)) -> bool {
-    if core.outcome_uncertain() {
-        return false;
+impl CoreLifecycleWorkflow {
+    /// A refused Service submission may have already applied its Core but
+    /// failed *afterwards* while promoting RuntimeProduct. The startup owner
+    /// may release Service only after a stable, non-synthetic Stopped state
+    /// with no accepted Core receipt. This independent proof also protects
+    /// other errors that arrived after a concurrent owner transition.
+    pub async fn startup_service_refusal_stopped(&self) -> bool {
+        if self.core.outcome_uncertain() {
+            return false;
+        }
+        let Ok(before) = self.core.status().await else {
+            return false;
+        };
+        if before.run_type != RunType::Service
+            || before.state_changed_at == 0
+            || !matches!(before.state, CoreState::Stopped(_))
+        {
+            return false;
+        }
+        if !matches!(self.core.active_runtime_receipt().await, Ok(None)) {
+            return false;
+        }
+        let Ok(after) = self.core.status().await else {
+            return false;
+        };
+        same_core_status(&before, &after)
+            && matches!(self.core.active_runtime_receipt().await, Ok(None))
     }
-    let Ok(before) = core.status().await else {
-        return false;
-    };
-    if before.run_type != RunType::Service
-        || before.state_changed_at == 0
-        || !matches!(before.state, CoreState::Stopped(_))
-    {
-        return false;
-    }
-    if !matches!(core.active_runtime_receipt().await, Ok(None)) {
-        return false;
-    }
-    let Ok(after) = core.status().await else {
-        return false;
-    };
-    same_core_status(&before, &after) && matches!(core.active_runtime_receipt().await, Ok(None))
 }

@@ -142,11 +142,8 @@ where
     #[cfg(feature = "e2e")]
     tracing::warn!(target: "chimera::e2e_core_mailbox", stage = "completed_worker_joined", "CoreLifecycle completion stage");
     let round = Round::observe(
-        host.core.as_ref(),
-        || host.startup_target_identity(),
-        &host.progress,
-        host.source_authority.as_deref(),
-        || connection_effect,
+        host,
+        connection_effect,
         &result,
         active.trigger,
         reconciled,

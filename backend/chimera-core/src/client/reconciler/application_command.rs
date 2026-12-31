@@ -1,9 +1,6 @@
 //! Application-level command execution, with one shared attempt owner.
 use super::{startup_transaction::startup_report_result, workflow_progress::WorkflowProgress};
-use crate::client::{
-    core_lifecycle::{command::Command, ports::CoreLifecyclePort},
-    effects::ports::CommitNotifications,
-};
+use crate::client::{core_lifecycle::command::Command, effects::ports::CommitNotifications};
 use chimera_config::runtime::executor::ResolvedPortBindings;
 
 #[async_trait::async_trait]
