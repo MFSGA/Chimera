@@ -25,10 +25,7 @@ pub fn startup_service_fallback_refused(result: &anyhow::Result<()>, uncertain: 
         return false;
     };
     !startup_failure_waits_for_dependency(error)
-        && matches!(
-            crate::client::reconciler::attempt::legacy_error_verdict(error, uncertain, false),
-            crate::client::reconciler::attempt::LegacyApplyVerdict::Refused(_)
-        )
+        && super::attempt::permits_local_fallback(error, uncertain)
 }
 
 pub fn startup_failure_is_retryable(error: &anyhow::Error) -> bool {
@@ -493,6 +490,14 @@ mod tests {
 
         assert!(!startup_service_fallback_refused(&Ok(()), false));
         for kind in [
+            CoreErrorKind::CoreNotIngested,
+            CoreErrorKind::BinaryHashMismatch,
+            CoreErrorKind::IngestRejected,
+            CoreErrorKind::UnknownBuild,
+            CoreErrorKind::TooOld,
+            CoreErrorKind::TooNew,
+            CoreErrorKind::Busy,
+            CoreErrorKind::UnsupportedSlot,
             CoreErrorKind::RevisionConflict,
             CoreErrorKind::OperationConflict,
             CoreErrorKind::QueueFull,

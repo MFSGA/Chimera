@@ -1297,6 +1297,16 @@ impl CoreFacade {
         Ok(client)
     }
 
+    pub(crate) async fn refresh_runtime_status(
+        &self,
+    ) -> Result<Option<chimera_core::actor_v2::CoreStatusProjection>, chimera_core_manager::CoreError>
+    {
+        match &self.core_router {
+            Some(router) => Ok(Some(router.refresh_status().await?)),
+            None => Ok(None),
+        }
+    }
+
     /// Returns only the runtime port receipt that still matches the selected
     /// host's live status. `ClashInfo::port` is the controller port and is not
     /// evidence for the mixed-proxy listener.

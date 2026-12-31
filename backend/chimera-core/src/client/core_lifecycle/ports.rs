@@ -546,6 +546,14 @@ pub trait CoreLifecyclePort: Send + Sync {
     }
     async fn change_core(&self, clash_core: ClashCore) -> anyhow::Result<()>;
     async fn status(&self) -> anyhow::Result<CoreStatusSnapshot>;
+    /// Direct legacy endpoints do not expose a controller generation.
+    async fn refresh_status(
+        &self,
+    ) -> Result<Option<crate::actor_v2::CoreStatusProjection>, chimera_core_manager::CoreError>
+    {
+        Ok(None)
+    }
+
     /// Whether the shared Core router currently reports an unreachable Service
     /// endpoint. Compatibility ports without the ref router report `false`.
     fn service_endpoint_degraded(&self) -> bool {

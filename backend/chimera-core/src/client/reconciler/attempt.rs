@@ -62,6 +62,7 @@ pub struct CommittedTargetAdvanced;
 #[derive(Debug, thiserror::Error)]
 #[error("committed Runtime target is not in effect: {cause}")]
 pub struct PlannedTargetRefused {
+    pub(super) blocked: bool,
     pub cause: Arc<RuntimeError>,
 }
 
@@ -73,6 +74,7 @@ pub struct PlannedTargetRefused {
 pub struct PreviousRefusal {
     host: ExecutionHost,
     cause: Arc<RuntimeError>,
+    blocked: bool,
 }
 
 #[derive(Default)]
@@ -103,10 +105,11 @@ impl AttemptPolicy {
         else {
             return Ok(());
         };
-        if let AttemptOutcome::Refused(cause) = &previous.outcome {
+        if let AttemptOutcome::Refused(cause) | AttemptOutcome::Blocked(cause) = &previous.outcome {
             return Err(PreviousRefusal {
                 host,
                 cause: Arc::clone(cause),
+                blocked: matches!(previous.outcome, AttemptOutcome::Blocked(_)),
             });
         }
         Ok(())
@@ -152,6 +155,12 @@ impl AttemptPolicy {
     ) {
         let outcome = match verdict {
             LegacyApplyVerdict::Applied => AttemptOutcome::Applied,
+            LegacyApplyVerdict::Blocked(cause) => AttemptOutcome::Blocked(cause),
+            LegacyApplyVerdict::Refused(cause) | LegacyApplyVerdict::Unknown(cause)
+                if super::plan::blocks_fallback(&cause) =>
+            {
+                AttemptOutcome::Blocked(cause)
+            }
             LegacyApplyVerdict::Refused(cause) => AttemptOutcome::Refused(cause),
             LegacyApplyVerdict::Unknown(cause) => AttemptOutcome::Unknown(cause),
             LegacyApplyVerdict::Waiting(_) => {
@@ -176,6 +185,7 @@ impl AttemptPolicy {
 pub enum LegacyApplyVerdict {
     Applied,
     Refused(Arc<RuntimeError>),
+    Blocked(Arc<RuntimeError>),
     Waiting(Arc<RuntimeError>),
     Unknown(Arc<RuntimeError>),
 }
@@ -187,14 +197,44 @@ pub fn legacy_error_verdict(
     uncertain: bool,
     source_advanced: bool,
 ) -> LegacyApplyVerdict {
+    let retained = error
+        .downcast_ref::<Arc<RuntimeError>>()
+        .cloned()
+        .or_else(|| {
+            error
+                .downcast_ref::<PreviousRefusal>()
+                .map(|r| r.cause.clone())
+        })
+        .or_else(|| {
+            error
+                .downcast_ref::<PlannedTargetRefused>()
+                .map(|r| r.cause.clone())
+        });
+    let diagnostic = || {
+        retained
+            .clone()
+            .unwrap_or_else(|| Arc::new(runtime_apply_error(error, uncertain)))
+    };
     if uncertain {
-        LegacyApplyVerdict::Unknown(Arc::new(runtime_apply_error(error, true)))
+        LegacyApplyVerdict::Unknown(diagnostic())
     } else if source_advanced || waiting_dependency(error) {
         LegacyApplyVerdict::Waiting(Arc::new(runtime_apply_error(error, false)))
-    } else if let Some(cause) = error.downcast_ref::<Arc<RuntimeError>>() {
-        LegacyApplyVerdict::Refused(cause.clone())
-    } else if let Some(refused) = error.downcast_ref::<PlannedTargetRefused>() {
-        LegacyApplyVerdict::Refused(refused.cause.clone())
+    } else if error
+        .downcast_ref::<PreviousRefusal>()
+        .is_some_and(|r| r.blocked)
+        || error
+            .downcast_ref::<PlannedTargetRefused>()
+            .is_some_and(|r| r.blocked)
+        || error.chain().any(|cause| {
+            cause
+                .downcast_ref::<RuntimeError>()
+                .is_some_and(super::plan::blocks_fallback)
+                || cause.is::<chimera_contracts::core_install::managed::InstallCoreBinaryError>()
+        })
+    {
+        LegacyApplyVerdict::Blocked(diagnostic())
+    } else if let Some(cause) = retained {
+        LegacyApplyVerdict::Refused(cause)
     } else if let Some(rolled_back) =
         error.downcast_ref::<crate::client::core_lifecycle::ports::PreparedRolledBack>()
     {
@@ -207,6 +247,19 @@ pub fn legacy_error_verdict(
     } else {
         LegacyApplyVerdict::Refused(Arc::new(runtime_apply_error(error, false)))
     }
+}
+
+/// Both the startup lease and ordinary reconcile must honour the same host restriction.
+pub(super) fn permits_local_fallback(error: &anyhow::Error, uncertain: bool) -> bool {
+    if error.chain().any(|cause| {
+        cause
+            .downcast_ref::<RuntimeError>()
+            .is_some_and(super::plan::blocks_fallback)
+    }) {
+        return false;
+    }
+    matches!(legacy_error_verdict(error, uncertain, false),
+        LegacyApplyVerdict::Refused(cause) if !super::plan::blocks_fallback(&cause))
 }
 
 /// Use the actual upstream ApplyOutcome when its command is still this
@@ -290,6 +343,47 @@ pub fn waiting_dependency(error: &anyhow::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn service_policy_failure_survives_the_command_reply_and_replanning() {
+        for uncertain in [false, true] {
+            let cause = RuntimeError::ApplyRuntime {
+                candidate_snapshot_id: None,
+                failure: crate::client::runtime_error::core_failure(CoreError::new(
+                    CoreErrorKind::BinaryHashMismatch,
+                    "mismatch",
+                    false,
+                )),
+            };
+            let error = if uncertain {
+                anyhow::Error::new(Arc::new(cause))
+            } else {
+                anyhow::Error::new(cause)
+            };
+            let mut policy = AttemptPolicy::default();
+            policy.record_observed(
+                "target".into(),
+                ExecutionHost::Service,
+                legacy_error_verdict(&error, uncertain, false),
+            );
+            let AttemptOutcome::Blocked(retained) = policy.snapshot().unwrap().outcome else {
+                panic!("service refusal lost its host restriction");
+            };
+            assert_eq!(
+                retained.core_kind(),
+                Some(CoreErrorKind::BinaryHashMismatch)
+            );
+            let previous = policy
+                .allow("target", ExecutionHost::Service, Trigger::Tick)
+                .unwrap_err();
+            assert!(!permits_local_fallback(&previous.into(), false));
+            assert!(
+                policy
+                    .allow("target", ExecutionHost::Service, Trigger::Retry)
+                    .is_ok()
+            );
+        }
+    }
 
     #[test]
     fn prepared_refusal_and_unknown_keep_the_exact_cause_through_attempt_policy() {
@@ -396,6 +490,7 @@ mod tests {
     fn planned_not_in_effect_preserves_the_original_ref_cause() {
         let cause = Arc::new(RuntimeError::new("ref observed failed target"));
         let error = anyhow::Error::new(PlannedTargetRefused {
+            blocked: false,
             cause: cause.clone(),
         });
         assert!(matches!(

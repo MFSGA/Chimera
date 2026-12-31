@@ -13827,11 +13827,20 @@ async fn unavailable_service_status_is_not_treated_as_proven_stopped() {
 }
 
 #[tokio::test]
-async fn binary_replacement_of_a_stopped_selected_core_installs_then_restarts() {
+async fn binary_replacement_respects_explicit_stop() {
+    selected_binary_replacement(chimera_config::application::CoreRunIntent::Stopped).await;
+}
+
+#[tokio::test]
+async fn binary_replacement_retries_pending_start() {
+    selected_binary_replacement(chimera_config::application::CoreRunIntent::Running).await;
+}
+
+async fn selected_binary_replacement(intent: chimera_config::application::CoreRunIntent) {
     let events = Arc::new(Mutex::new(Vec::new()));
     use chimera_config::application::{ChimeraAppConfig, CoreRunIntent};
     let application = ApplicationClient::static_state(ChimeraAppConfig {
-        core_run_intent: CoreRunIntent::Stopped,
+        core_run_intent: intent,
         ..Default::default()
     });
     let target = application.get_typed().core;
@@ -13865,9 +13874,15 @@ async fn binary_replacement_of_a_stopped_selected_core_installs_then_restarts() 
 
     client.replace_core_binary(artifact).await.unwrap();
 
+    if intent == CoreRunIntent::Stopped {
+        assert_eq!(events.lock().unwrap().as_slice(), ["install", "finished"]);
+        assert_eq!(application.get_typed().core_run_intent, intent);
+        client.shutdown().await.unwrap();
+        return;
+    }
     assert_eq!(
         events.lock().unwrap().as_slice(),
-        ["install", "restarting", "rebuild", "finished"]
+        ["install", "rebuild", "finished"]
     );
     // This fixture still reports a Service owner while policy prefers Local.
     // A live session must reach the owner fence, neither skip nor force apply.
@@ -13881,10 +13896,7 @@ async fn binary_replacement_of_a_stopped_selected_core_installs_then_restarts() 
             .and_then(|error| error.plan.as_ref()),
         Some(chimera_core::client::reconciler::plan::OwnerPlan::HandBackToLocal)
     ));
-    assert_eq!(
-        application.get_typed().core_run_intent,
-        CoreRunIntent::Stopped
-    );
+    assert_eq!(application.get_typed().core_run_intent, intent);
     client.shutdown().await.unwrap();
 }
 

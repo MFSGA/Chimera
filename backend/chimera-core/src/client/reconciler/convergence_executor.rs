@@ -356,14 +356,7 @@ pub async fn fallback_after_service_refusal(
     // Service submission. Unknown and Waiting outcomes cannot prove
     // the Service owner stopped safely and must retain the original
     // reason for the single Actor to retry or recover.
-    if !matches!(
-        crate::client::reconciler::attempt::legacy_error_verdict(
-            &refusal,
-            host.core().outcome_uncertain(),
-            false,
-        ),
-        crate::client::reconciler::attempt::LegacyApplyVerdict::Refused(_)
-    ) {
+    if !super::attempt::permits_local_fallback(&refusal, host.core().outcome_uncertain()) {
         return Err(refusal);
     }
     if !super::proof::startup_service_refusal_stopped(host.core()).await {

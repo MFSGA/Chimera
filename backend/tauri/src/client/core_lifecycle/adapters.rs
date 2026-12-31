@@ -462,6 +462,13 @@ impl CoreLifecyclePort for LegacyCoreBridge {
         self.facade().change_core(clash_core).await
     }
 
+    async fn refresh_status(
+        &self,
+    ) -> Result<Option<chimera_core::actor_v2::CoreStatusProjection>, chimera_core_manager::CoreError>
+    {
+        self.facade().refresh_runtime_status().await
+    }
+
     async fn status(&self) -> anyhow::Result<CoreStatusSnapshot> {
         Ok(self.facade().status().await)
     }

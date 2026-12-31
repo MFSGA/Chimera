@@ -2,6 +2,41 @@
 use crate::actor_v2::{endpoint::ExecutionHost, service_policy::ServicePhase};
 use chimera_core_manager::CoreKind;
 
+use chimera_config::application::ChimeraAppConfig;
+/// Whether the application has proven which host owns the runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ownership {
+    /// Nothing rules out a second instance on the other host.
+    Unproven,
+    /// `host` owns the runtime, and the other host is proven not to hold one.
+    Established { host: ExecutionHost },
+}
+
+/// The host the core should run on. `enable_service_mode` is a preference:
+/// the core runs on the service host while the service is usable — the
+/// daemon is `Ready` (installed, running and through the version gate) and has
+/// not failed to run the core since — and locally once it is known not to
+/// be, so an unusable service never leaves the user without a core (#5443).
+/// While that cannot be told (`service` is `None`: a transition, or a probe
+/// that failed) the core stays on `current`.
+///
+/// Every path that decides a host resolves it here: startup and explicit
+/// starts from the phase their own probe just published, saves and retries
+/// from the phase last published. None of them installs or starts the daemon
+/// to make Service usable; only an explicit service action or switching
+/// service mode on does.
+pub(crate) fn effective_host(
+    application: &ChimeraAppConfig,
+    service: Option<bool>,
+    current: ExecutionHost,
+) -> ExecutionHost {
+    match (application.enable_service_mode, service) {
+        (true, Some(true)) => ExecutionHost::Service,
+        (true, None) => current,
+        _ => ExecutionHost::Local,
+    }
+}
+
 /// A connection retry budget, separate from the OS daemon restart budget the
 /// `ServiceActor` keeps: this one bounds IPC reconnections, that one bounds
 /// elevated daemon starts, and a caller can exhaust either without touching
@@ -112,14 +147,12 @@ pub fn binary_replacement(
     not_proven_stopped: bool,
     applied_kind: Option<CoreKind>,
     target_kind: CoreKind,
-    desired_matches_target: bool,
 ) -> (bool, RestartIntent) {
     let needs_stop =
         not_proven_stopped && (applied_kind.is_none() || applied_kind == Some(target_kind));
-    let restart = desired_matches_target || needs_stop;
     (
         needs_stop,
-        if restart {
+        if needs_stop {
             RestartIntent::Owed
         } else {
             RestartIntent::NotOwed
@@ -158,16 +191,16 @@ mod tests {
     #[test]
     fn replacement_stops_an_unknown_running_binary_but_not_an_unrelated_proven_one() {
         assert_eq!(
-            binary_replacement(true, None, CoreKind::Mihomo, false),
+            binary_replacement(true, None, CoreKind::Mihomo),
             (true, RestartIntent::Owed)
         );
         assert_eq!(
-            binary_replacement(true, Some(CoreKind::ClashRust), CoreKind::Mihomo, false),
+            binary_replacement(true, Some(CoreKind::ClashRust), CoreKind::Mihomo),
             (false, RestartIntent::NotOwed)
         );
         assert_eq!(
-            binary_replacement(false, None, CoreKind::Mihomo, true),
-            (false, RestartIntent::Owed)
+            binary_replacement(false, None, CoreKind::Mihomo),
+            (false, RestartIntent::NotOwed)
         );
     }
 }

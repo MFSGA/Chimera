@@ -6,17 +6,18 @@ use super::{
     proof,
     startup_policy::{
         ServiceEvidence, StartupObservation, StartupOutcome, StartupOwnerFailure, StartupReport,
-        StartupWorkflowState, effective_host, host_for_run_type, owner_followup_required,
-        plan_owner, runtime_evidence, startup_failure_is_retryable,
-        startup_failure_waits_for_dependency, startup_owner_outcome,
-        startup_service_fallback_refused,
+        StartupWorkflowState, host_for_run_type, owner_followup_required, plan_owner,
+        runtime_evidence, startup_failure_is_retryable, startup_failure_waits_for_dependency,
+        startup_owner_outcome, startup_service_fallback_refused,
     },
 };
 use crate::{
     actor_v2::endpoint::ExecutionHost,
     client::{
         convergence::ConvergenceHealth,
-        core_lifecycle::{ownership, ports::CoreLifecyclePort, status::CoreStatusSnapshot},
+        core_lifecycle::{
+            effective_host, ownership, ports::CoreLifecyclePort, status::CoreStatusSnapshot,
+        },
     },
 };
 use chimera_config::application::ChimeraAppConfig;
@@ -102,7 +103,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
             return StartupReport {
                 operation_id,
                 observation: Some(StartupObservation {
-                    desired: effective_host(app.enable_service_mode, None, initial_owner),
+                    desired: effective_host(&app, None, initial_owner),
                     service: None,
                     runtime,
                 }),
@@ -116,7 +117,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
             return StartupReport {
                 operation_id,
                 observation: Some(StartupObservation {
-                    desired: effective_host(app.enable_service_mode, None, initial_owner),
+                    desired: effective_host(&app, None, initial_owner),
                     service: None,
                     runtime,
                 }),
@@ -141,11 +142,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
                 return self.startup_owner_failure_report(
                     operation_id,
                     StartupObservation {
-                        desired: effective_host(
-                            app.enable_service_mode,
-                            service.phase().readiness(),
-                            initial_owner,
-                        ),
+                        desired: effective_host(&app, service.phase().readiness(), initial_owner),
                         service: Some(service),
                         runtime,
                     },
@@ -159,11 +156,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
                 return StartupReport {
                     operation_id,
                     observation: Some(StartupObservation {
-                        desired: effective_host(
-                            app.enable_service_mode,
-                            service.phase().readiness(),
-                            initial_owner,
-                        ),
+                        desired: effective_host(&app, service.phase().readiness(), initial_owner),
                         service: Some(service),
                         runtime: None,
                     }),

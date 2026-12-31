@@ -375,7 +375,9 @@ impl ReconcilerStatus {
             Conclusion::Waiting {
                 cause: cause.clone(),
             }
-        } else if let LegacyApplyVerdict::Refused(cause) = &verdict {
+        } else if let LegacyApplyVerdict::Refused(cause) | LegacyApplyVerdict::Blocked(cause) =
+            &verdict
+        {
             Conclusion::NotInEffect {
                 cause: cause.clone(),
             }

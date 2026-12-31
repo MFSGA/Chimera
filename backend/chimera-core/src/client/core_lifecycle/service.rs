@@ -49,7 +49,7 @@ pub async fn report_service_endpoint_down(
         tracing::warn!(%error, "Service endpoint recovery attempt failed");
         return Err(error.into());
     }
-    Ok(true)
+    Ok(!shutdown.is_cancelled())
 }
 
 use super::{executor::LifecycleHost, ports::ServiceTransitionLease, status::RunType};

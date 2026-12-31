@@ -15,35 +15,56 @@ pub async fn replace_binary(
 ) -> anyhow::Result<()> {
     let desired_core = host.application_config().core;
 
-    // The selected core is desired state, not proof of what is currently
-    // running. A confirmed live receipt identifies the active executable
-    // even when an older host omits its applied-kind field. If the host is
-    // running but cannot provide that proof, stop conservatively before
-    // replacing a binary that may be in use.
-    let active_receipt = match host.core().active_runtime_receipt().await {
-        Ok(receipt) => receipt,
-        Err(error) => {
-            tracing::warn!(
-                %error,
-                "could not verify the active core before binary replacement; treating its identity as unknown"
-            );
-            None
-        }
+    let receipt = host.core().last_confirmed_runtime_receipt();
+    let (not_proven_stopped, active_kind) = if let Some(status) =
+        host.core().refresh_status().await.map_err(|error| {
+            std::sync::Arc::new(
+                chimera_contracts::runtime_error::RuntimeError::RefreshStatus {
+                    failure: crate::client::runtime_error::core_failure(error),
+                },
+            )
+        })? {
+        let observed = crate::client::runtime_recovery::ObservedRuntime::from_status(&status);
+        let applied_kind = observed.applied_kind.or_else(|| {
+            receipt.as_deref().and_then(|receipt| {
+                crate::client::runtime_recovery::confirmed_apply_kind(receipt, &observed)
+            })
+        });
+        let not_proven_stopped = !matches!(
+            observed.state,
+            Some(chimera_ipc::api::status::CoreStateDetail::Stopped { .. })
+        );
+        (not_proven_stopped, applied_kind)
+    } else {
+        // The direct endpoint cannot provide a router snapshot.
+        // The selected core is desired state, not proof of what is currently
+        // running. A confirmed live receipt identifies the active executable
+        // even when an older host omits its applied-kind field. If the host is
+        // running but cannot provide that proof, stop conservatively before
+        // replacing a binary that may be in use.
+        let active_receipt = match host.core().active_runtime_receipt().await {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "could not verify the active core before binary replacement; treating its identity as unknown"
+                );
+                None
+            }
+        };
+        let status = host.core().status().await?;
+        // Service status failures are projected to Stopped with timestamp 0;
+        // that compatibility value is unknown, not proof that the process exited.
+        let not_proven_stopped = active_receipt.is_some()
+            || status.state_changed_at == 0
+            || !matches!(status.state, CoreState::Stopped(_));
+        (
+            not_proven_stopped,
+            active_receipt.map(|receipt| receipt.core_spec.kind),
+        )
     };
-    let status = host.core().status().await?;
-    // Service status failures are projected to Stopped with timestamp 0;
-    // that compatibility value is unknown, not proof that the process exited.
-    let not_proven_stopped = active_receipt.is_some()
-        || status.state_changed_at == 0
-        || !matches!(status.state, CoreState::Stopped(_));
     let target_kind = core_kind(artifact.target);
-    let active_kind = active_receipt.map(|receipt| receipt.core_spec.kind);
-    let (needs_stop, restart) = binary_replacement(
-        not_proven_stopped,
-        active_kind,
-        target_kind,
-        desired_core == artifact.target,
-    );
+    let (needs_stop, restart) = binary_replacement(not_proven_stopped, active_kind, target_kind);
 
     if let Some(managed) = &artifact.managed {
         let super::ports::ManagedInstall {
@@ -156,14 +177,23 @@ pub async fn replace_binary(
             // Meow-specific or unsupported release contents.
             companion: None,
         };
-        host.installer().install(&request).await?;
+        host.installer().install(&request).await.map_err(|source| {
+            std::sync::Arc::new(
+                chimera_contracts::runtime_error::RuntimeError::InstallCoreBinary { source },
+            )
+        })?;
     }
     if restart == RestartIntent::Owed {
         host.progress().lock().binary_restart = true;
         artifact.progress.restarting();
-        host.reconcile_with_trigger(operation_id, Trigger::BinaryReplaced { restart: true })
-            .await?;
+    } else if desired_core != artifact.target
+        || host.progress().lock().run != Some(crate::client::reconciler::plan::RunIntent::Running)
+    {
+        return Ok(());
     }
+    // A previously missing selected executable can now satisfy a pending start.
+    host.reconcile_with_trigger(operation_id, Trigger::BinaryReplaced { restart: true })
+        .await?;
     Ok(())
 }
 

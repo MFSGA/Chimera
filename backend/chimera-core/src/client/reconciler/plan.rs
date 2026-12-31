@@ -21,6 +21,29 @@ pub use chimera_contracts::runtime_error::RuntimeError;
 /// Do not invent a kind for unrelated failures: they retain their exact
 /// diagnostic reason as ConfigurationNotInEffect until a domain type exists.
 pub fn runtime_apply_error(error: &anyhow::Error, uncertain: bool) -> RuntimeError {
+    if let Some(typed) = error.downcast_ref::<RuntimeError>() {
+        match typed {
+            RuntimeError::ApplyRuntime {
+                candidate_snapshot_id,
+                failure,
+            } => {
+                return RuntimeError::ApplyRuntime {
+                    candidate_snapshot_id: candidate_snapshot_id.clone(),
+                    failure: failure.clone(),
+                };
+            }
+            RuntimeError::SubmissionUnobserved {
+                candidate_snapshot_id,
+                failure,
+            } => {
+                return RuntimeError::SubmissionUnobserved {
+                    candidate_snapshot_id: candidate_snapshot_id.clone(),
+                    failure: failure.clone(),
+                };
+            }
+            _ => {}
+        }
+    }
     let cause = if let Some(core_error) = error.downcast_ref::<CoreError>() {
         let failure = core_failure(core_error.clone());
         if uncertain {
@@ -56,12 +79,7 @@ pub fn runtime_apply_error(error: &anyhow::Error, uncertain: bool) -> RuntimeErr
     }
 }
 
-/// The single Reconciler's proof, distinct from a requested host.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ownership {
-    Unproven,
-    Established { host: ExecutionHost },
-}
+pub use crate::client::core_lifecycle::Ownership;
 
 /// Whether the sampled committed configuration is active or why it is not.
 #[derive(Clone, Debug)]
@@ -145,6 +163,8 @@ impl Trigger {
 pub enum AttemptOutcome {
     Applied,
     Refused(Arc<RuntimeError>),
+    /// Retain host restrictions after the original error has been returned.
+    Blocked(Arc<RuntimeError>),
     Unknown(Arc<RuntimeError>),
 }
 #[derive(Debug, Clone)]
@@ -184,9 +204,35 @@ pub enum Step {
     Apply,
 }
 
+/// Execution policy refusals apply to the requested host. A local retry would hide them.
+pub(super) fn blocks_fallback(error: &RuntimeError) -> bool {
+    use chimera_core_manager::CoreErrorKind;
+    match error {
+        RuntimeError::ResolveCoreBinary { .. } | RuntimeError::InstallCoreBinary { .. } => true,
+        RuntimeError::ApplyRuntime { failure, .. }
+        | RuntimeError::SubmissionUnobserved { failure, .. } => matches!(
+            failure.kind,
+            Some(
+                CoreErrorKind::CoreNotIngested
+                    | CoreErrorKind::BinaryHashMismatch
+                    | CoreErrorKind::IngestRejected
+                    | CoreErrorKind::UnknownBuild
+                    | CoreErrorKind::TooOld
+                    | CoreErrorKind::TooNew
+                    | CoreErrorKind::Busy
+                    | CoreErrorKind::UnsupportedSlot
+            )
+        ),
+        _ => false,
+    }
+}
+
 fn waiting(reason: String) -> Step {
     Step::Idle(Conclusion::Waiting {
-        cause: Arc::new(RuntimeError::new(reason)),
+        cause: Arc::new(RuntimeError::ConfigurationNotInEffect {
+            reason,
+            candidate_snapshot_id: None,
+        }),
     })
 }
 
@@ -239,20 +285,29 @@ pub fn plan(facts: &Facts) -> Step {
     let failed = matches!(facts.core, CoreFact::Stopped { failed: true });
     if facts.owner == ExecutionHost::Service
         && matches!(facts.core, CoreFact::Stopped { .. })
-        && previous
-            .is_some_and(|attempt| matches!(attempt.outcome, AttemptOutcome::Refused(_)) || failed)
+        && previous.is_some_and(|attempt| match &attempt.outcome {
+            AttemptOutcome::Blocked(_) => false,
+            AttemptOutcome::Refused(cause) => !blocks_fallback(cause),
+            _ => failed,
+        })
     {
         return Step::FallBackToLocal;
     }
     if let Some(attempt) = previous
         && !facts.trigger.forced()
-        && (matches!(attempt.outcome, AttemptOutcome::Refused(_)) || failed)
+        && (matches!(
+            attempt.outcome,
+            AttemptOutcome::Refused(_) | AttemptOutcome::Blocked(_)
+        ) || failed)
     {
         let cause = match &attempt.outcome {
-            AttemptOutcome::Refused(cause) | AttemptOutcome::Unknown(cause) => cause.clone(),
-            AttemptOutcome::Applied => Arc::new(RuntimeError::new(
-                "the core stopped with a failure for this target",
-            )),
+            AttemptOutcome::Refused(cause)
+            | AttemptOutcome::Blocked(cause)
+            | AttemptOutcome::Unknown(cause) => cause.clone(),
+            AttemptOutcome::Applied => Arc::new(RuntimeError::ConfigurationNotInEffect {
+                reason: "the core stopped with a failure for this target".to_owned(),
+                candidate_snapshot_id: None,
+            }),
         };
         return Step::Idle(Conclusion::NotInEffect { cause });
     }
@@ -791,6 +846,29 @@ mod tests {
         for (facts, expected) in cases {
             assert_eq!(step_label(plan(&facts)), expected);
         }
+    }
+
+    #[test]
+    fn a_missing_service_record_cannot_trigger_a_local_start() {
+        let mut f = facts();
+        f.owner = ExecutionHost::Service;
+        f.desired_host = f.owner;
+        f.ownership = Ownership::Established { host: f.owner };
+        let error = chimera_core_manager::CoreError::new(
+            chimera_core_manager::CoreErrorKind::CoreNotIngested,
+            "missing",
+            false,
+        );
+        let cause = Arc::new(RuntimeError::ApplyRuntime {
+            failure: crate::client::runtime_error::core_failure(error),
+            candidate_snapshot_id: None,
+        });
+        f.attempt = Some(Attempt {
+            target: f.target.clone(),
+            host: f.owner,
+            outcome: AttemptOutcome::Refused(cause),
+        });
+        assert_eq!(step_label(plan(&f)), "NotInEffect");
     }
 
     #[test]

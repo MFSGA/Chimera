@@ -72,7 +72,10 @@ pub struct StartupObservation {
 }
 
 pub fn cause(reason: String) -> Arc<RuntimeError> {
-    Arc::new(RuntimeError::new(reason))
+    Arc::new(RuntimeError::ConfigurationNotInEffect {
+        reason,
+        candidate_snapshot_id: None,
+    })
 }
 
 /// Ref workflow::execute routes Start/Retry and notifications into converge.

@@ -649,3 +649,22 @@ Baseline `14b32ed567f3f9768c01167e67f9758da279625b`, Service `2845e42759fa374d01
 - In `ipc/system/core.rs`, follow the shared update command into `download_core_update` before acquiring the product mirror lock. The old product manifest remains for Chimera Client stable and Alpha until signed catalog support exists for both. The stable product still reads the legacy clash_rs template key only for older product manifests. Shared cores have no product URL fallback.
 
 Acceptance checks cover actor observations, reconciler failures, configuration scope and impact, linked command schemas, sensitive reads, HTTP and desktop event filtering, six localized templates, binding generation and both interface and UI type checks. No real desktop, OS notification, privileged Service, live download or multi-platform E2E validation. Roll back by reverting the signed batches in reverse order. No new on-disk history or migration is required.
+
+### Guard, network policy, Activity views and core recovery
+
+L2, starting at `53eeaa8a`, pinned ref `14b32ed567f3f9768c01167e67f9758da279625b`, runtime `2845e42759fa374d0177e663f25849051dc8c9cc`. The maintainer approved configured network automation and its RPC surface. No new default rule, host network change during verification, Service deployment, release or history rewrite. Accept when these paths share the application state, preserve explicit stop and service refusal across retries, and both desktop shells can consume Activity through the shared interface.
+
+- Map nyanpasu-core to chimera-core and retain Tauri setup injection. SystemProxyArgs routes guard_tick and refresh_guard outcomes to Activity. Preserve existing restore retry and stale-action handling while the local actor owns restoration.
+- Client::spawn_network_automation uses the desktop NetdevNetworkEnvironment. Hosts without observation reject enabling rules. Keep ConfigCaptureSwitches on the existing shared capture transaction via a weak client handle until the native capture ports converge. This avoids retaining the client or issuing a second OS write. The new status, apply and Wi-Fi permission commands are desktop only. Authorized settings changes can activate saved rules.
+- Map frontend/nyanpasu to frontend/chimera and query to interface. Use the existing call_rpc transport and event stream until bindings converge. Share Activity hydration, history, notifications and task controls with the legacy floating entry. Scope provider actions to the active profile. Use existing logs and updates routes pending filtered log navigation and a sync page. Sync has no navigation action. No mobile shell port.
+- Map client/core_lifecycle and client/reconciler in place. Prefer one refreshed status projection for replacement. Keep the older direct port read path until all adapters supply projections. Carry typed failures or a blocked verdict across the current mailbox so subsequent planning cannot silently fall back locally. Independent review prompted separate stopped and pending-start replacement cases and a refusal replan check. The complete upstream workflow and actor ownership migration remains open.
+
+Local evidence (fixtures and unit checks only)
+
+- cargo test --offline --locked -p chimera-core --lib -- system_proxy::tests::guard (6)
+- cargo test --locked --offline --no-fail-fast -p chimera-core -p chimera-rpc -p chimera --lib -- network_automation:: enabled_policy_reaches invalid_network_policy shared_rpc_configuration_respects linked_declarations shared_command_schemas (27)
+- cargo check --offline --locked -p chimera --all-features --tests
+- cargo test --locked --offline --no-fail-fast -p chimera-core -p chimera --lib -- a_missing_service_record startup_service_fallback_requires forced_triggers_preserve triggers_only_force ref_recovery_budget replacement_stops_an_unknown confirmed_apply_names binary_replacement_respects_explicit_stop binary_replacement_retries_pending_start service_policy_failure_survives refused_os_core_copy_keeps service_readiness_does_not_restart stop_core_intent_persists idle_conclusions_settle (14)
+- pnpm typecheck:interface, pnpm exec tsc -p frontend/chimera/tsconfig.json --noEmit, pnpm lint:frontend-boundaries. Vitest providers-batch and providers-detail browser fixtures (42), activity-reducer and batch-activity (6).
+
+No live policy, TUN, notifications, real desktop interaction, elevated installation or cross-platform E2E verified. Disable configured rules before downgrade and revert these signed batches in reverse order.

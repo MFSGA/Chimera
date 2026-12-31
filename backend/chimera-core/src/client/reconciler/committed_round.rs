@@ -5,7 +5,7 @@
 use super::{
     attempt::{CommittedTargetAdvanced, OwnershipTransitionPending, PlannedTargetRefused},
     decision::{same_core_status, service_prepared_owner_proven, stable_owner_facts},
-    plan::{Conclusion, Step, Trigger},
+    plan::{AttemptOutcome, Conclusion, Step, Trigger},
     service_evidence::ServiceEvidence as ObservedServiceEvidence,
     startup::CommittedRound,
     startup_executor::StartupHost,
@@ -206,6 +206,12 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
                 )));
             }
         }
+        let blocked = previous
+            .as_ref()
+            .and_then(|attempt| match &attempt.outcome {
+                AttemptOutcome::Blocked(cause) => Some(cause.clone()),
+                _ => None,
+            });
         let step = crate::client::reconciler::decision::plan_committed_target(
             target,
             host,
@@ -266,7 +272,7 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
             Step::Owner(plan) => Ok(CommittedRound::Settled(Err(
                 crate::client::reconciler::attempt::OwnershipTransitionPending::owner(plan).into(),
             ))),
-            Step::Idle(conclusion) => Ok(settled_idle(conclusion)),
+            Step::Idle(conclusion) => Ok(settled_idle(conclusion, blocked.as_ref())),
             Step::Stop { intent: true } => Ok(CommittedRound::Settled(Err(
                 OwnershipTransitionPending::waiting(
                     "an explicit Stop decision cannot authorize a committed Runtime Apply",
@@ -346,10 +352,17 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
 /// Ref's Step::Idle settles the current round without a Core submission.
 /// Keep the typed refusal cause; unsupported terminal states of a Running
 /// committed round cannot be treated as Apply or legacy admission.
-fn settled_idle(conclusion: Conclusion) -> CommittedRound {
+fn settled_idle(
+    conclusion: Conclusion,
+    blocked: Option<&std::sync::Arc<chimera_contracts::runtime_error::RuntimeError>>,
+) -> CommittedRound {
     let result = match conclusion {
         Conclusion::Converged => Ok(()),
-        Conclusion::NotInEffect { cause } => Err(PlannedTargetRefused { cause }.into()),
+        Conclusion::NotInEffect { cause } => Err(PlannedTargetRefused {
+            blocked: blocked.is_some_and(|original| std::sync::Arc::ptr_eq(original, &cause)),
+            cause,
+        }
+        .into()),
         Conclusion::Waiting { cause } => {
             Err(OwnershipTransitionPending::waiting(cause.to_string()).into())
         }
@@ -379,16 +392,22 @@ mod tests {
     fn idle_conclusions_settle_without_admitting_another_core_operation() {
         let cause = Arc::new(RuntimeError::new("committed target was refused"));
         assert!(matches!(
-            settled_idle(Conclusion::Converged),
+            settled_idle(Conclusion::Converged, None),
             CommittedRound::Settled(Ok(()))
         ));
-        let CommittedRound::Settled(Err(error)) = settled_idle(Conclusion::NotInEffect {
-            cause: cause.clone(),
-        }) else {
+        let CommittedRound::Settled(Err(error)) = settled_idle(
+            Conclusion::NotInEffect {
+                cause: cause.clone(),
+            },
+            Some(&cause),
+        ) else {
             panic!("a refusal must settle without admission");
         };
         let refusal = error.downcast_ref::<PlannedTargetRefused>().unwrap();
         assert!(Arc::ptr_eq(&refusal.cause, &cause));
+        assert!(!super::super::attempt::permits_local_fallback(
+            &error, false
+        ));
         for conclusion in [
             Conclusion::Waiting {
                 cause: cause.clone(),
@@ -399,7 +418,7 @@ mod tests {
             Conclusion::Inactive,
             Conclusion::Closed,
         ] {
-            let CommittedRound::Settled(Err(error)) = settled_idle(conclusion) else {
+            let CommittedRound::Settled(Err(error)) = settled_idle(conclusion, None) else {
                 panic!("a nonconverged idle step cannot admit a Core operation");
             };
             let pending = error.downcast_ref::<OwnershipTransitionPending>().unwrap();
