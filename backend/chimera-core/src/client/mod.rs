@@ -203,7 +203,7 @@ pub struct ClientParts {
     pub configuration_mutations: Option<Arc<dyn configuration_mutations::ConfigurationMutations>>,
     pub window: Option<Arc<dyn hotkey::ports::WindowControl>>,
     pub effects: Option<effects::actor::EffectsClient>,
-    pub reconciler: Option<Arc<dyn reconciler::facade::RuntimeReconciler>>,
+    pub reconciler: Option<Arc<reconciler::facade::Handle>>,
     pub script_storage: Option<Arc<crate::script_storage::ScriptStorage>>,
     pub runtime_build: Option<Arc<runtime_build::RuntimeBuildService>>,
     pub profile_fs: Arc<dyn crate::state::profiles::ports::ProfileFsPort>,
@@ -313,7 +313,7 @@ impl Drop for ChimeraClientInner {
 struct CoreInstaller {
     updates: AppUpdateClient,
     versions: Arc<dyn chimera_contracts::core_version::CoreVersionReader>,
-    runtime: Arc<dyn reconciler::facade::RuntimeReconciler>,
+    runtime: Arc<reconciler::facade::Handle>,
     installer: Arc<dyn chimera_contracts::core_install::managed::BinaryInstaller>,
 }
 #[async_trait::async_trait]
@@ -353,7 +353,7 @@ impl ChimeraClient {
         F: FnOnce(ApplicationClient, ClashConfigClient, profiles::ProfilesClient) -> Fut,
         Fut: std::future::Future<
                 Output = Result<(
-                    Arc<dyn reconciler::facade::RuntimeReconciler>,
+                    Arc<reconciler::facade::Handle>,
                     Arc<dyn crate::state::mutation::ports::RuntimeGate>,
                     T,
                 )>,
@@ -854,7 +854,7 @@ impl ChimeraClient {
         &self.inner.reconciler
     }
 
-    pub fn reconciler(&self) -> Option<&Arc<dyn reconciler::facade::RuntimeReconciler>> {
+    pub fn reconciler(&self) -> Option<&Arc<reconciler::facade::Handle>> {
         self.inner.reconciler.lifecycle()
     }
 
@@ -1024,10 +1024,7 @@ impl ChimeraClient {
     }
 
     #[cfg(feature = "test-support")]
-    pub fn test_set_reconciler(
-        &mut self,
-        reconciler: Arc<dyn reconciler::facade::RuntimeReconciler>,
-    ) {
+    pub fn test_set_reconciler(&mut self, reconciler: Arc<reconciler::facade::Handle>) {
         Arc::get_mut(&mut self.inner)
             .expect("one shared fixture owner")
             .reconciler

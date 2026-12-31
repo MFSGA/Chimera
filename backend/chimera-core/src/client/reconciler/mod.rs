@@ -124,30 +124,24 @@ fn refuse(command: Command, error: &anyhow::Error) {
 /// Existing lifecycle commands still cross the desktop transition port.
 pub struct RuntimeReconcilerClient(Arc<ClientInner>);
 struct ClientInner {
-    runtime: Option<super::runtime::RuntimeSnapshotStore>,
-    reconciler: Option<watch::Receiver<ReconcilerStatus>>,
     handoff: Arc<tokio::sync::RwLock<()>>,
     core_port: Arc<dyn super::CoreLifecyclePort>,
     core: Option<CoreClient>,
     service_status: watch::Receiver<ServiceHostStatus>,
     _service: ServiceClient,
-    lifecycle: Option<Arc<dyn facade::RuntimeReconciler>>,
+    lifecycle: Option<Arc<facade::Handle>>,
 }
 impl RuntimeReconcilerClient {
     pub(super) fn new(
         core_port: Arc<dyn super::CoreLifecyclePort>,
         core: Option<CoreClient>,
         service: ServiceClient,
-        lifecycle: Option<Arc<dyn facade::RuntimeReconciler>>,
+        lifecycle: Option<Arc<facade::Handle>>,
     ) -> Self {
         Self(Arc::new(ClientInner {
-            runtime: lifecycle.as_ref().and_then(|owner| owner.snapshot_store()),
-            reconciler: lifecycle
-                .as_ref()
-                .and_then(|owner| owner.subscribe_reconciler()),
             handoff: lifecycle
                 .as_ref()
-                .map(|runtime| runtime.handoff())
+                .map(|owner| owner.handoff())
                 .unwrap_or_default(),
             core_port,
             core,
@@ -156,15 +150,13 @@ impl RuntimeReconcilerClient {
             lifecycle,
         }))
     }
-    pub(super) fn lifecycle(&self) -> Option<&Arc<dyn facade::RuntimeReconciler>> {
+    pub(super) fn lifecycle(&self) -> Option<&Arc<facade::Handle>> {
         self.0.lifecycle.as_ref()
     }
     #[cfg(feature = "test-support")]
-    pub(super) fn replace_lifecycle(&mut self, lifecycle: Arc<dyn facade::RuntimeReconciler>) {
+    pub(super) fn replace_lifecycle(&mut self, lifecycle: Arc<facade::Handle>) {
         let inner = Arc::get_mut(&mut self.0).expect("one fixture owner");
         inner.handoff = lifecycle.handoff();
-        inner.runtime = lifecycle.snapshot_store();
-        inner.reconciler = lifecycle.subscribe_reconciler();
         inner.lifecycle = Some(lifecycle);
     }
     #[cfg(feature = "test-support")]
@@ -211,7 +203,7 @@ impl RuntimeReconcilerClient {
     pub fn service_events(&self) -> watch::Receiver<ServiceHostStatus> {
         self.0.service_status.clone()
     }
-    fn commands(&self) -> anyhow::Result<&dyn facade::RuntimeReconciler> {
+    fn commands(&self) -> anyhow::Result<&facade::Handle> {
         self.0
             .lifecycle
             .as_deref()
@@ -251,26 +243,27 @@ impl RuntimeReconcilerClient {
     }
 
     pub(super) fn snapshot_store(&self) -> Option<super::runtime::RuntimeSnapshotStore> {
-        self.0.runtime.clone()
+        #[cfg(feature = "test-support")]
+        return self.lifecycle()?.snapshot_store();
+        #[cfg(not(feature = "test-support"))]
+        self.lifecycle()?.snapshot_store().cloned()
     }
 
     pub fn runtime(&self) -> super::runtime::RuntimeReadView {
-        self.0
-            .runtime
-            .as_ref()
-            .map(|store| store.read())
+        self.lifecycle()
+            .map(|owner| owner.runtime())
             .unwrap_or_default()
     }
 
     pub fn subscribe_reconciler(&self) -> Option<watch::Receiver<ReconcilerStatus>> {
-        self.0.reconciler.clone()
+        #[cfg(feature = "test-support")]
+        return self.lifecycle()?.subscribe_reconciler();
+        #[cfg(not(feature = "test-support"))]
+        Some(self.lifecycle()?.subscribe_reconciler())
     }
 
     pub(super) fn reconciler_status(&self) -> anyhow::Result<ReconcilerStatus> {
-        match &self.0.reconciler {
-            Some(status) => Ok(status.borrow().clone()),
-            None => Ok(self.commands()?.reconciler_status()),
-        }
+        Ok(self.commands()?.reconciler_status())
     }
 
     pub(super) async fn settled(

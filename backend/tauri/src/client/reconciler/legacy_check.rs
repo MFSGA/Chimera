@@ -25,7 +25,7 @@ pub(crate) struct CandidateCheck {
     profile_content: crate::state::mutation::ProfileContentReader,
     profiles: StateSnapshot<Profiles>,
     profiles_dir: tempfile::TempDir,
-    lifecycle: std::sync::Arc<dyn chimera_core::client::reconciler::facade::RuntimeReconciler>,
+    lifecycle: std::sync::Arc<chimera_core::client::reconciler::facade::Handle>,
 }
 
 #[cfg(test)]
@@ -36,7 +36,7 @@ impl CandidateCheck {
         clash: super::super::clash_config::ClashConfigClient,
         profile_content: crate::state::mutation::ProfileContentReader,
         profiles: StateSnapshot<Profiles>,
-        lifecycle: std::sync::Arc<dyn chimera_core::client::reconciler::facade::RuntimeReconciler>,
+        lifecycle: std::sync::Arc<chimera_core::client::reconciler::facade::Handle>,
     ) -> Self {
         Self {
             core,

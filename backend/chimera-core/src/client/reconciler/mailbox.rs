@@ -8,7 +8,6 @@ use super::{
     plan::{RunIntent, Trigger},
     workflow::RuntimeReconcilerState,
 };
-use parking_lot::Mutex;
 use ractor::{ActorRef, Message, RpcReplyPort};
 use std::{
     collections::VecDeque,
@@ -146,7 +145,7 @@ pub enum ShutdownAdmission {
 pub struct Mailbox<C> {
     pub active: Option<ActiveOperation>,
     pub pending: VecDeque<Request<C>>,
-    pub status: Arc<Mutex<CoreLifecycleStatus>>,
+    pub status: tokio::sync::watch::Sender<CoreLifecycleStatus>,
     pub uncertain: bool,
     pub startup_owner_unproven: bool,
     pub startup_owner_unproven_shared: Arc<AtomicBool>,
@@ -157,7 +156,7 @@ pub struct Mailbox<C> {
 
 impl<C> Mailbox<C> {
     pub fn new(
-        status: Arc<Mutex<CoreLifecycleStatus>>,
+        status: tokio::sync::watch::Sender<CoreLifecycleStatus>,
         startup_owner_unproven_shared: Arc<AtomicBool>,
     ) -> Self {
         Self {
@@ -342,17 +341,18 @@ impl<C> Mailbox<C> {
     }
 
     pub fn mark_worker_lost(&mut self) {
+        self.shutting_down = true;
         self.uncertain = true;
         self.startup_owner_unproven_shared
             .store(true, Ordering::Release);
-        let mut status = self.status.lock();
-        status.active = None;
-        status.uncertain = true;
-        status.shutting_down = true;
+        self.status.send_modify(|status| {
+            status.active = None;
+            status.uncertain = true;
+            status.shutting_down = true;
+        });
     }
 
-    pub fn publish(&self) {
-        let mut status = self.status.lock();
+    fn project_status(&self, status: &mut CoreLifecycleStatus) {
         status.active = self.active.as_ref().map(|operation| operation.response.id);
         status.queued = self
             .pending
@@ -364,9 +364,14 @@ impl<C> Mailbox<C> {
         status.shutting_down = self.shutting_down;
     }
 
+    pub fn publish(&self) {
+        self.status
+            .send_modify(|status| self.project_status(status));
+    }
+
     pub fn settle(&self, response: Response, result: anyhow::Result<()>) {
-        {
-            let mut status = self.status.lock();
+        self.status.send_modify(|status| {
+            self.project_status(status);
             if status.completed.len() == COMPLETED_LIMIT {
                 status.completed.remove(0);
             }
@@ -374,7 +379,7 @@ impl<C> Mailbox<C> {
                 id: response.id,
                 error: result.as_ref().err().map(ToString::to_string),
             });
-        }
+        });
         if let Some(reply) = response.reply {
             let _ = reply.send(result);
         } else if let Err(error) = result {
@@ -503,7 +508,7 @@ mod tests {
     use super::*;
     fn mailbox() -> Mailbox<RequestKind> {
         Mailbox::new(
-            Arc::new(Mutex::new(CoreLifecycleStatus::default())),
+            tokio::sync::watch::channel(CoreLifecycleStatus::default()).0,
             Arc::new(AtomicBool::new(false)),
         )
     }
@@ -599,7 +604,7 @@ mod tests {
         );
         m.publish();
         assert_eq!(
-            m.status.lock().queued,
+            m.status.borrow().queued,
             [test_operation_id(2), test_operation_id(4)]
         );
         assert_eq!(
@@ -610,6 +615,22 @@ mod tests {
             m.take_next(|| RequestKind::Other).unwrap().response.id,
             test_operation_id(4)
         );
+    }
+
+    #[test]
+    fn completion_publishes_the_remaining_queue_in_the_same_snapshot() {
+        let mut m = mailbox();
+        m.pending.push_back(request(1, RequestKind::Other));
+        m.pending.push_back(request(2, RequestKind::Other));
+        m.publish();
+        let mut updates = m.status.subscribe();
+        let next = m.take_next(|| RequestKind::Other).unwrap();
+        m.settle(next.response, Ok(()));
+        assert!(updates.has_changed().unwrap());
+        let status = updates.borrow_and_update();
+        assert_eq!(status.completed[0].id, test_operation_id(1));
+        assert_eq!(status.queued, [test_operation_id(2)]);
+        assert!(status.active.is_none());
     }
 
     #[test]
@@ -644,7 +665,7 @@ mod tests {
         assert!(
             matches!(m.shutdown_admission(), ShutdownAdmission::Replay(Some(reason)) if reason == "stop unconfirmed")
         );
-        let status = m.status.lock();
+        let status = m.status.borrow();
         assert_eq!(
             status.completed.iter().map(|r| r.id).collect::<Vec<_>>(),
             [test_operation_id(3), test_operation_id(2)]
@@ -698,10 +719,10 @@ mod tests {
                 Ok(()),
             );
         }
-        assert_eq!(m.status.lock().completed.len(), COMPLETED_LIMIT);
-        assert_eq!(m.status.lock().completed[0].id, test_operation_id(3));
+        assert_eq!(m.status.borrow().completed.len(), COMPLETED_LIMIT);
+        assert_eq!(m.status.borrow().completed[0].id, test_operation_id(3));
         m.mark_worker_lost();
-        let status = m.status.lock();
+        let status = m.status.borrow();
         assert!(status.uncertain && status.shutting_down);
         assert!(status.active.is_none());
         assert_eq!(status.completed.len(), COMPLETED_LIMIT);

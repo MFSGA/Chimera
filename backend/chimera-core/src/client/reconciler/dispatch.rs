@@ -622,11 +622,10 @@ pub fn apply_pending_startup_retry_lease_failures(
 mod tests {
     use super::super::mailbox::{CoreLifecycleStatus, MAX_PENDING};
     use super::*;
-    use parking_lot::Mutex;
 
     fn mailbox() -> Mailbox<Command<()>> {
         Mailbox::new(
-            Arc::new(Mutex::new(CoreLifecycleStatus::default())),
+            tokio::sync::watch::channel(CoreLifecycleStatus::default()).0,
             Arc::new(AtomicBool::new(false)),
         )
     }
@@ -757,7 +756,7 @@ mod tests {
             ),
             RequestAdmission::Accepted
         ));
-        let status = mailbox.status.lock();
+        let status = mailbox.status.borrow();
         assert_eq!(status.completed.len(), 2);
         assert!(
             status
@@ -786,8 +785,8 @@ mod tests {
             RoundAdmission::Skipped
         ));
         assert!(mailbox.active.is_none());
-        assert_eq!(mailbox.status.lock().completed.len(), 1);
-        assert!(mailbox.status.lock().completed[0].error.is_none());
+        assert_eq!(mailbox.status.borrow().completed.len(), 1);
+        assert!(mailbox.status.borrow().completed[0].error.is_none());
     }
 
     #[test]

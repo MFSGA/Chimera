@@ -174,7 +174,7 @@ pub enum Message<W, P> {
 pub struct ActorClient<W, P> {
     pub handoff: Arc<tokio::sync::RwLock<()>>,
     pub actor_ref: ActorRef<Message<W, P>>,
-    pub status: Arc<parking_lot::Mutex<CoreLifecycleStatus>>,
+    pub status: tokio::sync::watch::Receiver<CoreLifecycleStatus>,
     pub reconciler: tokio::sync::watch::Receiver<ReconcilerStatus>,
     pub service_status: tokio::sync::watch::Receiver<ServiceHostStatus>,
     pub service: Arc<dyn ServiceLifecyclePort>,
@@ -238,7 +238,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
         let service_status_rx = service_status.subscribe();
         let startup_owner_unproven_signal = startup_owner_unproven.clone();
         let startup_recovery_pending = Arc::new(AtomicBool::new(false));
-        let status = Arc::new(parking_lot::Mutex::new(CoreLifecycleStatus::default()));
+        let (status_tx, status) = tokio::sync::watch::channel(CoreLifecycleStatus::default());
         let (reconciler_tx, reconciler) = tokio::sync::watch::channel(ReconcilerStatus::default());
         let (actor_ref, _handle) = Actor::spawn(
             None,
@@ -253,7 +253,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
                 reconciler: reconciler_tx,
                 workflow,
                 host,
-                status: status.clone(),
+                status: status_tx,
                 service_status,
                 service: service.clone(),
                 source_authority: source_authority.clone(),
@@ -337,7 +337,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
     }
 
     pub async fn execute(&self, command: Command<P>) -> anyhow::Result<()> {
-        self.call_as(Self::operation_id(&command), command).await
+        self.submit_as(Self::operation_id(&command), command).await
     }
     pub async fn install_candidate_gate(
         &self,
@@ -390,7 +390,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
             super::plan::RunIntent::Running => (Command::StartCore, "Converged"),
             super::plan::RunIntent::Stopped => (Command::StopCore, "Inactive"),
         };
-        self.call_as(id, command).await?;
+        self.submit_as(id, command).await?;
         let status = self.reconciler_status();
         let Some(record) = status.recent.iter().find(|round| round.operation_id == id) else {
             anyhow::bail!("core lifecycle operation {id} has no terminal observation")
@@ -405,7 +405,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         Ok(())
     }
 
-    pub(super) async fn call_as(
+    pub(super) async fn submit_as(
         &self,
         id: chimera_core_manager::OperationId,
         command: Command<P>,
@@ -597,8 +597,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
     }
 
     pub fn status(&self) -> CoreLifecycleStatus {
-        let Self { status, .. } = self;
-        status.lock().clone()
+        self.status.borrow().clone()
     }
 
     pub fn reconciler_status(&self) -> ReconcilerStatus {
@@ -869,7 +868,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
             .try_read_owned()
             .map_err(|_| chimera_contracts::core_compat::BlockReason::Busy)?;
         let transition = self.service.begin_transition().await?;
-        self.call_as(
+        self.submit_as(
             id,
             Command::Service {
                 _lease: Arc::new(_lease),
@@ -891,7 +890,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         id: chimera_core_manager::OperationId,
     ) -> anyhow::Result<Option<chimera_contracts::runtime::Degradation>> {
         let (reply, settled) = tokio::sync::oneshot::channel();
-        self.call_as(id, Command::InterruptConnections { reply })
+        self.submit_as(id, Command::InterruptConnections { reply })
             .await?;
         settled
             .await
@@ -916,11 +915,20 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
     }
 }
 
+#[cfg(not(feature = "test-support"))]
+impl super::composition::NativeReconcilerClient {
+    pub fn shared_handle(&self) -> Arc<super::facade::Handle> {
+        Arc::new(self.clone())
+    }
+}
+#[cfg(feature = "test-support")]
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 type NativeProxyHandle = crate::client::system_proxy::SystemProxyClient;
+#[cfg(feature = "test-support")]
 #[cfg(any(target_os = "android", target_os = "ios"))]
 type NativeProxyHandle = ();
 
+#[cfg(feature = "test-support")]
 impl<W: Send + 'static> ActorClient<W, NativeProxyHandle> {
     pub fn shared_handle(&self) -> Arc<dyn super::facade::RuntimeReconciler> {
         Arc::new(self.clone())

@@ -167,7 +167,7 @@ struct ChimeraClientInner {
 }
 
 impl ChimeraClientInner {
-    fn reconciler(&self) -> &Arc<dyn chimera_core::client::reconciler::facade::RuntimeReconciler> {
+    fn reconciler(&self) -> &Arc<chimera_core::client::reconciler::facade::Handle> {
         self.shared
             .reconciler()
             .expect("composed desktop client has a reconciler")

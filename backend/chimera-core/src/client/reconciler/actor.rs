@@ -50,7 +50,7 @@ pub struct RuntimeReconcilerArgs<W> {
     pub reconciler: tokio::sync::watch::Sender<ReconcilerStatus>,
     pub workflow: W,
     pub host: super::actor_state::HostHooks,
-    pub status: Arc<parking_lot::Mutex<CoreLifecycleStatus>>,
+    pub status: tokio::sync::watch::Sender<CoreLifecycleStatus>,
     pub service_status: ServiceHostWatch,
     pub service: Arc<dyn ServiceLifecyclePort>,
     pub source_authority:
