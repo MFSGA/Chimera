@@ -195,11 +195,7 @@ impl CandidateCheck {
         for (path, content) in candidate.staged {
             inputs.content.0.insert(path, Ok(content));
         }
-        let prepared = match self
-            .preparation
-            .prepare_inputs_with_policy(inputs, true)
-            .await
-        {
+        let prepared = match self.preparation.prepare_candidate_inputs(inputs).await {
             Ok(prepared) => prepared,
             Err(failure) => {
                 return Err(Arc::new(
@@ -292,7 +288,15 @@ impl CandidateCheck {
         inputs: super::inputs::RuntimeInputs,
     ) -> anyhow::Result<(PreparedRuntime, chimera_core_manager::CoreSpec)> {
         let target = inputs.checked_target_key()?;
-        let prepared = self.preparation.prepare_candidate_inputs(inputs).await?;
+        let prepared = match self.preparation.prepare_candidate_inputs(inputs).await {
+            Ok(prepared) => prepared,
+            Err(failure) => {
+                return Err(failure
+                    .keep(self.preparation.candidates(), None)
+                    .await
+                    .into());
+            }
+        };
         anyhow::ensure!(
             prepared.target.as_deref() == Some(target.as_str()),
             "Profile Try candidate target changed during preparation"
@@ -483,11 +487,13 @@ impl CandidateCheck {
             .preparation
             .capture_committed_inputs(app, clash)
             .await?;
-        Ok(self
-            .preparation
-            .prepare_candidate_inputs(candidate)
-            .await?
-            .intent)
+        match self.preparation.prepare_candidate_inputs(candidate).await {
+            Ok(prepared) => Ok(prepared.intent),
+            Err(failure) => Err(failure
+                .keep(self.preparation.candidates(), None)
+                .await
+                .into()),
+        }
     }
     /// Backward-compatible fixture API. Production consumes the full
     /// PreparedCandidate, rather than losing its selection/effect policy.

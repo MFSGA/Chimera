@@ -1319,3 +1319,19 @@ and workflow. Keep them only for injected actorless fixtures, which verify
 the old probe contract. Startup and endpoint recovery still observe actor
 generation and ownership. Static review and native and all-feature checks
 passed. Revert the batch to restore the optional watch fields.
+
+### RuntimePreparation and recovery evidence (L2)
+
+Copy ref reconciler/preparation.rs constructor group and capture through
+strict/committed preparation. Keep new private so from_session always
+installs the allocator of the Core store, shared even across restore.
+Allocation remains fallible on exhaustion. Return PrepareFailure with the
+candidate intact. The check, profile transaction and binary replacement
+owners keep evidence with the source where available. Use ref plan.rs
+blocks_fallback and workflow.rs reportable_candidates. No write to the
+active runtime on candidate refusal. Independent review found no blocker.
+Both desktop checks passed. Six offline locked chimera-core --lib tests
+passed for rejected_build_names_its_own_unpublished_candidate,
+real_builder_and_ref_preparation_share_bytes, committed_target_uses_one_core_owned,
+profile_tcc_try_prepares_one_strict, observer_ignores_repeated_probes and
+lifecycle_panic_preserves_recovery_evidence. No live Core or network tests.

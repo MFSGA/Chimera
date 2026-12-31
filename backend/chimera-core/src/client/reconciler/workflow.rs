@@ -11,7 +11,7 @@ use super::{
     attempt::CommittedTargetAdvanced,
     checked::CheckedRuntimeInbox,
     committed::{SourceDomain, SourceVersions},
-    plan::{RunIntent, Trigger},
+    plan::{AttemptOutcome, RunIntent, Trigger},
     release::ServiceReleaseDebt,
     service_evidence::ServiceEvidence,
 };
@@ -356,8 +356,8 @@ impl RuntimeReconciler {
             .attempt
             .as_ref()
             .and_then(|attempt| match &attempt.outcome {
-                super::plan::AttemptOutcome::Refused(cause)
-                | super::plan::AttemptOutcome::Blocked(cause)
+                AttemptOutcome::Blocked(cause)
+                | AttemptOutcome::Refused(cause)
                 | super::plan::AttemptOutcome::Unknown(cause) => cause.candidate_snapshot_id(),
                 super::plan::AttemptOutcome::Applied => None,
             });

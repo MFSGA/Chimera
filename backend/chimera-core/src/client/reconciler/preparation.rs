@@ -87,6 +87,7 @@ pub struct RuntimePreparation {
     profile_content: crate::state::mutation::ProfileContentReader,
     builder: Arc<dyn RuntimeBuildPort>,
     ports: Arc<SessionPortResolver>,
+    revisions: runtime::RuntimeRevisionAllocator,
     script_storage_revision: ScriptStorageRevisionReader,
 }
 
@@ -132,8 +133,14 @@ impl RuntimePreparation {
             profile_content,
             builder,
             ports,
+            revisions: runtime::RuntimeRevisionAllocator::new(),
             script_storage_revision: ScriptStorageRevisionReader::default(),
         }
+    }
+
+    pub(super) fn with_revisions(mut self, revisions: runtime::RuntimeRevisionAllocator) -> Self {
+        self.revisions = revisions;
+        self
     }
 
     pub(super) fn with_script_storage_revision(
@@ -151,7 +158,10 @@ impl RuntimePreparation {
         session: crate::client::ports::RuntimePreparationSession,
     ) -> Self {
         let reader = profile_content.script_storage_revision.clone();
-        Self::new(profile_content, builder, session.ports).with_script_storage_revision(reader)
+        let revisions = session.snapshot_store().revision_allocator();
+        Self::new(profile_content, builder, session.ports)
+            .with_revisions(revisions)
+            .with_script_storage_revision(reader)
     }
     #[cfg(any(test, feature = "test-support"))]
     pub async fn prepare(
@@ -192,7 +202,7 @@ impl RuntimePreparation {
         &self,
         app: ChimeraAppConfig,
         clash: ClashConfig,
-    ) -> Result<(crate::state::Version, super::inputs::RuntimeInputs), RuntimeError> {
+    ) -> Result<(chimera_state_engine::Version, super::inputs::RuntimeInputs), RuntimeError> {
         let revision_reader = self.script_storage_revision.clone();
         self.profile_content
             .committed(|profiles| async move {
@@ -213,7 +223,7 @@ impl RuntimePreparation {
             .map_err(Self::capture_unavailable)
     }
 
-    pub(super) fn source_versions(&self) -> (crate::state::Version, u64) {
+    pub(super) fn source_versions(&self) -> (chimera_state_engine::Version, u64) {
         (
             self.profile_content.committed_version(),
             self.script_storage_revision.read(),
@@ -222,7 +232,7 @@ impl RuntimePreparation {
 
     fn capture_unavailable(error: ProfileRecoveryRequired) -> RuntimeError {
         RuntimeError::CheckUnavailable {
-            reason: chimera_contracts::runtime_error::RuntimeCheckUnavailable::Backend {
+            reason: chimera_runtime_values::check::RuntimeCheckUnavailable::Backend {
                 kind: None,
                 message: error.to_string(),
                 retryable: error == ProfileRecoveryRequired::Journal,
@@ -240,24 +250,23 @@ impl RuntimePreparation {
         self.prepare_inputs_with_policy(inputs, false).await
     }
 
-    pub async fn prepare_candidate_inputs(
+    /// Prepares a candidate for the check, refusing failed transforms. A
+    /// failure keeps the candidate its build had produced.
+    pub(in crate::client) async fn prepare_candidate_inputs(
         &self,
         inputs: super::inputs::RuntimeInputs,
-    ) -> Result<PreparedRuntime, RuntimeError> {
-        match self.prepare_inputs_with_policy(inputs, true).await {
-            Ok(prepared) => Ok(prepared),
-            Err(failure) => Err(failure.keep(self.candidates(), None).await),
-        }
+    ) -> Result<PreparedRuntime, PrepareFailure> {
+        self.prepare_inputs_with_policy(inputs, true).await
     }
-    pub(super) async fn prepare_inputs_with_policy(
+
+    async fn prepare_inputs_with_policy(
         &self,
         inputs: super::inputs::RuntimeInputs,
         strict_transforms: bool,
     ) -> Result<PreparedRuntime, PrepareFailure> {
         let revision = self
-            .ports
-            .runtime()
-            .allocate_revision()
+            .revisions
+            .allocate()
             .context(AllocateRuntimeRevisionSnafu)?;
         let local_ipc = runtime_local_ipc(&inputs.clash);
         // A candidate resolution, not an active one: nothing here touches the

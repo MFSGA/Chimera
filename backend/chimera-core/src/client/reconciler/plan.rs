@@ -206,7 +206,7 @@ pub enum Step {
 
 /// Execution policy refusals apply to the requested host. A local retry would hide them.
 pub(super) fn blocks_fallback(error: &RuntimeError) -> bool {
-    use chimera_core_manager::CoreErrorKind;
+    use chimera_core_metadata::CoreErrorKind;
     match error {
         RuntimeError::ResolveCoreBinary { .. } | RuntimeError::InstallCoreBinary { .. } => true,
         RuntimeError::ApplyRuntime { failure, .. }

@@ -453,7 +453,10 @@ mod tests {
             .capture_committed_inputs(app, ClashConfig::default())
             .await
             .unwrap();
-        let result = preparation.prepare_candidate_inputs(inputs).await;
+        let result = match preparation.prepare_candidate_inputs(inputs).await {
+            Ok(prepared) => Ok(prepared),
+            Err(failure) => Err(failure.keep(Some(builder.candidates.clone()), None).await),
+        };
         let Err(chimera_runtime_values::runtime_error::RuntimeError::BuildRuntime {
             candidate_snapshot_id: Some(id),
             source: RuntimeBuildError::PolicyViolation { .. },
