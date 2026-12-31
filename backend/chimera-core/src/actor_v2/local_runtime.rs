@@ -237,6 +237,7 @@ impl LocalRuntimeHost {
     /// by pinned ref `RuntimeReconciler::submit_prepared`; enabling the new
     /// production gate additionally requires serializing SourceCommitted and
     /// host ownership in the outer CoreLifecycle Actor.
+    #[cfg(test)]
     pub async fn reconcile_prepared(
         &self,
         prepared: &crate::client::core_lifecycle::ports::PreparedRuntime,
@@ -252,6 +253,7 @@ impl LocalRuntimeHost {
     /// Return the Core's *confirmed* replacement kind, not a guess based on
     /// differences between persisted Clash documents. Source-instance
     /// interruption can only use this evidence after a successful apply.
+    #[cfg(test)]
     pub async fn reconcile_prepared_outcome(
         &self,
         prepared: &crate::client::core_lifecycle::ports::PreparedRuntime,

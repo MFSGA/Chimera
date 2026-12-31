@@ -138,30 +138,6 @@ impl CoreLifecyclePort for CoreFacade {
                 .as_ref()
                 .is_some_and(|runtime| runtime.outcome_uncertain())
     }
-    /// Ref-style submit: the existing CoreFacade owns this operation; no
-    /// second Core controller or new configuration generation is created.
-    /// Startup S2 must have selected the owner host before admission.
-    async fn reconcile_prepared(
-        &self,
-        prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
-        core_spec: chimera_core_manager::CoreSpec,
-    ) -> anyhow::Result<()> {
-        self.reconcile_prepared_outcome(prepared, core_spec)
-            .await
-            .map(|_| ())
-    }
-    /// The serialized lower-host registry returns exactly one confirmed Core
-    /// result. The publication verdict is data, not an operation failure:
-    /// losing a post-apply filesystem write must never trigger a new submit.
-    async fn reconcile_prepared_settlement(
-        &self,
-        prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
-        core_spec: chimera_core_manager::CoreSpec,
-    ) -> anyhow::Result<crate::client::core_lifecycle::ports::PreparedCoreSettlement> {
-        self.reconcile_prepared_submission(prepared, core_spec)
-            .await?
-            .into_applied()
-    }
     async fn reconcile_prepared_submission(
         &self,
         prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
@@ -997,17 +973,6 @@ impl CoreLifecyclePort for CoreFacade {
         self.reconcile_transparent_proxy(request.clone()).await
     }
 
-    async fn reconcile_prepared_outcome(
-        &self,
-        prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
-        core_spec: chimera_core_manager::CoreSpec,
-    ) -> anyhow::Result<crate::client::core_lifecycle::ports::CheckedApplyOutcome> {
-        let replaced = self.reconcile_prepared_outcome(prepared, core_spec).await?;
-        Ok(crate::client::core_lifecycle::ports::CheckedApplyOutcome {
-            replaced: Some(replaced),
-        })
-    }
-
     async fn reconcile_profiles(
         &self,
         clash: chimera_config::clash::config::ClashConfig,
@@ -1286,18 +1251,6 @@ impl CoreFacade {
                 future,
             )
             .await
-    }
-
-    pub(crate) async fn reconcile_prepared_outcome(
-        &self,
-        prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
-        core_spec: chimera_core_manager::CoreSpec,
-    ) -> anyhow::Result<bool> {
-        self.reconcile_prepared_settlement(prepared, core_spec)
-            .await?
-            .require_published()?
-            .replaced
-            .ok_or_else(|| anyhow::anyhow!("the Core did not provide a replacement verdict"))
     }
 
     pub(crate) async fn reconcile_with_profiles(

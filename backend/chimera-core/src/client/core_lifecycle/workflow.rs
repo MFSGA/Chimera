@@ -150,10 +150,11 @@ impl CoreLifecycleWorkflow {
     }
 
     pub(in crate::client) async fn submit_runtime(
-        core: &(impl CoreLifecyclePort + ?Sized),
+        &self,
         prepared: super::ports::PreparedRuntime,
         spec: chimera_core_manager::CoreSpec,
     ) -> anyhow::Result<RuntimeSubmission> {
+        let core = &self.core;
         let baseline = core.runtime_preparation_session().and_then(|session| {
             let store = session.snapshot_store();
             Some((store.clone(), store.last_confirmed_runtime_receipt()?))

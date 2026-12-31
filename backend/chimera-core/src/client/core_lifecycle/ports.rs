@@ -366,6 +366,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     ) -> anyhow::Result<()>;
     /// The upstream checked-product apply port. No adapter may re-build the
     /// candidate at this boundary; unsupported ports must explicitly refuse.
+    #[cfg(any(test, feature = "test-support"))]
     async fn reconcile_prepared(
         &self,
         _prepared: PreparedRuntime,
@@ -377,6 +378,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     /// Ref AppliedCandidate.replaced: only production hosts that retain the
     /// authoritative Core reconcile verdict may report Some(replaced).
     /// Legacy test adapters execute the original port and report Unknown.
+    #[cfg(any(test, feature = "test-support"))]
     async fn reconcile_prepared_outcome(
         &self,
         prepared: PreparedRuntime,
@@ -390,6 +392,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     /// entry above, a confirmed Core revision may be successful even when
     /// publishing its derived RuntimeProduct fails. Only a real production
     /// owner can supply the corresponding receipt and product evidence.
+    #[cfg(any(test, feature = "test-support"))]
     async fn reconcile_prepared_settlement(
         &self,
         prepared: PreparedRuntime,
@@ -415,6 +418,12 @@ pub trait CoreLifecyclePort: Send + Sync {
         prepared: PreparedRuntime,
         core_spec: chimera_core_manager::CoreSpec,
     ) -> anyhow::Result<RuntimeSubmission> {
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            let _ = (prepared, core_spec);
+            anyhow::bail!("this CoreLifecycle port cannot submit checked runtime bytes")
+        }
+        #[cfg(any(test, feature = "test-support"))]
         Ok(RuntimeSubmission::Applied(
             self.reconcile_prepared_settlement(prepared, core_spec)
                 .await?,

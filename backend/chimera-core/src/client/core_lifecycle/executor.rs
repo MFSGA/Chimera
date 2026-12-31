@@ -35,14 +35,14 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
             crate::client::reconciler::apply::CheckedConnectionEffect {
                 change: crate::client::reconciler::committed::SelectionChange::Mode,
                 replaced: Some(false),
-                context: CoreLifecycleWorkflow::prepare_apply(
-                    host.core.as_ref(),
-                    operation_id,
-                    super::apply::RuntimeApplyOptions {
-                        interrupt_connections: Some(crate::connections::ConnectionScope::All),
-                    },
-                )
-                .await,
+                context: host
+                    .prepare_apply(
+                        operation_id,
+                        super::apply::RuntimeApplyOptions {
+                            interrupt_connections: Some(crate::connections::ConnectionScope::All),
+                        },
+                    )
+                    .await,
             }
             .finish()
             .await

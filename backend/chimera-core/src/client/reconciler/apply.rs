@@ -12,7 +12,7 @@ use crate::client::runtime_error::{self, core_failure};
 use crate::{
     actor_v2::facade::{ReconcileReport, ReconcileResult},
     client::{
-        core_lifecycle::ports::{CoreLifecyclePort, PreparedRuntime, RuntimePreparationPort},
+        core_lifecycle::ports::{PreparedRuntime, RuntimePreparationPort},
         runtime::RuntimeSnapshot,
     },
 };
@@ -423,7 +423,7 @@ where
 /// Return the independently observed upstream terminal alongside the legacy
 /// Result so the mailbox can record the true Applied/Refused/Unknown outcome.
 pub async fn submit_prepared(
-    core: &(impl crate::client::core_lifecycle::ports::CoreLifecyclePort + ?Sized),
+    lifecycle: &crate::client::core_lifecycle::CoreLifecycleWorkflow,
     prepared: PreparedRuntime,
     spec: chimera_core_manager::CoreSpec,
 ) -> (
@@ -432,31 +432,26 @@ pub async fn submit_prepared(
 ) {
     let snapshot = prepared.snapshot.clone();
     let target = prepared.target.clone();
-    let (outcome, result) =
-        match crate::client::core_lifecycle::CoreLifecycleWorkflow::submit_runtime(
-            core, prepared, spec,
-        )
-        .await
-        {
-            Ok(verdict) => settle_prepared_submission(verdict),
-            Err(error) => {
-                let outcome = if let Some(cause) = error.downcast_ref::<Arc<RuntimeError>>() {
-                    Some(ApplyOutcome::Refused {
-                        cause: cause.clone(),
-                    })
-                } else if let Some(cause) = error.downcast_ref::<CoreError>() {
-                    Some(if core.outcome_uncertain() {
-                        unknown_outcome(cause.clone())
-                    } else {
-                        not_submitted_outcome(cause.clone())
-                    })
+    let (outcome, result) = match lifecycle.submit_runtime(prepared, spec).await {
+        Ok(verdict) => settle_prepared_submission(verdict),
+        Err(error) => {
+            let outcome = if let Some(cause) = error.downcast_ref::<Arc<RuntimeError>>() {
+                Some(ApplyOutcome::Refused {
+                    cause: cause.clone(),
+                })
+            } else if let Some(cause) = error.downcast_ref::<CoreError>() {
+                Some(if lifecycle.core.outcome_uncertain() {
+                    unknown_outcome(cause.clone())
                 } else {
-                    None
-                };
-                (outcome, Err(error))
-            }
-        };
-    let outcome = match (outcome, core.candidate_context(), target) {
+                    not_submitted_outcome(cause.clone())
+                })
+            } else {
+                None
+            };
+            (outcome, Err(error))
+        }
+    };
+    let outcome = match (outcome, lifecycle.core.candidate_context(), target) {
         (Some(outcome), Some(context), Some(target)) => {
             let mut attempts = context.workflow.lock().await;
             Some(
@@ -615,7 +610,7 @@ fn unchanged_outcome(error: CoreError) -> ApplyOutcome {
 /// Perform the actual checked submission. A newer source or uncertain
 /// Core cannot settle its selection or one-shot connection effect.
 pub async fn apply_checked(
-    core: &(impl CoreLifecyclePort + ?Sized),
+    lifecycle: &crate::client::core_lifecycle::CoreLifecycleWorkflow,
     operation_id: chimera_core_manager::OperationId,
     prepared: PreparedRuntime,
     core_spec: chimera_core_manager::CoreSpec,
@@ -651,23 +646,23 @@ pub async fn apply_checked(
         };
         // Capture only the pre-apply instance-bound controller. A failed
         // capture is a post-commit effect degradation, not a Core refusal.
-        let context = crate::client::core_lifecycle::CoreLifecycleWorkflow::prepare_apply(
-            core,
-            operation_id,
-            crate::client::core_lifecycle::apply::RuntimeApplyOptions {
-                interrupt_connections: interruption
-                    .map(|_| crate::connections::ConnectionScope::All),
-            },
-        )
-        .await;
+        let context = lifecycle
+            .prepare_apply(
+                operation_id,
+                crate::client::core_lifecycle::apply::RuntimeApplyOptions {
+                    interrupt_connections: interruption
+                        .map(|_| crate::connections::ConnectionScope::All),
+                },
+            )
+            .await;
         authority.verify(domain, version, &checked_target).await?;
-        if core.outcome_uncertain() {
+        if lifecycle.core.outcome_uncertain() {
             return Err(OwnershipTransitionPending::waiting(
                 "the Core outcome became uncertain before checked S4 submission",
             )
             .into());
         }
-        let (mapped, result) = submit_prepared(core, prepared, core_spec).await;
+        let (mapped, result) = submit_prepared(lifecycle, prepared, core_spec).await;
         observe(mapped);
         let applied = result?;
         applied.validate_identity(&checked_target)?;

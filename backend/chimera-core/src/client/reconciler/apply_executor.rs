@@ -22,7 +22,7 @@ async fn submit_prepared_verdict(
     prepared: PreparedRuntime,
     spec: chimera_core_manager::CoreSpec,
 ) -> anyhow::Result<PreparedCoreSettlement> {
-    let (mapped, result) = submit_prepared(lifecycle.core.as_ref(), prepared, spec).await;
+    let (mapped, result) = submit_prepared(lifecycle, prepared, spec).await;
     // Only the single existing CoreLifecycle worker mutates the runtime.
     // Keep ref's observed terminal for the Actor's final source/receipt
     // fence, including rollback and unknown-operation evidence.
@@ -46,7 +46,7 @@ pub async fn apply_checked_runtime(
 ) -> anyhow::Result<()> {
     let previous = lifecycle.progress.lock().selection();
     let result = apply_checked(
-        lifecycle.core.as_ref(),
+        lifecycle,
         operation_id,
         prepared,
         core_spec,
@@ -215,7 +215,7 @@ pub async fn reconcile_prepared_selected_with_policy(
                 .into(),
             );
         }
-        let context = crate::client::core_lifecycle::CoreLifecycleWorkflow::prepare_apply(lifecycle.core.as_ref(), operation_id,
+        let context = lifecycle.prepare_apply( operation_id,
             crate::client::core_lifecycle::apply::RuntimeApplyOptions {
                 interrupt_connections: candidate.interruption.map(|_| crate::connections::ConnectionScope::All),
             },

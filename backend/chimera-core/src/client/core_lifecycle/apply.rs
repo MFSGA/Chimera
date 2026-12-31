@@ -24,14 +24,14 @@ struct PreparedInterruption {
 
 impl CoreLifecycleWorkflow {
     pub async fn prepare_apply(
-        core: &(impl super::ports::CoreLifecyclePort + ?Sized),
+        &self,
         operation_id: OperationId,
         options: RuntimeApplyOptions,
     ) -> RuntimeApplyContext {
         let interruption = match options.interrupt_connections {
             Some(scope) => Some(PreparedInterruption {
                 scope,
-                source: core.api_client_if_running().await,
+                source: self.core.api_client_if_running().await,
             }),
             None => None,
         };
