@@ -13,3 +13,10 @@ pub fn join<T>(joined: Result<T, JoinError>) -> T {
         },
     }
 }
+/// Preserve the original panic payload and let fallible callers map cancellation.
+pub fn resume_panic(error: JoinError) -> JoinError {
+    match error.try_into_panic() {
+        Ok(payload) => std::panic::resume_unwind(payload),
+        Err(cancelled) => cancelled,
+    }
+}

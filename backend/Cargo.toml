@@ -2,6 +2,7 @@
 members = [
   "chimera-config",
   "chimera-core",
+  "chimera-updater",
   "chimera-observers",
   "chimera-owner-support",
   "chimera-sync-opendal",
