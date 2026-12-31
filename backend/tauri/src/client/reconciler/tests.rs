@@ -2614,9 +2614,10 @@ impl CoreLifecyclePort for RetiringCore {
         Ok(status)
     }
 
-    async fn select_execution_host(
+    async fn move_execution_host(
         &self,
         host: chimera_core::actor_v2::endpoint::ExecutionHost,
+        _converge: bool,
     ) -> anyhow::Result<()> {
         *self.selected.lock().unwrap() = match host {
             chimera_core::actor_v2::endpoint::ExecutionHost::Local => RunType::Normal,
@@ -2762,9 +2763,10 @@ impl CoreLifecyclePort for StartupOwnerCore {
         })
     }
 
-    async fn select_execution_host(
+    async fn move_execution_host(
         &self,
         host: chimera_core::actor_v2::endpoint::ExecutionHost,
+        _converge: bool,
     ) -> anyhow::Result<()> {
         let run_type = match host {
             chimera_core::actor_v2::endpoint::ExecutionHost::Local => RunType::Normal,
@@ -3156,9 +3158,10 @@ impl CoreLifecyclePort for StartupDegradedServiceCore {
         Ok(())
     }
 
-    async fn select_execution_host(
+    async fn move_execution_host(
         &self,
         host: chimera_core::actor_v2::endpoint::ExecutionHost,
+        _converge: bool,
     ) -> anyhow::Result<()> {
         *self.selected.lock().unwrap() = match host {
             chimera_core::actor_v2::endpoint::ExecutionHost::Local => RunType::Normal,

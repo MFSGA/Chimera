@@ -71,8 +71,8 @@ use chimera_core::actor_v2::service_policy::{
 #[cfg(test)]
 use std::sync::atomic::AtomicU8;
 
-type SharedCore = Arc<tokio::sync::Mutex<chimera_core::actor_v2::facade::CoreFacade>>;
 use chimera_core::actor_v2::service_actor::ServiceClient;
+use chimera_core::client::core_lifecycle::ports::SharedCore;
 
 pub(crate) struct CoreFacade {
     #[cfg(not(test))]
@@ -459,8 +459,14 @@ impl CoreLifecyclePort for CoreFacade {
         })
         .await
     }
-    fn routed_status(&self) -> Option<chimera_core::actor_v2::CoreStatusProjection> {
-        self.core_router.as_ref().map(CoreClient::status)
+    fn core_router(&self) -> Option<CoreClient> {
+        self.core_router.clone()
+    }
+    fn shared_core(&self) -> Option<SharedCore> {
+        #[cfg(test)]
+        return self.service_recovery.clone();
+        #[cfg(not(test))]
+        Some(self.service_recovery.clone())
     }
     /// Select a host after startup has completed its S2 handoff. This only
     /// changes which already-proven endpoint the shared Core lifecycle uses;
@@ -1014,68 +1020,53 @@ impl CoreLifecyclePort for CoreFacade {
         self.discard_profile_runtime(&operation_id).await;
     }
 
-    async fn refresh_status(
-        &self,
-    ) -> Result<Option<chimera_core::actor_v2::CoreStatusProjection>, chimera_core_manager::CoreError>
-    {
-        self.refresh_runtime_status().await
-    }
-
     async fn status(&self) -> anyhow::Result<CoreStatusSnapshot> {
         Ok(self.status().await)
     }
 
-    fn service_endpoint_recovery_supported(&self) -> bool {
-        #[cfg(test)]
-        return self.service_recovery.is_some();
-        #[cfg(not(test))]
-        true
-    }
-
-    async fn settle_service_recovery_action(&self) -> Option<Result<(), String>> {
-        let service_recovery = &self.service_recovery;
-        #[cfg(test)]
-        let service_recovery = service_recovery.as_ref()?;
-        Some(service_recovery.lock().await.consume_settled_action().await)
-    }
-
-    async fn recover_service_endpoint(
-        &self,
-        closing: &tokio_util::sync::CancellationToken,
-    ) -> Option<Result<(), chimera_core_manager::CoreError>> {
-        let service_recovery = &self.service_recovery;
-        #[cfg(test)]
-        let service_recovery = service_recovery.as_ref()?;
-        Some(
-            service_recovery
-                .lock()
-                .await
-                .recover_service_endpoint(closing)
-                .await
-                .map(|_| ()),
-        )
-    }
-
-    async fn adopt_service_host(&self) -> anyhow::Result<()> {
-        self.move_execution_host(
-            chimera_core::actor_v2::endpoint::ExecutionHost::Service,
-            false,
-        )
-        .await
-    }
-
-    async fn change_execution_host(
+    async fn move_execution_host(
         &self,
         host: chimera_core::actor_v2::endpoint::ExecutionHost,
+        converge: bool,
     ) -> anyhow::Result<()> {
-        self.move_execution_host(host, true).await
-    }
+        let Some(local_runtime) = self.local_runtime.as_ref().cloned() else {
+            let (_, _, run_type) = self.manager.status().await;
+            let selected = match run_type {
+                RunType::Normal => chimera_core::actor_v2::endpoint::ExecutionHost::Local,
+                RunType::Service => chimera_core::actor_v2::endpoint::ExecutionHost::Service,
+                RunType::Elevated => {
+                    anyhow::bail!("elevated core execution is not implemented")
+                }
+            };
+            anyhow::ensure!(selected == host, "the Core manager cannot select {host:?}");
+            return Ok(());
+        };
 
-    async fn select_execution_host(
-        &self,
-        host: chimera_core::actor_v2::endpoint::ExecutionHost,
-    ) -> anyhow::Result<()> {
-        self.move_execution_host(host, false).await
+        let shared = self.service_recovery.clone();
+        #[cfg(test)]
+        let shared = shared.context("missing fixture lifecycle owner")?;
+        self.run_local_mutation("startup execution host selection", async move {
+            let mut core = shared.lock().await;
+            core.consume_settled_action()
+                .await
+                .map_err(anyhow::Error::msg)?;
+            let began = local_runtime.begin_execution_transition(host);
+            let result =
+                if host == chimera_core::actor_v2::endpoint::ExecutionHost::Service && !converge {
+                    core.adopt_service_host().await
+                } else {
+                    core.change_execution_host(host).await
+                };
+            if let Err(failure) = result {
+                if began && !failure.handoff_started {
+                    local_runtime.cancel_execution_transition();
+                }
+                return Err(failure.error.into());
+            }
+            local_runtime.select_execution_host(host)
+        })
+        .await?;
+        Ok(())
     }
 
     fn recovery_notify(&self) -> Option<Arc<tokio::sync::Notify>> {
@@ -1435,51 +1426,6 @@ impl CoreFacade {
         }
     }
 
-    pub(crate) async fn move_execution_host(
-        &self,
-        host: chimera_core::actor_v2::endpoint::ExecutionHost,
-        converge: bool,
-    ) -> anyhow::Result<()> {
-        let Some(local_runtime) = self.local_runtime.as_ref().cloned() else {
-            let (_, _, run_type) = self.manager.status().await;
-            let selected = match run_type {
-                RunType::Normal => chimera_core::actor_v2::endpoint::ExecutionHost::Local,
-                RunType::Service => chimera_core::actor_v2::endpoint::ExecutionHost::Service,
-                RunType::Elevated => {
-                    anyhow::bail!("elevated core execution is not implemented")
-                }
-            };
-            anyhow::ensure!(selected == host, "the Core manager cannot select {host:?}");
-            return Ok(());
-        };
-
-        let shared = self.service_recovery.clone();
-        #[cfg(test)]
-        let shared = shared.context("missing fixture lifecycle owner")?;
-        self.run_local_mutation("startup execution host selection", async move {
-            let mut core = shared.lock().await;
-            core.consume_settled_action()
-                .await
-                .map_err(anyhow::Error::msg)?;
-            let began = local_runtime.begin_execution_transition(host);
-            let result =
-                if host == chimera_core::actor_v2::endpoint::ExecutionHost::Service && !converge {
-                    core.adopt_service_host().await
-                } else {
-                    core.change_execution_host(host).await
-                };
-            if let Err(failure) = result {
-                if began && !failure.handoff_started {
-                    local_runtime.cancel_execution_transition();
-                }
-                return Err(failure.error.into());
-            }
-            local_runtime.select_execution_host(host)
-        })
-        .await?;
-        Ok(())
-    }
-
     pub(crate) async fn reconcile_transparent_proxy(
         &self,
         mut request: chimera_ipc::api::network::transparent_proxy::NetworkTransparentProxyRequest,
@@ -1545,16 +1491,6 @@ impl CoreFacade {
             return local_runtime.runtime_transform_failure();
         }
         self.manager.runtime_transform_failure()
-    }
-
-    pub(crate) async fn refresh_runtime_status(
-        &self,
-    ) -> Result<Option<chimera_core::actor_v2::CoreStatusProjection>, chimera_core_manager::CoreError>
-    {
-        match &self.core_router {
-            Some(router) => Ok(Some(router.refresh_status().await?)),
-            None => Ok(None),
-        }
     }
 
     #[cfg(test)]

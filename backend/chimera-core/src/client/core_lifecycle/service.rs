@@ -1,158 +1,148 @@
 //! Shared lower Service endpoint recovery, following the ref retry budget.
-use super::ports::CoreLifecyclePort;
-pub async fn settle_service_recovery_action(core: &(impl CoreLifecyclePort + ?Sized)) -> bool {
-    match core.settle_service_recovery_action().await {
-        Some(Ok(())) | None => true,
-        Some(Err(reason)) => {
-            tracing::debug!(%reason, "Service endpoint recovery deferred until the previous Core action settles");
-            false
-        }
-    }
-}
-
 use super::{CoreLifecycleWorkflow, ports::ServiceTransitionLease, status::RunType};
 use crate::client::reconciler::plan::Trigger;
 use chimera_ipc::api::status::CoreState;
 
-pub async fn uninstall_service(
-    host: &CoreLifecycleWorkflow,
-    operation_id: chimera_core_manager::OperationId,
-    transition: &mut dyn ServiceTransitionLease,
-) -> anyhow::Result<()> {
-    host.recovery.lock().suppress();
-    transition.uninstall_daemon().await?;
-    transition.confirm_stopped().await?;
-    let app = host.application.get_typed();
-    if !app.enable_service_mode || host.progress.lock().stopped(&app) {
-        return Ok(());
+impl CoreLifecycleWorkflow {
+    pub(super) async fn uninstall_service(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        transition: &mut dyn ServiceTransitionLease,
+    ) -> anyhow::Result<()> {
+        self.recovery.lock().suppress();
+        transition.uninstall_daemon().await?;
+        transition.confirm_stopped().await?;
+        let app = self.application.get_typed();
+        if !app.enable_service_mode || self.progress.lock().stopped(&app) {
+            return Ok(());
+        }
+
+        let before = self.core.status().await?;
+        if !matches!(before.state, CoreState::Running) || before.run_type == RunType::Service {
+            self.reconcile_with_trigger(operation_id, Trigger::ServiceOperation)
+                .await?;
+        }
+
+        let after = self.core.status().await?;
+        anyhow::ensure!(
+            matches!(after.state, CoreState::Running) && after.run_type != RunType::Service,
+            "core did not recover to the local host after Service uninstall"
+        );
+        Ok(())
     }
 
-    let before = host.core.status().await?;
-    if !matches!(before.state, CoreState::Running) || before.run_type == RunType::Service {
-        host.reconcile_with_trigger(operation_id, Trigger::ServiceOperation)
+    pub(super) async fn start_service(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        transition: &mut dyn ServiceTransitionLease,
+        restart: bool,
+        ready_timeout: std::time::Duration,
+    ) -> anyhow::Result<()> {
+        if restart {
+            transition.restart_daemon().await?;
+        } else {
+            transition.start_daemon().await?;
+        }
+        self.recovery.lock().rearm();
+        let app = self.application.get_typed();
+        if !app.enable_service_mode {
+            return Ok(());
+        }
+
+        transition.confirm_ready(ready_timeout).await?;
+        if self.progress.lock().stopped(&app) {
+            return Ok(());
+        }
+        let before = self.core.status().await?;
+        if !matches!(before.state, CoreState::Running) || before.run_type != RunType::Service {
+            self.reconcile_with_trigger(operation_id, Trigger::ServiceOperation)
+                .await?;
+        }
+
+        transition
+            .confirm_ready(std::time::Duration::from_secs(5))
             .await?;
+        let after = self.core.status().await?;
+        anyhow::ensure!(
+            matches!(after.state, CoreState::Running) && after.run_type == RunType::Service,
+            "core did not reach the Chimera Service host"
+        );
+        Ok(())
     }
 
-    let after = host.core.status().await?;
-    anyhow::ensure!(
-        matches!(after.state, CoreState::Running) && after.run_type != RunType::Service,
-        "core did not recover to the local host after Service uninstall"
-    );
-    Ok(())
+    pub(super) async fn stop_service(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        transition: &mut dyn ServiceTransitionLease,
+    ) -> anyhow::Result<()> {
+        self.recovery.lock().suppress();
+        transition.stop_daemon().await?;
+        transition.confirm_stopped().await?;
+        let app = self.application.get_typed();
+        if !app.enable_service_mode || self.progress.lock().stopped(&app) {
+            return Ok(());
+        }
+
+        let before = self.core.status().await?;
+        if !matches!(before.state, CoreState::Running) || before.run_type == RunType::Service {
+            self.reconcile_with_trigger(operation_id, Trigger::ServiceOperation)
+                .await?;
+        }
+
+        let after = self.core.status().await?;
+        anyhow::ensure!(
+            matches!(after.state, CoreState::Running) && after.run_type != RunType::Service,
+            "core did not recover to the local host after Service stop"
+        );
+        Ok(())
+    }
 }
-
-pub async fn start_service(
-    host: &CoreLifecycleWorkflow,
-    operation_id: chimera_core_manager::OperationId,
-    transition: &mut dyn ServiceTransitionLease,
-    restart: bool,
-    ready_timeout: std::time::Duration,
-) -> anyhow::Result<()> {
-    if restart {
-        transition.restart_daemon().await?;
-    } else {
-        transition.start_daemon().await?;
-    }
-    host.recovery.lock().rearm();
-    let app = host.application.get_typed();
-    if !app.enable_service_mode {
-        return Ok(());
-    }
-
-    transition.confirm_ready(ready_timeout).await?;
-    if host.progress.lock().stopped(&app) {
-        return Ok(());
-    }
-    let before = host.core.status().await?;
-    if !matches!(before.state, CoreState::Running) || before.run_type != RunType::Service {
-        host.reconcile_with_trigger(operation_id, Trigger::ServiceOperation)
-            .await?;
-    }
-
-    transition
-        .confirm_ready(std::time::Duration::from_secs(5))
-        .await?;
-    let after = host.core.status().await?;
-    anyhow::ensure!(
-        matches!(after.state, CoreState::Running) && after.run_type == RunType::Service,
-        "core did not reach the Chimera Service host"
-    );
-    Ok(())
-}
-
-pub async fn stop_service(
-    host: &CoreLifecycleWorkflow,
-    operation_id: chimera_core_manager::OperationId,
-    transition: &mut dyn ServiceTransitionLease,
-) -> anyhow::Result<()> {
-    host.recovery.lock().suppress();
-    transition.stop_daemon().await?;
-    transition.confirm_stopped().await?;
-    let app = host.application.get_typed();
-    if !app.enable_service_mode || host.progress.lock().stopped(&app) {
-        return Ok(());
-    }
-
-    let before = host.core.status().await?;
-    if !matches!(before.state, CoreState::Running) || before.run_type == RunType::Service {
-        host.reconcile_with_trigger(operation_id, Trigger::ServiceOperation)
-            .await?;
-    }
-
-    let after = host.core.status().await?;
-    anyhow::ensure!(
-        matches!(after.state, CoreState::Running) && after.run_type != RunType::Service,
-        "core did not recover to the local host after Service stop"
-    );
-    Ok(())
-}
-
-use super::ports::ServiceLifecyclePort;
 use crate::{
     actor_v2::service_status::ServiceHostStatus,
     client::reconciler::service_evidence::ServiceEvidence,
 };
 
-pub async fn service_evidence(
-    service: &dyn ServiceLifecyclePort,
-    legacy_status: Option<&tokio::sync::watch::Receiver<ServiceHostStatus>>,
-) -> (ServiceEvidence, u64) {
-    let probe = service.probe().await;
-    if let Some(status) = service.actor_status() {
-        // Production uses ref ServiceActor for both the ownership evidence
-        // and the readiness generation. Do NOT derive another generation
-        // from CoreLifecycle's independent probe cache; it can disagree
-        // across a daemon handoff or failed startup attempt.
-        let generation = status.ready_generation;
-        let evidence = if probe.is_ok() {
-            ServiceEvidence::from_status(&status)
-        } else {
-            // An unanswered ref Actor probe is not a stop or Ready proof,
-            // even if a previous watch snapshot was healthy.
-            ServiceEvidence::Unreadable {
-                phase: crate::actor_v2::service_policy::ServicePhase::Unknown,
-            }
+impl CoreLifecycleWorkflow {
+    pub async fn service_evidence(&self) -> (ServiceEvidence, u64) {
+        let service = self.service.as_ref();
+        let legacy_status = self.service_status.as_ref();
+        let probe = service.probe().await;
+        if let Some(status) = service.actor_status() {
+            // Production uses ref ServiceActor for both the ownership evidence
+            // and the readiness generation. Do NOT derive another generation
+            // from CoreLifecycle's independent probe cache; it can disagree
+            // across a daemon handoff or failed startup attempt.
+            let generation = status.ready_generation;
+            let evidence = if probe.is_ok() {
+                ServiceEvidence::from_status(&status)
+            } else {
+                // An unanswered ref Actor probe is not a stop or Ready proof,
+                // even if a previous watch snapshot was healthy.
+                ServiceEvidence::Unreadable {
+                    phase: crate::actor_v2::service_policy::ServicePhase::Unknown,
+                }
+            };
+            return (evidence, generation);
+        }
+        let Ok(info) = probe else {
+            let generation = legacy_status
+                .map(|status| status.borrow().ready_generation)
+                .unwrap_or_default();
+            return (
+                ServiceEvidence::Unreadable {
+                    phase: crate::actor_v2::service_policy::ServicePhase::Unknown,
+                },
+                generation,
+            );
         };
-        return (evidence, generation);
+        // Legacy-only tests keep their injected probe/watch and restart-policy
+        // semantics. No second read is performed against a production host.
+        let runtime_owned = service.runtime_owned(&info);
+        let previous = legacy_status
+            .map(|status| status.borrow().clone())
+            .unwrap_or_else(ServiceHostStatus::probing);
+        let status = previous.observe_probe(info, runtime_owned, Some(service.restart_policy()));
+        let generation = status.ready_generation;
+        (ServiceEvidence::from_status(&status), generation)
     }
-    let Ok(info) = probe else {
-        let generation = legacy_status
-            .map(|status| status.borrow().ready_generation)
-            .unwrap_or_default();
-        return (
-            ServiceEvidence::Unreadable {
-                phase: crate::actor_v2::service_policy::ServicePhase::Unknown,
-            },
-            generation,
-        );
-    };
-    // Legacy-only tests keep their injected probe/watch and restart-policy
-    // semantics. No second read is performed against a production host.
-    let runtime_owned = service.runtime_owned(&info);
-    let previous = legacy_status
-        .map(|status| status.borrow().clone())
-        .unwrap_or_else(ServiceHostStatus::probing);
-    let status = previous.observe_probe(info, runtime_owned, Some(service.restart_policy()));
-    let generation = status.ready_generation;
-    (ServiceEvidence::from_status(&status), generation)
 }

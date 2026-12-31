@@ -42,6 +42,8 @@ pub struct CoreLifecycleWorkflow {
     pub source_authority:
         Option<Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>>,
     pub core: Arc<dyn CoreLifecyclePort>,
+    router: Option<crate::actor_v2::CoreClient>,
+    shared_core: Option<super::ports::SharedCore>,
     pub(in crate::client) candidates: Option<crate::client::reconciler::apply::CandidateContext>,
     pub(in crate::client) ports: Option<Arc<crate::client::ports::SessionPortResolver>>,
     pub installer: Arc<dyn BinaryInstaller>,
@@ -212,13 +214,21 @@ impl CoreLifecycleWorkflow {
     pub(super) async fn refresh_status(
         &self,
     ) -> anyhow::Result<Option<crate::actor_v2::CoreStatusProjection>> {
-        Ok(self.core.refresh_status().await.map_err(|error| {
-            Arc::new(
-                chimera_contracts::runtime_error::RuntimeError::RefreshStatus {
-                    failure: crate::client::runtime_error::core_failure(error),
-                },
-            )
-        })?)
+        let Some(router) = &self.router else {
+            return Ok(None);
+        };
+        router
+            .refresh_status()
+            .await
+            .map(Some)
+            .map_err(|error| {
+                Arc::new(
+                    chimera_contracts::runtime_error::RuntimeError::RefreshStatus {
+                        failure: crate::client::runtime_error::core_failure(error),
+                    },
+                )
+            })
+            .map_err(Into::into)
     }
 
     // The desktop lease serializes daemon operations with the existing
@@ -245,8 +255,7 @@ impl CoreLifecycleWorkflow {
         match command {
             ServiceOperation::Install => transition.install_daemon().await,
             ServiceOperation::Start | ServiceOperation::Restart => {
-                super::service::start_service(
-                    self,
+                self.start_service(
                     operation_id,
                     transition,
                     matches!(command, ServiceOperation::Restart),
@@ -254,17 +263,13 @@ impl CoreLifecycleWorkflow {
                 )
                 .await
             }
-            ServiceOperation::Stop => {
-                super::service::stop_service(self, operation_id, transition).await
-            }
+            ServiceOperation::Stop => self.stop_service(operation_id, transition).await,
             ServiceOperation::Update => {
                 transition.update_daemon().await?;
                 self.recovery.lock().rearm();
                 Ok(())
             }
-            ServiceOperation::Uninstall => {
-                super::service::uninstall_service(self, operation_id, transition).await
-            }
+            ServiceOperation::Uninstall => self.uninstall_service(operation_id, transition).await,
         }
     }
 }
@@ -287,6 +292,8 @@ impl CoreLifecycleWorkflow {
             progress: parking_lot::Mutex::new(RuntimeProgress::default()),
             terminal: parking_lot::Mutex::new(WorkerTerminal::default()),
             source_authority: None,
+            router: core.core_router(),
+            shared_core: core.shared_core(),
             candidates: core.candidate_context(),
             ports: core
                 .runtime_preparation_session()
@@ -450,7 +457,8 @@ impl CoreLifecycleWorkflow {
     }
 
     pub async fn refresh_service_recovery_host(&self) {
-        if let Some(status) = self.core.routed_status() {
+        if let Some(router) = &self.router {
+            let status = router.status();
             self.recovery.lock().follow_host(status.host);
             return;
         }
@@ -466,7 +474,8 @@ impl CoreLifecycleWorkflow {
     }
 
     fn recovery_incomplete(&self) -> bool {
-        self.core.routed_status().is_some_and(|status| {
+        self.router.as_ref().is_some_and(|router| {
+            let status = router.status();
             matches!(
                 status.connectivity,
                 crate::actor_v2::EndpointConnectivity::Degraded {
@@ -479,7 +488,7 @@ impl CoreLifecycleWorkflow {
 
     pub fn recovery_due(&self) -> bool {
         let incomplete = self.recovery_incomplete();
-        self.core.service_endpoint_recovery_supported()
+        self.shared_core.is_some()
             && self
                 .recovery
                 .lock()
@@ -496,15 +505,21 @@ impl CoreLifecycleWorkflow {
     }
 
     pub async fn settle_service_recovery_action(&self) -> bool {
-        crate::client::core_lifecycle::service::settle_service_recovery_action(self.core.as_ref())
-            .await
+        let Some(core) = &self.shared_core else {
+            return true;
+        };
+        if let Err(reason) = core.lock().await.consume_settled_action().await {
+            tracing::debug!(%reason, "Service endpoint recovery deferred until the previous Core action settles");
+            return false;
+        }
+        true
     }
 
     pub async fn report_service_endpoint_down(
         &self,
         transition: &mut dyn ServiceTransitionLease,
     ) -> anyhow::Result<bool> {
-        if !self.core.service_endpoint_recovery_supported() {
+        if self.shared_core.is_none() {
             self.service.report_endpoint_down(transition).await?;
             return Ok(false);
         }
@@ -527,17 +542,14 @@ impl CoreLifecycleWorkflow {
             self.finish_service_recovery(None);
             return Ok(!self.closing.is_cancelled());
         }
-        let result = self
-            .core
-            .recover_service_endpoint(&self.closing)
+        let Some(core) = &self.shared_core else {
+            return Ok(false);
+        };
+        let result = core
+            .lock()
             .await
-            .unwrap_or_else(|| {
-                Err(chimera_core_manager::CoreError::new(
-                    chimera_core_manager::CoreErrorKind::BackendUnavailable,
-                    "the shared Core router does not support Service endpoint recovery",
-                    true,
-                ))
-            });
+            .recover_service_endpoint(&self.closing)
+            .await;
         self.finish_service_recovery(result.as_ref().err());
         if let Err(error) = result {
             tracing::warn!(%error, "Service endpoint recovery attempt failed");
@@ -568,20 +580,14 @@ impl CoreLifecycleWorkflow {
         self.service.try_begin_transition().await
     }
 
-    pub async fn service_evidence(&self) -> (ServiceEvidence, u64) {
-        crate::client::core_lifecycle::service::service_evidence(
-            self.service.as_ref(),
-            self.service_status.as_ref(),
-        )
-        .await
-    }
-
     pub async fn startup_service_command_settled(&self) -> bool {
         self.settle_service_recovery_action().await && self.service.command_settled().await
     }
 
     pub async fn adopt_ready_service(&self) -> anyhow::Result<()> {
-        self.core.adopt_service_host().await?;
+        self.core
+            .move_execution_host(ExecutionHost::Service, false)
+            .await?;
         self.recovery.lock().follow_host(ExecutionHost::Service);
         Ok(())
     }
@@ -594,7 +600,7 @@ impl CoreLifecycleWorkflow {
         if host == ExecutionHost::Service && !converge {
             return self.adopt_ready_service().await;
         }
-        self.core.change_execution_host(host).await?;
+        self.core.move_execution_host(host, converge).await?;
         self.recovery.lock().follow_host(host);
         Ok(())
     }

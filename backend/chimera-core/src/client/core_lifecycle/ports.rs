@@ -306,6 +306,8 @@ pub struct RuntimeTransformDiagnostics {
     pub failure: Option<RuntimeTransformFailureDiagnostics>,
 }
 
+pub type SharedCore = Arc<tokio::sync::Mutex<crate::actor_v2::facade::CoreFacade>>;
+
 #[async_trait]
 pub trait CoreLifecyclePort: Send + Sync {
     async fn install_endpoint(
@@ -547,34 +549,12 @@ pub trait CoreLifecyclePort: Send + Sync {
     }
     async fn change_core(&self, clash_core: ClashCore) -> anyhow::Result<()>;
     async fn status(&self) -> anyhow::Result<CoreStatusSnapshot>;
-    /// Direct legacy endpoints do not expose a controller generation.
-    async fn refresh_status(
-        &self,
-    ) -> Result<Option<crate::actor_v2::CoreStatusProjection>, chimera_core_manager::CoreError>
-    {
-        Ok(None)
+    /// Only injected managers lack a Core actor and its serialized facade.
+    fn core_router(&self) -> Option<crate::actor_v2::CoreClient> {
+        None
     }
 
-    /// Committed router state, absent for standalone manager ports.
-    fn routed_status(&self) -> Option<crate::actor_v2::CoreStatusProjection> {
-        None
-    }
-    fn service_endpoint_recovery_supported(&self) -> bool {
-        false
-    }
-    /// Clear a completed operation retained by the shared Core facade before
-    /// another endpoint recovery is submitted. `Err` means prior work is still
-    /// pending, so the retry budget must not be spent yet.
-    async fn settle_service_recovery_action(&self) -> Option<Result<(), String>> {
-        None
-    }
-    /// Reconnect and re-adopt the Service endpoint through the shared Core
-    /// router. `None` is reserved for compatibility fixtures that still use
-    /// the legacy Service transition adapter.
-    async fn recover_service_endpoint(
-        &self,
-        _closing: &tokio_util::sync::CancellationToken,
-    ) -> Option<Result<(), chimera_core_manager::CoreError>> {
+    fn shared_core(&self) -> Option<SharedCore> {
         None
     }
     /// Select an already proven execution host without applying a runtime.
@@ -591,22 +571,11 @@ pub trait CoreLifecyclePort: Send + Sync {
         )
     }
 
-    /// Startup may adopt an existing daemon but must not install or start it.
-    async fn adopt_service_host(&self) -> anyhow::Result<()> {
-        self.select_execution_host(crate::actor_v2::endpoint::ExecutionHost::Service)
-            .await
-    }
-
-    async fn change_execution_host(
+    /// Non-converging Service adoption must never start or install a daemon.
+    async fn move_execution_host(
         &self,
         host: crate::actor_v2::endpoint::ExecutionHost,
-    ) -> anyhow::Result<()> {
-        self.select_execution_host(host).await
-    }
-
-    async fn select_execution_host(
-        &self,
-        host: crate::actor_v2::endpoint::ExecutionHost,
+        _converge: bool,
     ) -> anyhow::Result<()> {
         use crate::actor_v2::endpoint::ExecutionHost;
 
