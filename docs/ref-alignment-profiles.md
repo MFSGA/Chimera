@@ -557,3 +557,15 @@ Static review found no blocker. From backend use
 `cargo test --locked --offline -p chimera-rpc -p chimera --lib -- registry::tests:: migrated_native_commands_are_desktop_only native_icon_commands_require_linkage_presentation_and_write_permission`.
 Eight desktop and four RPC tests passed before adding the discovery equivalence assertion.
 The desktop discovery assertion passed on the targeted rerun.
+
+### Storage operation errors (L2)
+
+Use the 14b32ed567 nyanpasu-core storage implementation including its
+operation-specific Snafu sources. Preserve the existing table name and
+hotkey key, snapshot destination check, legacy fallback and atomic
+revision preconditions in chimera-core. No database format change.
+Independent review confirmed the fallback and retry paths. Keep paths
+and keys out of public errors. From backend, cargo check --locked --offline
+--tests -p chimera-rpc -p chimera-core -p chimera passed, as did all 23
+tests selected by cargo test --locked --offline -p chimera-core --lib --
+storage::tests::. Revert with the RPC projection that consumes this enum.

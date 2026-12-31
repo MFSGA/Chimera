@@ -12,38 +12,94 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::{fs, ops::Deref, path::Path, result::Result as StdResult, sync::Arc};
 use tokio::sync::broadcast::{self, Receiver, Sender, error::RecvError};
 
-#[derive(Debug, thiserror::Error)]
+pub use chimera_contracts::storage::{StorageItem, StorageRevision};
+use snafu::{ResultExt as _, Snafu};
+use specta::Type;
+
+/// What a storage operation failed with. Library causes stay in `source`
+/// (skipped on the wire); they reach the user only through the copied detail.
+/// A `key` is the storage key, which the web layer prefixes.
+#[derive(Debug, Snafu, Serialize, Type)]
+#[snafu(visibility(pub(crate)))]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StorageOperationError {
-    #[error("failed to open database: {0}")]
-    OpenDatabase(#[from] redb::DatabaseError),
-    #[error("failed to inspect the database at {path}")]
+    #[snafu(display("failed to open the database at {path}"))]
+    OpenDatabase {
+        path: String,
+        #[serde(skip)]
+        source: redb::DatabaseError,
+    },
+    #[snafu(display("failed to inspect the database at {path}"))]
     InspectDatabase {
         path: String,
-        #[source]
+        #[serde(skip)]
         source: std::io::Error,
     },
-    #[error("failed to preserve unusable database")]
-    PreserveDatabase(#[source] chimera_persistence::Error),
-    #[error("snapshot destination already exists: {}", .0.display())]
-    SnapshotDestinationExists(std::path::PathBuf),
-    #[error("internal redb error: {0}")]
-    Redb(#[from] redb::Error),
-    #[error("internal redb table error: {0}")]
-    RedbTable(#[from] redb::TableError),
-    #[error("internal redb storage error: {0}")]
-    RedbStorage(#[from] redb::StorageError),
-    #[error("failed to start transaction: {0}")]
-    RedbTransaction(#[from] redb::TransactionError),
-    #[error("failed to commit transaction: {0}")]
-    RedbCommit(#[from] redb::CommitError),
-    #[error("failed to serialize or deserialize data: {0}")]
-    Serialize(#[from] serde_json::Error),
-    #[error("storage revision conflict: expected {expected:?}, current {current:?}")]
+    #[snafu(display("failed to preserve the unusable database"))]
+    PreserveDatabase {
+        #[serde(skip)]
+        source: chimera_persistence::Error,
+    },
+    #[snafu(display("failed to start a storage transaction"))]
+    BeginTransaction {
+        #[serde(skip)]
+        source: redb::TransactionError,
+    },
+    #[snafu(display("failed to open the storage table"))]
+    OpenTable {
+        #[serde(skip)]
+        source: redb::TableError,
+    },
+    #[snafu(display("failed to read {key}"))]
+    ReadItem {
+        key: String,
+        #[serde(skip)]
+        source: redb::StorageError,
+    },
+    #[snafu(display("failed to write {key}"))]
+    WriteItem {
+        key: String,
+        #[serde(skip)]
+        source: redb::StorageError,
+    },
+    #[snafu(display("failed to remove {key}"))]
+    RemoveItem {
+        key: String,
+        #[serde(skip)]
+        source: redb::StorageError,
+    },
+    #[snafu(display("failed to list the stored items"))]
+    ListItems {
+        #[serde(skip)]
+        source: redb::StorageError,
+    },
+    #[snafu(display("failed to commit the storage transaction"))]
+    CommitTransaction {
+        #[serde(skip)]
+        source: redb::CommitError,
+    },
+    #[snafu(display("failed to decode the value of {key}"))]
+    DecodeValue {
+        key: String,
+        #[serde(skip)]
+        source: serde_json::Error,
+    },
+    #[snafu(display("failed to encode the value of {key}"))]
+    EncodeValue {
+        key: String,
+        #[serde(skip)]
+        source: serde_json::Error,
+    },
+    #[snafu(display("snapshot destination already exists: {path}"))]
+    SnapshotDestinationExists { path: String },
+    #[snafu(display("storage revision conflict: expected {expected:?}, current {current:?}"))]
     RevisionConflict {
         expected: StorageRevision,
         current: StorageRevision,
     },
 }
+
+const HOTKEYS_KEY: &str = "hotkeys";
 
 pub const NYANPASU_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("clash-nyanpasu");
 
@@ -63,39 +119,53 @@ impl Storage {
             inner: Arc::new(inner),
         })
     }
-}
 
-/// Export one consistent read transaction, without copying an open redb file.
-impl Storage {
-    pub fn export_to(&self, destination: &Path) -> Result<()> {
+    /// Writes a consistent snapshot of the store into a new database at `dest`.
+    ///
+    /// Everything is read in one read transaction, so the snapshot is
+    /// consistent even while writers are active, and it does not copy the
+    /// file, which redb keeps locked on Windows.
+    pub fn export_to(&self, dest: &std::path::Path) -> Result<()> {
         // A snapshot must never silently overwrite an existing backup artifact.
-        match chimera_persistence::retry_io(|| fs::symlink_metadata(destination)) {
+        match chimera_persistence::retry_io(|| fs::symlink_metadata(dest)) {
             Ok(_) => {
-                return Err(StorageOperationError::SnapshotDestinationExists(
-                    destination.to_owned(),
-                ));
+                return Err(StorageOperationError::SnapshotDestinationExists {
+                    path: dest.display().to_string(),
+                });
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(source) => {
                 return Err(StorageOperationError::InspectDatabase {
-                    path: destination.display().to_string(),
+                    path: dest.display().to_string(),
                     source,
                 });
             }
         }
-        let read_txn = self.inner.instance.begin_read()?;
-        let source = read_txn.open_table(NYANPASU_TABLE)?;
-        let snapshot = StorageInner::create_and_init_database(destination)?;
-        let write_txn = snapshot.begin_write()?;
+        let read_txn = self
+            .inner
+            .instance
+            .begin_read()
+            .context(BeginTransactionSnafu)?;
+        let source = read_txn
+            .open_table(NYANPASU_TABLE)
+            .context(OpenTableSnafu)?;
+
+        let snapshot = StorageInner::create_and_init_database(dest)?;
+        let write_txn = snapshot.begin_write().context(BeginTransactionSnafu)?;
         {
-            let mut dest_table = write_txn.open_table(NYANPASU_TABLE)?;
-            for entry in source.iter()? {
-                let (key, value) = entry?;
-                dest_table.insert(key.value(), value.value())?;
+            let mut table = write_txn
+                .open_table(NYANPASU_TABLE)
+                .context(OpenTableSnafu)?;
+            for entry in source.iter().context(ListItemsSnafu)? {
+                let (key, value) = entry.context(ListItemsSnafu)?;
+                table
+                    .insert(key.value(), value.value())
+                    .context(WriteItemSnafu {
+                        key: String::from_utf8_lossy(key.value()),
+                    })?;
             }
         }
-        write_txn.commit()?;
-        Ok(())
+        write_txn.commit().context(CommitTransactionSnafu)
     }
 }
 
@@ -105,26 +175,7 @@ impl StorageSnapshot for Storage {
     }
 }
 
-const HOTKEYS_KEY: &str = "hotkeys";
-
-impl HotkeyStore for Storage {
-    fn read(&self) -> StdResult<Option<Vec<String>>, BoxedCause> {
-        self.get_item::<Vec<String>>(HOTKEYS_KEY)
-            .map(|item| item.value)
-            .map_err(BoxedCause::from)
-    }
-    fn write(&self, hotkeys: &[String]) -> StdResult<(), BoxedCause> {
-        self.set_item(HOTKEYS_KEY, &hotkeys)
-            .map(|_| ())
-            .map_err(BoxedCause::from)
-    }
-    fn remove(&self) -> StdResult<(), BoxedCause> {
-        self.remove_item(HOTKEYS_KEY)
-            .map(|_| ())
-            .map_err(BoxedCause::from)
-    }
-}
-
+/// Stateless redb opener; each returned handle owns its database until dropped.
 #[derive(Debug)]
 pub struct RedbHotkeyStoreOpener;
 
@@ -132,6 +183,26 @@ impl HotkeyStoreOpener for RedbHotkeyStoreOpener {
     fn open(&self, path: &Path) -> StdResult<Box<dyn HotkeyStore>, BoxedCause> {
         let storage = Storage::try_new(path).map_err(BoxedCause::from)?;
         Ok(Box::new(storage))
+    }
+}
+
+impl HotkeyStore for Storage {
+    fn read(&self) -> StdResult<Option<Vec<String>>, BoxedCause> {
+        self.get_item::<Vec<String>>(HOTKEYS_KEY)
+            .map(|item| item.value)
+            .map_err(BoxedCause::from)
+    }
+
+    fn write(&self, hotkeys: &[String]) -> StdResult<(), BoxedCause> {
+        self.set_item(HOTKEYS_KEY, &hotkeys)
+            .map(|_| ())
+            .map_err(BoxedCause::from)
+    }
+
+    fn remove(&self) -> StdResult<(), BoxedCause> {
+        self.remove_item(HOTKEYS_KEY)
+            .map(|_| ())
+            .map_err(BoxedCause::from)
     }
 }
 
@@ -145,17 +216,20 @@ impl Deref for Storage {
 
 pub struct StorageInner {
     instance: redb::Database,
-    /// Orders committed values and their notifications. Reads hold the same
-    /// lock while observing the database so each snapshot has one revision.
+    /// The revision of the last commit. Held from each commit until its change
+    /// is published, so subscribers see changes in commit order, and across
+    /// each read, so a value comes with the revision it was read at.
     revision: Mutex<StorageRevision>,
     tx: Sender<StorageChange>,
     #[cfg(test)]
-    before_publish: Option<Box<dyn Fn(&str) + Send + Sync>>,
+    before_publish: Option<PublishHook>,
 }
 
-pub use chimera_contracts::storage::{StorageItem, StorageRevision};
+/// Runs between a commit and its publication.
+#[cfg(test)]
+type PublishHook = Box<dyn Fn(&str) + Send + Sync>;
 
-/// A committed change in publication order.
+/// A committed change: the stored bytes, or `None` once the key is removed.
 #[derive(Debug, Clone)]
 pub struct StorageChange {
     pub key: String,
@@ -166,12 +240,15 @@ pub struct StorageChange {
 #[derive(Debug)]
 pub enum StorageNotification {
     Changed(StorageChange),
+    /// Changes were dropped before they were forwarded.
     Resync,
 }
 
 pub trait WebStorage {
     fn get_item<T: DeserializeOwned>(&self, key: impl AsRef<str>) -> Result<StorageItem<T>>;
+    /// Returns the revision the value was committed at.
     fn set_item<T: Serialize>(&self, key: impl AsRef<str>, value: &T) -> Result<StorageRevision>;
+    /// Returns the revision the removal was committed at.
     fn remove_item(&self, key: impl AsRef<str>) -> Result<StorageRevision>;
     /// Returns all key-value pairs as raw JSON strings (for debug use).
     fn get_all(&self) -> Result<Vec<(String, String)>>;
@@ -191,43 +268,50 @@ fn confirmed_database_problem(error: &StorageOperationError) -> bool {
     )
 }
 
-fn preserve_database(path: &Path, error: &(dyn std::error::Error + 'static)) -> Result<()> {
-    let evidence = chimera_persistence::preserve(path, error)
-        .map_err(StorageOperationError::PreserveDatabase)?;
+fn preserve_database(
+    path: &std::path::Path,
+    error: &(dyn std::error::Error + 'static),
+) -> Result<()> {
+    let evidence = chimera_persistence::preserve(path, error).context(PreserveDatabaseSnafu)?;
     tracing::warn!(original_path = %path.display(), evidence_path = %evidence.display(),
-        error = %error, action = "reset_key_value_storage",
-        "preserved unusable key-value storage before rebuilding; stored UI state may be reset");
+        error = %snafu::Report::from_error(error), action = "reset_key_value_storage",
+        "resetting key-value storage discards frontend persisted state, task history, and legacy hotkey configuration");
     Ok(())
 }
 
 impl StorageInner {
-    fn create_and_init_database(path: &Path) -> Result<redb::Database> {
+    fn create_and_init_database(path: &std::path::Path) -> Result<redb::Database> {
         let db = chimera_persistence::retry(
             || redb::Database::create(path),
             |error| transient_database_error(error),
-        )?;
-        let write_txn = db.begin_write()?;
-        write_txn.open_table(NYANPASU_TABLE)?;
-        write_txn.commit()?;
+        )
+        .context(OpenDatabaseSnafu {
+            path: path.display().to_string(),
+        })?;
+        // Create table
+        let write_txn = db.begin_write().context(BeginTransactionSnafu)?;
+        write_txn
+            .open_table(NYANPASU_TABLE)
+            .context(OpenTableSnafu)?;
+        write_txn.commit().context(CommitTransactionSnafu)?;
         Ok(db)
     }
 
-    pub fn try_new(path: &Path) -> Result<Self> {
+    pub fn try_new(path: &std::path::Path) -> Result<Self> {
         Self::try_new_with_open(path, || Self::open_database(path), std::thread::sleep)
     }
 
     fn try_new_with_open(
-        path: &Path,
+        path: &std::path::Path,
         open: impl FnMut() -> Result<redb::Database>,
         wait: impl Fn(std::time::Duration) + 'static,
     ) -> Result<Self> {
         let metadata = match chimera_persistence::retry_io(|| fs::symlink_metadata(path)) {
             Ok(metadata) => Some(metadata),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(source) => {
-                return Err(StorageOperationError::InspectDatabase {
+            Err(error) => {
+                return Err(error).context(InspectDatabaseSnafu {
                     path: path.display().to_string(),
-                    source,
                 });
             }
         };
@@ -265,11 +349,13 @@ impl StorageInner {
         })
     }
 
-    fn open_database(path: &Path) -> Result<redb::Database> {
-        let db = redb::Database::open(path)?;
+    fn open_database(path: &std::path::Path) -> Result<redb::Database> {
+        let db = redb::Database::open(path).context(OpenDatabaseSnafu {
+            path: path.display().to_string(),
+        })?;
         {
-            let read = db.begin_read()?;
-            read.open_table(NYANPASU_TABLE)?;
+            let read = db.begin_read().context(BeginTransactionSnafu)?;
+            read.open_table(NYANPASU_TABLE).context(OpenTableSnafu)?;
         }
         Ok(db)
     }
@@ -278,20 +364,34 @@ impl StorageInner {
         &self.instance
     }
 
-    /// Reads the current key, falling back to a legacy key within the same
-    /// database snapshot. Both values and the returned revision are atomic.
     pub fn get_item_with_fallback<T: DeserializeOwned>(
         &self,
         key: impl AsRef<str>,
         fallback_key: impl AsRef<str>,
     ) -> Result<StorageItem<T>> {
         let revision = self.revision.lock();
-        let read_txn = self.instance.begin_read()?;
-        let table = read_txn.open_table(NYANPASU_TABLE)?;
-        let value = match table.get(key.as_ref().as_bytes())? {
-            Some(value) => Some(serde_json::from_slice(value.value())?),
-            None => match table.get(fallback_key.as_ref().as_bytes())? {
-                Some(value) => Some(serde_json::from_slice(value.value())?),
+        let read_txn = self.instance.begin_read().context(BeginTransactionSnafu)?;
+        let table = read_txn
+            .open_table(NYANPASU_TABLE)
+            .context(OpenTableSnafu)?;
+        let value = match table
+            .get(key.as_ref().as_bytes())
+            .context(ReadItemSnafu { key: key.as_ref() })?
+        {
+            Some(value) => Some(
+                serde_json::from_slice(value.value())
+                    .context(DecodeValueSnafu { key: key.as_ref() })?,
+            ),
+            None => match table
+                .get(fallback_key.as_ref().as_bytes())
+                .context(ReadItemSnafu {
+                    key: fallback_key.as_ref(),
+                })? {
+                Some(value) => Some(serde_json::from_slice(value.value()).context(
+                    DecodeValueSnafu {
+                        key: fallback_key.as_ref(),
+                    },
+                )?),
                 None => None,
             },
         };
@@ -315,13 +415,19 @@ impl StorageInner {
         }
 
         let mut revision = self.revision.lock();
-        let write_txn = self.instance.begin_write()?;
+        let write_txn = self.instance.begin_write().context(BeginTransactionSnafu)?;
         {
-            let mut table = write_txn.open_table(NYANPASU_TABLE)?;
-            table.remove(key.as_bytes())?;
-            table.remove(fallback_key.as_bytes())?;
+            let mut table = write_txn
+                .open_table(NYANPASU_TABLE)
+                .context(OpenTableSnafu)?;
+            table
+                .remove(key.as_bytes())
+                .context(RemoveItemSnafu { key: key })?;
+            table
+                .remove(fallback_key.as_bytes())
+                .context(RemoveItemSnafu { key: fallback_key })?;
         }
-        write_txn.commit()?;
+        write_txn.commit().context(CommitTransactionSnafu)?;
         *revision = revision
             .checked_next()
             .expect("an open store never commits u64::MAX times");
@@ -349,7 +455,11 @@ impl StorageInner {
         expected: StorageRevision,
     ) -> Result<StorageRevision> {
         let key = key.as_ref();
-        self.commit_if_revision(key, Some(serde_json::to_vec(value)?), expected)
+        self.commit_if_revision(
+            key,
+            Some(serde_json::to_vec(value).context(EncodeValueSnafu { key })?),
+            expected,
+        )
     }
 
     /// Writes a value or removes its key, then publishes the committed change
@@ -381,19 +491,25 @@ impl StorageInner {
         value: Option<Vec<u8>>,
         revision: &mut StorageRevision,
     ) -> Result<StorageRevision> {
-        let write_txn = self.instance.begin_write()?;
+        let write_txn = self.instance.begin_write().context(BeginTransactionSnafu)?;
         {
-            let mut table = write_txn.open_table(NYANPASU_TABLE)?;
+            let mut table = write_txn
+                .open_table(NYANPASU_TABLE)
+                .context(OpenTableSnafu)?;
             match &value {
                 Some(value) => {
-                    table.insert(key.as_bytes(), value.as_slice())?;
+                    table
+                        .insert(key.as_bytes(), value.as_slice())
+                        .context(WriteItemSnafu { key })?;
                 }
                 None => {
-                    table.remove(key.as_bytes())?;
+                    table
+                        .remove(key.as_bytes())
+                        .context(RemoveItemSnafu { key })?;
                 }
             }
         }
-        write_txn.commit()?;
+        write_txn.commit().context(CommitTransactionSnafu)?;
         *revision = revision
             .checked_next()
             .expect("an open store never commits u64::MAX times");
@@ -401,13 +517,12 @@ impl StorageInner {
         if let Some(before_publish) = &self.before_publish {
             before_publish(key);
         }
-        let change = StorageChange {
+        // Having no subscriber is not a failure of the write.
+        let _ = self.tx.send(StorageChange {
             key: key.to_owned(),
             value,
             revision: *revision,
-        };
-        // No subscriber is a normal state; the database commit already succeeded.
-        let _ = self.tx.send(change);
+        });
         Ok(*revision)
     }
 }
@@ -417,12 +532,13 @@ impl WebStorage for StorageInner {
         let key = key.as_ref();
         let revision = self.revision.lock();
         let db = self.get_instance();
-        let read_txn = db.begin_read()?;
-        let table = read_txn.open_table(NYANPASU_TABLE)?;
-        let value = match table.get(key.as_bytes())? {
+        let read_txn = db.begin_read().context(BeginTransactionSnafu)?;
+        let table = read_txn
+            .open_table(NYANPASU_TABLE)
+            .context(OpenTableSnafu)?;
+        let value = match table.get(key.as_bytes()).context(ReadItemSnafu { key })? {
             Some(value) => {
-                let value = value.value();
-                Some(serde_json::from_slice(value)?)
+                Some(serde_json::from_slice(value.value()).context(DecodeValueSnafu { key })?)
             }
             None => None,
         };
@@ -434,7 +550,8 @@ impl WebStorage for StorageInner {
 
     fn set_item<T: Serialize>(&self, key: impl AsRef<str>, value: &T) -> Result<StorageRevision> {
         let key = key.as_ref();
-        self.commit(key, Some(serde_json::to_vec(value)?))
+        let value = serde_json::to_vec(value).context(EncodeValueSnafu { key })?;
+        self.commit(key, Some(value))
     }
 
     fn remove_item(&self, key: impl AsRef<str>) -> Result<StorageRevision> {
@@ -443,11 +560,13 @@ impl WebStorage for StorageInner {
 
     fn get_all(&self) -> Result<Vec<(String, String)>> {
         let db = self.get_instance();
-        let read_txn = db.begin_read()?;
-        let table = read_txn.open_table(NYANPASU_TABLE)?;
+        let read_txn = db.begin_read().context(BeginTransactionSnafu)?;
+        let table = read_txn
+            .open_table(NYANPASU_TABLE)
+            .context(OpenTableSnafu)?;
         let mut result = Vec::new();
-        for entry in table.iter()? {
-            let (key, value) = entry?;
+        for entry in table.iter().context(ListItemsSnafu)? {
+            let (key, value) = entry.context(ListItemsSnafu)?;
             let key = String::from_utf8_lossy(key.value()).to_string();
             let value = String::from_utf8_lossy(value.value()).to_string();
             result.push((key, value));
@@ -456,6 +575,8 @@ impl WebStorage for StorageInner {
     }
 }
 
+/// Forwards changes in publication order. A lag becomes a resync and
+/// forwarding continues; only a closed channel ends it.
 pub async fn forward_storage_changes(
     mut rx: Receiver<StorageChange>,
     mut emit: impl FnMut(StorageNotification),
@@ -511,11 +632,12 @@ mod tests {
                 || {
                     attempts += 1;
                     if attempts <= failures {
-                        Err(StorageOperationError::OpenDatabase(
-                            redb::DatabaseError::Storage(redb::StorageError::Io(
+                        Err(StorageOperationError::OpenDatabase {
+                            path: path.display().to_string(),
+                            source: redb::DatabaseError::Storage(redb::StorageError::Io(
                                 std::io::ErrorKind::TimedOut.into(),
                             )),
-                        ))
+                        })
                     } else {
                         StorageInner::open_database(&path)
                     }
@@ -535,7 +657,7 @@ mod tests {
             } else {
                 assert!(matches!(
                     result,
-                    Err(StorageOperationError::OpenDatabase(_))
+                    Err(StorageOperationError::OpenDatabase { .. })
                 ));
             }
             assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -563,18 +685,20 @@ mod tests {
             &path,
             || {
                 attempts += 1;
-                Err(StorageOperationError::OpenDatabase(
-                    redb::DatabaseError::RepairAborted,
-                ))
+                Err(StorageOperationError::OpenDatabase {
+                    path: path.display().to_string(),
+                    source: redb::DatabaseError::RepairAborted,
+                })
             },
             |_| panic!("unconfirmed errors must not retry"),
         );
         assert_eq!(attempts, 1);
         assert!(matches!(
             result,
-            Err(StorageOperationError::OpenDatabase(
-                redb::DatabaseError::RepairAborted
-            ))
+            Err(StorageOperationError::OpenDatabase {
+                source: redb::DatabaseError::RepairAborted,
+                ..
+            })
         ));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
         assert_eq!(std::fs::read(path).unwrap(), original);
@@ -704,7 +828,7 @@ mod tests {
         let bytes = std::fs::read(&dest_path).unwrap();
         assert!(matches!(
             storage.export_to(&dest_path),
-            Err(StorageOperationError::SnapshotDestinationExists(_))
+            Err(StorageOperationError::SnapshotDestinationExists { .. })
         ));
         assert_eq!(std::fs::read(&dest_path).unwrap(), bytes);
     }
@@ -845,7 +969,7 @@ mod tests {
 
         assert!(matches!(
             storage.set_item("web:key", &invalid),
-            Err(StorageOperationError::Serialize(_))
+            Err(StorageOperationError::EncodeValue { .. })
         ));
         let item = storage.get_item::<String>("web:key").unwrap();
         assert_eq!(item.value.as_deref(), Some("kept"));
