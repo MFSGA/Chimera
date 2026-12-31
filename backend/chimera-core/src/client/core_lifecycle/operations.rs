@@ -91,11 +91,10 @@ impl CoreLifecycleWorkflow {
                     // Source publication is complete. Ref's committed-target reconciler
                     // always consumes the latest version; until the full actor is ported,
                     // fence this compatibility apply before and after CoreLifecycle work.
-                    // Failure to read the source after commit is deferred, not rolled back.
                     let degradation = crate::client::reconciler::committed::apply_committed(
                         "application",
                         committed_version,
-                        || async { self.application.get().await.map(|latest| latest.version) },
+                        || async { anyhow::Ok(self.application.snapshot().version) },
                         || {
                             crate::client::reconciler::committed::apply_with_dependency_fence(
                                 crate::client::reconciler::committed::SourceDomain::Application,

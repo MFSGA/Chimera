@@ -32,13 +32,8 @@ pub(in crate::client) fn prepare_production_gate(
     let session = owner.runtime_preparation_session().ok_or_else(|| {
         anyhow::anyhow!("ref CandidateCheck requires the active Core-owned runtime session")
     })?;
-    let sources = CandidateGateSources {
-        application: application.committed_snapshot_handle()?,
-        clash: clash.committed_snapshot_handle()?,
-        profile_content: profiles,
-        builder,
-        session,
-    };
+    let sources =
+        CandidateGateSources::from_clients(application, clash, profiles, builder, session)?;
     Ok(production_candidate_gate(
         sources,
         core,

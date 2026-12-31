@@ -42,10 +42,7 @@ impl CoreLifecycleWorkflow {
         if !self.canonical_convergence_session() || self.source_authority.as_deref().is_none() {
             return None;
         }
-        let clash = match self.clash.get() {
-            Ok(clash) => clash,
-            Err(error) => return Some(Err(error)),
-        };
+        let clash = self.clash.snapshot().state;
         let (target, inputs) = match self.capture_target(app.clone(), clash).await {
             Ok(committed) => committed,
             Err(error) => return Some(Err(error)),

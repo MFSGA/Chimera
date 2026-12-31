@@ -100,7 +100,7 @@ impl RuntimeReconcilerState {
             && self
                 .application
                 .as_ref()
-                .is_some_and(|application| application.service_mode());
+                .is_some_and(|application| application.snapshot().state.enable_service_mode);
         if self.health_check != wanted {
             self.health_check = wanted;
             service.set_service_health_check(wanted);

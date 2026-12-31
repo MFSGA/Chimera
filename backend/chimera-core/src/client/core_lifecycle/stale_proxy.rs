@@ -34,9 +34,7 @@ impl StaleProxyAction<'_> {
         {
             return Err(crate::client::system_proxy::SystemProxyActionError::StateChanged);
         }
-        let clash = self.clash.get().map_err(|error| {
-            crate::client::system_proxy::SystemProxyActionError::Failed(error.to_string())
-        })?;
+        let clash = self.clash.snapshot().state;
         let receipt = match self.core.runtime_host() {
             Some(host) => host.last_confirmed_runtime_receipt(),
             #[cfg(any(test, feature = "test-support"))]
@@ -49,9 +47,7 @@ impl StaleProxyAction<'_> {
         if effective_mixed_port != Some(expected_port) {
             return Err(crate::client::system_proxy::SystemProxyActionError::StateChanged);
         }
-        let previous = self.application.get().await.map_err(|error| {
-            crate::client::system_proxy::SystemProxyActionError::Failed(error.to_string())
-        })?;
+        let previous = self.application.snapshot();
         if previous.state.enable_system_proxy != desired_before {
             return Err(crate::client::system_proxy::SystemProxyActionError::StateChanged);
         }
@@ -74,22 +70,7 @@ impl StaleProxyAction<'_> {
 
         let mut candidate = previous.state.clone();
         candidate.enable_system_proxy = false;
-        let clash = match self.clash.get() {
-            Ok(clash) => clash,
-            Err(error) => {
-                return Err(self
-                    .recover_stale_proxy_action(
-                        &system_proxy,
-                        original,
-                        desired_before,
-                        notifications.as_ref(),
-                        crate::client::system_proxy::SystemProxyActionError::Failed(
-                            error.to_string(),
-                        ),
-                    )
-                    .await);
-            }
-        };
+        let clash = self.clash.snapshot().state;
         let prepared = match self.application.prepare_replace(candidate.clone()).await {
             Ok(prepared) => prepared,
             Err(error) => {
@@ -131,11 +112,10 @@ impl StaleProxyAction<'_> {
                     None => Ok(()),
                 }
             }
-            Ok(crate::state::ConditionalReplaceResult::Conflict { .. }) => Err(self
-                .publish_latest_proxy_preference(notifications.as_ref())
-                .await
-                .err()
-                .unwrap_or(crate::client::system_proxy::SystemProxyActionError::StateChanged)),
+            Ok(crate::state::ConditionalReplaceResult::Conflict { .. }) => {
+                self.publish_latest_proxy_preference(notifications.as_ref());
+                Err(crate::client::system_proxy::SystemProxyActionError::StateChanged)
+            }
             Err(error) => Err(self
                 .recover_stale_proxy_action(
                     &system_proxy,
@@ -148,18 +128,12 @@ impl StaleProxyAction<'_> {
         }
     }
 
-    async fn publish_latest_proxy_preference(
+    fn publish_latest_proxy_preference(
         &self,
         notifications: &dyn crate::client::effects::ports::CommitNotifications,
-    ) -> Result<(), crate::client::system_proxy::SystemProxyActionError> {
-        let latest = self.application.get().await.map_err(|error| {
-            crate::client::system_proxy::SystemProxyActionError::PartialApply(format!(
-                "could not read the latest application preference: {error:#}"
-            ))
-        })?;
-        let clash = self.clash.get().map_err(|error| {
-            crate::client::system_proxy::SystemProxyActionError::PartialApply(error.to_string())
-        })?;
+    ) {
+        let latest = self.application.snapshot();
+        let clash = self.clash.snapshot().state;
         let fields = crate::client::effects::plan::ApplicationEffectInputs::project(
             &latest.state,
             &clash,
@@ -171,7 +145,6 @@ impl StaleProxyAction<'_> {
             vec![crate::client::effects::plan::EffectKind::SystemProxy],
         );
         notifications.runtime_bound(None, false);
-        Ok(())
     }
 
     async fn recover_stale_proxy_action(
@@ -182,20 +155,11 @@ impl StaleProxyAction<'_> {
         notifications: &dyn crate::client::effects::ports::CommitNotifications,
         error: crate::client::system_proxy::SystemProxyActionError,
     ) -> crate::client::system_proxy::SystemProxyActionError {
-        match self.application.get().await {
-            Ok(latest) if latest.state.enable_system_proxy != desired_before => {
-                match self.publish_latest_proxy_preference(notifications).await {
-                    Ok(()) => crate::client::system_proxy::SystemProxyActionError::StateChanged,
-                    Err(reconcile_error) => reconcile_error,
-                }
-            }
-            Ok(_) => rollback_stale_proxy_action(system_proxy, original, error.to_string()).await,
-            Err(read_error) => {
-                crate::client::system_proxy::SystemProxyActionError::PartialApply(format!(
-                    "{error}; could not determine the latest preference before rollback: {read_error:#}"
-                ))
-            }
+        if self.application.snapshot().state.enable_system_proxy != desired_before {
+            self.publish_latest_proxy_preference(notifications);
+            return crate::client::system_proxy::SystemProxyActionError::StateChanged;
         }
+        rollback_stale_proxy_action(system_proxy, original, error.to_string()).await
     }
 }
 

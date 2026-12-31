@@ -9,6 +9,7 @@ use chimera_config::state::{
 };
 use chimera_state_engine::{PersistentStateManagerSetup, StateSnapshot};
 use ractor::{Actor, ActorRef, RpcReplyPort, rpc::CallResult};
+#[cfg(any(test, feature = "test-support"))]
 use struct_patch::Patch;
 
 use crate::state::{
@@ -24,15 +25,20 @@ const SESSION_STATE_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct SessionStateClient {
+    #[cfg(not(any(test, feature = "test-support")))]
     inner: Arc<SessionStateClientInner>,
+    #[cfg(any(test, feature = "test-support"))]
+    inner: Arc<SessionStateFixture>,
 }
 
-enum SessionStateClientInner {
-    Actor {
-        actor_ref: ActorRef<SessionStateActorMessage>,
-        snapshot: StateSnapshot<PersistentState>,
-    },
-    #[cfg(any(test, feature = "test-support"))]
+struct SessionStateClientInner {
+    actor_ref: ActorRef<SessionStateActorMessage>,
+    snapshot: StateSnapshot<PersistentState>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+enum SessionStateFixture {
+    Actor(SessionStateClientInner),
     Static {
         state: parking_lot::RwLock<PersistentState>,
     },
@@ -42,7 +48,7 @@ impl SessionStateClient {
     #[cfg(any(test, feature = "test-support"))]
     pub fn legacy() -> anyhow::Result<Self> {
         Ok(Self {
-            inner: Arc::new(SessionStateClientInner::Static {
+            inner: Arc::new(SessionStateFixture::Static {
                 state: parking_lot::RwLock::new(PersistentState::default()),
             }),
         })
@@ -79,11 +85,15 @@ impl SessionStateClient {
         .await
         .context("failed to spawn session state actor")?;
 
+        let inner = SessionStateClientInner {
+            actor_ref,
+            snapshot,
+        };
         let client = Self {
-            inner: Arc::new(SessionStateClientInner::Actor {
-                actor_ref,
-                snapshot,
-            }),
+            #[cfg(not(any(test, feature = "test-support")))]
+            inner: Arc::new(inner),
+            #[cfg(any(test, feature = "test-support"))]
+            inner: Arc::new(SessionStateFixture::Actor(inner)),
         };
         bridge
             .prepare(&client.snapshot().state)
@@ -95,9 +105,11 @@ impl SessionStateClient {
     #[cfg(any(test, feature = "test-support"))]
     pub fn get_typed(&self) -> PersistentState {
         match self.inner.as_ref() {
-            SessionStateClientInner::Actor { snapshot, .. } => snapshot.load().state.clone(),
+            SessionStateFixture::Actor(SessionStateClientInner { snapshot, .. }) => {
+                snapshot.load().state.clone()
+            }
             #[cfg(any(test, feature = "test-support"))]
-            SessionStateClientInner::Static { state } => state.read().clone(),
+            SessionStateFixture::Static { state } => state.read().clone(),
         }
     }
 
@@ -119,40 +131,41 @@ impl SessionStateClient {
     /// saves; merging the one entry inside the actor avoids replacing another
     /// queued update with a stale whole-map snapshot.
     pub async fn save_window(&self, label: &str, geometry: WindowState) -> anyhow::Result<()> {
-        match self.inner.as_ref() {
-            SessionStateClientInner::Actor { .. } => {
-                self.call(
-                    |reply| SessionStateActorMessage::SaveWindow {
-                        label: WindowLabel(label.into()),
-                        geometry,
-                        reply: Some(reply),
-                    },
-                    None,
-                )
-                .await?;
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            SessionStateClientInner::Static { state } => {
-                state
-                    .write()
-                    .window_state
-                    .insert(WindowLabel(label.into()), geometry);
-            }
+        #[cfg(any(test, feature = "test-support"))]
+        if let SessionStateFixture::Static { state } = self.inner.as_ref() {
+            state
+                .write()
+                .window_state
+                .insert(WindowLabel(label.into()), geometry);
+
+            return Ok(());
         }
+
+        self.call(
+            |reply| SessionStateActorMessage::SaveWindow {
+                label: WindowLabel(label.into()),
+                geometry,
+                reply: Some(reply),
+            },
+            None,
+        )
+        .await?;
+
         Ok(())
     }
 
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub fn snapshot(&self) -> SessionStateSnapshot {
+        SessionStateSnapshot::from_versioned(&self.inner.snapshot.load())
+    }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn snapshot(&self) -> SessionStateSnapshot {
         match self.inner.as_ref() {
-            SessionStateClientInner::Actor { snapshot, .. } => {
-                let snapshot = snapshot.load();
-                SessionStateSnapshot {
-                    state: snapshot.state.clone(),
-                    version: *snapshot.version.as_ref(),
-                }
+            SessionStateFixture::Actor(SessionStateClientInner { snapshot, .. }) => {
+                SessionStateSnapshot::from_versioned(&snapshot.load())
             }
             #[cfg(any(test, feature = "test-support"))]
-            SessionStateClientInner::Static { state } => SessionStateSnapshot {
+            SessionStateFixture::Static { state } => SessionStateSnapshot {
                 state: state.read().clone(),
                 version: 0,
             },
@@ -166,13 +179,13 @@ impl SessionStateClient {
     /// Shutdown must not use the ordinary read timeout: exiting on timeout
     /// could discard a geometry write that is still being persisted.
     pub async fn wait_for_pending_writes(&self) -> anyhow::Result<()> {
-        match self.inner.as_ref() {
-            SessionStateClientInner::Actor { .. } => {
-                self.call(SessionStateActorMessage::Get, None).await?;
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            SessionStateClientInner::Static { .. } => {}
+        #[cfg(any(test, feature = "test-support"))]
+        if let SessionStateFixture::Static { .. } = self.inner.as_ref() {
+            return Ok(());
         }
+
+        self.call(SessionStateActorMessage::Get, None).await?;
+
         Ok(())
     }
 
@@ -180,24 +193,29 @@ impl SessionStateClient {
     /// waiting on Tauri's window-event thread. The actor serializes saves
     /// with other session-state mutations and persists the typed file.
     pub fn queue_window_save(&self, label: &str, geometry: WindowState) -> anyhow::Result<()> {
-        match self.inner.as_ref() {
-            SessionStateClientInner::Actor { actor_ref, .. } => {
-                actor_ref
-                    .cast(SessionStateActorMessage::SaveWindow {
-                        label: WindowLabel(label.into()),
-                        geometry,
-                        reply: None,
-                    })
-                    .map_err(|_| anyhow::anyhow!("session state actor stopped"))?;
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            SessionStateClientInner::Static { state } => {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let actor_ref = &self.inner.actor_ref;
+        #[cfg(any(test, feature = "test-support"))]
+        let actor_ref = match self.inner.as_ref() {
+            SessionStateFixture::Actor(inner) => &inner.actor_ref,
+            SessionStateFixture::Static { state } => {
                 state
                     .write()
                     .window_state
                     .insert(WindowLabel(label.into()), geometry);
+
+                return Ok(());
             }
-        }
+        };
+
+        actor_ref
+            .cast(SessionStateActorMessage::SaveWindow {
+                label: WindowLabel(label.into()),
+                geometry,
+                reply: None,
+            })
+            .map_err(|_| anyhow::anyhow!("session state actor stopped"))?;
+
         Ok(())
     }
 
@@ -211,65 +229,71 @@ impl SessionStateClient {
         section: chimera_config::application::NavigationSection,
         detached: bool,
     ) -> anyhow::Result<()> {
-        match self.inner.as_ref() {
-            SessionStateClientInner::Actor { actor_ref, .. } => actor_ref
-                .cast(SessionStateActorMessage::SetSectionDetached { section, detached })
-                .map_err(|_| anyhow::anyhow!("session state actor stopped"))?,
-            #[cfg(any(test, feature = "test-support"))]
-            SessionStateClientInner::Static { state } => {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let actor_ref = &self.inner.actor_ref;
+        #[cfg(any(test, feature = "test-support"))]
+        let actor_ref = match self.inner.as_ref() {
+            SessionStateFixture::Actor(inner) => &inner.actor_ref,
+            SessionStateFixture::Static { state } => {
                 if detached {
                     state.write().detached_sections.insert(section);
                 } else {
                     state.write().detached_sections.remove(&section);
                 }
+
+                return Ok(());
             }
-        }
+        };
+        actor_ref
+            .cast(SessionStateActorMessage::SetSectionDetached { section, detached })
+            .map_err(|_| anyhow::anyhow!("session state actor stopped"))?;
         Ok(())
     }
     pub async fn patch(&self, patch: PersistentStatePatch) -> anyhow::Result<SessionStateSnapshot> {
-        match self.inner.as_ref() {
-            SessionStateClientInner::Actor { .. } => {
-                self.call(
-                    |reply| SessionStateActorMessage::Patch { patch, reply },
-                    None,
-                )
-                .await
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            SessionStateClientInner::Static { state } => {
-                let mut state = state.write();
-                state.apply(patch);
-                Ok(SessionStateSnapshot {
-                    state: state.clone(),
-                    version: 0,
-                })
-            }
+        #[cfg(any(test, feature = "test-support"))]
+        if let SessionStateFixture::Static { state } = self.inner.as_ref() {
+            let mut state = state.write();
+            state.apply(patch);
+            return Ok(SessionStateSnapshot {
+                state: state.clone(),
+                version: 0,
+            });
         }
+
+        self.call(
+            |reply| SessionStateActorMessage::Patch { patch, reply },
+            None,
+        )
+        .await
     }
 
     pub async fn prepare_replace(
         &self,
         state: PersistentState,
     ) -> anyhow::Result<PreparedTypedReplace<PersistentState>> {
-        match self.inner.as_ref() {
-            SessionStateClientInner::Actor { actor_ref, .. } => {
-                match actor_ref
-                    .call(
-                        |reply| SessionStateActorMessage::PrepareReplace { state, reply },
-                        None,
-                    )
-                    .await?
-                {
-                    CallResult::Success(result) => result,
-                    CallResult::SenderError => anyhow::bail!("session state actor reply dropped"),
-                    CallResult::Timeout => anyhow::bail!("session state actor call timed out"),
-                }
+        #[cfg(not(any(test, feature = "test-support")))]
+        let actor_ref = &self.inner.actor_ref;
+        #[cfg(any(test, feature = "test-support"))]
+        let actor_ref = match self.inner.as_ref() {
+            SessionStateFixture::Actor(inner) => &inner.actor_ref,
+            SessionStateFixture::Static { .. } => {
+                return Ok(PreparedTypedReplace::new(
+                    state,
+                    Box::new(crate::state::mirror::NoopPreparedLegacyMirror),
+                ));
             }
-            #[cfg(any(test, feature = "test-support"))]
-            SessionStateClientInner::Static { .. } => Ok(PreparedTypedReplace::new(
-                state,
-                Box::new(crate::state::mirror::NoopPreparedLegacyMirror),
-            )),
+        };
+
+        match actor_ref
+            .call(
+                |reply| SessionStateActorMessage::PrepareReplace { state, reply },
+                None,
+            )
+            .await?
+        {
+            CallResult::Success(result) => result,
+            CallResult::SenderError => anyhow::bail!("session state actor reply dropped"),
+            CallResult::Timeout => anyhow::bail!("session state actor call timed out"),
         }
     }
 
@@ -278,34 +302,36 @@ impl SessionStateClient {
         expected_version: u64,
         prepared: PreparedTypedReplace<PersistentState>,
     ) -> anyhow::Result<ConditionalReplaceResult<SessionStateSnapshot>> {
-        match self.inner.as_ref() {
-            SessionStateClientInner::Actor { actor_ref, .. } => {
-                match actor_ref
-                    .call(
-                        |reply| SessionStateActorMessage::ReplacePreparedIfVersion {
-                            expected_version,
-                            prepared,
-                            reply,
-                        },
-                        None,
-                    )
-                    .await?
-                {
-                    CallResult::Success(result) => result,
-                    CallResult::SenderError => anyhow::bail!("session state actor reply dropped"),
-                    CallResult::Timeout => anyhow::bail!("session state actor call timed out"),
-                }
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            SessionStateClientInner::Static { state } => {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let actor_ref = &self.inner.actor_ref;
+        #[cfg(any(test, feature = "test-support"))]
+        let actor_ref = match self.inner.as_ref() {
+            SessionStateFixture::Actor(inner) => &inner.actor_ref,
+            SessionStateFixture::Static { state } => {
                 let (next, mirror) = prepared.into_parts();
                 *state.write() = next.clone();
                 mirror.apply();
-                Ok(ConditionalReplaceResult::Replaced(SessionStateSnapshot {
+                return Ok(ConditionalReplaceResult::Replaced(SessionStateSnapshot {
                     state: next,
                     version: expected_version + 1,
-                }))
+                }));
             }
+        };
+
+        match actor_ref
+            .call(
+                |reply| SessionStateActorMessage::ReplacePreparedIfVersion {
+                    expected_version,
+                    prepared,
+                    reply,
+                },
+                None,
+            )
+            .await?
+        {
+            CallResult::Success(result) => result,
+            CallResult::SenderError => anyhow::bail!("session state actor reply dropped"),
+            CallResult::Timeout => anyhow::bail!("session state actor call timed out"),
         }
     }
 
@@ -317,18 +343,20 @@ impl SessionStateClient {
     where
         F: FnOnce(RpcReplyPort<anyhow::Result<SessionStateSnapshot>>) -> SessionStateActorMessage,
     {
-        match self.inner.as_ref() {
-            SessionStateClientInner::Actor { actor_ref, .. } => {
-                match actor_ref.call(make, timeout).await? {
-                    CallResult::Success(result) => result,
-                    CallResult::SenderError => anyhow::bail!("session state actor reply dropped"),
-                    CallResult::Timeout => anyhow::bail!("session state actor call timed out"),
-                }
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            SessionStateClientInner::Static { .. } => {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let actor_ref = &self.inner.actor_ref;
+        #[cfg(any(test, feature = "test-support"))]
+        let actor_ref = match self.inner.as_ref() {
+            SessionStateFixture::Actor(inner) => &inner.actor_ref,
+            SessionStateFixture::Static { .. } => {
                 anyhow::bail!("session state actor is unavailable in the static test backend")
             }
+        };
+
+        match actor_ref.call(make, timeout).await? {
+            CallResult::Success(result) => result,
+            CallResult::SenderError => anyhow::bail!("session state actor reply dropped"),
+            CallResult::Timeout => anyhow::bail!("session state actor call timed out"),
         }
     }
 }
@@ -358,11 +386,7 @@ impl super::app_update::CheckStore for SessionStateClient {
 }
 impl Drop for SessionStateClientInner {
     fn drop(&mut self) {
-        match self {
-            SessionStateClientInner::Actor { actor_ref, .. } => actor_ref.stop(None),
-            #[cfg(any(test, feature = "test-support"))]
-            SessionStateClientInner::Static { .. } => {}
-        }
+        self.actor_ref.stop(None);
     }
 }
 
@@ -491,7 +515,9 @@ mod tests {
         let client = SessionStateClient::new(path, PersistentState::default(), bridge)
             .await
             .unwrap();
-        let SessionStateClientInner::Actor { actor_ref, .. } = client.inner.as_ref() else {
+        let SessionStateFixture::Actor(SessionStateClientInner { actor_ref, .. }) =
+            client.inner.as_ref()
+        else {
             panic!("session-state actor is unavailable");
         };
         // Keep the actor busy longer than its ordinary read timeout. This

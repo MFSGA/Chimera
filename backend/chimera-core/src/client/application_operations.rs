@@ -116,7 +116,7 @@ impl ChimeraClient {
             (
                 report.degradations,
                 report.notified_version,
-                self.application().get().await?,
+                self.application().snapshot(),
             )
         } else {
             let snapshot = self.application().patch_typed(patch).await?;

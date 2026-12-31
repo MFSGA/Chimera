@@ -595,7 +595,7 @@ async fn patch_legacy_uncoordinated(client: &ChimeraClient, patch: IVerge) -> Re
     }
 
     let application_pair = if let Some(app_patch) = split.application.as_ref() {
-        let snapshot = client.inner.shared.application().get().await?;
+        let snapshot = client.inner.shared.application().snapshot();
         let mut next = snapshot.state.clone();
         apply_legacy_application_patch(&mut next, app_patch);
         Some((snapshot, next))
@@ -613,7 +613,7 @@ async fn patch_legacy_uncoordinated(client: &ChimeraClient, patch: IVerge) -> Re
     };
 
     let clash_pair = if let Some(clash_patch) = split.clash_config.as_ref() {
-        let snapshot = client.inner.clash_config.get_snapshot().await?;
+        let snapshot = client.inner.clash_config.snapshot();
         let mut next = snapshot.state.clone();
         next.apply(clash_patch.clone());
         Some((snapshot, next))

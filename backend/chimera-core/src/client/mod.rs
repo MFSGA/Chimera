@@ -455,7 +455,7 @@ impl ChimeraClient {
             activity.reporter(activity::Producer::Effects),
             logging,
             &typed.application.snapshot().state,
-            &typed.clash_config.get()?,
+            &typed.clash_config.snapshot().state,
             core_v2.clone(),
             shutdown.clone(),
             &tasks,

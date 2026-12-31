@@ -12,20 +12,26 @@ use chimera_config::application::{ChimeraAppConfig, ChimeraAppConfigPatch, Relea
 use chimera_state_engine::{PersistentStateManagerSetup, StateSnapshot};
 use ractor::{Actor, ActorRef, RpcReplyPort, rpc::CallResult};
 use std::{sync::Arc, time::Duration};
+#[cfg(any(test, feature = "test-support"))]
 use struct_patch::Patch;
 #[derive(Clone)]
 pub struct ApplicationClient {
     pub(super) mutations: crate::state::mutation::MutationCoordinator,
+    #[cfg(not(any(test, feature = "test-support")))]
     inner: Arc<ApplicationClientInner>,
+    #[cfg(any(test, feature = "test-support"))]
+    inner: Arc<ApplicationFixture>,
+}
+
+struct ApplicationClientInner {
+    actor_ref: ActorRef<ApplicationActorMessage>,
+    snapshot: StateSnapshot<ChimeraAppConfig>,
     settings_changes: tokio::sync::watch::Receiver<ChimeraAppConfig>,
 }
 
-enum ApplicationClientInner {
-    Actor {
-        actor_ref: ActorRef<ApplicationActorMessage>,
-        snapshot: StateSnapshot<ChimeraAppConfig>,
-    },
-    #[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "test-support"))]
+enum ApplicationFixture {
+    Actor(ApplicationClientInner),
     Static {
         // Keep the test document and its version under the same lock so the
         // compatibility backend exercises the real source actor's CAS fence.
@@ -42,14 +48,13 @@ impl ApplicationClient {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn static_state(state: ChimeraAppConfig) -> Self {
-        let (settings_changes, receiver) = tokio::sync::watch::channel(state.clone());
+        let (settings_changes, _) = tokio::sync::watch::channel(state.clone());
         Self {
             mutations: crate::state::mutation::MutationCoordinator::pending(),
-            inner: Arc::new(ApplicationClientInner::Static {
+            inner: Arc::new(ApplicationFixture::Static {
                 state: parking_lot::RwLock::new((state, 0)),
                 settings_changes,
             }),
-            settings_changes: receiver,
         }
     }
 
@@ -150,16 +155,20 @@ impl ApplicationClient {
         .await
         .context("failed to spawn application actor")?;
 
-        let client = Self {
-            mutations,
-            inner: Arc::new(ApplicationClientInner::Actor {
-                actor_ref,
-                snapshot,
-            }),
+        let inner = ApplicationClientInner {
+            actor_ref,
+            snapshot,
             settings_changes: receiver,
         };
+        let client = Self {
+            mutations,
+            #[cfg(not(any(test, feature = "test-support")))]
+            inner: Arc::new(inner),
+            #[cfg(any(test, feature = "test-support"))]
+            inner: Arc::new(ApplicationFixture::Actor(inner)),
+        };
 
-        let loaded = client.get().await?.state;
+        let loaded = client.snapshot().state;
         chimera_config::application::validate_update_sources(&loaded.update_sources)
             .map_err(anyhow::Error::msg)
             .context("invalid persisted application update sources")?;
@@ -173,49 +182,63 @@ impl ApplicationClient {
 
     /// Read-only ref RuntimeGate source handle. No RPC into a source actor
     /// waiting for a runtime apply, and no independent persisted-state copy.
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub fn snapshot_handle(&self) -> StateSnapshot<ChimeraAppConfig> {
+        self.inner.snapshot.clone()
+    }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn committed_snapshot_handle(&self) -> anyhow::Result<StateSnapshot<ChimeraAppConfig>> {
         match self.inner.as_ref() {
-            ApplicationClientInner::Actor { snapshot, .. } => Ok(snapshot.clone()),
-            #[cfg(any(test, feature = "test-support"))]
-            ApplicationClientInner::Static { .. } => anyhow::bail!(
-                "test-only unversioned application fixture has no persistent state handle"
-            ),
-        }
-    }
-
-    pub(crate) fn service_mode(&self) -> bool {
-        match self.inner.as_ref() {
-            ApplicationClientInner::Actor { snapshot, .. } => {
-                snapshot.load().state.enable_service_mode
+            ApplicationFixture::Actor(ApplicationClientInner { snapshot, .. }) => {
+                Ok(snapshot.clone())
             }
             #[cfg(any(test, feature = "test-support"))]
-            ApplicationClientInner::Static { state, .. } => state.read().0.enable_service_mode,
+            ApplicationFixture::Static { .. } => anyhow::bail!(
+                "test-only unversioned application fixture has no persistent state handle"
+            ),
         }
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn get_typed(&self) -> ChimeraAppConfig {
         match self.inner.as_ref() {
-            ApplicationClientInner::Actor { snapshot, .. } => snapshot.load().state.clone(),
+            ApplicationFixture::Actor(ApplicationClientInner { snapshot, .. }) => {
+                snapshot.load().state.clone()
+            }
             #[cfg(any(test, feature = "test-support"))]
-            ApplicationClientInner::Static { state, .. } => state.read().0.clone(),
+            ApplicationFixture::Static { state, .. } => state.read().0.clone(),
         }
     }
 
     /// Every successful typed application source commit publishes a complete
     /// snapshot. Rejected, conflicting or failed persistence never emits.
     #[allow(dead_code)]
+    #[cfg(not(any(test, feature = "test-support")))]
     pub fn subscribe_settings_changes(&self) -> tokio::sync::watch::Receiver<ChimeraAppConfig> {
-        self.settings_changes.clone()
+        self.inner.settings_changes.clone()
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn subscribe_settings_changes(&self) -> tokio::sync::watch::Receiver<ChimeraAppConfig> {
+        match self.inner.as_ref() {
+            ApplicationFixture::Actor(inner) => inner.settings_changes.clone(),
+            ApplicationFixture::Static {
+                settings_changes, ..
+            } => settings_changes.subscribe(),
+        }
     }
 
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub fn snapshot(&self) -> ApplicationSnapshot {
+        ApplicationSnapshot::from_versioned(&self.inner.snapshot.load())
+    }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn snapshot(&self) -> ApplicationSnapshot {
         match self.inner.as_ref() {
-            ApplicationClientInner::Actor { snapshot, .. } => {
+            ApplicationFixture::Actor(ApplicationClientInner { snapshot, .. }) => {
                 ApplicationSnapshot::from_versioned(&snapshot.load())
             }
             #[cfg(any(test, feature = "test-support"))]
-            ApplicationClientInner::Static { state, .. } => {
+            ApplicationFixture::Static { state, .. } => {
                 let source = state.read();
                 ApplicationSnapshot {
                     state: source.0.clone(),
@@ -235,43 +258,41 @@ impl ApplicationClient {
         &self,
         patch: ChimeraAppConfigPatch,
     ) -> anyhow::Result<ApplicationSnapshot> {
-        match self.inner.as_ref() {
-            ApplicationClientInner::Actor { .. } => {
-                self.call(
-                    |reply| ApplicationActorMessage::Patch { patch, reply },
-                    None,
-                )
-                .await
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            ApplicationClientInner::Static {
-                state,
-                settings_changes,
-            } => {
-                let mut source = state.write();
-                let next_version = source
-                    .1
-                    .checked_add(1)
-                    .context("test application version overflow")?;
-                let before = source.0.clone();
-                let mut candidate = before.clone();
-                candidate.apply(patch);
-                crate::state::application::validate_network_automation_policy(&candidate)?;
-                let reaches_runtime =
-                    crate::state::mutation::impact::reaches_runtime(&before, &candidate, &[]);
-                source.0 = candidate.clone();
-                source.1 = next_version;
-                let snapshot = ApplicationSnapshot {
-                    state: candidate,
-                    version: source.1,
-                    reaches_runtime,
-                    operation_id: reaches_runtime.then(chimera_core_manager::OperationId::generate),
-                };
-                drop(source);
-                settings_changes.send_replace(snapshot.state.clone());
-                Ok(snapshot)
-            }
+        #[cfg(any(test, feature = "test-support"))]
+        if let ApplicationFixture::Static {
+            state,
+            settings_changes,
+        } = self.inner.as_ref()
+        {
+            let mut source = state.write();
+            let next_version = source
+                .1
+                .checked_add(1)
+                .context("test application version overflow")?;
+            let before = source.0.clone();
+            let mut candidate = before.clone();
+            candidate.apply(patch);
+            crate::state::application::validate_network_automation_policy(&candidate)?;
+            let reaches_runtime =
+                crate::state::mutation::impact::reaches_runtime(&before, &candidate, &[]);
+            source.0 = candidate.clone();
+            source.1 = next_version;
+            let snapshot = ApplicationSnapshot {
+                state: candidate,
+                version: source.1,
+                reaches_runtime,
+                operation_id: reaches_runtime.then(chimera_core_manager::OperationId::generate),
+            };
+            drop(source);
+            settings_changes.send_replace(snapshot.state.clone());
+            return Ok(snapshot);
         }
+
+        self.call(
+            |reply| ApplicationActorMessage::Patch { patch, reply },
+            None,
+        )
+        .await
     }
 
     pub(crate) async fn replace_for(
@@ -338,30 +359,32 @@ impl ApplicationClient {
             } else {
                 None
             };
-            match self.inner.as_ref() {
-                ApplicationClientInner::Actor { actor_ref, .. } => {
-                    match actor_ref
-                        .call(
-                            |reply| ApplicationActorMessage::CommitNative {
-                                attribution: crate::state::mutation::ports::Attribution::current(),
-                                expected_version,
-                                prepared,
-                                receipt,
-                                requested,
-                                reply,
-                            },
-                            None,
-                        )
-                        .await?
-                    {
-                        CallResult::Success(result) => result,
-                        _ => anyhow::bail!("checked application source owner did not reply"),
-                    }
-                }
-                #[cfg(any(test, feature = "test-support"))]
-                ApplicationClientInner::Static { .. } => {
+            #[cfg(not(any(test, feature = "test-support")))]
+            let actor_ref = &self.inner.actor_ref;
+            #[cfg(any(test, feature = "test-support"))]
+            let actor_ref = match self.inner.as_ref() {
+                ApplicationFixture::Actor(inner) => &inner.actor_ref,
+                ApplicationFixture::Static { .. } => {
                     anyhow::bail!("native commits require the persistent source owner")
                 }
+            };
+
+            match actor_ref
+                .call(
+                    |reply| ApplicationActorMessage::CommitNative {
+                        attribution: crate::state::mutation::ports::Attribution::current(),
+                        expected_version,
+                        prepared,
+                        receipt,
+                        requested,
+                        reply,
+                    },
+                    None,
+                )
+                .await?
+            {
+                CallResult::Success(result) => result,
+                _ => anyhow::bail!("checked application source owner did not reply"),
             }
         }
         .await;
@@ -375,28 +398,30 @@ impl ApplicationClient {
         &self,
         state: ChimeraAppConfig,
     ) -> anyhow::Result<PreparedTypedReplace<ChimeraAppConfig>> {
-        match self.inner.as_ref() {
-            ApplicationClientInner::Actor { actor_ref, .. } => {
-                match actor_ref
-                    .call(
-                        |reply| ApplicationActorMessage::PrepareReplace { state, reply },
-                        None,
-                    )
-                    .await?
-                {
-                    CallResult::Success(result) => result,
-                    CallResult::SenderError => anyhow::bail!("application actor reply dropped"),
-                    CallResult::Timeout => anyhow::bail!("application actor call timed out"),
-                }
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            ApplicationClientInner::Static { .. } => {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let actor_ref = &self.inner.actor_ref;
+        #[cfg(any(test, feature = "test-support"))]
+        let actor_ref = match self.inner.as_ref() {
+            ApplicationFixture::Actor(inner) => &inner.actor_ref,
+            ApplicationFixture::Static { .. } => {
                 crate::state::application::validate_network_automation_policy(&state)?;
-                Ok(PreparedTypedReplace::new(
+                return Ok(PreparedTypedReplace::new(
                     state,
                     Box::new(crate::state::mirror::NoopPreparedLegacyMirror),
-                ))
+                ));
             }
+        };
+
+        match actor_ref
+            .call(
+                |reply| ApplicationActorMessage::PrepareReplace { state, reply },
+                None,
+            )
+            .await?
+        {
+            CallResult::Success(result) => result,
+            CallResult::SenderError => anyhow::bail!("application actor reply dropped"),
+            CallResult::Timeout => anyhow::bail!("application actor call timed out"),
         }
     }
 
@@ -405,26 +430,12 @@ impl ApplicationClient {
         expected_version: u64,
         prepared: PreparedTypedReplace<ChimeraAppConfig>,
     ) -> anyhow::Result<ConditionalReplaceResult<ApplicationSnapshot>> {
-        match self.inner.as_ref() {
-            ApplicationClientInner::Actor { actor_ref, .. } => {
-                match actor_ref
-                    .call(
-                        |reply| ApplicationActorMessage::ReplacePreparedIfVersion {
-                            expected_version,
-                            prepared,
-                            reply,
-                        },
-                        None,
-                    )
-                    .await?
-                {
-                    CallResult::Success(result) => result,
-                    CallResult::SenderError => anyhow::bail!("application actor reply dropped"),
-                    CallResult::Timeout => anyhow::bail!("application actor call timed out"),
-                }
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            ApplicationClientInner::Static {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let actor_ref = &self.inner.actor_ref;
+        #[cfg(any(test, feature = "test-support"))]
+        let actor_ref = match self.inner.as_ref() {
+            ApplicationFixture::Actor(inner) => &inner.actor_ref,
+            ApplicationFixture::Static {
                 state,
                 settings_changes,
             } => {
@@ -448,13 +459,29 @@ impl ApplicationClient {
                 drop(source);
                 mirror.apply();
                 settings_changes.send_replace(next.clone());
-                Ok(ConditionalReplaceResult::Replaced(ApplicationSnapshot {
+                return Ok(ConditionalReplaceResult::Replaced(ApplicationSnapshot {
                     state: next,
                     version,
                     reaches_runtime,
                     operation_id: reaches_runtime.then(chimera_core_manager::OperationId::generate),
-                }))
+                }));
             }
+        };
+
+        match actor_ref
+            .call(
+                |reply| ApplicationActorMessage::ReplacePreparedIfVersion {
+                    expected_version,
+                    prepared,
+                    reply,
+                },
+                None,
+            )
+            .await?
+        {
+            CallResult::Success(result) => result,
+            CallResult::SenderError => anyhow::bail!("application actor reply dropped"),
+            CallResult::Timeout => anyhow::bail!("application actor call timed out"),
         }
     }
 
@@ -466,28 +493,26 @@ impl ApplicationClient {
     where
         F: FnOnce(RpcReplyPort<anyhow::Result<ApplicationSnapshot>>) -> ApplicationActorMessage,
     {
-        match self.inner.as_ref() {
-            ApplicationClientInner::Actor { actor_ref, .. } => {
-                match actor_ref.call(make, timeout).await? {
-                    CallResult::Success(result) => result,
-                    CallResult::SenderError => anyhow::bail!("application actor reply dropped"),
-                    CallResult::Timeout => anyhow::bail!("application actor call timed out"),
-                }
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            ApplicationClientInner::Static { .. } => {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let actor_ref = &self.inner.actor_ref;
+        #[cfg(any(test, feature = "test-support"))]
+        let actor_ref = match self.inner.as_ref() {
+            ApplicationFixture::Actor(inner) => &inner.actor_ref,
+            ApplicationFixture::Static { .. } => {
                 anyhow::bail!("application actor is unavailable in the static test backend")
             }
+        };
+
+        match actor_ref.call(make, timeout).await? {
+            CallResult::Success(result) => result,
+            CallResult::SenderError => anyhow::bail!("application actor reply dropped"),
+            CallResult::Timeout => anyhow::bail!("application actor call timed out"),
         }
     }
 }
 
 impl Drop for ApplicationClientInner {
     fn drop(&mut self) {
-        match self {
-            ApplicationClientInner::Actor { actor_ref, .. } => actor_ref.stop(None),
-            #[cfg(any(test, feature = "test-support"))]
-            ApplicationClientInner::Static { .. } => {}
-        }
+        self.actor_ref.stop(None);
     }
 }

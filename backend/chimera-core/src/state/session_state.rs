@@ -20,6 +20,17 @@ pub struct SessionStateSnapshot {
     pub version: u64,
 }
 
+impl SessionStateSnapshot {
+    pub(crate) fn from_versioned(
+        versioned: &chimera_state_engine::VersionedState<PersistentState>,
+    ) -> Self {
+        Self {
+            state: versioned.state.clone(),
+            version: *versioned.version.as_ref(),
+        }
+    }
+}
+
 pub struct SessionStateActorArgs {
     pub manager: PersistentStateManager<PersistentState>,
     pub bridge: Arc<dyn WindowLegacyBridge>,
@@ -72,11 +83,7 @@ pub struct SessionStateActor;
 
 impl SessionStateActor {
     fn snapshot(state: &SessionStateActorState) -> SessionStateSnapshot {
-        let snapshot = state.manager.snapshot_handle().load();
-        SessionStateSnapshot {
-            state: snapshot.state.clone(),
-            version: *snapshot.version.as_ref(),
-        }
+        SessionStateSnapshot::from_versioned(&state.manager.snapshot_handle().load())
     }
 
     fn prepare_replace(

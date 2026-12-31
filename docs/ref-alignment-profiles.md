@@ -1092,3 +1092,26 @@ Locked offline chimera library and all-feature test targets compiled.
 reconciler::preparation::tests, authoritative_target_covers, test_local_write_,
 materialization_reconciles_before. No desktop or host mutation test. Revert
 this batch together to restore previous capture and replay contracts.
+
+### Native source owners for checked application (L2, ref 14b32ed5)
+
+Map client/{application,clash_config,session_state} and state/session_state
+to ref directly. Production owns the actor, committed snapshot and settings
+receiver in the shared inner object. Keep static variants only for fixtures.
+Build CandidateGateSources from the actual owners in the core crate so the
+desktop does not choose the dependency's test configuration. Preserve existing
+mirror commits, error types and session shutdown barrier until the remaining
+legacy writers migrate. No UI, network, wire format or branding change.
+Rollback by reverting this commit. Authorization changes remain out of scope.
+
+Offline locked checks for chimera --lib and --tests --all-features passed.
+Ten focused chimera-core tests passed (session_state, checked overrides,
+source-only patch and conflicting versions). Static review found no blocker.
+No live proxy, desktop UI or Service tests.
+
+Across this round from 84ca623a, 116 production Rust function bodies changed
+by name and token comparison after removing test-only functions and moves.
+21 match the same file and function name in ref after branding substitution.
+Two of these are the source_versions and committed_version helpers for ref's
+begin_round fallback. Chimera's startup still uses its own failure identity
+and does not call these yet. Exclude those two from integrated counts.

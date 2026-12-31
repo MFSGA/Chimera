@@ -45,7 +45,7 @@ impl CoreLifecycleWorkflow {
             "Application runtime commit requires the canonical Reconciler"
         );
 
-        let previous = self.application.get().await?;
+        let previous = self.application.snapshot();
         // Unlike the old single-domain fence, ref reconciles the complete
         // committed runtime target. Track Clash and Profiles as well so an
         // overlapping domain commit cannot be claimed as a successful Apply.

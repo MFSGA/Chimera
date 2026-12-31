@@ -122,6 +122,30 @@ pub struct CandidateGateSources {
     pub session: RuntimePreparationSession,
 }
 
+impl CandidateGateSources {
+    pub fn from_clients(
+        application: &crate::client::application::ApplicationClient,
+        clash: &crate::client::clash_config::ClashConfigClient,
+        profile_content: ProfileContentReader,
+        builder: Arc<RuntimeBuildService>,
+        session: RuntimePreparationSession,
+    ) -> anyhow::Result<Self> {
+        Ok(Self {
+            #[cfg(not(any(test, feature = "test-support")))]
+            application: application.snapshot_handle(),
+            #[cfg(any(test, feature = "test-support"))]
+            application: application.committed_snapshot_handle()?,
+            #[cfg(not(any(test, feature = "test-support")))]
+            clash: clash.snapshot_handle(),
+            #[cfg(any(test, feature = "test-support"))]
+            clash: clash.committed_snapshot_handle()?,
+            profile_content,
+            builder,
+            session,
+        })
+    }
+}
+
 pub fn production_candidate_gate(
     sources: CandidateGateSources,
     core: &crate::actor_v2::CoreClient,

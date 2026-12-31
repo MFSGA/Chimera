@@ -15,15 +15,20 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct ClashConfigClient {
     pub(super) mutations: crate::state::mutation::MutationCoordinator,
-    state: Arc<ClashConfigStateBackend>,
+    #[cfg(not(any(test, feature = "test-support")))]
+    inner: Arc<ClashConfigClientInner>,
+    #[cfg(any(test, feature = "test-support"))]
+    inner: Arc<ClashConfigFixture>,
 }
 
-enum ClashConfigStateBackend {
-    Actor {
-        actor_ref: ActorRef<ClashConfigActorMessage>,
-        snapshot: StateSnapshot<ClashConfig>,
-    },
-    #[cfg(any(test, feature = "test-support"))]
+struct ClashConfigClientInner {
+    actor_ref: ActorRef<ClashConfigActorMessage>,
+    snapshot: StateSnapshot<ClashConfig>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+enum ClashConfigFixture {
+    Actor(ClashConfigClientInner),
     Static {
         // The compatibility fixture must expose real monotonic versions or
         // the committed-version fence mistakes a successful write for a race.
@@ -39,7 +44,7 @@ impl ClashConfigClient {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn legacy_with(config: ClashConfig) -> anyhow::Result<Self> {
-        Ok(Self::with_state(ClashConfigStateBackend::Static {
+        Ok(Self::with_state(ClashConfigFixture::Static {
             state: parking_lot::RwLock::new((config, 0)),
         }))
     }
@@ -95,12 +100,16 @@ impl ClashConfigClient {
         .await
         .context("failed to spawn clash config actor")?;
 
+        let inner = ClashConfigClientInner {
+            actor_ref,
+            snapshot,
+        };
         let client = Self {
             mutations,
-            state: Arc::new(ClashConfigStateBackend::Actor {
-                actor_ref,
-                snapshot,
-            }),
+            #[cfg(not(any(test, feature = "test-support")))]
+            inner: Arc::new(inner),
+            #[cfg(any(test, feature = "test-support"))]
+            inner: Arc::new(ClashConfigFixture::Actor(inner)),
         };
         bridge
             .prepare(&client.snapshot().state)
@@ -110,20 +119,27 @@ impl ClashConfigClient {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    fn with_state(state: ClashConfigStateBackend) -> Self {
+    fn with_state(state: ClashConfigFixture) -> Self {
         Self {
             mutations: crate::state::mutation::MutationCoordinator::pending(),
-            state: Arc::new(state),
+            inner: Arc::new(state),
         }
     }
 
     /// Read-only ref RuntimeGate source handle, shared with the exact
     /// committing actor. An isolated fixture has no backing persisted manager.
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub fn snapshot_handle(&self) -> StateSnapshot<ClashConfig> {
+        self.inner.snapshot.clone()
+    }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn committed_snapshot_handle(&self) -> anyhow::Result<StateSnapshot<ClashConfig>> {
-        match self.state.as_ref() {
-            ClashConfigStateBackend::Actor { snapshot, .. } => Ok(snapshot.clone()),
+        match self.inner.as_ref() {
+            ClashConfigFixture::Actor(ClashConfigClientInner { snapshot, .. }) => {
+                Ok(snapshot.clone())
+            }
             #[cfg(any(test, feature = "test-support"))]
-            ClashConfigStateBackend::Static { .. } => {
+            ClashConfigFixture::Static { .. } => {
                 anyhow::bail!("test-only Clash fixture has no persistent state handle")
             }
         }
@@ -131,10 +147,12 @@ impl ClashConfigClient {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn get_typed(&self) -> ClashConfig {
-        match self.state.as_ref() {
-            ClashConfigStateBackend::Actor { snapshot, .. } => snapshot.load().state.clone(),
+        match self.inner.as_ref() {
+            ClashConfigFixture::Actor(ClashConfigClientInner { snapshot, .. }) => {
+                snapshot.load().state.clone()
+            }
             #[cfg(any(test, feature = "test-support"))]
-            ClashConfigStateBackend::Static { state } => state.read().0.clone(),
+            ClashConfigFixture::Static { state } => state.read().0.clone(),
         }
     }
 
@@ -142,13 +160,18 @@ impl ClashConfigClient {
         Ok(self.snapshot().state)
     }
 
+    #[cfg(not(any(test, feature = "test-support")))]
     pub fn snapshot(&self) -> ClashConfigSnapshot {
-        match self.state.as_ref() {
-            ClashConfigStateBackend::Actor { snapshot, .. } => {
+        ClashConfigSnapshot::from_versioned(&self.inner.snapshot.load())
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn snapshot(&self) -> ClashConfigSnapshot {
+        match self.inner.as_ref() {
+            ClashConfigFixture::Actor(ClashConfigClientInner { snapshot, .. }) => {
                 ClashConfigSnapshot::from_versioned(&snapshot.load())
             }
             #[cfg(any(test, feature = "test-support"))]
-            ClashConfigStateBackend::Static { state } => {
+            ClashConfigFixture::Static { state } => {
                 let source = state.read();
                 ClashConfigSnapshot {
                     state: source.0.clone(),
@@ -227,30 +250,32 @@ impl ClashConfigClient {
             } else {
                 None
             };
-            match self.state.as_ref() {
-                ClashConfigStateBackend::Actor { actor_ref, .. } => {
-                    match actor_ref
-                        .call(
-                            |reply| ClashConfigActorMessage::CommitNative {
-                                attribution: crate::state::mutation::ports::Attribution::current(),
-                                expected_version,
-                                prepared,
-                                receipt,
-                                requested,
-                                reply,
-                            },
-                            None,
-                        )
-                        .await?
-                    {
-                        CallResult::Success(result) => result,
-                        _ => anyhow::bail!("checked clash_config source owner did not reply"),
-                    }
-                }
-                #[cfg(any(test, feature = "test-support"))]
-                ClashConfigStateBackend::Static { .. } => {
+            #[cfg(not(any(test, feature = "test-support")))]
+            let actor_ref = &self.inner.actor_ref;
+            #[cfg(any(test, feature = "test-support"))]
+            let actor_ref = match self.inner.as_ref() {
+                ClashConfigFixture::Actor(inner) => &inner.actor_ref,
+                ClashConfigFixture::Static { .. } => {
                     anyhow::bail!("native commits require the persistent source owner")
                 }
+            };
+
+            match actor_ref
+                .call(
+                    |reply| ClashConfigActorMessage::CommitNative {
+                        attribution: crate::state::mutation::ports::Attribution::current(),
+                        expected_version,
+                        prepared,
+                        receipt,
+                        requested,
+                        reply,
+                    },
+                    None,
+                )
+                .await?
+            {
+                CallResult::Success(result) => result,
+                _ => anyhow::bail!("checked clash_config source owner did not reply"),
             }
         }
         .await;
@@ -264,25 +289,29 @@ impl ClashConfigClient {
         &self,
         state: ClashConfig,
     ) -> anyhow::Result<PreparedTypedReplace<ClashConfig>> {
-        match self.state.as_ref() {
-            ClashConfigStateBackend::Actor { actor_ref, .. } => {
-                match actor_ref
-                    .call(
-                        |reply| ClashConfigActorMessage::PrepareReplace { state, reply },
-                        None,
-                    )
-                    .await?
-                {
-                    CallResult::Success(result) => result,
-                    CallResult::SenderError => anyhow::bail!("clash config actor reply dropped"),
-                    CallResult::Timeout => anyhow::bail!("clash config actor call timed out"),
-                }
+        #[cfg(not(any(test, feature = "test-support")))]
+        let actor_ref = &self.inner.actor_ref;
+        #[cfg(any(test, feature = "test-support"))]
+        let actor_ref = match self.inner.as_ref() {
+            ClashConfigFixture::Actor(inner) => &inner.actor_ref,
+            ClashConfigFixture::Static { .. } => {
+                return Ok(PreparedTypedReplace::new(
+                    state,
+                    Box::new(crate::state::mirror::NoopPreparedLegacyMirror),
+                ));
             }
-            #[cfg(any(test, feature = "test-support"))]
-            ClashConfigStateBackend::Static { .. } => Ok(PreparedTypedReplace::new(
-                state,
-                Box::new(crate::state::mirror::NoopPreparedLegacyMirror),
-            )),
+        };
+
+        match actor_ref
+            .call(
+                |reply| ClashConfigActorMessage::PrepareReplace { state, reply },
+                None,
+            )
+            .await?
+        {
+            CallResult::Success(result) => result,
+            CallResult::SenderError => anyhow::bail!("clash config actor reply dropped"),
+            CallResult::Timeout => anyhow::bail!("clash config actor call timed out"),
         }
     }
 
@@ -291,26 +320,12 @@ impl ClashConfigClient {
         expected_version: u64,
         prepared: PreparedTypedReplace<ClashConfig>,
     ) -> anyhow::Result<ConditionalReplaceResult<ClashConfigSnapshot>> {
-        match self.state.as_ref() {
-            ClashConfigStateBackend::Actor { actor_ref, .. } => {
-                match actor_ref
-                    .call(
-                        |reply| ClashConfigActorMessage::ReplacePreparedIfVersion {
-                            expected_version,
-                            prepared,
-                            reply,
-                        },
-                        None,
-                    )
-                    .await?
-                {
-                    CallResult::Success(result) => result,
-                    CallResult::SenderError => anyhow::bail!("clash config actor reply dropped"),
-                    CallResult::Timeout => anyhow::bail!("clash config actor call timed out"),
-                }
-            }
-            #[cfg(any(test, feature = "test-support"))]
-            ClashConfigStateBackend::Static { state } => {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let actor_ref = &self.inner.actor_ref;
+        #[cfg(any(test, feature = "test-support"))]
+        let actor_ref = match self.inner.as_ref() {
+            ClashConfigFixture::Actor(inner) => &inner.actor_ref,
+            ClashConfigFixture::Static { state } => {
                 let mut source = state.write();
                 if source.1 != expected_version {
                     return Ok(ConditionalReplaceResult::Conflict {
@@ -329,23 +344,35 @@ impl ClashConfigClient {
                 let version = source.1;
                 drop(source);
                 mirror.apply();
-                Ok(ConditionalReplaceResult::Replaced(ClashConfigSnapshot {
+                return Ok(ConditionalReplaceResult::Replaced(ClashConfigSnapshot {
                     state: next,
                     version,
                     reaches_runtime,
                     operation_id: reaches_runtime.then(chimera_core_manager::OperationId::generate),
-                }))
+                }));
             }
+        };
+
+        match actor_ref
+            .call(
+                |reply| ClashConfigActorMessage::ReplacePreparedIfVersion {
+                    expected_version,
+                    prepared,
+                    reply,
+                },
+                None,
+            )
+            .await?
+        {
+            CallResult::Success(result) => result,
+            CallResult::SenderError => anyhow::bail!("clash config actor reply dropped"),
+            CallResult::Timeout => anyhow::bail!("clash config actor call timed out"),
         }
     }
 }
 
-impl Drop for ClashConfigStateBackend {
+impl Drop for ClashConfigClientInner {
     fn drop(&mut self) {
-        match self {
-            ClashConfigStateBackend::Actor { actor_ref, .. } => actor_ref.stop(None),
-            #[cfg(any(test, feature = "test-support"))]
-            ClashConfigStateBackend::Static { .. } => {}
-        }
+        self.actor_ref.stop(None);
     }
 }

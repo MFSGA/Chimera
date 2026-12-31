@@ -99,7 +99,7 @@ impl ClashConfigClient {
         ApplyFuture: Future<Output = Result<()>>,
         Save: FnOnce() -> Result<()>,
     {
-        let before = self.get_snapshot().await?;
+        let before = self.snapshot();
         let mut next = before.state.clone();
         next.apply(patch.clone());
         validate_clash_for_application(&next, context.application)?;
