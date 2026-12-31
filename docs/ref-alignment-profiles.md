@@ -844,3 +844,13 @@ It cannot create a lease. Keep the existing Chimera Client socket fallback
 and await monitor termination to preserve panic reporting. No new endpoint
 access or RPC. Both API suites plus the retired-instance delay fixture passed
 (9 desktop and 25 core). Revert the API batch as a unit.
+
+### Observe outside the mutation deadline (L2)
+
+Correction to the preceding submission notes. The desktop registry tracks
+operations and timeouts. It does not serialize arbitrary submissions. Use
+the bounded CoreClient effective_config call after the mutation completes,
+as in ref 14b32ed5 actor_v2/facade.rs. Keep receipt and generation checks
+on both sides of the asynchronous observation. A diagnostic delay must not
+expire the mutation itself. No host effects. The desktop test targets compiled.
+Revert this correction separately from the original snapshot changes.

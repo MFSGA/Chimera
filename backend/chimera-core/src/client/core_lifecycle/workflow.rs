@@ -79,7 +79,6 @@ impl RuntimeSubmission {
     pub async fn observe_applied(
         mut self,
         router: &crate::actor_v2::CoreClient,
-        report_endpoint: &dyn crate::actor_v2::endpoint::ControlEndpoint,
         owner: (ExecutionHost, u64),
         runtime: &RuntimeSnapshotStore,
     ) -> Self {
@@ -92,7 +91,7 @@ impl RuntimeSubmission {
             && status.generation == owner.1
             && receipt.confirms_projection(&status)
         {
-            let effective_config = report_endpoint
+            let effective_config = router
                 .effective_config()
                 .await
                 .ok()
