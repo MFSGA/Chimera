@@ -124,10 +124,16 @@ pub struct CandidateGateSources {
 pub fn production_candidate_gate(
     sources: CandidateGateSources,
     core: &crate::actor_v2::CoreClient,
+    service: crate::actor_v2::service_actor::ServiceClient,
+    reader: Arc<dyn chimera_contracts::core_version::CoreVersionReader>,
 
     workflow: Arc<dyn CheckedCandidatePort>,
 ) -> CandidateCheck {
-    candidate_gate_with_ports(sources, Arc::new(CoreCheckValidator::new(core)), workflow)
+    candidate_gate_with_ports(
+        sources,
+        Arc::new(CoreCheckValidator::new(core, service, reader)),
+        workflow,
+    )
 }
 
 /// Test-injectable verification seam. Only the checker is substitutable;

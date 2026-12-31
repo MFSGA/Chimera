@@ -83,22 +83,18 @@ pub struct CoreSubmission {
     pub core_type: Option<chimera_utils::core::CoreType>,
 }
 
-/// One advisory config check. It carries the document twice on purpose: the
-/// in-process control plane takes the bytes inline, while the daemon's
-/// `/core/check` opens a file itself, and both must see the same document the
-/// reconcile will submit.
+/// One advisory config check. The service endpoint stages its own private copy.
 #[derive(Debug, Clone)]
 pub struct CheckSubmission {
-    pub transaction: Option<uuid::Uuid>,
     pub core_spec: chimera_core_manager::CoreSpec,
+    pub transaction: Option<uuid::Uuid>,
+    /// Only present on an explicit service enable for a bundled installation.
+    pub bundle: Option<chimera_contracts::core_compat::CoreIdentity>,
     pub core_type: chimera_utils::core::CoreType,
     pub config_bytes: Vec<u8>,
     /// `payload_digest` of `config_bytes`, verified on receipt where the host
     /// supports it.
     pub digest: String,
-    /// A private file holding exactly `config_bytes`, for a host that reads
-    /// the config from disk rather than from the request.
-    pub staged_config: Option<camino::Utf8PathBuf>,
 }
 
 /// A host's answer about a check. `Unsupported` is deliberately not an error:
@@ -673,20 +669,7 @@ impl ControlEndpoint for ServiceEndpoint {
     }
 
     async fn check_config(&self, submission: CheckSubmission) -> CheckSupport {
-        let Some(path) = submission.staged_config else {
-            return CheckSupport::Unsupported {
-                reason: "the service host validates a config file, and none was staged".into(),
-            };
-        };
-        CheckSupport::Ran(
-            self.check_stored(
-                submission.core_type,
-                &submission.core_spec,
-                path.into_std_path_buf(),
-                submission.transaction,
-            )
-            .await,
-        )
+        CheckSupport::Ran(self.check_stored(submission).await)
     }
 
     async fn submit(&self, submission: CoreSubmission) -> Result<OperationInfo, CoreError> {

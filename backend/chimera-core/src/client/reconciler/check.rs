@@ -171,6 +171,10 @@ impl CandidateCheck {
             DomainChange::Clash { candidate } => candidate.as_ref().clone(),
             _ => self.clash.load().state.clone(),
         };
+        let service_mode = app.enable_service_mode;
+        let enabling = domain == ConfigDomain::Application
+            && service_mode
+            && !self.application.load().state.enable_service_mode;
         let mut inputs = match &candidate.change {
             DomainChange::Profiles { candidate } => {
                 self.preparation
@@ -228,6 +232,9 @@ impl CandidateCheck {
         match self
             .validator
             .check(RuntimeCheckRequest {
+                service_mode,
+                enabling,
+                core: prepared.snapshot.target_core,
                 core_spec: core_spec.clone(),
                 intent: &prepared.intent,
             })
@@ -348,6 +355,9 @@ impl CandidateCheck {
         let result: anyhow::Result<CheckRecord> = match self
             .validator
             .check(RuntimeCheckRequest {
+                service_mode: self.application.load().state.enable_service_mode,
+                enabling: false,
+                core: prepared.snapshot.target_core,
                 core_spec: core_spec.clone(),
                 intent: &prepared.intent,
             })

@@ -394,6 +394,8 @@ impl ChimeraClient {
             let runtime_paths = runtime_paths.clone();
             let core = core.clone();
             let core_v2 = core_v2.clone();
+            let service_v2 = service_v2.clone();
+            let reader = host_adapters.core_versions.clone();
             let runtime_build = runtime_build.clone();
             let script_storage = script_storage.clone();
             let shutdown = shutdown.clone();
@@ -428,6 +430,8 @@ impl ChimeraClient {
                     content_reader,
                     runtime_build.clone(),
                     &core_v2,
+                    service_v2,
+                    reader,
                     &core_lifecycle,
                 )?);
                 // Both Application and Clash legacy postcommit paths validate via

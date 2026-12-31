@@ -87,14 +87,7 @@ pub async fn replace_binary(
         let intent = host.replacement_intent(candidate.target).await?;
         let config_bytes = intent.config_text.as_bytes().to_vec();
         let digest = intent.digest.clone();
-        let mut staged_config = None;
         let ticket = if endpoint.host() == ExecutionHost::Service {
-            let path = candidate.staging.path().join("check.yaml");
-            tokio::fs::write(&path, &config_bytes).await?;
-            staged_config = Some(
-                camino::Utf8PathBuf::from_path_buf(path)
-                    .map_err(|_| anyhow::anyhow!("invalid config path"))?,
-            );
             endpoint.stage_core(candidate).await?
         } else {
             None
@@ -105,7 +98,7 @@ pub async fn replace_binary(
                 core_type: (&candidate.target).into(),
                 config_bytes,
                 digest,
-                staged_config,
+                bundle: None,
                 transaction: ticket.as_ref().map(|ticket| ticket.transaction),
             })
             .await;

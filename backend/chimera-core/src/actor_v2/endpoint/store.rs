@@ -114,7 +114,13 @@ impl ServiceEndpoint {
             .current_core(core)
             .await
             .map_err(map_client_error)?
-            .ok_or_else(unavailable)?;
+            .ok_or_else(|| {
+                CoreError::new(
+                    CoreErrorKind::CoreNotIngested,
+                    "service has no enrolled core",
+                    false,
+                )
+            })?;
         if &record.core_type != core || BinarySha256::from(record.binary_sha256.0) != digest {
             return Err(CoreError::new(
                 CoreErrorKind::BinaryHashMismatch,
@@ -127,71 +133,79 @@ impl ServiceEndpoint {
 
     pub(super) async fn check_stored(
         &self,
-        core: CoreType,
-        spec: &CoreSpec,
-        path: std::path::PathBuf,
-        transaction: Option<uuid::Uuid>,
+        submission: super::CheckSubmission,
     ) -> Result<(), CoreError> {
+        use super::ControlEndpoint as _;
         use std::borrow::Cow;
-        if transaction.is_some() {
-            let binary_sha256 = Some(self.check_digest(&core, spec, true).await?);
-            return self
-                .client
-                .check_config(&chimera_ipc::api::core::check::CoreCheckReq {
-                    binary_sha256,
-                    transaction,
-                    core_type: Cow::Borrowed(&core),
-                    config_file: Cow::Owned(path),
-                })
-                .await
-                .map_err(map_client_error);
-        }
+        let core = submission.core_type;
         let local = if product_slot(&core) {
             self.require_store().await?;
             None
         } else {
-            Some(self.check_digest(&core, spec, true).await?)
+            Some(
+                self.check_digest(&core, &submission.core_spec, true)
+                    .await?,
+            )
         };
         let mut ticket = None;
-        if let Some(hash) = local {
-            match self.match_current(&core, hash.0.into()).await {
+        if submission.transaction.is_none()
+            && let Some(local) = local
+        {
+            match self.match_current(&core, local.0.into()).await {
                 Ok(_) => {}
-                Err(error) if needs_ingest(&error) => {
-                    ticket = Some(self.ingest_bundle(core.clone(), hash.0.into()).await?);
+                Err(error)
+                    if matches!(
+                        error.kind,
+                        Some(CoreErrorKind::CoreNotIngested | CoreErrorKind::BinaryHashMismatch)
+                    ) =>
+                {
+                    let Some(identity) = submission.bundle else {
+                        return Err(error);
+                    };
+                    let expected: CoreType = (&identity.slot()).into();
+                    if expected != core || identity.binary_sha256() != BinarySha256::from(local.0) {
+                        return Err(unavailable());
+                    }
+                    ticket = Some(self.ingest_bundle(&identity).await?);
                 }
                 Err(error) => return Err(error),
             }
         }
-        let result = self
-            .client
-            .check_config(&chimera_ipc::api::core::check::CoreCheckReq {
-                binary_sha256: local,
-                transaction: ticket.as_ref().map(|t| t.transaction),
-                core_type: Cow::Borrowed(&core),
-                config_file: Cow::Owned(path),
-            })
-            .await
-            .map_err(map_client_error);
+        let result = async {
+            let dir =
+                tempfile::tempdir().map_err(|_| rejected("cannot stage service preflight"))?;
+            let path = dir.path().join("check.yaml");
+            tokio::fs::write(&path, submission.config_bytes)
+                .await
+                .map_err(|_| rejected("cannot write service preflight"))?;
+            self.client
+                .check_config(&chimera_ipc::api::core::check::CoreCheckReq {
+                    binary_sha256: local,
+                    transaction: submission
+                        .transaction
+                        .or_else(|| ticket.as_ref().map(|candidate| candidate.transaction)),
+                    core_type: Cow::Owned(core),
+                    config_file: Cow::Owned(path),
+                })
+                .await
+                .map_err(map_client_error)
+        }
+        .await;
         if let Some(mut request) = ticket {
             request.commit = result.is_ok();
-            use super::ControlEndpoint as _;
             self.finish_core(&request).await?;
-            if request.commit {
-                self.match_current(&core, request.binary_sha256.0.into())
-                    .await?;
-            }
         }
         result
     }
 
     async fn ingest_bundle(
         &self,
-        core_type: CoreType,
-        digest: BinarySha256,
+        identity: &chimera_contracts::core_compat::CoreIdentity,
     ) -> Result<FinishReq, CoreError> {
+        self.require_store().await?;
         let header = IngestHeader {
             format: 1,
-            core_type,
+            core_type: (&identity.slot()).into(),
             source: IngestSource::InstallDirectory,
             payload_len: 0,
             manifest_len: 0,
@@ -202,7 +216,8 @@ impl ServiceEndpoint {
             .ingest_core(&header, &[], &[], tokio::io::empty())
             .await
             .map_err(map_client_error)?;
-        self.validate_ticket(ticket, &header, digest).await
+        self.validate_ticket(ticket, &header, identity.binary_sha256())
+            .await
     }
 
     pub(super) async fn stage_archive(

@@ -717,34 +717,6 @@ impl LocalRuntimeHost {
         let target_core = prepared.snapshot.target_core;
         let config_bytes = prepared.snapshot.product_bytes().to_vec();
         let digest = prepared.intent.digest.clone();
-        let candidate = self
-            .runtime_paths
-            .create_candidate(&config_bytes)
-            .await
-            .map_err(|error| {
-                crate::client::reconciler::workflow_mutation::RuntimeCheckFailure::candidate_unavailable(
-                    format!("could not stage Profile config for checking: {error}"),
-                )
-            })?;
-        let staged_config = if endpoint.host() == ExecutionHost::Service {
-            match camino::Utf8PathBuf::from_path_buf(candidate.path().to_path_buf()) {
-                Ok(path) => Some(path),
-                Err(path) => {
-                    cleanup_candidate(candidate, "service check path is not UTF-8").await;
-                    return Err(
-                        crate::client::reconciler::workflow_mutation::RuntimeCheckFailure::candidate_unavailable(
-                            format!(
-                                "service config check path is not valid UTF-8: {}",
-                                path.to_string_lossy()
-                            ),
-                        )
-                        .into(),
-                    );
-                }
-            }
-        } else {
-            None
-        };
         let check = endpoint
             .check_config(CheckSubmission {
                 transaction: None,
@@ -752,12 +724,9 @@ impl LocalRuntimeHost {
                 core_type: (&target_core).into(),
                 config_bytes,
                 digest,
-                staged_config,
+                bundle: None,
             })
             .await;
-        if let Err(error) = candidate.cleanup().await {
-            tracing::warn!(%error, "failed to clean a checked Profile runtime candidate");
-        }
         profile_runtime_check_outcome(endpoint.host(), check)
             .map(|outcome| outcome.check_record())
             .map_err(anyhow::Error::new)
@@ -824,25 +793,6 @@ impl LocalRuntimeHost {
                     format!("could not stage Profile config for checking: {error}"),
                 )
             })?;
-        let staged_config = if endpoint.host() == ExecutionHost::Service {
-            match camino::Utf8PathBuf::from_path_buf(candidate.path().to_path_buf()) {
-                Ok(path) => Some(path),
-                Err(path) => {
-                    cleanup_candidate(candidate, "service check path is not UTF-8").await;
-                    return Err(
-                        crate::client::reconciler::workflow_mutation::RuntimeCheckFailure::candidate_unavailable(
-                            format!(
-                                "service config check path is not valid UTF-8: {}",
-                                path.to_string_lossy()
-                            ),
-                        )
-                        .into(),
-                    );
-                }
-            }
-        } else {
-            None
-        };
         let check = endpoint
             .check_config(CheckSubmission {
                 transaction: None,
@@ -850,7 +800,7 @@ impl LocalRuntimeHost {
                 core_type: (&target_core).into(),
                 config_bytes: config_bytes.clone(),
                 digest: digest.clone(),
-                staged_config,
+                bundle: None,
             })
             .await;
         let check_outcome = match profile_runtime_check_outcome(endpoint.host(), check) {
@@ -1111,20 +1061,6 @@ impl LocalRuntimeHost {
             "runtime receipt bytes do not match their recorded digest"
         );
         let candidate = self.runtime_paths.create_candidate(&config_bytes).await?;
-        let staged_config = if endpoint.host() == ExecutionHost::Service {
-            match camino::Utf8PathBuf::from_path_buf(candidate.path().to_path_buf()) {
-                Ok(path) => Some(path),
-                Err(path) => {
-                    cleanup_candidate(candidate, "service restore path is not UTF-8").await;
-                    bail!(
-                        "service runtime restore path is not valid UTF-8: {}",
-                        path.to_string_lossy()
-                    );
-                }
-            }
-        } else {
-            None
-        };
         match endpoint
             .check_config(CheckSubmission {
                 transaction: None,
@@ -1132,7 +1068,7 @@ impl LocalRuntimeHost {
                 core_type: (&receipt.target_core).into(),
                 config_bytes: config_bytes.clone(),
                 digest: digest.clone(),
-                staged_config,
+                bundle: None,
             })
             .await
         {

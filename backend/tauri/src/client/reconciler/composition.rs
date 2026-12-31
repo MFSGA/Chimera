@@ -25,6 +25,8 @@ pub(in crate::client) fn prepare_production_gate(
     profiles: ProfileContentReader,
     builder: Arc<chimera_core::client::runtime_build::RuntimeBuildService>,
     core: &chimera_core::actor_v2::CoreClient,
+    service: chimera_core::actor_v2::service_actor::ServiceClient,
+    reader: Arc<dyn chimera_contracts::core_version::CoreVersionReader>,
     owner: &crate::client::reconciler::RuntimeReconcilerClient,
 ) -> anyhow::Result<CandidateCheck> {
     let session = owner.runtime_preparation_session().ok_or_else(|| {
@@ -40,6 +42,8 @@ pub(in crate::client) fn prepare_production_gate(
     Ok(production_candidate_gate(
         sources,
         core,
+        service,
+        reader,
         owner.checked_inbox()?,
     ))
 }

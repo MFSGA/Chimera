@@ -100,6 +100,9 @@ pub trait RuntimeBuildPort: Send + Sync + 'static {
 /// `RuntimeIntent`, never a re-serialization: the check and the reconcile have
 /// to consume the identical to-be-committed bytes.
 pub struct RuntimeCheckRequest<'a> {
+    pub service_mode: bool,
+    pub enabling: bool,
+    pub core: chimera_config::application::ClashCore,
     pub core_spec: chimera_core_manager::CoreSpec,
     pub intent: &'a crate::actor_v2::intent::RuntimeIntent,
 }
