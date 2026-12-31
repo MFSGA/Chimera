@@ -814,9 +814,15 @@ pub(crate) fn setup_unified_rpc<R: tauri::Runtime, M: tauri::Manager<R>>(
         app.state::<ChimeraClient>().install_rpc(rpc),
         RegisterStateSnafu
     );
-    // The routes exist now, so both listeners can follow the persisted remote-access settings.
-    // A listener that cannot start degrades the feature, never the application's startup.
-    match tauri::async_runtime::block_on(app.state::<ChimeraClient>().reconcile_remote_access()) {
+    Ok(())
+}
+#[cfg(desktop)]
+/// Lets both listeners follow the persisted remote-access settings. It reads
+/// certificates and binds ports, so the first window does not wait for it. A
+/// listener that cannot start degrades the feature, never the application's
+/// startup.
+pub(crate) fn start_remote_access(client: &crate::client::ChimeraClient) {
+    match tauri::async_runtime::block_on(client.reconcile_remote_access()) {
         Ok(outcome) => {
             for degradation in outcome.degradations() {
                 tracing::warn!(message = %degradation.message, "remote-access listener startup degraded");
@@ -824,7 +830,6 @@ pub(crate) fn setup_unified_rpc<R: tauri::Runtime, M: tauri::Manager<R>>(
         }
         Err(error) => tracing::warn!(%error, "remote-access listener startup failed"),
     }
-    Ok(())
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

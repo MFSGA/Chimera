@@ -16,10 +16,12 @@ import {
 import { isMacOS } from '@/consts';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import { m } from '@/paraglide/messages';
+import { windowBoot } from '@/utils/window-boot';
 
 function useUsageNoticeRequired() {
   return useQuery({
     queryKey: ['get_usage_notice_required'],
+    initialData: windowBoot.state?.usage_notice_required,
     queryFn: () =>
       createCommandTransport().invoke<boolean>('get_usage_notice_required'),
     refetchInterval: (query) => (query.state.data === true ? 3000 : false),

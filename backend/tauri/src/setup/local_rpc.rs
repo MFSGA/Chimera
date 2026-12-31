@@ -112,9 +112,13 @@ mod tests {
             shutdown: client.shutdown().clone(),
             ..Default::default()
         };
-        tokio::task::spawn_blocking(move || setup_unified_rpc(&handle, &owners))
-            .await
-            .unwrap()
+        tokio::task::spawn_blocking(move || {
+            setup_unified_rpc(&handle, &owners)?;
+            crate::setup::start_remote_access(&handle.state::<crate::client::ChimeraClient>());
+            Ok(())
+        })
+        .await
+        .unwrap()
     }
 
     // MockRuntime can retain managed state after App drops, even without

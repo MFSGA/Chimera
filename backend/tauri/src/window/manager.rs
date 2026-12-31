@@ -288,6 +288,17 @@ impl WindowManager {
             }
         };
 
+        if let (Some(client), Some(rpc)) = (
+            app_handle.try_state::<chimera_core::client::ChimeraClient>(),
+            app_handle.try_state::<crate::unified_rpc::native::DesktopRpc>(),
+        ) {
+            use super::boot::{WindowBoot, page_origin};
+            let boot = WindowBoot::new(rpc.describe(label), &client.app_config_snapshot());
+            match boot.script(&page_origin(app_handle)) {
+                Ok(script) => builder = builder.initialization_script(script),
+                Err(error) => tracing::warn!(%error,%label,"failed to write the boot data"),
+            }
+        }
         let builder = engine::configure_builder(builder);
 
         #[cfg(windows)]

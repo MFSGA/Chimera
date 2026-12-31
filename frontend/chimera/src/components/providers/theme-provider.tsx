@@ -30,6 +30,7 @@ import {
   ThemeMode,
   type ResolvedThemeMode,
 } from '@/utils/theme';
+import { windowBoot } from '@/utils/window-boot';
 
 export { ThemeMode } from '@/utils/theme';
 
@@ -125,8 +126,12 @@ export function ExperimentalThemeProvider({ children }: PropsWithChildren) {
     useState<ResolvedThemeMode>(getSystemThemeMode());
 
   const [preview, setPreview] = useState<ThemePreview | null>(null);
-  const effectiveColor = preview?.color ?? themeColor.value;
-  const effectiveMode = preview?.mode ?? themeMode.value;
+  const effectiveColor =
+    preview?.color ??
+    themeColor.value ??
+    windowBoot.state?.settings.theme_color;
+  const effectiveMode =
+    preview?.mode ?? themeMode.value ?? windowBoot.state?.settings.theme_mode;
   const [cachedTheme] = useState(() => {
     try {
       const palette = localStorage.getItem(THEME_PALETTE_KEY);

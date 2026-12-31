@@ -4,9 +4,12 @@ import './assets/styles/main.css';
 import { isTauri } from '@interface/ipc/connection-details-channel';
 // Register the locale strategy before either application renders.
 import '@/utils/language';
+import { applyWindowBoot } from '@/services/window-boot';
+import { windowBoot } from '@/utils/window-boot';
 
 // Keep native routes in the desktop entry. Browser error reporting waits for RPC discovery.
 if (isTauri()) {
+  applyWindowBoot(windowBoot);
   void import('./desktop-entry').then(({ mountDesktop }) => mountDesktop());
 } else {
   const root = document.documentElement;

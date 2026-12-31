@@ -1700,6 +1700,53 @@ export type BlockedItem = {
   reason: SyncBlockedReason;
 };
 
+/**  Fixed for the life of the process, so every load may read it. */
+export type BootConstants = {
+  /**  The answer to `rpc_describe`. */
+  describe: RpcDescribeResponse;
+  is_appimage: boolean;
+};
+
+export type BootSettings = BootSettings_Serialize | BootSettings_Deserialize;
+
+export type BootSettings_Deserialize = {
+  language: I18nLanguage_Deserialize;
+  theme_mode: ThemeMode;
+  theme_color: string;
+};
+
+export type BootSettings_Serialize = {
+  language: I18nLanguage_Serialize;
+  theme_mode: ThemeMode;
+  theme_color: string;
+};
+
+/**
+ *  As it was when the window was built, all from one configuration snapshot.
+ *  Only the first load may read it: a reload runs the same script again.
+ */
+export type BootState = BootState_Serialize | BootState_Deserialize;
+
+/**
+ *  As it was when the window was built, all from one configuration snapshot.
+ *  Only the first load may read it: a reload runs the same script again.
+ */
+export type BootState_Deserialize = {
+  settings: BootSettings_Deserialize;
+  first_run: FirstRunStatus;
+  usage_notice_required: boolean;
+};
+
+/**
+ *  As it was when the window was built, all from one configuration snapshot.
+ *  Only the first load may read it: a reload runs the same script again.
+ */
+export type BootState_Serialize = {
+  settings: BootSettings_Serialize;
+  first_run: FirstRunStatus;
+  usage_notice_required: boolean;
+};
+
 export type BreakConnectionStrategy = {
   /**  切换代理时中断连接 */
   on_proxy_change: ProxyChangeBreakMode;
@@ -3921,6 +3968,10 @@ export type FirstRunState_Serialize = {
   notice?: NoticeAcceptance_Serialize | null;
 };
 
+export type FirstRunStatus = {
+  notice: NoticeStatus;
+};
+
 /**
  *  Stable identifier of a profile folder. It is minted by the profiles actor and
  *  never reused, so a folder keeps its identity across renames and reorders.
@@ -4908,6 +4959,14 @@ export type NoticeAcceptance_Serialize = {
 
 /**  Revision of the usage notice text. Raised only for a substantive change. */
 export type NoticeRevision = number;
+
+export type NoticeStatus =
+  | { kind: 'accepted'; revision: NoticeRevision; accepted_at: string }
+  | {
+      kind: 'required';
+      revision: NoticeRevision;
+      previous: NoticeRevision | null;
+    };
 
 export type OneOrMany = string | string[];
 
@@ -7412,6 +7471,18 @@ export type UsagePage = {
 };
 
 export type VehicleType = 'File' | 'HTTP' | 'Compatible' | 'Inline' | string;
+
+export type WindowBoot = WindowBoot_Serialize | WindowBoot_Deserialize;
+
+export type WindowBoot_Deserialize = {
+  constants: BootConstants;
+  state: BootState_Deserialize;
+};
+
+export type WindowBoot_Serialize = {
+  constants: BootConstants;
+  state: BootState_Serialize;
+};
 
 /**  What closing a window does. */
 export type WindowCloseBehavior =

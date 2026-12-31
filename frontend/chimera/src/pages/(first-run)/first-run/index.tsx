@@ -2,6 +2,7 @@ import {
   createCommandTransport,
   nativeCommands as rpc,
   rpcDomainError,
+  type FirstRunStatus,
 } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
 import { Checkbox } from '@chimera/ui/checkbox';
@@ -12,19 +13,16 @@ import { useLanguage } from '@/components/providers/language-provider';
 import { UsageNoticeContent } from '@/components/usage-notice/usage-notice-content';
 import { useLockFn } from '@/hooks/use-lock-fn';
 import { m } from '@/paraglide/messages';
+import { windowBoot } from '@/utils/window-boot';
 import {
   AcceptedNoticeActions,
   UsageNoticeActions,
 } from './_modules/usage-notice-actions';
 
-type FirstRunStatus = {
-  notice:
-    | { kind: 'required'; revision: number; previous: number | null }
-    | { kind: 'accepted'; revision: number; accepted_at: string };
-};
 function useFirstRunStatus() {
   return useQuery({
     queryKey: ['get_first_run_status'],
+    initialData: windowBoot.state?.first_run,
     queryFn: () =>
       createCommandTransport().invoke<FirstRunStatus>('get_first_run_status'),
   });
