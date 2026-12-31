@@ -1789,3 +1789,8 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - 接入 ref 的所有权保护后，`desktop_service_commands_share_the_lifecycle_mailbox` 在 Service 仍托管内核时调用更新，原成功预期收到 `ServiceHostsCore`。ref 的 `service_recovery.rs` 同样要求先交回本地。
 - 将正常操作顺序改为停止 Service、更新、卸载，保留命令次数和顺序断言。另用 `service_owner_refuses_update_and_uninstall_before_daemon_mutation` 验证拒绝且没有更新或卸载事件。两项均在隔离替身上通过，未操作真实服务。
+
+### 2026-12-31 · 排队的 Service 命令不能遮蔽已完成的启动报告
+
+- 隔离用例 `startup_holds_service_transition_before_entering_lifecycle_actor` 在启动探测期间排队启动服务，放行探测后收到 `startup lifecycle completed without a report`。原查询只从可用的 workflow 读取，后续任务取走 workflow 后会返回空值。
+- 在 Actor 接受完成消息时保留同一份不可变报告，保持首次启动的操作 ID。运行 `cargo test --offline --locked -p chimera --lib -- startup_holds_service startup_reconcile service_update service_uninstall checked_apply startup_recovery binary_replacement`，16 项通过。夹具验证并发顺序和报告，未操作真实服务。
