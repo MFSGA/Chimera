@@ -600,7 +600,7 @@ impl RuntimeReconcilerClient {
                     Arc::new(
                         crate::client::reconciler::authority::LiveSourceAuthority::new(
                             application.clone(),
-                            (*clash).clone(),
+                            clash.clone(),
                             reader,
                             content,
                         ),
@@ -626,7 +626,7 @@ impl RuntimeReconcilerClient {
         #[cfg(not(test))]
         let lifecycle = CoreLifecycleWorkflow::new(
             application,
-            (*clash).clone(),
+            clash.clone(),
             profiles,
             core,
             installer,

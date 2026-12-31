@@ -25,7 +25,7 @@ impl ChimeraClient {
             .unwrap_or_default();
         let source_versions = SourceVersions {
             application: *self.inner.shared.application().snapshot().version,
-            clash: *self.inner.clash_config.snapshot().version,
+            clash: *self.clash_config_owner().snapshot().version,
             session: self.inner.shared.session_state().snapshot().version,
             profiles: self
                 .inner

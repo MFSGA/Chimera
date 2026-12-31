@@ -1297,3 +1297,15 @@ app_config_snapshot. Validation reads snapshots before accepting a patch.
 No frontend payload changes. Offline all-feature test compilation passed
 on macOS. Review also identified a Windows-only synchronous TUN guard.
 Both stop and uninstall now await it. No Windows execution claimed.
+
+### ClashConfigClient ownership (L2)
+
+Match client/clash_config.rs and client/mod.rs with the shared typed
+ClashConfigClient. Desktop uses the same owner as the reconciler, including
+legacy CAS and rollback. Remove the duplicate desktop handle, Deref wrapper
+and asynchronous snapshot shim. Platform validation and legacy saves stay
+at the desktop boundary until those formats are retired. No schema changes.
+Native and all-feature compilation passed. Four offline locked chimera-core
+--lib tests passed for clash_version_conflict_after_preflight,
+typed_clash_patch_checks_before_commit, rejected_clash_candidate_keeps_source
+and source_only_clash_patch. Independent static review found no blocker.

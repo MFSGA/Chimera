@@ -143,7 +143,6 @@ struct ChimeraClientInner {
         Result<chimera_rpc::registry::UnifiedRpc, chimera_rpc::registry::SetupError>,
     >,
     shared: chimera_core::client::ChimeraClient,
-    clash_config: ClashConfigClient,
     /// The one candidate checker shared by the Profiles gate and legacy
     /// Clash read-only preflight during the staged ref source cutover.
     checked_gate: Option<Arc<reconciler::check::CandidateCheck>>,
@@ -400,12 +399,11 @@ impl ChimeraClient {
             let shutdown = shutdown.clone();
             let tasks = tasks.clone();
             move |application: ApplicationClient,
-                  clash: chimera_core::client::clash_config::ClashConfigClient,
+                  clash_config: ClashConfigClient,
                   typed_profiles: profiles::ProfilesClient,
                   notifications: Arc<
                 dyn chimera_core::client::effects::ports::CommitNotifications,
             >| async move {
-                let clash_config = ClashConfigClient::from_shared(clash);
                 let content_reader = typed_profiles.content_reader().with_script_storage_revision(
             chimera_core::client::reconciler::preparation::ScriptStorageRevisionReader::from_storage(script_storage.as_ref()),
         );
@@ -447,11 +445,11 @@ impl ChimeraClient {
                     core_lifecycle.shared_handle(),
                     profile_gate.clone()
                         as Arc<dyn chimera_core::state::mutation::ports::RuntimeGate>,
-                    (clash_config, profile_gate),
+                    profile_gate,
                 ))
             }
         };
-        let (shared, (clash_config, profile_gate)) =
+        let (shared, profile_gate) =
             chimera_core::client::ChimeraClient::try_new(chimera_core::client::ClientSetupArgs {
                 activity,
                 runtime_paths,
@@ -496,7 +494,6 @@ impl ChimeraClient {
             storage,
             rpc: std::sync::OnceLock::new(),
             shared,
-            clash_config,
             checked_gate: Some(profile_gate),
             ui_sink,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -785,7 +782,7 @@ impl ChimeraClient {
                     profile_paths,
                     application: typed.application,
                     session_state: typed.session_state,
-                    clash_config: (*typed.clash_config).clone(),
+                    clash_config: typed.clash_config,
                     direct_egress: Arc::new(
                         chimera_net::direct_egress::NetworkDirectEgressProbe::default(),
                     ),
@@ -816,7 +813,6 @@ impl ChimeraClient {
                 storage,
                 rpc: std::sync::OnceLock::new(),
                 shared,
-                clash_config: typed.clash_config,
                 checked_gate,
                 ui_sink,
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -1915,7 +1911,7 @@ pub(crate) mod tests {
         );
         let owner = RpcCaller::desktop("test-window");
         let app_before = client.inner.shared.application().snapshot();
-        let clash_before = client.inner.clash_config.snapshot();
+        let clash_before = client.clash_config_owner().snapshot();
         for (name, patch) in [
             (
                 "patch_app_config",
@@ -1952,7 +1948,7 @@ pub(crate) mod tests {
             app_before.version
         );
         assert_eq!(
-            client.inner.clash_config.snapshot().version,
+            client.clash_config_owner().snapshot().version,
             clash_before.version
         );
         assert!(!events.lock().unwrap().contains(&"rebuild"));
@@ -2004,7 +2000,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn same_proxy_mode_does_not_commit_or_rebuild() {
         let (client, events) = recording_client(false).await;
-        let before = client.inner.clash_config.snapshot();
+        let before = client.clash_config_owner().snapshot();
         let result = client
             .inner
             .shared
@@ -2013,7 +2009,10 @@ pub(crate) mod tests {
             .unwrap();
         let wire = serde_json::to_value(result).unwrap();
         assert_eq!(wire["commits"], serde_json::json!([]));
-        assert_eq!(client.inner.clash_config.snapshot().version, before.version);
+        assert_eq!(
+            client.clash_config_owner().snapshot().version,
+            before.version
+        );
         assert!(!events.lock().unwrap().contains(&"rebuild"));
         assert_eq!(
             events
@@ -2049,7 +2048,7 @@ pub(crate) mod tests {
         let system = caller(Resource::System);
         let traffic = caller(Resource::Traffic);
         let owner = RpcCaller::desktop("test-window");
-        let before = client.inner.clash_config.snapshot();
+        let before = client.clash_config_owner().snapshot();
         let denied = rpc
             .call(
                 RpcTransport::Http,
@@ -2085,7 +2084,10 @@ pub(crate) mod tests {
                 "invalid_params"
             );
         }
-        assert_eq!(client.inner.clash_config.snapshot().version, before.version);
+        assert_eq!(
+            client.clash_config_owner().snapshot().version,
+            before.version
+        );
         let expected_ipv6 = !serde_json::to_value(&before.state.overrides).unwrap()["ipv6"]
             .as_bool()
             .unwrap();
@@ -2126,7 +2128,7 @@ pub(crate) mod tests {
 
         // A proxy-only writer can change the mode, but cannot change LAN/secret.
         let proxy = caller(Resource::Proxy);
-        let before_mode = client.inner.clash_config.snapshot();
+        let before_mode = client.clash_config_owner().snapshot();
         let before_overrides = serde_json::to_value(&before_mode.state.overrides).unwrap();
         let mode = if before_overrides["mode"] == "direct" {
             "rule"
@@ -2143,7 +2145,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_eq!(result["commits"][0]["domain"], "clash");
-        let after = client.inner.clash_config.snapshot();
+        let after = client.clash_config_owner().snapshot();
         assert!(*after.version > *before_mode.version);
         let mut expected = before_overrides;
         expected["mode"] = serde_json::json!(mode);
@@ -2161,7 +2163,10 @@ pub(crate) mod tests {
             .await
             .unwrap_err();
         assert_eq!(denied.kind, "forbidden");
-        assert_eq!(client.inner.clash_config.snapshot().version, after.version);
+        assert_eq!(
+            client.clash_config_owner().snapshot().version,
+            after.version
+        );
 
         let initial = rpc
             .call(
@@ -3661,7 +3666,7 @@ pub(crate) mod tests {
             let reconciler = RuntimeReconcilerClient::direct(
                 inner.shared.core().clone(),
                 application,
-                inner.clash_config.clone(),
+                inner.shared.clash_config_owner().clone(),
                 RuntimePaths::from_config_root(
                     inner
                         ._test_profile_dir

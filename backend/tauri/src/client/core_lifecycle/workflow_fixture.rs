@@ -81,7 +81,7 @@ impl CoreLifecycleWorkflow {
             shared: Arc::new(
                 chimera_core::client::core_lifecycle::CoreLifecycleWorkflow::new(
                     application,
-                    (*clash).clone(),
+                    clash.clone(),
                     profiles,
                     core,
                     installer,

@@ -258,11 +258,7 @@ impl ChimeraClient {
                 None
             };
 
-        let report = self
-            .inner
-            .clash_config
-            .patch_typed_config(self, patch)
-            .await?;
+        let report = self.patch_typed_config(patch).await?;
         let snapshot = &report.snapshot;
         let degradations = &report.degradations;
         if report.checked_version.is_none() {
@@ -495,9 +491,7 @@ async fn rollback_legacy_domains(
             CommittedLegacyDomain::Clash {
                 committed_version,
                 rollback,
-            } => match client
-                .inner
-                .clash_config
+            } => match client.clash_config_owner()
                 .replace_prepared_if_version(committed_version, rollback)
                 .await
             {
@@ -613,7 +607,7 @@ async fn patch_legacy_uncoordinated(client: &ChimeraClient, patch: IVerge) -> Re
     };
 
     let clash_pair = if let Some(clash_patch) = split.clash_config.as_ref() {
-        let snapshot = client.inner.clash_config.snapshot();
+        let snapshot = client.clash_config_owner().snapshot();
         let mut next = snapshot.state.clone();
         next.apply(clash_patch.clone());
         Some((snapshot, next))
@@ -659,10 +653,9 @@ async fn patch_legacy_uncoordinated(client: &ChimeraClient, patch: IVerge) -> Re
     if let Some((snapshot, next)) = clash_pair {
         prepared.push(PreparedLegacyDomain::Clash {
             expected_version: snapshot.version,
-            forward: client.inner.clash_config.prepare_replace(next).await?,
+            forward: client.clash_config_owner().prepare_replace(next).await?,
             rollback: client
-                .inner
-                .clash_config
+                .clash_config_owner()
                 .prepare_replace(snapshot.state.clone())
                 .await?,
         });
@@ -722,8 +715,7 @@ async fn patch_legacy_uncoordinated(client: &ChimeraClient, patch: IVerge) -> Re
                 forward,
                 rollback,
             } => match client
-                .inner
-                .clash_config
+                .clash_config_owner()
                 .replace_prepared_if_version(expected_version, forward)
                 .await
             {
@@ -747,11 +739,7 @@ async fn patch_legacy_uncoordinated(client: &ChimeraClient, patch: IVerge) -> Re
     let finalize = async {
         apply_verge_runtime_change(client, &plan).await?;
         if let Some(clash_patch) = split.clash_config.as_ref() {
-            client
-                .inner
-                .clash_config
-                .apply_legacy_patch_runtime(client, clash_patch)
-                .await?;
+            client.apply_legacy_patch_runtime(clash_patch).await?;
         }
         Config::verge().data().save_file()?;
         if split.clash_config.is_some() {

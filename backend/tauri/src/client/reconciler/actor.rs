@@ -61,7 +61,7 @@ pub(in crate::client) async fn spawn_with_profiles_and_content(
     chimera_core::client::reconciler::composition::spawn_native_reconciler(
         chimera_core::client::reconciler::composition::NativeReconcilerArgs {
             application,
-            clash: (*clash).clone(),
+            clash: clash.clone(),
             profiles,
             content_reader,
             content_source,

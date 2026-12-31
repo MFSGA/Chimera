@@ -172,7 +172,7 @@ impl ClashConfigClient {
             if let Some(degradation) = super::reconciler::committed::apply_committed(
                 "clash",
                 *snapshot.version,
-                || async { self.get_snapshot().await.map(|latest| *latest.version) },
+                || async { anyhow::Ok(*self.snapshot().version) },
                 apply,
             )
             .await
@@ -945,7 +945,7 @@ mod tests {
         .await
         .unwrap();
 
-        let before = client.get_snapshot().await.unwrap();
+        let before = client.snapshot();
         let mut dns = before.state.dns.clone();
         dns.nameserver = vec!["https://dns.example.test/dns-query".into()];
         let hosts = IndexMap::from([("internal.test".into(), OneOrMany::One("192.0.2.20".into()))]);
@@ -1009,7 +1009,7 @@ mod tests {
         .await
         .unwrap();
 
-        let before = client.get_snapshot().await.unwrap();
+        let before = client.snapshot();
         let mut dns = before.state.dns.clone();
         dns.nameserver = vec!["https://one.one.one.one/dns-query".into()];
         let hosts = IndexMap::from([("new.test".into(), OneOrMany::One("192.0.2.123".into()))]);
@@ -1050,7 +1050,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(format!("{error:#}").contains("injected DNS candidate validation failure"));
-        let unchanged = client.get_snapshot().await.unwrap();
+        let unchanged = client.snapshot();
         assert_eq!(unchanged.version, before.version);
         assert_eq!(unchanged.state.dns_control, ControlSource::Profile);
         assert_eq!(unchanged.state.hosts_control, ControlSource::Profile);
@@ -1193,7 +1193,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let before = client.get_snapshot().await.unwrap();
+        let before = client.snapshot();
         let mut patch = ClashConfig::new_empty_patch();
         patch.transparent_proxy.mode = Some(TransparentProxyMode::Tproxy);
         patch.tproxy_port = Some(Some(PortStrategy::new_allow_fallback(7894)));
@@ -1223,7 +1223,7 @@ mod tests {
                     )
                     .is_some()
             );
-            assert_eq!(client.get_snapshot().await.unwrap().version, before.version);
+            assert_eq!(client.snapshot().version, before.version);
         }
     }
 
@@ -1241,7 +1241,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let before = client.get_snapshot().await.unwrap();
+        let before = client.snapshot();
         let mut patch = ClashConfig::new_empty_patch();
         patch.enable_tun_mode = Some(true);
         let error = client
@@ -1266,7 +1266,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("injected candidate rejection"));
-        let after = client.get_snapshot().await.unwrap();
+        let after = client.snapshot();
         assert_eq!(after.version, before.version);
         assert_eq!(
             serde_yaml::to_value(&after.state).unwrap(),
@@ -1341,7 +1341,7 @@ mod tests {
                 move |_candidate| async move {
                     let mut other = writer.get_typed();
                     other.web_ui_list.push("https://concurrent.example".into());
-                    let expected = writer.get_snapshot().await?.version;
+                    let expected = writer.snapshot().version;
                     let prepared = writer.prepare_replace(other).await?;
                     assert!(matches!(
                         writer
@@ -1361,7 +1361,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("clash config version conflict"));
-        let latest = client.get_snapshot().await.unwrap();
+        let latest = client.snapshot();
         assert!(!latest.state.enable_tun_mode);
         assert_eq!(latest.state.web_ui_list, vec!["https://concurrent.example"]);
     }
@@ -1381,7 +1381,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let before = client.get_snapshot().await.unwrap();
+        let before = client.snapshot();
         let moved = dir.path().join("hidden-config");
         std::fs::rename(&root, &moved).unwrap();
         let checks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -1412,7 +1412,7 @@ mod tests {
             .unwrap_err();
         assert!(format!("{error:#}").contains("persist"));
         assert_eq!(checks.load(std::sync::atomic::Ordering::Relaxed), 1);
-        let after = client.get_snapshot().await.unwrap();
+        let after = client.snapshot();
         assert_eq!(after.version, before.version);
         assert!(!after.state.enable_tun_mode);
         std::fs::rename(moved, root).unwrap();
@@ -1443,7 +1443,7 @@ mod tests {
                 patch,
                 |_candidate| async { Ok(()) },
                 move || async move {
-                    let latest = writer.get_snapshot().await?;
+                    let latest = writer.snapshot();
                     assert!(
                         latest.state.enable_tun_mode,
                         "Core must apply after source publication"
@@ -1469,7 +1469,7 @@ mod tests {
                 && d.retryable
                 && d.message.contains("source advanced")
         }));
-        let current = client.get_snapshot().await.unwrap();
+        let current = client.snapshot();
         assert!(*current.version > *report.snapshot.version);
         assert_eq!(current.state.web_ui_list, vec!["https://newer.example"]);
     }
@@ -1486,7 +1486,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let before = client.get_snapshot().await.unwrap();
+        let before = client.snapshot();
         let mut mapping = Mapping::new();
         mapping.insert("mode".into(), "global".into());
         let next = apply_mapping_to_typed_clash(&before.state, &mapping).unwrap();
@@ -1561,7 +1561,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let before = client.get_snapshot().await.unwrap();
+        let before = client.snapshot();
         let mut mapping = Mapping::new();
         mapping.insert("mode".into(), "direct".into());
         let next = apply_mapping_to_typed_clash(&before.state, &mapping).unwrap();
@@ -1596,7 +1596,7 @@ mod tests {
                 .contains("injected raw mapping candidate rejection")
         );
         assert_eq!(*events.lock().unwrap(), ["check"]);
-        let after = client.get_snapshot().await.unwrap();
+        let after = client.snapshot();
         assert_eq!(after.version, before.version);
         assert_eq!(after.state.overrides.mode(), before.state.overrides.mode());
     }
@@ -1614,7 +1614,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let before = client.get_snapshot().await.unwrap();
+        let before = client.snapshot();
         let mut mapping = Mapping::new();
         mapping.insert("mode".into(), "global".into());
         let next = apply_mapping_to_typed_clash(&before.state, &mapping).unwrap();
@@ -1665,7 +1665,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let before = client.get_snapshot().await.unwrap();
+        let before = client.snapshot();
         let mut mapping = Mapping::new();
         mapping.insert("mode".into(), "rule".into());
         let next = apply_mapping_to_typed_clash(&before.state, &mapping).unwrap();

@@ -196,10 +196,6 @@ impl ClashConfigClient {
             }
         }
     }
-    pub async fn get_snapshot(&self) -> anyhow::Result<ClashConfigSnapshot> {
-        Ok(self.snapshot())
-    }
-
     pub(crate) async fn replace_for(
         &self,
         next: ClashConfig,

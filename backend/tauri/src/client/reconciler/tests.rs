@@ -13332,7 +13332,7 @@ async fn installed_production_authority_verifies_real_source_before_core_submit(
                 submits: submits.clone(),
             }),
             application: app,
-            clash: (*clash).clone(),
+            clash: clash.clone(),
             profiles: Some(snapshot),
             content_reader: Some(reader),
             content_source: Some(Arc::new(EmptyManagedFiles)),

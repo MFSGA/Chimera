@@ -8,7 +8,6 @@
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
-use camino::Utf8PathBuf;
 use chimera_config::clash::config::{
     ClashConfig, ClashConfigPatch,
     clash_strategy::{PortStrategy, PortStrategyKind},
@@ -20,55 +19,15 @@ use crate::{
     config::{core::Config, runtime::ClashConfigOverrides},
     core::{clash::transaction::TransactionOutcome, handle},
     log_err,
-    state::{clash_config::ClashConfigSnapshot, mirror::ClashLegacyBridge},
+    state::clash_config::ClashConfigSnapshot,
 };
 
 use super::ChimeraClient;
 
-/// Desktop runtime orchestration over the shared persistent source owner.
-/// No duplicate state, mailbox or persistence.
-#[derive(Clone)]
-pub(crate) struct ClashConfigClient(chimera_core::client::clash_config::ClashConfigClient);
+pub(crate) use chimera_core::client::clash_config::ClashConfigClient;
 
-impl std::ops::Deref for ClashConfigClient {
-    type Target = chimera_core::client::clash_config::ClashConfigClient;
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl ClashConfigClient {
-    pub(super) fn from_shared(
-        client: chimera_core::client::clash_config::ClashConfigClient,
-    ) -> Self {
-        Self(client)
-    }
-    pub(super) async fn new(
-        path: Utf8PathBuf,
-        seed: ClashConfig,
-        bridge: Arc<dyn ClashLegacyBridge>,
-    ) -> Result<Self> {
-        Ok(Self(
-            chimera_core::client::clash_config::ClashConfigClient::new(path, seed, bridge).await?,
-        ))
-    }
-    #[cfg(test)]
-    pub(crate) fn legacy() -> Result<Self> {
-        Ok(Self(
-            chimera_core::client::clash_config::ClashConfigClient::legacy()?,
-        ))
-    }
-    #[cfg(test)]
-    pub(crate) fn legacy_with(config: ClashConfig) -> Result<Self> {
-        Ok(Self(
-            chimera_core::client::clash_config::ClashConfigClient::legacy_with(config)?,
-        ))
-    }
-    pub(super) async fn apply_legacy_patch_runtime(
-        &self,
-        owner: &ChimeraClient,
-        patch: &ClashConfigPatch,
-    ) -> Result<()> {
+impl ChimeraClient {
+    pub(super) async fn apply_legacy_patch_runtime(&self, patch: &ClashConfigPatch) -> Result<()> {
         if patch.enable_tun_mode.is_some() {
             log::debug!(target: "app", "toggle tun mode");
             #[cfg(target_os = "linux")]
@@ -88,15 +47,15 @@ impl ClashConfigClient {
                 };
             }
 
-            update_core_config(owner).await?;
+            update_core_config(self).await?;
         }
 
         Ok(())
     }
 
-    async fn patch(&self, owner: &ChimeraClient, patch: Mapping) -> Result<ClashCommitReport> {
+    async fn patch_clash_mapping(&self, patch: Mapping) -> Result<ClashCommitReport> {
         ClashConfigOverrides::from_mapping(&patch)?;
-        self.patch_with_overrides(owner, patch, true).await
+        self.patch_with_overrides(patch, true).await
     }
 
     /// Ref typed Clash source transition: read-only candidate validation,
@@ -104,43 +63,42 @@ impl ClashConfigClient {
     /// Postcommit failures *never* roll back a persisted config version.
     pub(super) async fn patch_typed_config(
         &self,
-        owner: &ChimeraClient,
         patch: ClashConfigPatch,
     ) -> Result<ClashCommitReport> {
-        let expected_sources = owner.committed_runtime_source_versions();
-        let application = owner.get_app_config().await?;
+        let expected_sources = self.committed_runtime_source_versions();
+        let application = self.get_app_config().await?;
         let service_connected = crate::core::service::ipc::get_ipc_state().is_connected();
         let candidate_patch = patch.clone();
-        self.patch_validated_with(
-            ClashPatchContext {
-                application: &application,
-                service_connected,
-                checked_gate: owner.inner.checked_gate.is_some(),
-            },
-            patch,
-            |candidate| owner.check_clash_runtime_candidate(candidate),
-            || {
-                super::reconciler::committed::apply_with_dependency_fence(
-                    super::reconciler::committed::SourceDomain::Clash,
-                    expected_sources,
-                    || async { owner.committed_runtime_source_versions() },
-                    || async {
-                        if candidate_patch.enable_tun_mode.is_some() {
-                            self.apply_legacy_patch_runtime(owner, &candidate_patch)
-                                .await
-                        } else {
-                            update_core_config(owner).await
-                        }
-                    },
-                )
-            },
-            || {
-                Config::clash().data().save_config()?;
-                Config::verge().data().save_file()?;
-                Ok(())
-            },
-        )
-        .await
+        self.clash_config_owner()
+            .patch_validated_with(
+                ClashPatchContext {
+                    application: &application,
+                    service_connected,
+                    checked_gate: self.inner.checked_gate.is_some(),
+                },
+                patch,
+                |candidate| self.check_clash_runtime_candidate(candidate),
+                || {
+                    super::reconciler::committed::apply_with_dependency_fence(
+                        super::reconciler::committed::SourceDomain::Clash,
+                        expected_sources,
+                        || async { self.committed_runtime_source_versions() },
+                        || async {
+                            if candidate_patch.enable_tun_mode.is_some() {
+                                self.apply_legacy_patch_runtime(&candidate_patch).await
+                            } else {
+                                update_core_config(self).await
+                            }
+                        },
+                    )
+                },
+                || {
+                    Config::clash().data().save_config()?;
+                    Config::verge().data().save_file()?;
+                    Ok(())
+                },
+            )
+            .await
     }
 
     async fn commit_native_candidate(
@@ -150,7 +108,7 @@ impl ClashConfigClient {
         force_check: bool,
         interrupt_mode: bool,
     ) -> Result<ClashCommitReport> {
-        self.0
+        self.clash_config_owner()
             .commit_native_candidate_with(before, next, force_check, interrupt_mode, || {
                 Config::clash().data().save_config()?;
                 Config::verge().data().save_file()?;
@@ -161,25 +119,20 @@ impl ClashConfigClient {
 
     async fn patch_overrides(
         &self,
-        owner: &ChimeraClient,
         overrides: ClashConfigOverrides,
         allow_checked: bool,
     ) -> Result<ClashCommitReport> {
         let patch = overrides.to_mapping();
-        self.patch_with_overrides(owner, patch, allow_checked).await
+        self.patch_with_overrides(patch, allow_checked).await
     }
 
     /// Follow the source-owned candidate check and commit before reconciling
     /// the running core. A failed apply never rolls back committed config.
-    async fn patch_running_overrides(
-        &self,
-        owner: &ChimeraClient,
-        overrides: ClashConfigOverrides,
-    ) -> TransactionOutcome {
+    async fn patch_running_overrides(&self, overrides: ClashConfigOverrides) -> TransactionOutcome {
         // TransactionOutcome::Committed historically means the *running*
         // Core apply has finished. Until this API gains a Pending receipt,
         // do not convert it into an asynchronous Checked submission.
-        match self.patch_overrides(owner, overrides, false).await {
+        match self.patch_overrides(overrides, false).await {
             Err(error) => TransactionOutcome::Rejected {
                 primary_error: format!("{error:#}"),
             },
@@ -208,16 +161,15 @@ impl ClashConfigClient {
 
     async fn patch_with_overrides(
         &self,
-        owner: &ChimeraClient,
         patch: Mapping,
         allow_checked: bool,
     ) -> Result<ClashCommitReport> {
-        let before = self.get_snapshot().await?;
+        let before = self.clash_config_owner().snapshot();
         let current = before.state.clone();
         let next = apply_mapping_to_typed_clash(&current, &patch)?;
         let plan = plan_clash_patch(&patch, &current, &next)?;
         validate_mixed_port_change(&plan, &current)?;
-        validate_external_controller_change(owner, &plan, &current, &next).await?;
+        validate_external_controller_change(self, &plan, &current, &next).await?;
         let reaches_runtime =
             chimera_core::state::mutation::impact::reaches_runtime(&current, &next, &[]);
         // The ref source owner can commit the allowed raw runtime inputs
@@ -229,10 +181,10 @@ impl ClashConfigClient {
             && reaches_runtime
             && checked_raw_clash_patch_eligible(
                 &patch,
-                &owner.get_app_config().await?,
+                &self.get_app_config().await?,
                 crate::core::service::ipc::get_ipc_state().is_connected(),
             )
-            && owner.inner.checked_gate.is_some()
+            && self.inner.checked_gate.is_some()
         {
             let interrupt_mode = plan.mode_changed && plan.break_on_mode_change;
             let report = self
@@ -244,31 +196,31 @@ impl ClashConfigClient {
         }
         let mode_changed = plan.mode_changed;
         let break_on_mode_change = plan.break_on_mode_change;
-        let expected_sources = owner.committed_runtime_source_versions();
-        let report = self
+        let expected_sources = self.committed_runtime_source_versions();
+        let report = self.clash_config_owner()
             .commit_candidate_with(
                 before,
                 next,
                 reaches_runtime,
-                |candidate| owner.check_clash_runtime_candidate(candidate),
+                |candidate| self.check_clash_runtime_candidate(candidate),
                 || {
                     super::reconciler::committed::apply_with_dependency_fence(
                         super::reconciler::committed::SourceDomain::Clash,
                         expected_sources.clone(),
-                        || async { owner.committed_runtime_source_versions() },
+                        || async { self.committed_runtime_source_versions() },
                         || async {
                             // RuntimeBuilder consumes committed typed Clash;
                             // the sole Core owner publishes on confirmed Apply.
-                            update_core_config(owner).await?;
+                            update_core_config(self).await?;
                             // A different source may have advanced during
                             // Apply. Do not interrupt the old connection for
                             // a mode change that no longer owns the target.
                             expected_sources.ensure_dependencies_current(
                                 super::reconciler::committed::SourceDomain::Clash,
-                                &owner.committed_runtime_source_versions(),
+                                &self.committed_runtime_source_versions(),
                             )?;
                             if mode_changed {
-                                let api = owner.clash_api_client().await?;
+                                let api = self.clash_api_client().await?;
                                 log_err!(
                                     crate::core::connection_interruption::ConnectionInterruptionService::on_mode_change(
                                         &api,
@@ -296,7 +248,7 @@ impl ClashConfigClient {
         // Raw, override and running-override mutations share one source
         // notification; deferred retries are admitted by CoreLifecycle's
         // existing coalesced mailbox, not by a second runtime writer.
-        owner.inner.shared.runtime_reconciler().source_committed(
+        self.inner.shared.runtime_reconciler().source_committed(
             super::reconciler::committed::SourceDomain::Clash,
             report.snapshot.version,
             report
@@ -309,8 +261,8 @@ impl ClashConfigClient {
         // the current source rather than replaying the earlier report.
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         super::effects::ports::CommitNotifications::clash_committed(
-            &owner.inner.effects,
-            (&self.snapshot().state).into(),
+            &self.inner.effects,
+            (&self.clash_config_owner().snapshot().state).into(),
         );
         Ok(report)
     }
@@ -364,7 +316,7 @@ impl ChimeraClient {
             let checker = super::reconciler::legacy_check::CandidateCheck::new(
                 self.inner.shared.core().clone(),
                 self.inner.shared.application().clone(),
-                self.inner.clash_config.clone(),
+                self.clash_config_owner().clone(),
                 profiles.content_reader(),
                 profiles.snapshot_handle(),
                 self.inner.reconciler().clone(),
@@ -380,7 +332,7 @@ impl ChimeraClient {
         } else {
             None
         };
-        let report = self.inner.clash_config.patch(self, patch).await?;
+        let report = self.patch_clash_mapping(patch).await?;
         for degradation in &report.degradations {
             tracing::warn!(
                 code = %degradation.code,
@@ -397,11 +349,7 @@ impl ChimeraClient {
         &self,
         overrides: ClashConfigOverrides,
     ) -> TransactionOutcome {
-        let outcome = self
-            .inner
-            .clash_config
-            .patch_running_overrides(self, overrides)
-            .await;
+        let outcome = self.patch_running_overrides(overrides).await;
         #[cfg(any(target_os = "android", target_os = "ios"))]
         self.refresh_stream_log_level().await;
         outcome
