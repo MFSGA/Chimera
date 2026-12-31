@@ -392,7 +392,7 @@ mod tests {
             .map(|command| command.name)
             .collect();
         local.sort_unstable();
-        assert_eq!(local.len(), 49);
+        assert_eq!(local.len(), 51);
         assert_eq!(
             local,
             [
@@ -413,6 +413,7 @@ mod tests {
                 "get_configuration_status_summary",
                 "get_core_status",
                 "get_core_status_summary",
+                "get_first_run_status",
                 "get_http_server_status",
                 "get_local_socket_status",
                 "get_profiles",
@@ -421,6 +422,7 @@ mod tests {
                 "get_storage_item",
                 "get_sys_proxy",
                 "get_traffic_summary",
+                "get_usage_notice_required",
                 "import_profile",
                 "list_log_files",
                 "list_remote_access_tokens",

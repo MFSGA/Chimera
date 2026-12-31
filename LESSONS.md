@@ -1748,4 +1748,4 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 ### 2026-12-31 · 首次启动 RPC 注册清单
 
 - 证据：`d163849f` 的 [Ubuntu Unit Test](https://github.com/MFSGA/Chimera/actions/runs/52972145670/job/164011429927) 在 `registry/tests.rs:197` 得到 143，旧清单只预期 141。首次启动新增的 `get_first_run_status` 与 `get_usage_notice_required` 均未列出。
-- 防复发：新增共享命令时同时核对实际链接数量、逐项命令名称和 Desktop 目标。运行 `cargo test -p chimera-rpc --lib linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known`，仅生成权限表无法覆盖这个断言。
+- 防复发：新增共享命令时同时核对实际链接数量、逐项命令名称和 Desktop、Local 目标。Local 测试原预期 49 项，实际 51 项，同样缺这两个命令。仅更新测试预期后，Local 权限断言已通过。进入 `backend/` 运行 `cargo test -p chimera-rpc-protocol --lib permission::` 和 `cargo test -p chimera-rpc --lib linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known`，仅生成权限表无法覆盖这个断言。
