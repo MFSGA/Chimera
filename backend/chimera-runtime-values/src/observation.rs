@@ -511,6 +511,12 @@ mod tests {
         }
     }
 
+    const CANDIDATE: &str = "sentinelcandidate0001";
+
+    fn candidate() -> Option<crate::candidate::CandidateSnapshotId> {
+        Some(crate::candidate::CandidateSnapshotId::parse(CANDIDATE).unwrap())
+    }
+
     fn hostile() -> String {
         format!(
             "GET https://{}@{}/{}/sub?token={} Authorization: Bearer {} {} {}",
@@ -556,7 +562,10 @@ mod tests {
                     profile: profile.clone(),
                     name: hostile(),
                     origin: SourceOrigin::ScheduledRefresh,
-                    outcome: SourceOutcome::Failed { message: hostile() },
+                    outcome: SourceOutcome::Failed {
+                        message: hostile(),
+                        candidate_snapshot_id: candidate(),
+                    },
                     health: ConvergenceHealth::Blocked,
                     at: 7,
                 },
@@ -584,6 +593,7 @@ mod tests {
                     name: hostile(),
                     origin: SourceOrigin::ExternalFile,
                     outcome: SourceOutcome::Rejected {
+                        candidate_snapshot_id: candidate(),
                         code: hostile(),
                         message: hostile(),
                     },
@@ -591,6 +601,11 @@ mod tests {
                     at: 10,
                 },
             ],
+            refused_changes: vec![crate::configuration::RefusedBackgroundChange {
+                origin: crate::configuration::BackgroundChangeOrigin::SyncClash,
+                message: hostile(),
+                candidate_snapshot_id: candidate(),
+            }],
             active: Some("op-2".into()),
             recent_operations: vec![OperationStatus {
                 candidate_snapshot_id: None,
@@ -606,6 +621,7 @@ mod tests {
     fn configuration_summary_keeps_structure_and_drops_text() {
         let summary = ConfigurationStatusSummary::from(&configuration());
         assert_clean(&summary);
+        assert!(!serde_json::to_string(&summary).unwrap().contains(CANDIDATE));
 
         assert!(summary.maintenance_active);
         assert_eq!(summary.event_seq, 9);

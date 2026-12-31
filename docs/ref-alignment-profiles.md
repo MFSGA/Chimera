@@ -130,15 +130,15 @@ L2. Baseline `ref` at `beddab47874580f81b70664d37dd92d0a626d428`. The objective 
 
 Production function inventory for the seven new files under `nyanpasu-config/src` → `chimera-config/src` (59 bodies excluding tests and existing integration points):
 
-| Path | Functions | Purpose |
-| --- | ---: | --- |
-| sync/canonical.rs | 10 | Canonical bytes and object identifiers |
-| sync/document.rs | 23 | Project, upgrade and apply application, Clash and profile documents |
-| sync/merge.rs | 10 | Three-way merge, conflict choices and ordering |
-| sync/scope.rs | 1 | Field ownership lookup |
-| sync/mod.rs | 0 | Public exports |
-| runtime/outbound.rs | 5 | URL and address policy |
-| runtime/policy.rs | 10 | Rendered document validation |
+| Path                | Functions | Purpose                                                             |
+| ------------------- | --------: | ------------------------------------------------------------------- |
+| sync/canonical.rs   |        10 | Canonical bytes and object identifiers                              |
+| sync/document.rs    |        23 | Project, upgrade and apply application, Clash and profile documents |
+| sync/merge.rs       |        10 | Three-way merge, conflict choices and ordering                      |
+| sync/scope.rs       |         1 | Field ownership lookup                                              |
+| sync/mod.rs         |         0 | Public exports                                                      |
+| runtime/outbound.rs |         5 | URL and address policy                                              |
+| runtime/policy.rs   |        10 | Rendered document validation                                        |
 
 - Map NyanpasuAppConfig to ChimeraAppConfig. Keep the local window and tray behavior device-specific. Treat four unsupported theme and latency keys and unavailable default-meta keys as unknown to preserve newer remote values. The local model lacks first_run, so exercise device retention with service mode. Remove those differences when the corresponding fields arrive. Until IPv6 becomes manageable locally, project the boolean as a managed value and reject modes the local type cannot express.
 - Profiles::external_profiles_in_graph follows local ProfileId members directly until composition metadata arrives. RuntimeBuildService and RuntimeBuilder share the policy for staged and committed builds. Preserve the local RuntimeBuildError return contract until candidate artifact retention is ported. The RPC projection exposes only PolicyViolation. Policy tests use the existing serde_yaml_ng dependency.
@@ -156,17 +156,17 @@ L2 on `codex/ref-script-storage-reconcile`, continuing the worktree above. Pinne
 
 The following inventory counts 54 production function bodies ported or adapted from the corresponding backend paths. It excludes tests, trait declarations, duplicate platform implementations and other caller edits.
 
-| Reference path → local equivalent | Functions | Count |
-| --- | --- | ---: |
-| nyanpasu-runtime-values/src/candidate.rs → chimera-contracts/src/candidate.rs, re-exported from chimera-runtime-values | parse, as_str, fmt, try_from, from, definition | 6 |
-| nyanpasu-config/src/runtime/snapshot.rs → chimera-config | LimitedWriter write and flush, write_candidate_archive, read_candidate_archive, decode_body | 5 |
-| config runtime/executor/{mod,scoped,compose}.rs | Halted at, into_failure and From, execute, run, build_scoped_file, run_composition | 7 |
-| profile-transform runtime_builder.rs and core client/runtime_build.rs | BuildFailure from and complete, build_with_policy, build_snapshot | 4 |
-| core client/reconciler/ports.rs | RuntimeBuildFailure from and of_build | 2 |
-| core client/candidate_inspection/mod.rs | profile, of_snapshot, at, from_source, of_build, of_artifact | 6 |
-| core client/candidate_inspection/store.rs | TempCandidateFiles new/create, Index publish/hold/trim/find, CandidateStore new/evict/evictions/subscribe_evictions/save/keep/write/inspect/hold/holds/close/release, ensure_anonymous, read | 20 |
-| core client/runtime_inspection.rs | inspect_candidate_runtime, inspect_candidate_node | 2 |
-| core client/reconciler/mod.rs → facade.rs and status.rs | script_storage_committed, script_storage_settled | 2 |
+| Reference path → local equivalent                                                                                      | Functions                                                                                                                                                                                    | Count |
+| ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----: |
+| nyanpasu-runtime-values/src/candidate.rs → chimera-contracts/src/candidate.rs, re-exported from chimera-runtime-values | parse, as_str, fmt, try_from, from, definition                                                                                                                                               |     6 |
+| nyanpasu-config/src/runtime/snapshot.rs → chimera-config                                                               | LimitedWriter write and flush, write_candidate_archive, read_candidate_archive, decode_body                                                                                                  |     5 |
+| config runtime/executor/{mod,scoped,compose}.rs                                                                        | Halted at, into_failure and From, execute, run, build_scoped_file, run_composition                                                                                                           |     7 |
+| profile-transform runtime_builder.rs and core client/runtime_build.rs                                                  | BuildFailure from and complete, build_with_policy, build_snapshot                                                                                                                            |     4 |
+| core client/reconciler/ports.rs                                                                                        | RuntimeBuildFailure from and of_build                                                                                                                                                        |     2 |
+| core client/candidate_inspection/mod.rs                                                                                | profile, of_snapshot, at, from_source, of_build, of_artifact                                                                                                                                 |     6 |
+| core client/candidate_inspection/store.rs                                                                              | TempCandidateFiles new/create, Index publish/hold/trim/find, CandidateStore new/evict/evictions/subscribe_evictions/save/keep/write/inspect/hold/holds/close/release, ensure_anonymous, read |    20 |
+| core client/runtime_inspection.rs                                                                                      | inspect_candidate_runtime, inspect_candidate_node                                                                                                                                            |     2 |
+| core client/reconciler/mod.rs → facade.rs and status.rs                                                                | script_storage_committed, script_storage_settled                                                                                                                                             |     2 |
 
 Shared crate names use Chimera branding. CandidateSnapshotId lives with RuntimeError to avoid a contracts ↔ runtime-values dependency cycle. The shared RPC privacy projection does not expose the internal ID. No frontend binding or new IPC method was introduced.
 
