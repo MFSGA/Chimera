@@ -429,25 +429,30 @@ pub async fn submit_prepared(
 ) {
     let snapshot = prepared.snapshot.clone();
     let target = prepared.target.clone();
-    let (outcome, result) = match core.reconcile_prepared_submission(prepared, spec).await {
-        Ok(verdict) => settle_prepared_submission(verdict),
-        Err(error) => {
-            let outcome = if let Some(cause) = error.downcast_ref::<Arc<RuntimeError>>() {
-                Some(ApplyOutcome::Refused {
-                    cause: cause.clone(),
-                })
-            } else if let Some(cause) = error.downcast_ref::<CoreError>() {
-                Some(if core.outcome_uncertain() {
-                    unknown_outcome(cause.clone())
+    let (outcome, result) =
+        match crate::client::core_lifecycle::CoreLifecycleWorkflow::submit_runtime(
+            core, prepared, spec,
+        )
+        .await
+        {
+            Ok(verdict) => settle_prepared_submission(verdict),
+            Err(error) => {
+                let outcome = if let Some(cause) = error.downcast_ref::<Arc<RuntimeError>>() {
+                    Some(ApplyOutcome::Refused {
+                        cause: cause.clone(),
+                    })
+                } else if let Some(cause) = error.downcast_ref::<CoreError>() {
+                    Some(if core.outcome_uncertain() {
+                        unknown_outcome(cause.clone())
+                    } else {
+                        not_submitted_outcome(cause.clone())
+                    })
                 } else {
-                    not_submitted_outcome(cause.clone())
-                })
-            } else {
-                None
-            };
-            (outcome, Err(error))
-        }
-    };
+                    None
+                };
+                (outcome, Err(error))
+            }
+        };
     let outcome = match (outcome, core.candidate_context(), target) {
         (Some(outcome), Some(context), Some(target)) => {
             let mut attempts = context.workflow.lock().await;
@@ -470,14 +475,14 @@ pub async fn submit_prepared(
 /// product and rolled-back/unknown evidence without fabricating an Applied
 /// candidate from an unverified legacy port.
 pub fn settle_prepared_submission(
-    verdict: crate::client::core_lifecycle::ports::PreparedSubmission,
+    verdict: crate::client::core_lifecycle::ports::RuntimeSubmission,
 ) -> (
     Option<ApplyOutcome>,
     anyhow::Result<crate::client::core_lifecycle::ports::PreparedCoreSettlement>,
 ) {
-    use crate::client::core_lifecycle::ports::PreparedSubmission;
+    use crate::client::core_lifecycle::ports::RuntimeSubmission;
     let mapped = prepared_submission_outcome(&verdict);
-    if let PreparedSubmission::Applied(applied) = &verdict
+    if let RuntimeSubmission::Applied(applied) = &verdict
         && let Some(ApplyOutcome::Applied(candidate)) = mapped.as_ref()
         && (applied.replaced != Some(candidate.replaced)
             || !applied
@@ -540,11 +545,11 @@ pub fn replaced_runtime(report: &ReconcileReport) -> bool {
 /// confirmed host/status report may become an AppliedCandidate; legacy ports
 /// with no router report intentionally yield None for their Applied arm.
 pub fn prepared_submission_outcome(
-    verdict: &crate::client::core_lifecycle::ports::PreparedSubmission,
+    verdict: &crate::client::core_lifecycle::ports::RuntimeSubmission,
 ) -> Option<ApplyOutcome> {
-    use crate::client::core_lifecycle::ports::PreparedSubmission;
+    use crate::client::core_lifecycle::ports::RuntimeSubmission;
     match verdict {
-        PreparedSubmission::Applied(settlement) => {
+        RuntimeSubmission::Applied(settlement) => {
             let receipt = settlement.confirmed.as_ref()?;
             settlement
                 .validate_identity(receipt.target.as_deref()?)
@@ -556,12 +561,12 @@ pub fn prepared_submission_outcome(
                 product,
             ))
         }
-        PreparedSubmission::RolledBack(outcome) => {
+        RuntimeSubmission::RolledBack(outcome) => {
             Some(rolled_back_outcome(outcome.failed_apply.clone()))
         }
-        PreparedSubmission::NotSubmitted(error) => Some(not_submitted_outcome(error.clone())),
-        PreparedSubmission::Unchanged(error) => Some(unchanged_outcome(error.clone())),
-        PreparedSubmission::Unknown(error) => Some(unknown_outcome(error.clone())),
+        RuntimeSubmission::NotSubmitted(error) => Some(not_submitted_outcome(error.clone())),
+        RuntimeSubmission::Unchanged(error) => Some(unchanged_outcome(error.clone())),
+        RuntimeSubmission::Unknown(error) => Some(unknown_outcome(error.clone())),
     }
 }
 
@@ -819,7 +824,7 @@ mod desktop_regression_tests {
     fn prepared_applied_candidate_requires_exact_core_report_and_product_binding() {
         use crate::actor_v2::endpoint::CoreStatusSnapshot;
         use crate::client::core_lifecycle::ports::{
-            PreparedCoreSettlement, PreparedProductPublication, PreparedSubmission,
+            PreparedCoreSettlement, PreparedProductPublication, RuntimeSubmission,
         };
         use chimera_core_manager::CoreKind;
         use chimera_ipc::api::status::CoreStateDetail;
@@ -869,7 +874,7 @@ mod desktop_regression_tests {
             publication: PreparedProductPublication::Published,
         };
         candidate.validate_identity("committed-source-9").unwrap();
-        match prepared_submission_outcome(&PreparedSubmission::Applied(candidate.clone())) {
+        match prepared_submission_outcome(&RuntimeSubmission::Applied(candidate.clone())) {
             Some(ApplyOutcome::Applied(applied)) => {
                 assert!(applied.replaced);
                 assert!(Arc::ptr_eq(&applied.product, &product));
@@ -882,7 +887,7 @@ mod desktop_regression_tests {
         let mut stale = candidate;
         stale.outcome.as_mut().unwrap().revision.generation += 1;
         assert!(
-            prepared_submission_outcome(&PreparedSubmission::Applied(stale)).is_none(),
+            prepared_submission_outcome(&RuntimeSubmission::Applied(stale)).is_none(),
             "a mismatched Core terminal must not become an AppliedCandidate"
         );
     }
@@ -890,9 +895,9 @@ mod desktop_regression_tests {
     #[test]
     fn prepared_terminal_outcomes_preserve_ref_rollback_unknown_and_unobserved() {
         use crate::client::core_lifecycle::ports::{
-            PreparedCoreSettlement, PreparedProductPublication, PreparedSubmission,
+            PreparedCoreSettlement, PreparedProductPublication, RuntimeSubmission,
         };
-        let rollback = PreparedSubmission::RolledBack(ReconcileOutcomeInfo {
+        let rollback = RuntimeSubmission::RolledBack(ReconcileOutcomeInfo {
             outcome: ReconcileOutcomeKind::RolledBack,
             revision: revision(),
             warning: None,
@@ -906,7 +911,7 @@ mod desktop_regression_tests {
         ));
 
         let operation_id = OperationId::generate();
-        let unknown = PreparedSubmission::Unknown(
+        let unknown = RuntimeSubmission::Unknown(
             CoreError::new(
                 CoreErrorKind::BackendUnavailable,
                 "lost operation terminal",
@@ -923,7 +928,7 @@ mod desktop_regression_tests {
                     && failure.operation_id.as_deref() == Some(operation_id.to_string().as_str()))
         ));
 
-        let compat = PreparedSubmission::Applied(PreparedCoreSettlement {
+        let compat = RuntimeSubmission::Applied(PreparedCoreSettlement {
             report: None,
             outcome: None,
             replaced: None,
@@ -941,9 +946,9 @@ mod desktop_regression_tests {
     fn production_s4_terminal_preserves_rollback_unknown_and_unobserved() {
         use crate::client::core_lifecycle::ports::{
             PreparedCoreSettlement, PreparedProductPublication, PreparedRolledBack,
-            PreparedSubmission,
+            RuntimeSubmission,
         };
-        let rollback = PreparedSubmission::RolledBack(ReconcileOutcomeInfo {
+        let rollback = RuntimeSubmission::RolledBack(ReconcileOutcomeInfo {
             outcome: ReconcileOutcomeKind::RolledBack,
             revision: revision(),
             warning: None,
@@ -964,7 +969,7 @@ mod desktop_regression_tests {
         );
 
         let operation = OperationId::generate();
-        let (outcome, result) = settle_prepared_submission(PreparedSubmission::Unknown(
+        let (outcome, result) = settle_prepared_submission(RuntimeSubmission::Unknown(
             CoreError::new(CoreErrorKind::BackendUnavailable, "unknown operation", true)
                 .with_operation(operation.clone()),
         ));
@@ -983,7 +988,7 @@ mod desktop_regression_tests {
         );
 
         let (outcome, result) =
-            settle_prepared_submission(PreparedSubmission::Applied(PreparedCoreSettlement {
+            settle_prepared_submission(RuntimeSubmission::Applied(PreparedCoreSettlement {
                 report: None,
                 outcome: None,
                 replaced: None,
@@ -1003,13 +1008,13 @@ mod desktop_regression_tests {
 
     #[test]
     fn prepared_not_submitted_and_unchanged_retain_distinct_ref_classification() {
-        use crate::client::core_lifecycle::ports::PreparedSubmission;
+        use crate::client::core_lifecycle::ports::RuntimeSubmission;
         let operation = OperationId::generate();
         let error = CoreError::new(CoreErrorKind::RevisionConflict, "stale revision", true)
             .with_operation(operation.clone());
         for (submission, waiting) in [
-            (PreparedSubmission::NotSubmitted(error.clone()), true),
-            (PreparedSubmission::Unchanged(error.clone()), false),
+            (RuntimeSubmission::NotSubmitted(error.clone()), true),
+            (RuntimeSubmission::Unchanged(error.clone()), false),
         ] {
             let (outcome, result) = settle_prepared_submission(submission);
             let result = result.map(|_| ());

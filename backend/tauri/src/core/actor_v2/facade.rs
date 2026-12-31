@@ -300,7 +300,7 @@ impl CoreFacade {
         &self,
         prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
         core_spec: chimera_core_manager::CoreSpec,
-    ) -> anyhow::Result<crate::client::core_lifecycle::ports::PreparedSubmission> {
+    ) -> anyhow::Result<crate::client::core_lifecycle::ports::RuntimeSubmission> {
         let local_runtime = self
             .local_runtime
             .as_ref()
@@ -310,10 +310,10 @@ impl CoreFacade {
             .core_router
             .as_ref()
             .context("prepared runtime requires the authoritative Core router")?;
-        use crate::client::core_lifecycle::ports::PreparedSubmission;
+        use crate::client::core_lifecycle::ports::RuntimeSubmission;
         let observed = match router.refresh_status().await {
             Ok(observed) => observed,
-            Err(error) => return Ok(PreparedSubmission::NotSubmitted(error)),
+            Err(error) => return Ok(RuntimeSubmission::NotSubmitted(error)),
         };
         let selected = local_runtime.run_type();
         let endpoint = self.endpoint_for_run_type(selected)?;
@@ -333,7 +333,7 @@ impl CoreFacade {
         let report_endpoint = endpoint.clone();
         let owner = (observed.host, observed.generation);
         let Some(expected) = observed.snapshot else {
-            return Ok(PreparedSubmission::NotSubmitted(
+            return Ok(RuntimeSubmission::NotSubmitted(
                 chimera_core_manager::CoreError::new(
                     chimera_core_manager::CoreErrorKind::BackendUnavailable,
                     "prepared runtime requires an authoritative Core status snapshot",
@@ -356,38 +356,9 @@ impl CoreFacade {
         })
         .await?;
         match outcome_rx.await {
-            Ok(crate::client::core_lifecycle::ports::PreparedSubmission::Applied(
-                mut settlement,
-            )) => {
-                if let (Some(receipt), Some(outcome)) = (&settlement.confirmed, &settlement.outcome)
-                    && let Ok(status) = router.refresh_status().await
-                    && status.host == owner.0
-                    && status.generation == owner.1
-                    && receipt.confirms_projection(&status)
-                {
-                    let effective_config = report_endpoint
-                        .effective_config()
-                        .await
-                        .ok()
-                        .flatten()
-                        .filter(|snapshot| snapshot.revision == outcome.revision);
-                    settlement.report =
-                        Some(Box::new(chimera_core::actor_v2::facade::ReconcileReport {
-                            applied: chimera_core::actor_v2::facade::AppliedConfigBinding {
-                                revision: receipt.applied_revision.clone(),
-                                host: receipt.host,
-                                generation: status.generation,
-                            },
-                            effective_config,
-                            output: chimera_ipc::api::core::v2::OperationOutputInfo::Reconciled(
-                                outcome.clone(),
-                            ),
-                            status,
-                        }));
-                }
-                Ok(crate::client::core_lifecycle::ports::PreparedSubmission::Applied(settlement))
-            }
-            Ok(other) => Ok(other),
+            Ok(verdict) => Ok(verdict
+                .observe_applied(router, report_endpoint.as_ref(), owner)
+                .await),
             Err(_) => {
                 // The registry reported success but lost the only real
                 // AppliedCandidate evidence. Isolate until a live receipt

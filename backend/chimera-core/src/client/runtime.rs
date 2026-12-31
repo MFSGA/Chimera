@@ -520,7 +520,7 @@ impl RuntimeSnapshotStore {
         });
     }
 
-    fn ensure_confirmed_product(
+    pub(in crate::client) fn ensure_confirmed_product(
         &self,
         receipt: &Arc<RuntimeApplyReceipt>,
         product: &Arc<RuntimeSnapshot>,
@@ -584,34 +584,6 @@ impl RuntimeSnapshotStore {
             result.is_ok()
         });
         result
-    }
-
-    /// One publication owner for Checked Apply, Profile Confirm and recovery.
-    /// The caller holds the existing serialized lower-host operation boundary.
-    /// Publication failure leaves the confirmed receipt intact for Retry.
-    pub async fn publish_applied_product(
-        &self,
-        candidate: CandidateFile,
-        path: impl AsRef<std::path::Path>,
-        receipt: &Arc<RuntimeApplyReceipt>,
-        product: Arc<RuntimeSnapshot>,
-    ) -> Result<()> {
-        self.ensure_confirmed_product(receipt, &product)?;
-        let bytes = candidate.read_verified().await?;
-        anyhow::ensure!(
-            bytes.as_slice() == product.product_bytes(),
-            "staged runtime product differs from the accepted Core product"
-        );
-        self.ensure_confirmed_product(receipt, &product)?;
-        let promoted = promote_candidate(&candidate, path).await;
-        if let Err(error) = candidate.cleanup().await {
-            tracing::warn!(%error, "failed to clean a runtime publication candidate");
-        }
-        anyhow::ensure!(
-            promoted?.as_slice() == product.product_bytes(),
-            "promoted runtime product differs from the confirmed runtime receipt"
-        );
-        self.generated_confirmed(receipt, product)
     }
 
     pub(in crate::client) fn confirmed(&self) -> Option<ConfirmedRuntime> {

@@ -367,7 +367,7 @@ impl LocalRuntimeHost {
         endpoint: &dyn ControlEndpoint,
         expected_owner: (ExecutionHost, u64),
         expected: &crate::actor_v2::endpoint::CoreStatusSnapshot,
-    ) -> anyhow::Result<crate::client::core_lifecycle::ports::PreparedSubmission> {
+    ) -> anyhow::Result<crate::client::core_lifecycle::ports::RuntimeSubmission> {
         anyhow::ensure!(
             !self.closed.load(Ordering::Acquire),
             "the local core control plane is shutting down"
@@ -412,7 +412,7 @@ impl LocalRuntimeHost {
             Err(error) => {
                 cleanup_candidate(candidate, "could not read checked runtime baseline").await;
                 return Ok(
-                    crate::client::core_lifecycle::ports::PreparedSubmission::NotSubmitted(error),
+                    crate::client::core_lifecycle::ports::RuntimeSubmission::NotSubmitted(error),
                 );
             }
         };
@@ -422,7 +422,7 @@ impl LocalRuntimeHost {
         if !super::facade::same_runtime_snapshot(Some(expected), Some(&status)) {
             cleanup_candidate(candidate, "checked runtime baseline changed").await;
             return Ok(
-                crate::client::core_lifecycle::ports::PreparedSubmission::NotSubmitted(
+                crate::client::core_lifecycle::ports::RuntimeSubmission::NotSubmitted(
                     chimera_core_manager::CoreError::new(
                         CoreErrorKind::RevisionConflict,
                         "runtime changed after the apply baseline was captured",
@@ -454,19 +454,19 @@ impl LocalRuntimeHost {
             Ok(ObservedReconcile::RolledBack(report)) => {
                 cleanup_candidate(candidate, "prepared Core restored its previous runtime").await;
                 return Ok(
-                    crate::client::core_lifecycle::ports::PreparedSubmission::RolledBack(report),
+                    crate::client::core_lifecycle::ports::RuntimeSubmission::RolledBack(report),
                 );
             }
             Ok(ObservedReconcile::Unchanged(error)) => {
                 cleanup_candidate(candidate, "checked runtime operation failed").await;
                 return Ok(
-                    crate::client::core_lifecycle::ports::PreparedSubmission::Unchanged(error),
+                    crate::client::core_lifecycle::ports::RuntimeSubmission::Unchanged(error),
                 );
             }
             Ok(ObservedReconcile::NotSubmitted(error)) => {
                 cleanup_candidate(candidate, "checked runtime submission refused").await;
                 return Ok(
-                    crate::client::core_lifecycle::ports::PreparedSubmission::NotSubmitted(error),
+                    crate::client::core_lifecycle::ports::RuntimeSubmission::NotSubmitted(error),
                 );
             }
             Err(error) => {
@@ -483,7 +483,7 @@ impl LocalRuntimeHost {
                         })
                         .with_operation(operation_id);
                     return Ok(
-                        crate::client::core_lifecycle::ports::PreparedSubmission::Unknown(cause),
+                        crate::client::core_lifecycle::ports::RuntimeSubmission::Unknown(cause),
                     );
                 }
                 return Err(error);
@@ -552,7 +552,7 @@ impl LocalRuntimeHost {
             }
         };
         Ok(
-            crate::client::core_lifecycle::ports::PreparedSubmission::Applied(
+            crate::client::core_lifecycle::ports::RuntimeSubmission::Applied(
                 crate::client::core_lifecycle::ports::PreparedCoreSettlement {
                     report: None,
                     outcome: Some(outcome.clone()),
@@ -1002,7 +1002,7 @@ impl LocalRuntimeHost {
         receipt: Arc<RuntimeApplyReceipt>,
         product: Arc<RuntimeSnapshot>,
     ) -> anyhow::Result<()> {
-        self.lifecycle.publish_applied_product(
+        crate::client::core_lifecycle::CoreLifecycleWorkflow::publish_applied_product(&self.lifecycle,
             candidate_file, self.runtime_paths.product(), &receipt, product.clone(),
         ).await.context("the core applied the committed runtime, but Chimera could not publish its runtime product")?;
         (self.inputs.publish_legacy)(&product.config);
@@ -1178,9 +1178,9 @@ impl LocalRuntimeHost {
             ExecutionHost::Service => RunType::Service,
         };
 
-        if let Err(error) = self
-            .lifecycle
-            .publish_applied_product(
+        if let Err(error) =
+            crate::client::core_lifecycle::CoreLifecycleWorkflow::publish_applied_product(
+                &self.lifecycle,
                 candidate,
                 self.runtime_paths.product(),
                 &restored_receipt,
@@ -2453,7 +2453,7 @@ mod tests {
 
     #[tokio::test]
     async fn prepared_core_rollback_stays_typed_and_never_publishes_candidate() {
-        use crate::client::core_lifecycle::ports::{PreparedRolledBack, PreparedSubmission};
+        use crate::client::core_lifecycle::ports::{PreparedRolledBack, RuntimeSubmission};
 
         let (_root, host, _paths) = runtime_host_fixture().await;
         let (prepared, spec) = prepared_runtime_fixture(Arc::from("mode: rule\n"));
@@ -2470,7 +2470,7 @@ mod tests {
             )
             .await
             .expect("rollback is an observed Core terminal, not an uncertain error");
-        let PreparedSubmission::RolledBack(report) = terminal else {
+        let RuntimeSubmission::RolledBack(report) = terminal else {
             panic!("the Core restored its old revision, never accepted the candidate");
         };
         assert_eq!(report.outcome, ReconcileOutcomeKind::RolledBack);
@@ -2524,7 +2524,7 @@ mod tests {
 
     #[tokio::test]
     async fn prepared_submission_refuses_a_changed_admission_baseline() {
-        use crate::client::core_lifecycle::ports::PreparedSubmission;
+        use crate::client::core_lifecycle::ports::RuntimeSubmission;
         let (_root, host, _paths) = runtime_host_fixture().await;
         let (prepared, spec) = prepared_runtime_fixture(Arc::from("mode: rule\n"));
         let endpoint = recording_endpoint(false);
@@ -2547,7 +2547,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let PreparedSubmission::NotSubmitted(error) = result else {
+        let RuntimeSubmission::NotSubmitted(error) = result else {
             panic!("an advanced admission baseline cannot authorize another Core submission");
         };
         assert_eq!(error.kind, Some(CoreErrorKind::RevisionConflict));
@@ -2561,7 +2561,7 @@ mod tests {
 
     #[tokio::test]
     async fn prepared_core_failed_terminal_preserves_registry_error_identity() {
-        use crate::client::core_lifecycle::ports::PreparedSubmission;
+        use crate::client::core_lifecycle::ports::RuntimeSubmission;
         let (_root, host, _paths) = runtime_host_fixture().await;
         let (prepared, spec) = prepared_runtime_fixture(Arc::from("mode: rule\n"));
         let mut endpoint = recording_endpoint(false);
@@ -2580,7 +2580,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let PreparedSubmission::Unchanged(cause) = result else {
+        let RuntimeSubmission::Unchanged(cause) = result else {
             panic!("confirmed terminal failure is not an unobserved submission")
         };
         assert_eq!(cause.kind, Some(CoreErrorKind::RevisionConflict));
@@ -2594,7 +2594,7 @@ mod tests {
 
     #[tokio::test]
     async fn prepared_terminal_failure_with_changed_revision_is_unknown() {
-        use crate::client::core_lifecycle::ports::PreparedSubmission;
+        use crate::client::core_lifecycle::ports::RuntimeSubmission;
         let (_root, host, _paths) = runtime_host_fixture().await;
         let (prepared, spec) = prepared_runtime_fixture(Arc::from("mode: rule\n"));
         let mut endpoint = recording_endpoint(false);
@@ -2614,7 +2614,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let PreparedSubmission::Unknown(cause) = result else {
+        let RuntimeSubmission::Unknown(cause) = result else {
             panic!(
                 "a failed command cannot prove an unchanged runtime after its revision advanced"
             );
@@ -2633,7 +2633,7 @@ mod tests {
 
     #[tokio::test]
     async fn prepared_core_unknown_retains_operation_identity_and_isolates_owner() {
-        use crate::client::core_lifecycle::ports::PreparedSubmission;
+        use crate::client::core_lifecycle::ports::RuntimeSubmission;
 
         let (_root, host, _paths) = runtime_host_fixture().await;
         let (prepared, spec) = prepared_runtime_fixture(Arc::from("mode: rule\n"));
@@ -2649,7 +2649,7 @@ mod tests {
             )
             .await
             .expect("the unobserved terminal is represented explicitly");
-        let PreparedSubmission::Unknown(cause) = terminal else {
+        let RuntimeSubmission::Unknown(cause) = terminal else {
             panic!("a Running operation that never returns cannot be a refusal");
         };
         assert!(cause.operation_id.is_some());

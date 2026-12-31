@@ -735,3 +735,23 @@ binary progress before publication to preserve the existing terminal callback
 if the actor disappears. Revisit when the worker and actor share ref's single
 request loop. No new RPC, host changes or update policy changes. Roll back by
 reverting this batch. Verify with the service ownership and replacement fixtures.
+
+### Submission, publication, host selection and requests (L2)
+
+Base 605a9451, pinned ref 14b32ed567f3f9768c01167e67f9758da279625b.
+Follow nyanpasu-core → chimera-core client/core_lifecycle/workflow.rs,
+reconciler and runtime into the desktop adapters. Keep a single confirmed
+receipt and mailbox, refuse stale bindings, and keep post-apply publication
+retryable. No RPC schema, user data migration, real daemon changes or UI
+replacement. Check focused fixtures, Rust compilation and signed commits.
+Revert batches in reverse order to roll back. Changes to privilege, CI or
+shared ownership outside this alignment require separate approval.
+
+The shared submit_runtime classifies lost observations and invalidates the
+session even for unchanged port numbers. RuntimeSubmission keeps the lower
+registry's typed rollback, unknown operation and optional settlement evidence.
+An applied report requires a fresh matching owner and generation. Publication
+retains verified file promotion and receipt identity checks because the local
+host also restores from this artifact. Keep those checks until all hosts use
+the ref preparation port. 17 isolated submission, profile and publication
+checks passed and the desktop all-feature test targets compiled.

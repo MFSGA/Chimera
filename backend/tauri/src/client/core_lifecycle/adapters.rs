@@ -333,7 +333,7 @@ impl CoreLifecyclePort for LegacyCoreBridge {
         &self,
         prepared: super::ports::PreparedRuntime,
         core_spec: chimera_core_manager::CoreSpec,
-    ) -> anyhow::Result<super::ports::PreparedSubmission> {
+    ) -> anyhow::Result<super::ports::RuntimeSubmission> {
         self.facade()
             .reconcile_prepared_submission(prepared, core_spec)
             .await

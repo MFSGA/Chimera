@@ -54,16 +54,7 @@ pub enum PreparedProductPublication {
     Unobserved,
 }
 
-/// A terminal Core command may have restored its old revision, or its reply
-/// may have become unobservable. Neither case is an AppliedCandidate.
-#[derive(Debug, Clone)]
-pub enum PreparedSubmission {
-    Applied(PreparedCoreSettlement),
-    RolledBack(chimera_ipc::api::core::v2::ReconcileOutcomeInfo),
-    Unknown(chimera_core_manager::CoreError),
-    NotSubmitted(chimera_core_manager::CoreError),
-    Unchanged(chimera_core_manager::CoreError),
-}
+pub use super::workflow::RuntimeSubmission;
 
 #[derive(Debug, thiserror::Error)]
 #[error("core runtime apply was rolled back: {reason}")]
@@ -72,7 +63,7 @@ pub struct PreparedRolledBack {
     pub reason: String,
 }
 
-impl PreparedSubmission {
+impl RuntimeSubmission {
     pub fn into_applied(self) -> anyhow::Result<PreparedCoreSettlement> {
         match self {
             Self::Applied(applied) => Ok(applied),
@@ -421,8 +412,8 @@ pub trait CoreLifecyclePort: Send + Sync {
         &self,
         prepared: PreparedRuntime,
         core_spec: chimera_core_manager::CoreSpec,
-    ) -> anyhow::Result<PreparedSubmission> {
-        Ok(PreparedSubmission::Applied(
+    ) -> anyhow::Result<RuntimeSubmission> {
+        Ok(RuntimeSubmission::Applied(
             self.reconcile_prepared_settlement(prepared, core_spec)
                 .await?,
         ))

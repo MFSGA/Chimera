@@ -59,7 +59,107 @@ pub struct CoreLifecycleWorkflow {
 
 use super::{ServiceOperation, executor::LifecycleHost};
 
+use crate::client::runtime::{
+    CandidateFile, RuntimeApplyReceipt, RuntimeSnapshot, RuntimeSnapshotStore, promote_candidate,
+};
+/// A terminal Core command may have restored its old revision, or its reply
+/// may have become unobservable. Neither case is an AppliedCandidate.
+#[derive(Debug, Clone)]
+pub enum RuntimeSubmission {
+    Applied(super::ports::PreparedCoreSettlement),
+    RolledBack(chimera_ipc::api::core::v2::ReconcileOutcomeInfo),
+    Unknown(chimera_core_manager::CoreError),
+    NotSubmitted(chimera_core_manager::CoreError),
+    Unchanged(chimera_core_manager::CoreError),
+}
+
+impl RuntimeSubmission {
+    /// Only attach a report if the same host and controller still confirm this
+    /// submission. Effective configuration is optional diagnostic evidence.
+    pub async fn observe_applied(
+        mut self,
+        router: &crate::actor_v2::CoreClient,
+        report_endpoint: &dyn crate::actor_v2::endpoint::ControlEndpoint,
+        owner: (ExecutionHost, u64),
+    ) -> Self {
+        let Self::Applied(settlement) = &mut self else {
+            return self;
+        };
+        if let (Some(receipt), Some(outcome)) = (&settlement.confirmed, &settlement.outcome)
+            && let Ok(status) = router.refresh_status().await
+            && status.host == owner.0
+            && status.generation == owner.1
+            && receipt.confirms_projection(&status)
+        {
+            let effective_config = report_endpoint
+                .effective_config()
+                .await
+                .ok()
+                .flatten()
+                .filter(|snapshot| snapshot.revision == outcome.revision);
+            settlement.report = Some(Box::new(crate::actor_v2::facade::ReconcileReport {
+                applied: crate::actor_v2::facade::AppliedConfigBinding {
+                    revision: receipt.applied_revision.clone(),
+                    host: receipt.host,
+                    generation: status.generation,
+                },
+                effective_config,
+                output: chimera_ipc::api::core::v2::OperationOutputInfo::Reconciled(
+                    outcome.clone(),
+                ),
+                status,
+            }));
+        }
+        self
+    }
+}
+
 impl CoreLifecycleWorkflow {
+    pub(in crate::client) async fn submit_runtime(
+        core: &(impl CoreLifecyclePort + ?Sized),
+        prepared: super::ports::PreparedRuntime,
+        spec: chimera_core_manager::CoreSpec,
+    ) -> anyhow::Result<RuntimeSubmission> {
+        let result = core.reconcile_prepared_submission(prepared, spec).await;
+        // The new instance may already own the same port numbers. Neither a
+        // lost reply nor an unobservable terminal proves the old binding.
+        if (matches!(result, Ok(RuntimeSubmission::Unknown(_)))
+            || result.is_err() && core.outcome_uncertain())
+            && let Some(session) = core.runtime_preparation_session()
+        {
+            session.ports.invalidate();
+        }
+        result
+    }
+
+    /// One publication owner for Checked Apply, Profile Confirm and recovery.
+    /// The caller holds the existing serialized lower-host operation boundary.
+    /// Publication failure leaves the confirmed receipt intact for Retry.
+    pub async fn publish_applied_product(
+        runtime: &RuntimeSnapshotStore,
+        candidate: CandidateFile,
+        path: impl AsRef<std::path::Path>,
+        receipt: &Arc<RuntimeApplyReceipt>,
+        product: Arc<RuntimeSnapshot>,
+    ) -> anyhow::Result<()> {
+        runtime.ensure_confirmed_product(receipt, &product)?;
+        let bytes = candidate.read_verified().await?;
+        anyhow::ensure!(
+            bytes.as_slice() == product.product_bytes(),
+            "staged runtime product differs from the accepted Core product"
+        );
+        runtime.ensure_confirmed_product(receipt, &product)?;
+        let promoted = promote_candidate(&candidate, path).await;
+        if let Err(error) = candidate.cleanup().await {
+            tracing::warn!(%error, "failed to clean a runtime publication candidate");
+        }
+        anyhow::ensure!(
+            promoted?.as_slice() == product.product_bytes(),
+            "promoted runtime product differs from the confirmed runtime receipt"
+        );
+        runtime.generated_confirmed(receipt, product)
+    }
+
     pub(super) async fn refresh_status(
         host: &(impl LifecycleHost + ?Sized),
     ) -> anyhow::Result<Option<crate::actor_v2::CoreStatusProjection>> {
