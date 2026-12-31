@@ -2,13 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use tauri::{Emitter, Manager};
 use tauri_specta::Event;
-use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 pub use chimera_core::storage::{
-    NYANPASU_TABLE, Storage, StorageChange, StorageInner, StorageItem, StorageNotification,
-    StorageOperationError, StorageRevision, WebStorage, forward_storage_changes,
+    NYANPASU_TABLE, Storage, StorageInner, StorageItem, StorageOperationError, StorageRevision,
+    WebStorage,
 };
 
 /// Emitted after the change stream falls behind. Consumers should reread keys.
@@ -24,53 +22,6 @@ pub struct StorageValueChangedEvent {
     /// The new JSON-encoded value, or `None` if the key was removed.
     pub value: Option<String>,
     pub revision: StorageRevision,
-}
-
-pub fn register_web_storage_listener(
-    app_handle: &tauri::AppHandle,
-    shutdown: CancellationToken,
-    tasks: TaskTracker,
-) {
-    let storage = app_handle.state::<Storage>();
-    let rx = storage.subscribe();
-    let app_handle = app_handle.clone();
-    let runtime_handle = tauri::async_runtime::handle();
-    tasks.spawn_on(
-        async move {
-            tokio::select! {
-                _ = shutdown.cancelled() => {},
-                _ = forward_storage_changes(rx, move |notification| {
-                    match notification {
-                        StorageNotification::Changed(change) => {
-                            let value = change.value.map(|value| String::from_utf8_lossy(&value).into_owned());
-                            let event = StorageValueChangedEvent {
-                                key: change.key.clone(),
-                                value: value.clone(),
-                                revision: change.revision,
-                            };
-                            if let Err(error) = event.emit(&app_handle) {
-                                tracing::warn!(%error, "failed to emit typed storage value changed event");
-                            }
-                            // Keep the tuple event while the legacy storage subscribers are mounted.
-                            if let Err(error) = app_handle.emit("storage_value_changed", (change.key, value)) {
-                                tracing::warn!(%error, "failed to emit legacy storage value changed event");
-                            }
-                        }
-                        StorageNotification::Resync => {
-                            if let Err(error) = (StorageResyncEvent {}).emit(&app_handle) {
-                                tracing::warn!(%error, "failed to emit typed storage resync event");
-                            }
-                            // The legacy listener treats any non-negative count as a resync request.
-                            if let Err(error) = app_handle.emit("storage_resync_required", 0_u64) {
-                                tracing::warn!(%error, "failed to emit legacy storage resync event");
-                            }
-                        }
-                    }
-                }) => {},
-            }
-        },
-        runtime_handle.inner(),
-    );
 }
 
 #[cfg(test)]

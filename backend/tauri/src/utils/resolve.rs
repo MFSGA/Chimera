@@ -113,13 +113,6 @@ fn prepare_desktop(app: &mut App) {
         });
     }
 
-    let app_shutdown = app.state::<crate::setup::StartupOwners>().clone();
-    crate::core::storage::register_web_storage_listener(
-        app.app_handle(),
-        app_shutdown.shutdown.child_token(),
-        app_shutdown.tasks.clone(),
-    );
-
     let client = app.state::<crate::client::ChimeraClient>();
     tauri::async_runtime::block_on(async {
         if let Err(error) = init::init_service(client.inner().clone()).await {

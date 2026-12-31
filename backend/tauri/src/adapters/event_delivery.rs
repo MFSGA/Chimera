@@ -51,7 +51,24 @@ impl<E: NativeEmitter> TauriEventDelivery<E> {
 impl<E: NativeEmitter> NativeEventSink for TauriEventDelivery<E> {
     fn deliver(&self, event: &EventDelivery<'_>) -> anyhow::Result<()> {
         match event.target {
-            DeliveryTarget::AllWindows => self.0.emit(event.name, event.payload),
+            DeliveryTarget::AllWindows => {
+                let typed = self.0.emit(event.name, event.payload);
+                // Older desktop hooks consume tuples. Keep them off the shared bus.
+                use chimera_rpc_protocol::EventName;
+                match event.name {
+                    name if name == EventName::StorageValueChanged.as_str() => {
+                        self.0.emit(
+                            "storage_value_changed",
+                            &serde_json::json!([event.payload["key"], event.payload["value"]]),
+                        )?;
+                    }
+                    name if name == EventName::StorageResync.as_str() => {
+                        self.0.emit("storage_resync_required", &Value::from(0))?;
+                    }
+                    _ => {}
+                }
+                typed
+            }
             DeliveryTarget::Window(label) => {
                 if !self.0.window_exists(label) {
                     return Err(DeliveryError::FindWindow {
@@ -121,6 +138,32 @@ mod tests {
             EventBus::new_with_native(Arc::new(TauriEventDelivery::new(emitter.clone()))),
             emitter,
         )
+    }
+
+    #[test]
+    fn storage_aliases_stay_native() {
+        let (bus, emitter) = bus();
+        let mut stream = bus.subscribe();
+        bus.publish(
+            EventName::StorageValueChanged.as_str(),
+            json!({"key":"theme","value":null,"revision":1}),
+        );
+        bus.publish(EventName::StorageResync.as_str(), json!({}));
+        let sent = emitter.0.lock().unwrap();
+        assert_eq!(sent.len(), 4);
+        assert_eq!(sent[1].name, "storage_value_changed");
+        assert_eq!(sent[1].payload, json!(["theme", null]));
+        assert_eq!(sent[3].name, "storage_resync_required");
+        assert_eq!(sent[3].payload, json!(0));
+        assert_eq!(
+            stream.try_recv().unwrap().0,
+            EventName::StorageValueChanged.as_str()
+        );
+        assert_eq!(
+            stream.try_recv().unwrap().0,
+            EventName::StorageResync.as_str()
+        );
+        assert!(stream.try_recv().is_err());
     }
 
     #[test]

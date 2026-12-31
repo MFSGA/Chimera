@@ -562,7 +562,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
             )),
             frontend: Arc::new(chimera_core::client::frontend_events::TracingFrontendLogSink),
         },
-        storage,
+        storage: storage.clone(),
         script_storage: Some(script_storage),
         paths: paths.clone(),
         runtime_paths,
@@ -629,7 +629,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     app.manage(crate::window::kinds::TrayMenuWindowController::default());
     // Construction takes the shared subscriptions before reconciliation, stream
     // activation or listener admission. The root owns every forwarding task.
-    for forwarder in chimera_rpc::forward::forwarders(&client, &rpc_events, ui_sink) {
+    for forwarder in chimera_rpc::forward::forwarders(&client, &storage, &rpc_events, ui_sink) {
         tauri::async_runtime::spawn(track_until_shutdown(&tasks, &shutdown, forwarder));
     }
     app.manage(crate::adapters::connection_details::ConnectionDetailSubscriptions::new());

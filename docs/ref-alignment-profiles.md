@@ -412,3 +412,26 @@ From backend with CARGO_PROFILE_DEV_DEBUG=0 and CARGO_PROFILE_TEST_DEBUG=0.
 - `cargo test --locked --offline -p chimera --lib -- composed_client_shutdown_cancels_setup_owned_siblings actor_owners_follow_ref_spawn_order_and_drain_on_failed_setup lifecycle_service_probe_and_settlement_use_ref_actor_not_facade external_file_events_wait_for_start mirror_edited_while_closed_is_synced_on_start` passed five.
 - After moving recovery before actor creation, `cargo test --locked --offline -p chimera --lib -- materialization_reconciles_before_client_startup_returns external_file_events_wait_for_start mirror_edited_while_closed_is_synced_on_start` passed three, including two repeats.
 - Independent static review found no blocking issue. No full desktop launch, live host change, main or legacy UI flow, agent session, Windows/Linux run or remote CI for this batch.
+
+### Desktop storage event forwarding (L2)
+
+At ref `beddab47874580f81b70664d37dd92d0a626d428`, map
+`nyanpasu-rpc/src/forward.rs` to `chimera-rpc/src/forward.rs` and use
+the same `tauri/src/setup.rs` call site. Subscribe to the managed storage
+before polling and forward changes and resync through the shared event bus.
+The Rust forwarders constructor gains a storage reference. No database,
+permission, command or frontend contract changes. No host operations.
+
+Remove the late listener in `utils/resolve.rs` to prevent duplicate updates.
+Keep the two native aliases in `adapters/event_delivery.rs` until
+`storage-listeners.ts` and `use-store.ts` migrate to typed events. A second
+configuration publisher would duplicate the existing desktop observer,
+whose effects subscription is optional. Leave its migration separate until
+the shared client owns that full subscription. Keep existing log sanitization,
+optional core stream handling and initial service publication.
+
+From backend, `cargo test --locked --offline -p chimera-rpc -p chimera --lib -- storage_subscribes_before_the_first_poll adapters::event_delivery::`
+passed one RPC and seven desktop adapter tests. They cover pre-poll writes
+and isolation of native aliases. Independent static review found no blocker.
+Live windows, HTTP delivery, lag recovery and other platforms remain unverified.
+Revert this batch together to restore the old listener without changing data.
