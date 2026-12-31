@@ -43,6 +43,9 @@ impl<'a> SourceCapture<'a> {
         profiles: Arc<Profiles>,
         staged_content: BTreeMap<String, String>,
     ) -> anyhow::Result<RuntimeInputs> {
+        let script_storage_revision = self
+            .profile_content
+            .map_or(0, |reader| reader.script_storage_revision.read());
         let content = match self.profile_content {
             Some(reader) => {
                 reader
@@ -62,9 +65,7 @@ impl<'a> SourceCapture<'a> {
             ),
         };
         Ok(RuntimeInputs {
-            script_storage_revision: self
-                .profile_content
-                .map_or(0, |reader| reader.script_storage_revision.read()),
+            script_storage_revision,
             app,
             clash,
             profiles,
@@ -83,6 +84,7 @@ impl<'a> SourceCapture<'a> {
         if let Some(reader) = self.profile_content {
             return reader
                 .committed(|versioned| async move {
+                    let script_storage_revision = reader.script_storage_revision.read();
                     let profiles = Arc::new(versioned.state.clone());
                     let content = FrozenProfileContent::capture_content(
                         &profiles,
@@ -90,9 +92,7 @@ impl<'a> SourceCapture<'a> {
                         BTreeMap::new(),
                     );
                     Ok(RuntimeInputs {
-                        script_storage_revision: self
-                            .profile_content
-                            .map_or(0, |reader| reader.script_storage_revision.read()),
+                        script_storage_revision,
                         app,
                         clash,
                         profiles,

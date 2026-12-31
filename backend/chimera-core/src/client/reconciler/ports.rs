@@ -75,16 +75,6 @@ pub trait RuntimeBuildPort: Send + Sync + 'static {
         ports: chimera_config::runtime::executor::ResolvedPortBindings,
         strict_transforms: bool,
     ) -> Result<Arc<runtime::RuntimeSnapshot>, RuntimeBuildFailure>;
-    async fn retain_failure(
-        &self,
-        failure: RuntimeBuildFailure,
-    ) -> chimera_runtime_values::runtime_error::RuntimeError {
-        chimera_runtime_values::runtime_error::RuntimeError::BuildRuntime {
-            source: failure.error,
-            candidate_snapshot_id: None,
-        }
-    }
-
     async fn publish(&self, snapshot: &runtime::RuntimeSnapshot)
     -> Result<(), PublishRuntimeError>;
     async fn extract_script_manifest(

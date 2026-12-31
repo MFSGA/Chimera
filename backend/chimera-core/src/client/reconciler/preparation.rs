@@ -19,6 +19,50 @@ use chimera_contracts::{
 };
 use snafu::ResultExt as _;
 
+use crate::client::candidate_inspection::{CandidateEvidence, CandidateSource};
+/// A preparation that failed, with the candidate its build had produced.
+#[derive(Debug)]
+pub(in crate::client) struct PrepareFailure {
+    pub error: RuntimeError,
+    pub candidate: Option<Box<CandidateEvidence>>,
+}
+
+impl From<RuntimeError> for PrepareFailure {
+    fn from(error: RuntimeError) -> Self {
+        Self {
+            error,
+            candidate: None,
+        }
+    }
+}
+
+impl From<super::ports::RuntimeBuildFailure> for PrepareFailure {
+    fn from(failure: super::ports::RuntimeBuildFailure) -> Self {
+        Self {
+            error: RuntimeError::BuildRuntime {
+                source: failure.error,
+                candidate_snapshot_id: None,
+            },
+            candidate: failure.candidate,
+        }
+    }
+}
+impl PrepareFailure {
+    pub(in crate::client) async fn keep(
+        self,
+        candidates: Option<Arc<crate::client::candidate_inspection::CandidateStore>>,
+        source: Option<CandidateSource>,
+    ) -> RuntimeError {
+        let Self { error, candidate } = self;
+        let (Some(candidates), Some(candidate)) = (candidates, candidate) else {
+            return error;
+        };
+        match candidates.save((*candidate).from_source(source)).await {
+            Some(id) => error.with_candidate_snapshot_id(id),
+            None => error,
+        }
+    }
+}
 /// Read-only view of the monotonic script storage revision counter.
 #[derive(Clone, Default)]
 pub struct ScriptStorageRevisionReader(Option<Arc<dyn Fn() -> u64 + Send + Sync>>);
@@ -44,6 +88,7 @@ pub struct RuntimePreparation {
     builder: Arc<dyn RuntimeBuildPort>,
     ports: Arc<SessionPortResolver>,
     revisions: runtime::RuntimeRevisionAllocator,
+    script_storage_revision: ScriptStorageRevisionReader,
 }
 
 impl RuntimePreparation {
@@ -79,21 +124,44 @@ impl RuntimePreparation {
         }
     }
 
-    /// Require one live Core-owned session at construction: there is no
-    /// fall-back per-builder revision allocator or disconnected port cache.
-    pub fn new(
+    fn new(
         profile_content: crate::state::mutation::ProfileContentReader,
         builder: Arc<dyn RuntimeBuildPort>,
-        session: crate::client::ports::RuntimePreparationSession,
+        ports: Arc<SessionPortResolver>,
     ) -> Self {
         Self {
             profile_content,
             builder,
-            ports: session.ports,
-            revisions: session.revisions,
+            ports,
+            revisions: runtime::RuntimeRevisionAllocator::new(),
+            script_storage_revision: ScriptStorageRevisionReader::default(),
         }
     }
 
+    pub(super) fn with_revisions(mut self, revisions: runtime::RuntimeRevisionAllocator) -> Self {
+        self.revisions = revisions;
+        self
+    }
+
+    pub(super) fn with_script_storage_revision(
+        mut self,
+        script_storage_revision: ScriptStorageRevisionReader,
+    ) -> Self {
+        self.script_storage_revision = script_storage_revision;
+        self
+    }
+
+    /// Only compose a live preparation with the Core-owned session.
+    pub fn from_session(
+        profile_content: crate::state::mutation::ProfileContentReader,
+        builder: Arc<dyn RuntimeBuildPort>,
+        session: crate::client::ports::RuntimePreparationSession,
+    ) -> Self {
+        let reader = profile_content.script_storage_revision.clone();
+        Self::new(profile_content, builder, session.ports)
+            .with_revisions(session.revisions)
+            .with_script_storage_revision(reader)
+    }
     #[cfg(any(test, feature = "test-support"))]
     pub async fn prepare(
         &self,
@@ -102,7 +170,10 @@ impl RuntimePreparation {
         app: ChimeraAppConfig,
     ) -> Result<PreparedRuntime> {
         let inputs = self.capture_inputs(app, clash, profiles).await;
-        Ok(self.prepare_inputs(inputs).await?)
+        Ok(self
+            .prepare_inputs(inputs)
+            .await
+            .map_err(|failure| failure.error)?)
     }
 
     pub async fn capture_inputs(
@@ -111,12 +182,13 @@ impl RuntimePreparation {
         clash: ClashConfig,
         profiles: Arc<Profiles>,
     ) -> super::inputs::RuntimeInputs {
+        let script_storage_revision = self.script_storage_revision.read();
         let content = self
             .profile_content
             .candidate(self.builder.capture_content(&profiles))
             .await;
         super::inputs::RuntimeInputs {
-            script_storage_revision: self.profile_content.script_storage_revision.read(),
+            script_storage_revision,
             app,
             clash,
             profiles,
@@ -131,14 +203,12 @@ impl RuntimePreparation {
     ) -> (crate::state::Version, super::inputs::RuntimeInputs) {
         self.profile_content
             .committed(|profiles| async move {
+                let script_storage_revision = self.script_storage_revision.read();
                 let content = self.builder.capture_content(&profiles.state).await;
                 (
                     profiles.version,
                     super::inputs::RuntimeInputs {
-                        script_storage_revision: self
-                            .profile_content
-                            .script_storage_revision
-                            .read(),
+                        script_storage_revision,
                         app,
                         clash,
                         profiles: Arc::new(profiles.state.clone()),
@@ -149,33 +219,27 @@ impl RuntimePreparation {
             .await
     }
 
-    pub async fn prepare_inputs(
+    pub(in crate::client) async fn prepare_inputs(
         &self,
         inputs: super::inputs::RuntimeInputs,
-    ) -> Result<PreparedRuntime, RuntimeError> {
-        self.prepare_inputs_with_policy(inputs, false, None).await
+    ) -> Result<PreparedRuntime, PrepareFailure> {
+        self.prepare_inputs_with_policy(inputs, false).await
     }
 
     pub async fn prepare_candidate_inputs(
         &self,
         inputs: super::inputs::RuntimeInputs,
     ) -> Result<PreparedRuntime, RuntimeError> {
-        self.prepare_inputs_with_policy(inputs, true, None).await
+        match self.prepare_inputs_with_policy(inputs, true).await {
+            Ok(prepared) => Ok(prepared),
+            Err(failure) => Err(failure.keep(self.candidates(), None).await),
+        }
     }
-
-    pub(super) async fn prepare_source_candidate(
-        &self,
-        inputs: super::inputs::RuntimeInputs,
-        source: Option<crate::client::candidate_inspection::CandidateSource>,
-    ) -> Result<PreparedRuntime, RuntimeError> {
-        self.prepare_inputs_with_policy(inputs, true, source).await
-    }
-    async fn prepare_inputs_with_policy(
+    pub(super) async fn prepare_inputs_with_policy(
         &self,
         inputs: super::inputs::RuntimeInputs,
         strict_transforms: bool,
-        source: Option<crate::client::candidate_inspection::CandidateSource>,
-    ) -> Result<PreparedRuntime, RuntimeError> {
+    ) -> Result<PreparedRuntime, PrepareFailure> {
         let revision = self
             .revisions
             .allocate()
@@ -201,10 +265,7 @@ impl RuntimePreparation {
             .await
         {
             Ok(snapshot) => snapshot,
-            Err(mut failure) => {
-                if let Some(candidate) = failure.candidate.as_mut() {
-                    candidate.source = source;
-                }
+            Err(failure) => {
                 if strict_transforms {
                     crate::client::runtime_build::publish_transform_failure(
                         &self.ports.runtime(),
@@ -213,10 +274,11 @@ impl RuntimePreparation {
                         revision,
                     );
                 }
-                return Err(self.builder.retain_failure(failure).await);
+                return Err(failure.into());
             }
         };
         prepared_runtime_from_snapshot(snapshot, ports, target, local_ipc)
+            .map_err(PrepareFailure::from)
     }
 }
 
@@ -356,7 +418,7 @@ mod tests {
             ports: Arc::new(SessionPortResolver::new(lifecycle)),
         };
         (
-            RuntimePreparation::new(reader, builder.clone(), session),
+            RuntimePreparation::from_session(reader, builder.clone(), session),
             builder,
         )
     }

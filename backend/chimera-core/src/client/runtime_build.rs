@@ -159,7 +159,11 @@ impl RuntimeBuildService {
         .await
         {
             Ok(snapshot) => Ok(snapshot),
-            Err(failure) => Err(self.retain_failure(failure).await),
+            Err(failure) => Err(
+                super::reconciler::preparation::PrepareFailure::from(failure)
+                    .keep(self.candidates(), None)
+                    .await,
+            ),
         }
     }
 
@@ -328,20 +332,6 @@ impl RuntimeBuildPort for RuntimeBuildService {
         chimera_owner_support::blocking::join(built.await)
     }
 
-    async fn retain_failure(
-        &self,
-        failure: RuntimeBuildFailure,
-    ) -> chimera_runtime_values::runtime_error::RuntimeError {
-        let candidate_snapshot_id = match failure.candidate {
-            Some(evidence) => self.candidates.save(*evidence).await,
-            None => None,
-        };
-        chimera_runtime_values::runtime_error::RuntimeError::BuildRuntime {
-            source: failure.error,
-            candidate_snapshot_id,
-        }
-    }
-
     async fn publish(
         &self,
         snapshot: &runtime::RuntimeSnapshot,
@@ -454,7 +444,7 @@ mod tests {
             revisions: lifecycle.revision_allocator(),
             ports: Arc::new(SessionPortResolver::new(lifecycle)),
         };
-        let preparation = RuntimePreparation::new(reader, builder.clone(), session);
+        let preparation = RuntimePreparation::from_session(reader, builder.clone(), session);
         let app = ChimeraAppConfig {
             core: ClashCore::Mihomo,
             enable_builtin_enhanced: false,
@@ -524,7 +514,7 @@ mod tests {
             revisions: lifecycle.revision_allocator(),
             ports: Arc::new(SessionPortResolver::new(lifecycle)),
         };
-        let preparation = RuntimePreparation::new(reader, builder, session);
+        let preparation = RuntimePreparation::from_session(reader, builder, session);
         let app = ChimeraAppConfig {
             core: ClashCore::Mihomo,
             enable_builtin_enhanced: false,

@@ -795,3 +795,15 @@ which can carry profile keys. Revisit when the remaining direct ports and
 serialization error types converge. No DTO changes. The 25 inspection and
 candidate checks passed before moving the reader methods to the shared client.
 Revert this batch for rollback.
+
+### Runtime input preparation (L2, ref 14b32ed5)
+
+Port client/reconciler/preparation.rs constructors, capture order and
+PrepareFailure to the same paths. Both the normal gate and staged profile
+adapter sample script revision before reading content. Keep Core's session
+allocator and port resolver mandatory at the public entry point. The local
+profile reader is infallible, so there is no ref recovery error to map yet.
+Preserve strict transform diagnostics and attach source information when
+retaining the failed candidate. No persisted or RPC changes. 20 focused
+checks passed for preparation, inputs, capture, build and validation.
+Revert this batch together to restore builder-owned retention.

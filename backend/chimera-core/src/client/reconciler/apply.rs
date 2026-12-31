@@ -212,7 +212,10 @@ pub async fn prepare_candidate(
     let target = inputs.target_key();
     let runtime = match take_checked_for_target(checked, target.as_deref()) {
         Some(prepared) => prepared,
-        None => preparation.prepare_inputs(inputs).await?,
+        None => match preparation.prepare_inputs(inputs).await {
+            Ok(prepared) => prepared,
+            Err(failure) => return Err(failure.keep(preparation.candidates(), None).await),
+        },
     };
     let spec = match preparation.core_spec(&runtime.snapshot.target_core).await {
         Ok(spec) => spec,
@@ -1313,7 +1316,7 @@ mod desktop_regression_tests {
             .unwrap();
         let builder = Arc::new(CountingBuildPort::default());
         let lifecycle = Arc::new(RuntimeLifecycle::default());
-        let preparation = RuntimePreparation::new(
+        let preparation = RuntimePreparation::from_session(
             ProfileContentReader::new(manager.snapshot_handle(), ProfileContentLock::default()),
             builder.clone(),
             crate::client::ports::RuntimePreparationSession {

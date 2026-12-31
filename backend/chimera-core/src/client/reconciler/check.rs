@@ -127,7 +127,7 @@ impl CandidateCheck {
             validator,
             workflow,
         } = args;
-        let preparation = RuntimePreparation::new(profile_content, builder, session);
+        let preparation = RuntimePreparation::from_session(profile_content, builder, session);
         Self {
             application,
             clash,
@@ -195,11 +195,18 @@ impl CandidateCheck {
         for (path, content) in candidate.staged {
             inputs.content.0.insert(path, Ok(content));
         }
-        let prepared = self
+        let prepared = match self
             .preparation
-            .prepare_source_candidate(inputs, source.clone())
+            .prepare_inputs_with_policy(inputs, true)
             .await
-            .map_err(Arc::new)?;
+        {
+            Ok(prepared) => prepared,
+            Err(failure) => {
+                return Err(Arc::new(
+                    failure.keep(self.preparation.candidates(), source).await,
+                ));
+            }
+        };
         #[cfg(feature = "e2e")]
         if domain == ConfigDomain::Profiles {
             tracing::warn!(target: "chimera::e2e_profile", stage = "candidate_prepared", "Profile RuntimeGate stage");
