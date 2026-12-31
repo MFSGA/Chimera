@@ -82,10 +82,13 @@ pub async fn update_core(
     updater: State<'_, tokio::sync::RwLock<crate::core::updater::UpdaterManager>>,
     core_type: ClashCore,
 ) -> Result<usize> {
+    if core_type.has_compatibility_policy() {
+        return Ok(client.download_core_update(core_type).await?);
+    }
     let event_id = updater
         .write()
         .await
-        .update_core(&client, &core_type)
+        .update_product_core(&client, &core_type)
         .await?;
     Ok(event_id)
 }

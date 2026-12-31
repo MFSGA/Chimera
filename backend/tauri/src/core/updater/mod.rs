@@ -72,10 +72,9 @@ pub struct ManifestVersionLatest {
 
 #[derive(Deserialize, Serialize, Default, Clone, Debug)]
 pub struct ArchTemplate {
-    mihomo: HashMap<String, String>,
-    mihomo_alpha: HashMap<String, String>,
+    // Older Chimera Client manifests used this key for the stable artifact.
+    #[serde(default)]
     clash_rs: HashMap<String, String>,
-    clash_rs_alpha: HashMap<String, String>,
     chimera_client: HashMap<String, String>,
     #[serde(default)]
     chimera_client_alpha: HashMap<String, String>,
@@ -128,30 +127,6 @@ impl ManifestVersion {
     fn get_matches(&self, core_type: &ClashCore) -> Option<(String, shared::CoreTypeMeta)> {
         let arch = shared::get_arch().ok()?;
         match core_type {
-            ClashCore::Mihomo => Some((
-                self.arch_template
-                    .mihomo
-                    .get(arch)?
-                    .clone()
-                    .replace("{}", &self.latest.mihomo),
-                shared::CoreTypeMeta::Mihomo(self.latest.mihomo.clone()),
-            )),
-            ClashCore::MihomoAlpha => Some((
-                self.arch_template
-                    .mihomo_alpha
-                    .get(arch)?
-                    .clone()
-                    .replace("{}", &self.latest.mihomo_alpha),
-                shared::CoreTypeMeta::MihomoAlpha,
-            )),
-            ClashCore::ClashRs => Some((
-                self.arch_template
-                    .clash_rs
-                    .get(arch)?
-                    .clone()
-                    .replace("{}", &self.latest.clash_rs),
-                shared::CoreTypeMeta::ClashRs(self.latest.clash_rs.clone()),
-            )),
             ClashCore::ChimeraClient => Some((
                 self.arch_template
                     .chimera_client
@@ -186,14 +161,10 @@ impl ManifestVersion {
                     shared::CoreTypeMeta::ChimeraClientAlpha,
                 ))
             }
-            ClashCore::ClashRsAlpha => Some((
-                self.arch_template
-                    .clash_rs_alpha
-                    .get(arch)?
-                    .clone()
-                    .replace("{}", &self.latest.clash_rs_alpha),
-                shared::CoreTypeMeta::ClashRsAlpha,
-            )),
+            ClashCore::Mihomo
+            | ClashCore::MihomoAlpha
+            | ClashCore::ClashRs
+            | ClashCore::ClashRsAlpha => None,
         }
     }
 }
@@ -291,14 +262,18 @@ impl UpdaterManager {
         Ok(())
     }
 
-    pub async fn update_core(
+    pub async fn update_product_core(
         &mut self,
         runtime_client: &ChimeraClient,
         core_type: &ClashCore,
     ) -> Result<usize> {
-        if core_type.has_compatibility_policy() {
-            return runtime_client.download_core_update(*core_type).await;
-        }
+        anyhow::ensure!(
+            matches!(
+                core_type,
+                ClashCore::ChimeraClient | ClashCore::ChimeraClientAlpha
+            ),
+            "shared cores require the signed catalog"
+        );
         if self.manifest_version.manifest_version == 0 {
             self.fetch_latest().await?;
         } else {

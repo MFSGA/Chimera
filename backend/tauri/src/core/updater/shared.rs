@@ -13,33 +13,17 @@ pub(super) fn get_arch() -> anyhow::Result<&'static str> {
 }
 
 pub(super) enum CoreTypeMeta {
-    Mihomo(String),
-    MihomoAlpha,
-    ClashRs(String),
     ChimeraClient(String),
     ChimeraClientAlpha,
-    ClashRsAlpha,
 }
 
 pub(super) fn get_download_path(core_type: CoreTypeMeta, artifact: &str) -> String {
     match core_type {
-        CoreTypeMeta::Mihomo(tag) => {
-            format!("MetaCubeX/mihomo/releases/download/{tag}/{artifact}")
-        }
-        CoreTypeMeta::MihomoAlpha => {
-            format!("MetaCubeX/mihomo/releases/download/Prerelease-Alpha/{artifact}")
-        }
-        CoreTypeMeta::ClashRs(tag) => {
-            format!("ibigbug/clash-rs/releases/download/{tag}/{artifact}")
-        }
         CoreTypeMeta::ChimeraClient(tag) => {
             format!("MFSGA/Chimera_Client/releases/download/{tag}/{artifact}")
         }
         CoreTypeMeta::ChimeraClientAlpha => {
             format!("MFSGA/Chimera_Client/releases/download/latest/{artifact}")
-        }
-        CoreTypeMeta::ClashRsAlpha => {
-            format!("ibigbug/clash-rs/releases/download/latest/{artifact}")
         }
     }
 }
