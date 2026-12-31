@@ -47,7 +47,7 @@ pub fn startup_recovery_needed(
     service: &dyn ServiceLifecyclePort,
     startup_owner_unproven: &AtomicBool,
     service_failed_generation: &AtomicU64,
-    legacy_status: &watch::Receiver<ServiceHostStatus>,
+    legacy_status: Option<&watch::Receiver<ServiceHostStatus>>,
 ) -> bool {
     !core.outcome_uncertain()
         && (startup_owner_unproven.load(Ordering::Acquire) || {
@@ -55,7 +55,8 @@ pub fn startup_recovery_needed(
             // Compare with the same Actor generation that originally failed.
             let current = service
                 .actor_status()
-                .unwrap_or_else(|| legacy_status.borrow().clone());
+                .or_else(|| legacy_status.map(|rx| rx.borrow().clone()))
+                .unwrap_or_else(ServiceHostStatus::probing);
             failed_generation != 0
                 && current.ready_generation != failed_generation
                 && current.phase.readiness() == Some(true)
@@ -92,7 +93,7 @@ async fn observe_watch<T: Send + Sync>(
 
 pub async fn observe_service(
     actor_updates: Option<watch::Receiver<ActorServiceStatus>>,
-    legacy_updates: watch::Receiver<ServiceHostStatus>,
+    legacy_updates: Option<watch::Receiver<ServiceHostStatus>>,
     owner_unproven: Arc<AtomicBool>,
     shutdown: CancellationToken,
     project: impl Fn(&ActorServiceStatus) -> ServiceHostStatus + Send,
@@ -109,7 +110,7 @@ pub async fn observe_service(
             recovery,
         )
         .await;
-    } else {
+    } else if let Some(legacy_updates) = legacy_updates {
         observe_watch(
             legacy_updates,
             &owner_unproven,
@@ -140,7 +141,7 @@ mod tests {
         let shutdown = CancellationToken::new();
         let task = tokio::spawn(observe_service(
             None,
-            rx,
+            Some(rx),
             Arc::new(AtomicBool::new(false)),
             shutdown.clone(),
             |_| panic!("legacy watch cannot project a ref actor"),

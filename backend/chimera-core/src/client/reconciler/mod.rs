@@ -209,12 +209,14 @@ impl RuntimeReconcilerClient {
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("runtime reconciler is not connected"))
     }
+    #[cfg(feature = "test-support")]
     pub fn observe_service_status(&self, info: chimera_ipc::types::StatusInfo<'static>) {
         if let Some(owner) = self.lifecycle() {
             owner.observe_service_status(info);
         }
     }
 
+    #[cfg(feature = "test-support")]
     pub fn observe_service_probe_failure(&self) {
         if let Some(owner) = self.lifecycle() {
             owner.observe_service_probe_failure();

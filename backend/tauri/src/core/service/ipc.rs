@@ -575,6 +575,7 @@ async fn health_check(warned: bool, client: &ChimeraClient, round: u64) -> (bool
                 }
                 IpcState::Disconnected => dispatch_disconnected(client, Some(round)),
             };
+            #[cfg(test)]
             if HEALTH_ROUNDS.is_current(round) {
                 client.observe_service_status(info);
             }
@@ -585,6 +586,7 @@ async fn health_check(warned: bool, client: &ChimeraClient, round: u64) -> (bool
                 return (warned, false);
             }
             tracing::error!("IPC health check failed: {}", e);
+            #[cfg(test)]
             client.observe_service_probe_failure();
             let endpoint_down = dispatch_disconnected(client, Some(round));
             let (_, next_warned) = next_ineligible_warning_state(warned, false);

@@ -51,7 +51,7 @@ pub struct RuntimeReconcilerArgs<W> {
     pub workflow: W,
     pub host: super::actor_state::HostHooks,
     pub status: tokio::sync::watch::Sender<CoreLifecycleStatus>,
-    pub service_status: ServiceHostWatch,
+    pub service_status: Option<ServiceHostWatch>,
     pub service: Arc<dyn ServiceLifecyclePort>,
     pub source_authority:
         Option<Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>>,
@@ -153,8 +153,10 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
         let _mailbox_probe = E2eCoreMailboxProbe::begin(match &message {
             Message::Checked { .. } => "checked",
             Message::Completed { .. } => "completed",
+            #[cfg(feature = "test-support")]
             Message::ObserveService { .. } => "observe_service",
             Message::ServiceReadiness => "service_readiness",
+            #[cfg(feature = "test-support")]
             Message::ServiceProbeFailed => "service_probe_failed",
             Message::ServiceRecoveryTick => "service_recovery_tick",
             Message::Request(_) => "request",
@@ -478,6 +480,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                 let report = state.startup_report.as_deref().cloned();
                 let _ = reply.send(report);
             }
+            #[cfg(feature = "test-support")]
             Message::ObserveService { info } => {
                 state.publish_service_status(info);
                 state.follow_service().await;
@@ -491,6 +494,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                 state.rearm_deferred_dirty_after_owner(&myself);
                 state.schedule_service_release(false).await;
             }
+            #[cfg(feature = "test-support")]
             Message::ServiceProbeFailed => {
                 state.publish_service_probe_failure();
                 state.follow_service().await;

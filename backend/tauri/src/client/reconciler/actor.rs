@@ -125,6 +125,7 @@ impl ChimeraClient {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn observe_service_status(&self, info: chimera_ipc::types::StatusInfo<'static>) {
         self.inner
             .shared
@@ -132,6 +133,7 @@ impl ChimeraClient {
             .observe_service_status(info);
     }
 
+    #[cfg(test)]
     pub(crate) fn observe_service_probe_failure(&self) {
         self.inner
             .shared

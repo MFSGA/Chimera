@@ -265,6 +265,7 @@ async fn ref_service_actor_generation_drives_startup_recovery_not_legacy_watch()
     else {
         panic!("startup fixture must use the lifecycle actor")
     };
+    let service_status = service_status.as_ref().expect("fixture legacy watch");
     assert_eq!(
         service_status.borrow().ready_generation,
         0,
@@ -367,6 +368,7 @@ async fn ref_service_actor_does_not_publish_duplicate_legacy_status_or_probe() {
     let ClientInner::Actor(ActorClient { service_status, .. }) = client.0.as_ref() else {
         panic!("fixture must own the lifecycle actor");
     };
+    let service_status = service_status.as_ref().expect("fixture legacy watch");
     assert_eq!(service_status.borrow().phase, ServicePhase::Probing);
 
     client.observe_service_status(chimera_ipc::types::StatusInfo {
@@ -375,6 +377,7 @@ async fn ref_service_actor_does_not_publish_duplicate_legacy_status_or_probe() {
         status: chimera_ipc::types::ServiceStatus::Stopped,
         server: None,
     });
+    assert_eq!(client.service_status().ready_generation, 23);
     let observed = client.probe_service().await.expect("read the ref actor");
     assert_eq!(observed.phase, ServicePhase::Ready);
     assert_eq!(observed.ready_generation, 23);

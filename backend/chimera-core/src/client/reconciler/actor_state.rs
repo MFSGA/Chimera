@@ -82,7 +82,7 @@ pub struct RuntimeReconcilerMailbox<W: Send + 'static, P: Send + 'static> {
     pub pending_mutation_connection: Option<(W, RpcReplyPort<anyhow::Result<()>>)>,
     pub pending_startup_retry_lease_failures: VecDeque<(String, String)>,
     pub startup_retry_lease_failure_observer: Option<tokio::sync::oneshot::Sender<()>>,
-    pub service_status: ServiceHostWatch,
+    pub service_status: Option<ServiceHostWatch>,
     pub service: Arc<dyn ServiceLifecyclePort>,
     pub runtime: RuntimeReconcilerState,
     pub source_authority:
@@ -152,13 +152,16 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
     /// retry attempts, and readiness generation. The legacy watch is updated
     /// only for injected compatibility ports that have no actor owner.
     pub fn publishes_legacy_service_status(&self) -> bool {
-        self.service.actor_status().is_none()
+        self.service_status.is_some() && self.service.actor_status().is_none()
     }
 
+    #[cfg(feature = "test-support")]
     pub fn publish_service_status(&self, info: chimera_ipc::types::StatusInfo<'static>) {
-        if self.publishes_legacy_service_status() {
+        if let Some(watch) = &self.service_status
+            && self.service.actor_status().is_none()
+        {
             let runtime_owned = (self.host.legacy_runtime_owned)(&info);
-            self.service_status.observe_probe(info, runtime_owned, None);
+            watch.observe_probe(info, runtime_owned, None);
         }
     }
 
@@ -167,16 +170,19 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         info: chimera_ipc::types::StatusInfo<'static>,
         policy: ServiceRestartPolicySnapshot,
     ) {
-        if self.publishes_legacy_service_status() {
+        if let Some(watch) = &self.service_status
+            && self.service.actor_status().is_none()
+        {
             let runtime_owned = (self.host.legacy_runtime_owned)(&info);
-            self.service_status
-                .observe_probe(info, runtime_owned, Some(policy));
+            watch.observe_probe(info, runtime_owned, Some(policy));
         }
     }
 
     pub fn publish_service_probe_failure(&self) {
-        if self.publishes_legacy_service_status() {
-            self.service_status.probe_failed();
+        if let Some(watch) = &self.service_status
+            && self.service.actor_status().is_none()
+        {
+            watch.probe_failed();
         }
     }
 
@@ -194,6 +200,8 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
                 let runtime_owned = (self.host.legacy_runtime_owned)(&info);
                 Ok(self
                     .service_status
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("Service status unavailable"))?
                     .observe_probe(info, runtime_owned, Some(policy)))
             }
             Err(error) => {
@@ -493,8 +501,8 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
             &self.reconciler,
             publish_legacy_service,
             |phase| {
-                if publish_legacy_service {
-                    service_status.publish_phase(phase);
+                if publish_legacy_service && let Some(watch) = service_status {
+                    watch.publish_phase(phase);
                 }
             },
             |completion| Message::Completed { completion },

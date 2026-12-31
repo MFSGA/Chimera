@@ -63,10 +63,12 @@ pub enum Message<W, P> {
     ProbeService {
         reply: RpcReplyPort<anyhow::Result<ServiceHostStatus>>,
     },
+    #[cfg(feature = "test-support")]
     ObserveService {
         info: chimera_ipc::types::StatusInfo<'static>,
     },
     ServiceReadiness,
+    #[cfg(feature = "test-support")]
     ServiceProbeFailed,
     ServiceRecoveryTick,
     ServiceRecoveryLeaseFailed,
@@ -176,7 +178,7 @@ pub struct ActorClient<W, P> {
     pub actor_ref: ActorRef<Message<W, P>>,
     pub status: tokio::sync::watch::Receiver<CoreLifecycleStatus>,
     pub reconciler: tokio::sync::watch::Receiver<ReconcilerStatus>,
-    pub service_status: tokio::sync::watch::Receiver<ServiceHostStatus>,
+    pub service_status: Option<tokio::sync::watch::Receiver<ServiceHostStatus>>,
     pub service: Arc<dyn ServiceLifecyclePort>,
     pub core: Arc<dyn CoreLifecyclePort>,
     pub runtime: Option<crate::client::runtime::RuntimeSnapshotStore>,
@@ -198,7 +200,7 @@ pub struct SpawnArgs<'a, W> {
     pub host: super::actor_state::HostHooks,
     pub core: Arc<dyn CoreLifecyclePort>,
     pub service: Arc<dyn ServiceLifecyclePort>,
-    pub service_status: crate::actor_v2::service_status::ServiceHostWatch,
+    pub service_status: Option<crate::actor_v2::service_status::ServiceHostWatch>,
     pub source_authority: Option<Arc<dyn super::authority::RuntimeSourceAuthority>>,
     pub startup_owner_unproven: Arc<AtomicBool>,
     pub service_failed_generation: Arc<AtomicU64>,
@@ -235,7 +237,14 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
             .runtime_preparation_session()
             .map(|session| session.snapshot_store());
         let recovery_notify = core.recovery_notify();
-        let service_status_rx = service_status.subscribe();
+        let service_actor_updates = observe_service
+            .then(|| service.actor_status_updates())
+            .flatten();
+        let service_status_rx = service_status.as_ref().map(|watch| watch.subscribe());
+        anyhow::ensure!(
+            !observe_service || service_actor_updates.is_some() || service_status_rx.is_some(),
+            "Service readiness observer has no status source"
+        );
         let startup_owner_unproven_signal = startup_owner_unproven.clone();
         let startup_recovery_pending = Arc::new(AtomicBool::new(false));
         let (status_tx, status) = tokio::sync::watch::channel(CoreLifecycleStatus::default());
@@ -278,11 +287,6 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
                 }
             });
         }
-        let service_actor_updates = if observe_service {
-            service.actor_status_updates()
-        } else {
-            None
-        };
         let service_followup_actor = actor_ref.clone();
         let client = Self {
             handoff: Default::default(),
@@ -574,7 +578,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
             service.as_ref(),
             startup_owner_unproven,
             service_failed_generation,
-            service_status,
+            service_status.as_ref(),
         )
     }
 
@@ -683,9 +687,10 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
     }
 
     pub fn service_status(&self) -> ServiceHostStatus {
-        let Self { service_status, .. } = self;
-
-        service_status.borrow().clone()
+        self.service
+            .actor_status()
+            .or_else(|| self.service_status.as_ref().map(|rx| rx.borrow().clone()))
+            .unwrap_or_else(ServiceHostStatus::probing)
     }
 
     pub async fn recover_startup(&self) -> anyhow::Result<()> {
@@ -831,6 +836,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
     }
 
     /// The native ServiceActor is still the sole production status publisher.
+    #[cfg(feature = "test-support")]
     pub fn observe_service_status(&self, info: chimera_ipc::types::StatusInfo<'static>) {
         if self.service.actor_status().is_none()
             && self
@@ -842,6 +848,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         }
     }
 
+    #[cfg(feature = "test-support")]
     pub fn observe_service_probe_failure(&self) {
         if self.service.actor_status().is_none()
             && self.actor_ref.cast(Message::ServiceProbeFailed).is_err()

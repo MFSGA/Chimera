@@ -669,7 +669,7 @@ impl RuntimeReconcilerClient {
                 host: super::host_hooks(),
                 core,
                 service,
-                service_status,
+                service_status: Some(service_status),
                 source_authority,
                 startup_owner_unproven,
                 service_failed_generation,

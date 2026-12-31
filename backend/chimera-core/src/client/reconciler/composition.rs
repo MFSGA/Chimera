@@ -75,7 +75,7 @@ pub async fn spawn_native_reconciler(
                 content,
             )) as Arc<dyn super::authority::RuntimeSourceAuthority>
         });
-    let service_status = crate::actor_v2::service_status::ServiceHostWatch::new();
+
     let lifecycle = crate::client::core_lifecycle::CoreLifecycleWorkflow::new(
         application.clone(),
         clash,
@@ -86,7 +86,6 @@ pub async fn spawn_native_reconciler(
     )
     .with_host_inputs(profiles_dir, host.legacy_service_connected)
     .with_shutdown(shutdown.child_token())
-    .with_service_status(service_status.subscribe())
     .with_profile_content_reader(content_reader)
     .with_source_authority(source_authority.clone());
     let startup_owner_unproven = lifecycle.startup_owner_unproven_handle();
@@ -100,7 +99,7 @@ pub async fn spawn_native_reconciler(
             host,
             core,
             service,
-            service_status,
+            service_status: None,
             source_authority,
             startup_owner_unproven,
             service_failed_generation,
