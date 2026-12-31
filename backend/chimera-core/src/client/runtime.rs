@@ -458,11 +458,6 @@ pub struct RuntimeReadView {
 
 #[derive(Debug, Clone)]
 pub struct RuntimeSnapshotStore {
-    pub(crate) workflow: Arc<
-        std::sync::OnceLock<
-            Arc<tokio::sync::Mutex<super::reconciler::workflow::RuntimeReconciler>>,
-        >,
-    >,
     revisions: RuntimeRevisionAllocator,
     state: tokio::sync::watch::Sender<RuntimeStoreState>,
 }
@@ -470,15 +465,11 @@ pub struct RuntimeSnapshotStore {
 impl Default for RuntimeSnapshotStore {
     fn default() -> Self {
         Self {
-            workflow: Default::default(),
             revisions: RuntimeRevisionAllocator::default(),
             state: tokio::sync::watch::Sender::new(RuntimeStoreState::default()),
         }
     }
 }
-
-/// Compatibility alias for existing desktop session construction.
-pub type RuntimeLifecycle = RuntimeSnapshotStore;
 
 impl RuntimeSnapshotStore {
     /// The checked candidate builder and the Core owner must allocate from

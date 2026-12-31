@@ -261,7 +261,7 @@ mod tests {
         client::{
             ports::SessionPortResolver,
             reconciler::ports::{RuntimeCheckOutcome, RuntimeCheckRequest},
-            runtime::RuntimeLifecycle,
+            runtime::RuntimeSnapshotStore,
         },
         state::mutation::{DomainChange, ProfileContentLock, RuntimeCandidate, RuntimeGate},
     };
@@ -391,7 +391,7 @@ mod tests {
             .unwrap();
         let product_paths =
             crate::client::runtime::RuntimePaths::from_config_root(dir.path().to_path_buf());
-        let lifecycle = Arc::new(RuntimeLifecycle::default());
+        let lifecycle = RuntimeSnapshotStore::default();
         let next_revision = lifecycle.revision_allocator();
         let sources = CandidateGateSources {
             application: app_manager.snapshot_handle(),
@@ -411,7 +411,6 @@ mod tests {
                 Arc::new(|| Ok(Box::new(EchoScript))),
             )),
             session: RuntimePreparationSession {
-                revisions: next_revision.clone(),
                 ports: Arc::new(SessionPortResolver::new(lifecycle.clone())),
             },
         };

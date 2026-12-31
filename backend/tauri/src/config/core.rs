@@ -42,7 +42,7 @@ impl Config {
 
     /// Publish the legacy runtime projection only *after* Core acceptance,
     /// candidate promotion and the immutable applied snapshot have settled.
-    /// The typed RuntimeLifecycle remains the authoritative running product.
+    /// The typed RuntimeSnapshotStore remains the authoritative running product.
     pub(crate) fn publish_applied_runtime_legacy(config: &Mapping) {
         Self::publish_runtime_into(&Self::runtime(), config);
     }

@@ -126,7 +126,7 @@ fn refuse(command: Command, error: &anyhow::Error) {
 /// Existing lifecycle commands still cross the desktop transition port.
 pub struct RuntimeReconcilerClient(Arc<ClientInner>);
 struct ClientInner {
-    runtime: Option<Arc<super::runtime::RuntimeSnapshotStore>>,
+    runtime: Option<super::runtime::RuntimeSnapshotStore>,
     reconciler: Option<watch::Receiver<ReconcilerStatus>>,
     handoff: Arc<tokio::sync::RwLock<()>>,
     core_port: Arc<dyn super::CoreLifecyclePort>,
@@ -268,7 +268,7 @@ impl RuntimeReconcilerClient {
         Ok(self.commands()?.status())
     }
 
-    pub(super) fn snapshot_store(&self) -> Option<Arc<super::runtime::RuntimeSnapshotStore>> {
+    pub(super) fn snapshot_store(&self) -> Option<super::runtime::RuntimeSnapshotStore> {
         self.0.runtime.clone()
     }
 

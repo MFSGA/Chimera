@@ -179,7 +179,7 @@ pub struct ActorClient<W, P> {
     pub service_status: tokio::sync::watch::Receiver<ServiceHostStatus>,
     pub service: Arc<dyn ServiceLifecyclePort>,
     pub core: Arc<dyn CoreLifecyclePort>,
-    pub runtime: Option<Arc<crate::client::runtime::RuntimeSnapshotStore>>,
+    pub runtime: Option<crate::client::runtime::RuntimeSnapshotStore>,
     pub startup_owner_unproven: Arc<AtomicBool>,
     pub service_failed_generation: Arc<AtomicU64>,
     pub startup_recovery_pending: Arc<AtomicBool>,
@@ -585,7 +585,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         core.runtime_preparation_session()
     }
 
-    pub fn snapshot_store(&self) -> Option<&Arc<crate::client::runtime::RuntimeSnapshotStore>> {
+    pub fn snapshot_store(&self) -> Option<&crate::client::runtime::RuntimeSnapshotStore> {
         self.runtime.as_ref()
     }
 

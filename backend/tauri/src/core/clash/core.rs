@@ -30,7 +30,7 @@ use crate::{
     client::{
         SessionPortResolver,
         runtime::{
-            RuntimeLifecycle, RuntimePaths, RuntimeRebuildGate, RuntimeSnapshot,
+            RuntimePaths, RuntimeRebuildGate, RuntimeSnapshot, RuntimeSnapshotStore,
             RuntimeTransactionSnapshot, RuntimeTransformFailure, restore_failed_apply,
         },
     },
@@ -434,7 +434,7 @@ impl CoreLifecycleLease<'_> {
 struct CoreLifecycleState {
     /// Single mutex domain for run/restart, stop, check, recover, and core changes.
     run_lock: RuntimeRebuildGate,
-    runtime_lifecycle: Arc<RuntimeLifecycle>,
+    runtime_lifecycle: RuntimeSnapshotStore,
     port_resolver: SessionPortResolver,
     recovery_notify: Arc<tokio::sync::Notify>,
 }
@@ -447,7 +447,7 @@ pub struct CoreManager {
 
 impl CoreManager {
     pub(crate) fn new() -> Self {
-        let runtime_lifecycle = Arc::new(RuntimeLifecycle::default());
+        let runtime_lifecycle = RuntimeSnapshotStore::default();
         Self {
             instance: Mutex::new(None),
             lifecycle: CoreLifecycleState {

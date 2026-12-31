@@ -24,7 +24,7 @@ pub trait RuntimeReconciler: Send + Sync {
         command: super::Command,
     ) -> anyhow::Result<super::Output>;
     fn status(&self) -> CoreLifecycleStatus;
-    fn snapshot_store(&self) -> Option<Arc<crate::client::runtime::RuntimeSnapshotStore>> {
+    fn snapshot_store(&self) -> Option<crate::client::runtime::RuntimeSnapshotStore> {
         None
     }
     fn runtime(&self) -> crate::client::runtime::RuntimeReadView {
@@ -127,7 +127,7 @@ impl<W: Send + 'static> RuntimeReconciler for ActorClient<W, ProxyHandle> {
         ActorClient::status(self)
     }
 
-    fn snapshot_store(&self) -> Option<Arc<crate::client::runtime::RuntimeSnapshotStore>> {
+    fn snapshot_store(&self) -> Option<crate::client::runtime::RuntimeSnapshotStore> {
         ActorClient::snapshot_store(self).cloned()
     }
 

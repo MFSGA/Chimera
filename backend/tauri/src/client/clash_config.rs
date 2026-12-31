@@ -283,7 +283,7 @@ impl ClashConfigClient {
                     )
                 },
                 || {
-                    // RuntimeLifecycle publishes the confirmed runtime product.
+                    // RuntimeSnapshotStore publishes the confirmed runtime product.
                     // These files are compatibility mirrors, not the
                     // authoritative source; failures cannot roll it back.
                     Config::clash().data().save_config()?;

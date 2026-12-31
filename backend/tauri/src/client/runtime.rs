@@ -11,10 +11,11 @@ pub use chimera_contracts::runtime::{CommitReceipt, DegradationPhase, RuntimeCom
 // The shared Core owns the exact runtime receipt, allocator and snapshot store.
 pub use chimera_core::client::runtime::{
     CandidateFile, CheckedPromotionError, RUNTIME_CONFIG, RUNTIME_CONFIG_DIR, RUNTIME_CONFIG_FILE,
-    RuntimeApplyReceipt, RuntimeLifecycle, RuntimePaths, RuntimeRebuildGate, RuntimeRevision,
-    RuntimeRevisionAllocator, RuntimeSnapshot, RuntimeSnapshotData, RuntimeTransactionSnapshot,
-    RuntimeTransformFailure, capture_runtime_transaction, check_and_promote_candidate,
-    promote_candidate, restore_failed_apply, restore_optional_product, restore_product,
+    RuntimeApplyReceipt, RuntimePaths, RuntimeRebuildGate, RuntimeRevision,
+    RuntimeRevisionAllocator, RuntimeSnapshot, RuntimeSnapshotData, RuntimeSnapshotStore,
+    RuntimeTransactionSnapshot, RuntimeTransformFailure, capture_runtime_transaction,
+    check_and_promote_candidate, promote_candidate, restore_failed_apply, restore_optional_product,
+    restore_product,
 };
 
 #[cfg(test)]

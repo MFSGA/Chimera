@@ -954,3 +954,16 @@ Retain locks while the worker moves out of the mailbox and typed fixture
 startup commands until they use ordinary startup. No wire changes.
 All-feature desktop test compilation and 16 isolated desktop tests passed.
 Revert the workflow, executors and fixtures together.
+
+### Runtime store and preparation (L2, ref 14b32ed5)
+
+Use RuntimeSnapshotStore directly in the session, actor and desktop
+composition. Its watch sender and revision allocator already clone shared
+handles. Remove the outer Arc and RuntimeLifecycle alias. Preparation now
+allocates through the same store as port selection, making a mismatched
+revision allocator impossible. Keep attempt tracking on the runtime host,
+outside the snapshot store. Use the shared transform diagnostic selector
+so repeated transform IDs prefer the failing log. No persistence or wire
+change. Desktop all-features test build and 30 isolated local runtime,
+builder and preparation checks passed. Revert the store and its callers
+together.

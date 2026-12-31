@@ -87,7 +87,6 @@ pub struct RuntimePreparation {
     profile_content: crate::state::mutation::ProfileContentReader,
     builder: Arc<dyn RuntimeBuildPort>,
     ports: Arc<SessionPortResolver>,
-    revisions: runtime::RuntimeRevisionAllocator,
     script_storage_revision: ScriptStorageRevisionReader,
 }
 
@@ -133,14 +132,8 @@ impl RuntimePreparation {
             profile_content,
             builder,
             ports,
-            revisions: runtime::RuntimeRevisionAllocator::new(),
             script_storage_revision: ScriptStorageRevisionReader::default(),
         }
-    }
-
-    pub(super) fn with_revisions(mut self, revisions: runtime::RuntimeRevisionAllocator) -> Self {
-        self.revisions = revisions;
-        self
     }
 
     pub(super) fn with_script_storage_revision(
@@ -158,9 +151,7 @@ impl RuntimePreparation {
         session: crate::client::ports::RuntimePreparationSession,
     ) -> Self {
         let reader = profile_content.script_storage_revision.clone();
-        Self::new(profile_content, builder, session.ports)
-            .with_revisions(session.revisions)
-            .with_script_storage_revision(reader)
+        Self::new(profile_content, builder, session.ports).with_script_storage_revision(reader)
     }
     #[cfg(any(test, feature = "test-support"))]
     pub async fn prepare(
@@ -241,8 +232,9 @@ impl RuntimePreparation {
         strict_transforms: bool,
     ) -> Result<PreparedRuntime, PrepareFailure> {
         let revision = self
-            .revisions
-            .allocate()
+            .ports
+            .runtime()
+            .allocate_revision()
             .context(AllocateRuntimeRevisionSnafu)?;
         let local_ipc = runtime_local_ipc(&inputs.clash);
         // A candidate resolution, not an active one: nothing here touches the
@@ -339,7 +331,7 @@ mod tests {
     use crate::{
         client::{
             reconciler::inputs::{FrozenProfileContent, RuntimeInputs},
-            runtime::{RuntimeLifecycle, RuntimeSnapshot},
+            runtime::{RuntimeSnapshot, RuntimeSnapshotStore},
         },
         state::mutation::ProfileContentLock,
     };
@@ -412,9 +404,8 @@ mod tests {
             ProfileContentLock::default(),
         );
         let builder = Arc::new(RecordingBuildPort::default());
-        let lifecycle = Arc::new(RuntimeLifecycle::default());
+        let lifecycle = RuntimeSnapshotStore::default();
         let session = crate::client::ports::RuntimePreparationSession {
-            revisions: lifecycle.revision_allocator(),
             ports: Arc::new(SessionPortResolver::new(lifecycle)),
         };
         (

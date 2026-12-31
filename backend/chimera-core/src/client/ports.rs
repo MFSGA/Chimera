@@ -68,29 +68,28 @@ impl Default for CandidatePortBindings {
 /// RuntimePreparation does not create a second runtime port/ revision owner.
 #[derive(Debug, Clone)]
 pub struct RuntimePreparationSession {
-    pub revisions: super::runtime::RuntimeRevisionAllocator,
     pub ports: Arc<SessionPortResolver>,
 }
 
 impl RuntimePreparationSession {
     /// Both preparation and Reconciler observe the existing Core owner's
     /// store; the session never constructs a parallel runtime authority.
-    pub fn snapshot_store(&self) -> Arc<super::runtime::RuntimeSnapshotStore> {
+    pub fn snapshot_store(&self) -> super::runtime::RuntimeSnapshotStore {
         self.ports.runtime()
     }
 }
 
 #[derive(Debug)]
 pub struct SessionPortResolver {
-    runtime: Arc<super::runtime::RuntimeSnapshotStore>,
+    runtime: super::runtime::RuntimeSnapshotStore,
 }
 
 impl SessionPortResolver {
-    pub fn new(runtime: Arc<super::runtime::RuntimeSnapshotStore>) -> Self {
+    pub fn new(runtime: super::runtime::RuntimeSnapshotStore) -> Self {
         Self { runtime }
     }
 
-    pub(crate) fn runtime(&self) -> Arc<super::runtime::RuntimeSnapshotStore> {
+    pub(crate) fn runtime(&self) -> super::runtime::RuntimeSnapshotStore {
         self.runtime.clone()
     }
 
@@ -295,7 +294,7 @@ impl SelfProxyPortSource for SessionPortResolver {
 
 impl Default for SessionPortResolver {
     fn default() -> Self {
-        Self::new(Arc::new(super::runtime::RuntimeLifecycle::default()))
+        Self::new(super::runtime::RuntimeSnapshotStore::default())
     }
 }
 

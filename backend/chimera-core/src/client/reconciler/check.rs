@@ -655,7 +655,7 @@ mod tests {
     use crate::{
         client::{
             reconciler::inputs::{FrozenProfileContent, RuntimeInputs},
-            runtime::{RuntimeLifecycle, RuntimeSnapshot},
+            runtime::{RuntimeSnapshot, RuntimeSnapshotStore},
         },
         state::mutation::{ProfileContentLock, ProfileContentReader},
     };
@@ -833,9 +833,8 @@ mod tests {
             ),
             builder: builder.clone(),
             session: {
-                let lifecycle = Arc::new(RuntimeLifecycle::default());
+                let lifecycle = RuntimeSnapshotStore::default();
                 crate::client::ports::RuntimePreparationSession {
-                    revisions: lifecycle.revision_allocator(),
                     ports: Arc::new(SessionPortResolver::new(lifecycle)),
                 }
             },

@@ -13,13 +13,7 @@ use std::{collections::HashMap, fmt};
 
 use anyhow::{Context, bail};
 use chimera_config::clash::config::ClashConfig;
-use chimera_config::{
-    profile::{ProfileDefinition, Profiles, ScriptRuntime, TransformDefinition},
-    runtime::{
-        executor::{StepLogLevel, TransformFailure},
-        snapshot::OperatorTag,
-    },
-};
+use chimera_config::profile::Profiles;
 use chimera_core_manager::{
     ConfigInput, CoreCommand, CoreCommandEnvelope, CoreControl, CoreState, InstanceOptions,
     OperationId, OperationOutput, ReconcileRequest, spec::LocalIpcSettings,
@@ -59,84 +53,11 @@ pub struct RuntimeHostInputs {
     ) -> Option<RuntimeTransformFailure>,
 }
 
-fn publish_transform_failure(
-    lifecycle: &crate::client::runtime::RuntimeLifecycle,
-    error: &anyhow::Error,
-    profiles: &Profiles,
-    attempt_revision: crate::client::runtime::RuntimeRevision,
-) {
-    let Some(chimera_profile_transform::RuntimeBuildError::TransformsFailed { failures, logs }) =
-        error.downcast_ref::<chimera_profile_transform::RuntimeBuildError>()
-    else {
-        return;
-    };
-    let Some(transform_uid) = failures.iter().find_map(|failure| match failure {
-        TransformFailure::Profile { id } => Some(id),
-        TransformFailure::Builtin { .. } => None,
-    }) else {
-        return;
-    };
-    let Some(log) = logs
-        .iter()
-        .find(|log| transform_uid_of(&log.tag) == Some(transform_uid.as_str()))
-    else {
-        return;
-    };
-    let scope_uid = match &log.tag {
-        OperatorTag::ScopedTransform {
-            host_profile_id, ..
-        } => Some(host_profile_id.0.clone()),
-        OperatorTag::GlobalTransform { .. } => None,
-        _ => return,
-    };
-    let script_type = profiles
-        .items
-        .values()
-        .find(|item| item.uid.0 == *transform_uid)
-        .and_then(|item| match &item.definition {
-            ProfileDefinition::Transform {
-                transform: TransformDefinition::Script(script),
-            } => Some(match script.runtime {
-                ScriptRuntime::JavaScript => crate::client::runtime::ScriptType::JavaScript,
-                ScriptRuntime::Lua => crate::client::runtime::ScriptType::Lua,
-            }),
-            _ => None,
-        });
-    let message = log
-        .entries
-        .iter()
-        .rev()
-        .find(|entry| matches!(entry.level, StepLogLevel::Error | StepLogLevel::Warn))
-        .map(|entry| entry.message.clone())
-        .unwrap_or_else(|| format!("transform {transform_uid} failed"));
-    lifecycle.publish_transform_failure(RuntimeTransformFailure {
-        attempt_revision,
-        transform_uid: transform_uid.clone(),
-        scope_uid,
-        script_type,
-        message,
-    });
-}
-
-fn transform_uid_of(tag: &OperatorTag) -> Option<&str> {
-    match tag {
-        OperatorTag::ScopedTransform {
-            transform_profile_id,
-            ..
-        }
-        | OperatorTag::GlobalTransform {
-            transform_profile_id,
-            ..
-        } => Some(transform_profile_id.0.as_str()),
-        _ => None,
-    }
-}
-
 /// Owns Chimera's runtime generation and snapshot adapter around the shared
 /// endpoint control plane.
 ///
 /// `control` backs the Local endpoint; the selected endpoint owns the active
-/// process lifecycle. `lifecycle` keeps the application-facing transformed
+/// process lifecycle. `runtime` keeps the application-facing transformed
 /// snapshot, and `ports` preserves the session's existing port-pick behavior
 /// while config compilation remains in the Chimera runtime pipeline.
 pub struct LocalRuntimeHost {
@@ -144,7 +65,8 @@ pub struct LocalRuntimeHost {
     inputs: RuntimeHostInputs,
     runtime_paths: RuntimePaths,
     ports: Arc<crate::client::ports::SessionPortResolver>,
-    lifecycle: Arc<crate::client::runtime::RuntimeSnapshotStore>,
+    runtime: crate::client::runtime::RuntimeSnapshotStore,
+    workflow: Arc<tokio::sync::Mutex<crate::client::reconciler::workflow::RuntimeReconciler>>,
     pending_profile_candidates:
         tokio::sync::Mutex<HashMap<OperationId, crate::client::runtime::CandidateFile>>,
     run_type: RwLock<RunType>,
@@ -211,15 +133,20 @@ impl LocalRuntimeHost {
             },
             executor,
         );
-        let lifecycle = Arc::new(crate::client::runtime::RuntimeSnapshotStore::default());
+        let runtime = crate::client::runtime::RuntimeSnapshotStore::default();
         Self {
             control,
+            workflow: Arc::new(tokio::sync::Mutex::new(
+                crate::client::reconciler::workflow::RuntimeReconciler::new(
+                    inputs.runtime_build.candidates.clone(),
+                ),
+            )),
             inputs,
             runtime_paths,
             ports: Arc::new(crate::client::ports::SessionPortResolver::new(
-                lifecycle.clone(),
+                runtime.clone(),
             )),
-            lifecycle,
+            runtime,
             pending_profile_candidates: tokio::sync::Mutex::new(HashMap::new()),
             run_type: RwLock::new(RunType::Normal),
             recovery_notify,
@@ -241,11 +168,11 @@ impl LocalRuntimeHost {
             ExecutionHost::Local => RunType::Normal,
             ExecutionHost::Service => RunType::Service,
         };
-        self.run_type() != target && self.lifecycle.begin_transition()
+        self.run_type() != target && self.runtime.begin_transition()
     }
 
     pub fn cancel_execution_transition(&self) {
-        self.lifecycle.accept_transition();
+        self.runtime.accept_transition();
     }
 
     pub fn reconfirm_observed_apply(
@@ -257,7 +184,7 @@ impl LocalRuntimeHost {
             return None;
         }
         let observed = crate::client::runtime_recovery::ObservedRuntime::from_status(status);
-        self.lifecycle.reconfirm_observed_apply(expected, &observed)
+        self.runtime.reconfirm_observed_apply(expected, &observed)
     }
 
     /// Select the endpoint established by startup S2. This does not start,
@@ -276,7 +203,7 @@ impl LocalRuntimeHost {
             self.ports.invalidate();
             *selected = run_type;
         }
-        self.lifecycle.accept_transition();
+        self.runtime.accept_transition();
         Ok(())
     }
 
@@ -289,19 +216,18 @@ impl LocalRuntimeHost {
     }
 
     pub fn confirmed_runtime_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {
-        self.lifecycle.last_confirmed_runtime_receipt()
+        self.runtime.last_confirmed_runtime_receipt()
     }
 
     pub fn accepted_runtime_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {
-        self.lifecycle.accepted_binding()
+        self.runtime.accepted_binding()
     }
 
     /// Returns the real Core owner session, not a parallel preparation cache.
     /// Port candidate reads and confirmed Core publications use this exact
-    /// resolver/RuntimeLifecycle instance on both sides of the Actor.
+    /// resolver/RuntimeSnapshotStore instance on both sides of the Actor.
     pub fn preparation_session(&self) -> crate::client::ports::RuntimePreparationSession {
         crate::client::ports::RuntimePreparationSession {
-            revisions: self.lifecycle.revision_allocator(),
             ports: self.ports.clone(),
         }
     }
@@ -519,7 +445,7 @@ impl LocalRuntimeHost {
         };
 
         let receipt = crate::client::core_lifecycle::CoreLifecycleWorkflow::record_confirmed_apply(
-            &self.lifecycle,
+            &self.runtime,
             &prepared.snapshot,
             RuntimeApplyReceipt {
                 revision: prepared.snapshot.revision,
@@ -612,7 +538,7 @@ impl LocalRuntimeHost {
         );
         let local_ipc = runtime_local_ipc(&clash);
         let ports = self.ports.resolve_candidate(&clash)?;
-        let revision = self.lifecycle.allocate_revision()?;
+        let revision = self.runtime.allocate_revision()?;
         let diagnostic_profiles = profiles.clone();
         let snapshot = match self
             .build_profile_snapshot(
@@ -629,11 +555,13 @@ impl LocalRuntimeHost {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 if let Some(failure) = (self.inputs.legacy_transform_failure)(&error, revision) {
-                    self.lifecycle.publish_transform_failure(failure);
-                } else {
-                    publish_transform_failure(
-                        &self.lifecycle,
-                        &error,
+                    self.runtime.publish_transform_failure(failure);
+                } else if let Some(failure) =
+                    error.downcast_ref::<chimera_profile_transform::RuntimeBuildError>()
+                {
+                    crate::client::runtime_build::publish_transform_failure(
+                        &self.runtime,
+                        failure,
                         &diagnostic_profiles,
                         revision,
                     );
@@ -641,7 +569,7 @@ impl LocalRuntimeHost {
                 return Err(error);
             }
         };
-        self.lifecycle.clear_transform_failure();
+        self.runtime.clear_transform_failure();
         let prepared = prepared_runtime_from_snapshot(snapshot, ports, target, local_ipc)?;
         let core_spec = (self.inputs.core_spec)(&target_core)?;
         self.check_and_reconcile_prepared(&prepared, core_spec, endpoint, owner)
@@ -779,7 +707,7 @@ impl LocalRuntimeHost {
                     == prepared.intent.digest,
             "Profile check bytes, snapshot and Core intent disagree"
         );
-        self.lifecycle.clear_transform_failure();
+        self.runtime.clear_transform_failure();
         let candidate_ports = prepared.ports;
         let revision = prepared.snapshot.revision;
         let config_bytes = prepared.snapshot.product_bytes().to_vec();
@@ -895,7 +823,7 @@ impl LocalRuntimeHost {
             }
         };
         let receipt = crate::client::core_lifecycle::CoreLifecycleWorkflow::record_confirmed_apply(
-            &self.lifecycle,
+            &self.runtime,
             &snapshot,
             RuntimeApplyReceipt {
                 revision,
@@ -959,7 +887,7 @@ impl LocalRuntimeHost {
             "committed Profile product is not the exact candidate accepted by the Core"
         );
         let confirmed = self
-            .lifecycle
+            .runtime
             .accepted_binding()
             .context("the prepared Profile runtime receipt is no longer confirmed")?;
         anyhow::ensure!(
@@ -1008,7 +936,7 @@ impl LocalRuntimeHost {
         receipt: Arc<RuntimeApplyReceipt>,
         product: Arc<RuntimeSnapshot>,
     ) -> anyhow::Result<()> {
-        crate::client::core_lifecycle::CoreLifecycleWorkflow::publish_applied_product(&self.lifecycle,
+        crate::client::core_lifecycle::CoreLifecycleWorkflow::publish_applied_product(&self.runtime,
             candidate_file, self.runtime_paths.product(), &receipt, product.clone(),
         ).await.context("the core applied the committed runtime, but Chimera could not publish its runtime product")?;
         (self.inputs.publish_legacy)(&product.config);
@@ -1058,7 +986,7 @@ impl LocalRuntimeHost {
             .artifact
             .as_ref()
             .context("runtime receipt has no Chimera snapshot to restore")?;
-        let revision = self.lifecycle.allocate_revision()?;
+        let revision = self.runtime.allocate_revision()?;
         let snapshot = Arc::new(artifact.with_revision(revision));
         let config_bytes = receipt.config_text.as_bytes().to_vec();
         let digest = chimera_core_manager::payload_digest(&config_bytes);
@@ -1163,7 +1091,7 @@ impl LocalRuntimeHost {
         };
         let restored_receipt =
             crate::client::core_lifecycle::CoreLifecycleWorkflow::record_confirmed_apply(
-                &self.lifecycle,
+                &self.runtime,
                 &snapshot,
                 RuntimeApplyReceipt {
                     revision,
@@ -1189,7 +1117,7 @@ impl LocalRuntimeHost {
 
         if let Err(error) =
             crate::client::core_lifecycle::CoreLifecycleWorkflow::publish_applied_product(
-                &self.lifecycle,
+                &self.runtime,
                 candidate,
                 self.runtime_paths.product(),
                 &restored_receipt,
@@ -1433,7 +1361,7 @@ impl LocalRuntimeHost {
     }
 
     pub fn runtime_transform_output(&self) -> Option<(u64, PostProcessingOutput)> {
-        self.lifecycle.read().applied.map(|snapshot| {
+        self.runtime.read().applied.map(|snapshot| {
             (
                 snapshot.revision.get(),
                 snapshot.postprocessing_output.clone(),
@@ -1442,28 +1370,18 @@ impl LocalRuntimeHost {
     }
 
     pub fn promoted_runtime_snapshot(&self) -> Option<Arc<RuntimeSnapshot>> {
-        self.lifecycle.snapshot().promoted
+        self.runtime.snapshot().promoted
     }
 
     pub fn candidate_context(&self) -> Option<crate::client::reconciler::apply::CandidateContext> {
         Some(crate::client::reconciler::apply::CandidateContext {
-            workflow: self
-                .lifecycle
-                .workflow
-                .get_or_init(|| {
-                    Arc::new(tokio::sync::Mutex::new(
-                        crate::client::reconciler::workflow::RuntimeReconciler::new(
-                            self.inputs.runtime_build.candidates.clone(),
-                        ),
-                    ))
-                })
-                .clone(),
-            lifecycle: self.lifecycle.clone(),
+            workflow: self.workflow.clone(),
+            lifecycle: self.runtime.clone(),
         })
     }
 
     pub fn pending_runtime_product_target(&self) -> Option<String> {
-        let (receipt, _) = self.lifecycle.pending_confirmed_product()?;
+        let (receipt, _) = self.runtime.pending_confirmed_product()?;
         receipt.target.clone()
     }
 
@@ -1477,14 +1395,14 @@ impl LocalRuntimeHost {
         if self.closed.load(Ordering::Acquire) || self.outcome_uncertain() {
             return Ok(false);
         }
-        let Some((pending_receipt, product)) = self.lifecycle.pending_confirmed_product() else {
+        let Some((pending_receipt, product)) = self.runtime.pending_confirmed_product() else {
             return Ok(false);
         };
         if !Arc::ptr_eq(&pending_receipt, receipt) {
             return Ok(false);
         }
         let promoted = self
-            .lifecycle
+            .runtime
             .snapshot()
             .promoted
             .as_ref()
@@ -1500,19 +1418,18 @@ impl LocalRuntimeHost {
         }
         // Disk now contains the accepted product. Publish both projections
         // in the same owner update, without re-recording the confirmation.
-        self.lifecycle
-            .generated_confirmed(receipt, product.clone())?;
+        self.runtime.generated_confirmed(receipt, product.clone())?;
         let published = product;
         (self.inputs.publish_legacy)(&published.config);
         Ok(true)
     }
 
     pub fn runtime_transform_failure(&self) -> Option<RuntimeTransformFailure> {
-        self.lifecycle.snapshot().last_transform_failure
+        self.runtime.snapshot().last_transform_failure
     }
 
     pub fn effective_clash_info(&self) -> ClashInfo {
-        self.lifecycle
+        self.runtime
             .snapshot()
             .applied
             .map(|snapshot| snapshot.clash_info())
@@ -2058,7 +1975,7 @@ mod tests {
         let session = host.preparation_session();
         let (mut prepared, spec) =
             prepared_runtime_fixture(Arc::from("mode: rule\n# exact checked source\n"));
-        let revision = session.revisions.allocate().unwrap();
+        let revision = session.snapshot_store().allocate_revision().unwrap();
         prepared.snapshot = Arc::new(prepared.snapshot.with_revision(revision));
         prepared.ports = session
             .ports
@@ -2123,8 +2040,8 @@ mod tests {
                 .await
                 .contains_key(&operation_id)
         );
-        assert!(host.lifecycle.snapshot().promoted.is_none());
-        assert!(host.lifecycle.snapshot().applied.is_none());
+        assert!(host.runtime.snapshot().promoted.is_none());
+        assert!(host.runtime.snapshot().applied.is_none());
         assert!(
             !paths.product().exists(),
             "the Profile source has not committed; no runtime product is public"
@@ -2135,7 +2052,7 @@ mod tests {
             .expect("only the source TCC Confirm may promote the exact product");
         assert_eq!(tokio::fs::read(paths.product()).await.unwrap(), exact_bytes);
         assert!(Arc::ptr_eq(
-            &host.lifecycle.snapshot().applied.unwrap(),
+            &host.runtime.snapshot().applied.unwrap(),
             &original_snapshot
         ));
         assert!(host.pending_profile_candidates.lock().await.is_empty());
@@ -2179,7 +2096,7 @@ mod tests {
                 .contains("held Profile TCC candidate differs")
         );
         assert!(!paths.product().exists());
-        assert!(host.lifecycle.snapshot().applied.is_none());
+        assert!(host.runtime.snapshot().applied.is_none());
         assert_eq!(endpoint.submitted.lock().unwrap().len(), 1);
 
         // Once the bad file is discarded, the original accepted Core receipt
@@ -2193,7 +2110,7 @@ mod tests {
         );
         assert_eq!(endpoint.submitted.lock().unwrap().len(), 1);
         assert!(Arc::ptr_eq(
-            &host.lifecycle.snapshot().applied.unwrap(),
+            &host.runtime.snapshot().applied.unwrap(),
             &accepted.product,
         ));
         host.shutdown().await.unwrap();
@@ -2221,7 +2138,7 @@ mod tests {
             "copying a product is not the exact accepted TCC artifact"
         );
         assert!(!paths.product().exists());
-        assert!(host.lifecycle.snapshot().applied.is_none());
+        assert!(host.runtime.snapshot().applied.is_none());
         assert_eq!(endpoint.submitted.lock().unwrap().len(), 1);
         assert!(
             host.pending_profile_candidates
@@ -2251,7 +2168,7 @@ mod tests {
                 .contains_key(&operation_id)
         );
         assert!(!paths.product().exists());
-        assert!(host.lifecycle.snapshot().applied.is_none());
+        assert!(host.runtime.snapshot().applied.is_none());
 
         // The higher Profile TCC coordinator restores the prior Core baseline
         // before calling Discard on an Aborted source. Discard itself must be
@@ -2259,7 +2176,7 @@ mod tests {
         host.discard_profile_runtime(&operation_id).await;
         assert!(host.pending_profile_candidates.lock().await.is_empty());
         assert!(!paths.product().exists());
-        assert!(host.lifecycle.snapshot().applied.is_none());
+        assert!(host.runtime.snapshot().applied.is_none());
         assert_eq!(endpoint.submitted.lock().unwrap().len(), 1);
         assert!(
             host.accepted_runtime_receipt().is_some(),
@@ -2304,7 +2221,10 @@ mod tests {
             host.accepted_runtime_receipt().is_none(),
             "a candidate must remain inert"
         );
-        let revision = checked_session.revisions.allocate().unwrap();
+        let revision = checked_session
+            .snapshot_store()
+            .allocate_revision()
+            .unwrap();
         let (mut prepared, spec) = prepared_runtime_fixture(Arc::from("mode: rule\n"));
         prepared.snapshot = Arc::new(prepared.snapshot.with_revision(revision));
         prepared.ports = before.clone();
@@ -2332,9 +2252,9 @@ mod tests {
             next, before,
             "unchanged strategy must reuse the confirmed running listeners"
         );
-        let revision_two = future_session.revisions.allocate().unwrap();
+        let revision_two = future_session.snapshot_store().allocate_revision().unwrap();
         assert_eq!(revision_two.get(), revision.get() + 1);
-        let revision_three = host.lifecycle.allocate_revision().unwrap();
+        let revision_three = host.runtime.allocate_revision().unwrap();
         assert_eq!(
             revision_three.get(),
             revision_two.get() + 1,
@@ -2350,7 +2270,11 @@ mod tests {
             &checked_session.ports
         ));
         assert_eq!(
-            checked_session.revisions.allocate().unwrap().get(),
+            checked_session
+                .snapshot_store()
+                .allocate_revision()
+                .unwrap()
+                .get(),
             revision_three.get() + 1
         );
         host.shutdown().await.unwrap();
@@ -2450,7 +2374,7 @@ mod tests {
         assert_eq!(receipt.target.as_deref(), Some("committed-source-42"));
         assert!(Arc::ptr_eq(receipt.artifact.as_ref().unwrap(), &snapshot));
         assert!(Arc::ptr_eq(
-            host.lifecycle.snapshot().applied.as_ref().unwrap(),
+            host.runtime.snapshot().applied.as_ref().unwrap(),
             &snapshot
         ));
         assert_eq!(
@@ -2491,8 +2415,8 @@ mod tests {
             report.revision.generation, 2,
             "the restored revision remains running"
         );
-        assert!(host.lifecycle.last_confirmed_runtime_receipt().is_none());
-        assert!(host.lifecycle.snapshot().applied.is_none());
+        assert!(host.runtime.last_confirmed_runtime_receipt().is_none());
+        assert!(host.runtime.snapshot().applied.is_none());
         assert!(host.pending_runtime_product_target().is_none());
         assert!(!host.outcome_uncertain());
         assert_eq!(endpoint.submitted.lock().unwrap().len(), 1);
@@ -2665,7 +2589,7 @@ mod tests {
         assert!(cause.message.contains("outcome could not be observed"));
         assert_eq!(endpoint.submitted.lock().unwrap().len(), 1);
         assert!(host.outcome_uncertain());
-        assert!(host.lifecycle.last_confirmed_runtime_receipt().is_none());
+        assert!(host.runtime.last_confirmed_runtime_receipt().is_none());
         assert!(host.pending_runtime_product_target().is_none());
         host.shutdown().await.unwrap();
     }
@@ -2719,8 +2643,8 @@ mod tests {
             host.pending_runtime_product_target().as_deref(),
             Some("committed-source-42")
         );
-        assert!(host.lifecycle.snapshot().applied.is_none());
-        assert!(host.lifecycle.snapshot().promoted.is_none());
+        assert!(host.runtime.snapshot().applied.is_none());
+        assert!(host.runtime.snapshot().promoted.is_none());
 
         tokio::fs::remove_dir_all(paths.product()).await.unwrap();
         assert!(
@@ -2739,7 +2663,7 @@ mod tests {
         );
         assert!(host.pending_runtime_product_target().is_none());
         assert!(Arc::ptr_eq(
-            &host.lifecycle.snapshot().applied.unwrap(),
+            &host.runtime.snapshot().applied.unwrap(),
             &expected_product
         ));
         assert!(
@@ -2829,7 +2753,7 @@ mod tests {
             .unwrap_err();
         assert!(error.to_string().contains("could not be confirmed"));
         assert_eq!(endpoint.submitted.lock().unwrap().len(), 1);
-        assert!(host.lifecycle.accepted_binding().is_none());
+        assert!(host.runtime.accepted_binding().is_none());
         assert!(!paths.product().exists());
         assert!(host.outcome_uncertain());
         host.shutdown().await.unwrap();
@@ -2925,11 +2849,11 @@ mod tests {
             .insert(operation_id.clone(), candidate_file);
 
         assert!(host.confirmed_runtime_receipt().is_none());
-        assert!(host.lifecycle.snapshot().applied.is_none());
-        assert!(host.lifecycle.snapshot().promoted.is_none());
+        assert!(host.runtime.snapshot().applied.is_none());
+        assert!(host.runtime.snapshot().promoted.is_none());
         assert!(!runtime_paths.product().exists());
 
-        let revision = host.lifecycle.allocate_revision().unwrap();
+        let revision = host.runtime.allocate_revision().unwrap();
         let target_core = ClashCore::Mihomo;
         let product = Arc::new(RuntimeSnapshot::new_with_transform_output(
             revision,
@@ -2970,7 +2894,7 @@ mod tests {
         });
         // Prepare publishes the Core-confirmed receipt before the source
         // transaction reaches Confirm.
-        host.lifecycle.publish_confirmed(receipt.clone());
+        host.runtime.publish_confirmed(receipt.clone());
 
         host.confirm_profile_runtime(
             &operation_id,
@@ -2992,7 +2916,7 @@ mod tests {
             host.confirmed_runtime_receipt().unwrap().config_digest,
             receipt.config_digest
         );
-        assert!(host.lifecycle.snapshot().applied.is_some());
+        assert!(host.runtime.snapshot().applied.is_some());
 
         host.confirm_profile_runtime(
             &operation_id,
@@ -3009,7 +2933,7 @@ mod tests {
             config_bytes,
             "replay must keep the committed product bytes"
         );
-        assert!(host.lifecycle.snapshot().applied.is_some());
+        assert!(host.runtime.snapshot().applied.is_some());
 
         let discard_id = OperationId::generate();
         let discarded = runtime_paths.create_candidate(config_bytes).await.unwrap();

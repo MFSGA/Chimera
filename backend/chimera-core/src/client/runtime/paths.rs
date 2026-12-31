@@ -1,5 +1,5 @@
 //! Runtime product and candidate file lifecycle shared by Core and Reconciler.
-use super::{RuntimeLifecycle, RuntimeTransactionSnapshot};
+use super::{RuntimeSnapshotStore, RuntimeTransactionSnapshot};
 use anyhow::{Result, bail};
 use atomicwrites::{AtomicFile, OverwriteBehavior};
 use camino::{Utf8Path, Utf8PathBuf};
@@ -248,7 +248,7 @@ pub async fn restore_optional_product(product: &Path, bytes: Option<&[u8]>) -> R
 
 pub async fn capture_runtime_transaction(
     paths: &RuntimePaths,
-    lifecycle: &RuntimeLifecycle,
+    lifecycle: &RuntimeSnapshotStore,
 ) -> Result<RuntimeTransactionSnapshot> {
     let product = match tokio::fs::read(paths.product()).await {
         Ok(bytes) => Some(bytes),
@@ -263,7 +263,7 @@ pub async fn capture_runtime_transaction(
 
 pub async fn restore_failed_apply<F, Fut>(
     paths: &RuntimePaths,
-    lifecycle: &RuntimeLifecycle,
+    lifecycle: &RuntimeSnapshotStore,
     snapshot: RuntimeTransactionSnapshot,
     recover: F,
 ) -> Result<()>
@@ -476,7 +476,7 @@ mod tests {
 
     #[test]
     fn successful_apply_clears_the_last_transform_failure() {
-        let lifecycle = RuntimeLifecycle::default();
+        let lifecycle = RuntimeSnapshotStore::default();
         let failed_revision = lifecycle.allocate_revision().unwrap();
         lifecycle.publish_transform_failure(RuntimeTransformFailure {
             attempt_revision: failed_revision,
@@ -780,7 +780,7 @@ mod tests {
         let typed_config =
             serde_yaml::to_string(&chimera_config::clash::config::ClashConfig::default()).unwrap();
         std::fs::write(&typed_config_path, &typed_config).unwrap();
-        let lifecycle = RuntimeLifecycle::default();
+        let lifecycle = RuntimeSnapshotStore::default();
         let transaction = capture_runtime_transaction(&paths, &lifecycle)
             .await
             .unwrap();
@@ -807,7 +807,7 @@ mod tests {
     async fn transaction_restore_recovers_product_and_lifecycle() {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(&dir);
-        let lifecycle = RuntimeLifecycle::default();
+        let lifecycle = RuntimeSnapshotStore::default();
         restore_product(paths.product(), b"mode: rule\n")
             .await
             .unwrap();
@@ -864,7 +864,7 @@ mod tests {
     async fn failed_recovery_restores_product_but_clears_applied_snapshot() {
         let dir = tempfile::tempdir().unwrap();
         let paths = paths(&dir);
-        let lifecycle = RuntimeLifecycle::default();
+        let lifecycle = RuntimeSnapshotStore::default();
         restore_product(paths.product(), b"mode: rule\n")
             .await
             .unwrap();
@@ -969,7 +969,7 @@ mod tests {
 
     #[test]
     fn pending_product_republishes_only_for_the_same_accepted_receipt() {
-        let lifecycle = RuntimeLifecycle::default();
+        let lifecycle = RuntimeSnapshotStore::default();
         let product = Arc::new(RuntimeSnapshot::new(
             lifecycle.allocate_revision().unwrap(),
             ClashCore::Mihomo,
@@ -1039,7 +1039,7 @@ mod tests {
 
     #[test]
     fn applied_requires_the_matching_promoted_snapshot() {
-        let lifecycle = RuntimeLifecycle::default();
+        let lifecycle = RuntimeSnapshotStore::default();
         let first = Arc::new(RuntimeSnapshot::new(
             lifecycle.allocate_revision().unwrap(),
             ClashCore::Mihomo,

@@ -43,7 +43,7 @@ pub struct RuntimeBuildService {
 
 /// Report the rejected candidate without replacing the last applied runtime.
 pub fn publish_transform_failure(
-    lifecycle: &runtime::RuntimeLifecycle,
+    lifecycle: &runtime::RuntimeSnapshotStore,
     error: &RuntimeBuildError,
     profiles: &chimera_config::profile::Profiles,
     attempt_revision: runtime::RuntimeRevision,
@@ -368,7 +368,7 @@ mod tests {
     use crate::{
         client::{
             core_lifecycle::ports::RuntimePreparationPort, ports::SessionPortResolver,
-            reconciler::preparation::RuntimePreparation, runtime::RuntimeLifecycle,
+            reconciler::preparation::RuntimePreparation, runtime::RuntimeSnapshotStore,
         },
         state::mutation::{ProfileContentLock, ProfileContentReader},
     };
@@ -439,9 +439,8 @@ mod tests {
             .unwrap();
         let reader =
             ProfileContentReader::new(manager.snapshot_handle(), ProfileContentLock::default());
-        let lifecycle = Arc::new(RuntimeLifecycle::default());
+        let lifecycle = RuntimeSnapshotStore::default();
         let session = crate::client::ports::RuntimePreparationSession {
-            revisions: lifecycle.revision_allocator(),
             ports: Arc::new(SessionPortResolver::new(lifecycle)),
         };
         let preparation = RuntimePreparation::from_session(reader, builder.clone(), session);
@@ -509,9 +508,8 @@ mod tests {
             .unwrap();
         let reader =
             ProfileContentReader::new(manager.snapshot_handle(), ProfileContentLock::default());
-        let lifecycle = Arc::new(RuntimeLifecycle::default());
+        let lifecycle = RuntimeSnapshotStore::default();
         let session = crate::client::ports::RuntimePreparationSession {
-            revisions: lifecycle.revision_allocator(),
             ports: Arc::new(SessionPortResolver::new(lifecycle)),
         };
         let preparation = RuntimePreparation::from_session(reader, builder, session);

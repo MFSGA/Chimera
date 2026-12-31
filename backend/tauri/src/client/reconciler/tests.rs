@@ -851,7 +851,7 @@ struct ReceiptProofCore {
 /// The Core accepted a committed revision, but publishing the derived
 /// Applied snapshot failed after the product had been promoted.
 struct PendingProductCore {
-    lifecycle: Arc<crate::client::runtime::RuntimeLifecycle>,
+    lifecycle: crate::client::runtime::RuntimeSnapshotStore,
     confirmed: Mutex<Option<Arc<crate::client::runtime::RuntimeApplyReceipt>>>,
     submissions: AtomicUsize,
     publications: AtomicUsize,
@@ -1657,14 +1657,13 @@ async fn spawn_prepared_client_with_application(
         profiles.clone(),
         crate::state::mutation::ProfileContentLock::default(),
     );
-    let lifecycle = Arc::new(crate::client::runtime::RuntimeLifecycle::default());
+    let lifecycle = crate::client::runtime::RuntimeSnapshotStore::default();
     let gate = Arc::new(CandidateCheck::new(Args {
         application: app_manager.snapshot_handle(),
         clash: clash_manager.snapshot_handle(),
         profile_content: reader.clone(),
         builder: Arc::new(PreparedProfilesBuild),
         session: RuntimePreparationSession {
-            revisions: lifecycle.revision_allocator(),
             ports: Arc::new(SessionPortResolver::new(lifecycle)),
         },
         validator: Arc::new(UnusedPreparedCheck),
@@ -8800,7 +8799,7 @@ async fn explicit_retry_republishes_confirmed_product_without_another_core_apply
     .await
     .unwrap();
     let core = Arc::new(PendingProductCore {
-        lifecycle: Arc::new(crate::client::runtime::RuntimeLifecycle::default()),
+        lifecycle: crate::client::runtime::RuntimeSnapshotStore::default(),
         confirmed: Mutex::new(None),
         submissions: AtomicUsize::new(0),
         publications: AtomicUsize::new(0),
@@ -11739,7 +11738,7 @@ async fn service_startup_submits_one_prepared_core_only_for_ready_owned_service(
             .await
             .unwrap();
     let profile_snapshot = profile_manager.snapshot_handle();
-    let lifecycle = Arc::new(crate::client::runtime::RuntimeLifecycle::default());
+    let lifecycle = crate::client::runtime::RuntimeSnapshotStore::default();
     let gate = Arc::new(CandidateCheck::new(Args {
         application: app_manager.snapshot_handle(),
         clash: clash_manager.snapshot_handle(),
@@ -11749,7 +11748,6 @@ async fn service_startup_submits_one_prepared_core_only_for_ready_owned_service(
         ),
         builder: Arc::new(PreparedLocalBuild),
         session: RuntimePreparationSession {
-            revisions: lifecycle.revision_allocator(),
             ports: Arc::new(SessionPortResolver::new(lifecycle)),
         },
         validator: Arc::new(UnusedPreparedCheck),
@@ -11893,9 +11891,8 @@ async fn service_release_selects_local_before_one_prepared_core_apply() {
             .await
             .unwrap();
     let profile_snapshot = profile_manager.snapshot_handle();
-    let lifecycle = Arc::new(crate::client::runtime::RuntimeLifecycle::default());
+    let lifecycle = crate::client::runtime::RuntimeSnapshotStore::default();
     let session = RuntimePreparationSession {
-        revisions: lifecycle.revision_allocator(),
         ports: Arc::new(SessionPortResolver::new(lifecycle)),
     };
     let gate = Arc::new(CandidateCheck::new(Args {
@@ -12069,7 +12066,7 @@ async fn stable_local_reconcile_uses_one_prepared_core_submission_and_source_fen
             .await
             .unwrap();
     let profile_snapshot = profile_manager.snapshot_handle();
-    let runtime_lifecycle = Arc::new(crate::client::runtime::RuntimeLifecycle::default());
+    let runtime_lifecycle = crate::client::runtime::RuntimeSnapshotStore::default();
     let gate = Arc::new(CandidateCheck::new(Args {
         application: app_manager.snapshot_handle(),
         clash: clash_manager.snapshot_handle(),
@@ -12079,7 +12076,6 @@ async fn stable_local_reconcile_uses_one_prepared_core_submission_and_source_fen
         ),
         builder: Arc::new(PreparedLocalBuild),
         session: RuntimePreparationSession {
-            revisions: runtime_lifecycle.revision_allocator(),
             ports: Arc::new(SessionPortResolver::new(runtime_lifecycle)),
         },
         validator: Arc::new(UnusedPreparedCheck),

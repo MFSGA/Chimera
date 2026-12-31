@@ -30,7 +30,7 @@ use crate::client::{
 use chimera_runtime_values::candidate::CandidateSnapshotId;
 pub struct CandidateContext {
     pub(crate) workflow: Arc<tokio::sync::Mutex<RuntimeReconciler>>,
-    pub(crate) lifecycle: Arc<RuntimeSnapshotStore>,
+    pub(crate) lifecycle: RuntimeSnapshotStore,
 }
 impl CandidateContext {
     pub(super) async fn hold_reportable(
@@ -690,7 +690,8 @@ mod desktop_regression_tests {
     };
     use crate::client::runtime::RuntimeRevisionAllocator;
     use crate::client::{
-        ports::SessionPortResolver, reconciler::ports::RuntimeBuildPort, runtime::RuntimeLifecycle,
+        ports::SessionPortResolver, reconciler::ports::RuntimeBuildPort,
+        runtime::RuntimeSnapshotStore,
     };
     use crate::state::PersistentStateManagerSetup;
     use crate::state::mutation::{ProfileContentLock, ProfileContentReader};
@@ -1315,12 +1316,11 @@ mod desktop_regression_tests {
             .await
             .unwrap();
         let builder = Arc::new(CountingBuildPort::default());
-        let lifecycle = Arc::new(RuntimeLifecycle::default());
+        let lifecycle = RuntimeSnapshotStore::default();
         let preparation = RuntimePreparation::from_session(
             ProfileContentReader::new(manager.snapshot_handle(), ProfileContentLock::default()),
             builder.clone(),
             crate::client::ports::RuntimePreparationSession {
-                revisions: lifecycle.revision_allocator(),
                 ports: Arc::new(SessionPortResolver::new(lifecycle)),
             },
         );
