@@ -869,7 +869,7 @@ mod tests {
         assert!(safe_tp.has_error);
         assert_eq!(safe_tp.revision.unwrap().generation, 5);
 
-        let snapshot = AppUpdateSnapshot {
+        let snapshot = AppUpdateSnapshot { core_compatibility:None,
             revision: 9,
             phase: AppUpdatePhase::Failed,
             release: Some(AppUpdateRelease {

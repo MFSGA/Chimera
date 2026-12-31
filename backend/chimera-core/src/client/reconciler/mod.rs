@@ -2,6 +2,8 @@
 //! Shared policy and serialized execution; the sole reconciler owns state.
 
 pub mod adapters;
+mod upgrade;
+pub(crate) use upgrade::CoreUpgradeGate;
 pub mod plan;
 pub mod profiles;
 

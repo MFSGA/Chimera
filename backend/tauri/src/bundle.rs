@@ -312,6 +312,22 @@ fn decode_path_component(segment: &str, description: &str) -> Result<String> {
     Ok(decoded)
 }
 
+pub fn is_newer_in_feed(
+    feed: ReleaseChannel,
+    channel: ReleaseChannel,
+    local: &semver::Version,
+    remote: &tauri_plugin_updater::RemoteRelease,
+    build_time: jiff::Timestamp,
+) -> bool {
+    chimera_core::client::app_update::policy::is_newer_in_feed(
+        feed,
+        channel,
+        local,
+        &remote.version,
+        build_time,
+        remote.pub_date.map(|date| date.unix_timestamp_nanos()),
+    )
+}
 pub fn is_newer_release(
     channel: ReleaseChannel,
     local: &semver::Version,

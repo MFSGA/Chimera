@@ -50,6 +50,7 @@ pub async fn replace_binary(
             candidate,
             installer,
             versions,
+            ..
         } = managed.as_ref();
         use crate::actor_v2::endpoint::{CheckSubmission, CheckSupport, ExecutionHost};
         use chimera_contracts::core_compat::BlockReason;

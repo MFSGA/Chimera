@@ -339,6 +339,22 @@ fn main_window_geometry(state: &PersistentState, metadata: &BundleMetadata) -> O
         .cloned()
 }
 
+use chimera_config::state::AppUpdateCheckState;
+#[async_trait::async_trait]
+impl super::app_update::CheckStore for SessionStateClient {
+    fn load(&self) -> AppUpdateCheckState {
+        self.get_typed().app_update
+    }
+
+    async fn save(&self, check: AppUpdateCheckState) -> anyhow::Result<()> {
+        self.patch(PersistentStatePatch {
+            app_update: Some(check),
+            ..PersistentStatePatch::default()
+        })
+        .await?;
+        Ok(())
+    }
+}
 impl Drop for SessionStateClientInner {
     fn drop(&mut self) {
         match self {
@@ -515,6 +531,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session-state.yaml");
         let persisted = PersistentState {
+            app_update: Default::default(),
             detached_sections: Default::default(),
             window_state: BTreeMap::from([(
                 WindowLabel("main".into()),
@@ -531,6 +548,7 @@ mod tests {
         std::fs::write(&path, serde_yaml::to_string(&persisted).unwrap()).unwrap();
 
         let legacy = PersistentState {
+            app_update: Default::default(),
             detached_sections: Default::default(),
             window_state: BTreeMap::from([(
                 WindowLabel("main".into()),
@@ -572,6 +590,7 @@ mod tests {
         let invalid = b"window_state: [invalid";
         std::fs::write(&path, invalid).unwrap();
         let legacy = PersistentState {
+            app_update: Default::default(),
             detached_sections: Default::default(),
             window_state: BTreeMap::from([(
                 WindowLabel("main".into()),
@@ -649,6 +668,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("session-state.yaml");
         let legacy = PersistentState {
+            app_update: Default::default(),
             detached_sections: Default::default(),
             window_state: BTreeMap::from([(
                 WindowLabel("main".into()),

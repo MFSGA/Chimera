@@ -47,6 +47,28 @@ pub struct NoticeFact {
     pub detail: Option<DiagnosticCode>,
 }
 
+impl NoticeFact {
+    pub(super) fn new(
+        key: NoticeKey,
+        source: ActivitySource,
+        severity: Severity,
+        message: ActivityMessage,
+        actions: Vec<ActivityAction>,
+    ) -> Self {
+        Self {
+            key,
+            source,
+            severity,
+            message,
+            actions,
+            count: 1,
+            busy: false,
+            silent: false,
+            task_id: None,
+            detail: None,
+        }
+    }
+}
 /// One producer may settle a task and its associated notice in the same transaction.
 pub enum Fact {
     Active(NoticeFact),

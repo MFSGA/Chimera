@@ -1,19 +1,26 @@
 //! Tauri updater, proxy, event, installer, and release-notes HTTP boundaries for
 //! application updates.
 
+mod declaration;
+
 use std::{future::Future, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, Result, anyhow};
 use async_trait::async_trait;
-use chimera_config::application::UpdateSource;
-use chimera_contracts::bundle_metadata::BundleMetadata;
-use chimera_contracts::net::{SelfProxyPortSource, SystemProxySource};
-use chimera_core::client::app_update::{
-    AppUpdateBackend, AppUpdateDownloadProgress, AppUpdateRelease, AppUpdateSettings,
-    PreparedAppUpdate, VerifiedAppUpdate,
-};
+use chimera_runtime_values::app_update::AppUpdateRelease;
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio_util::sync::CancellationToken;
+
+use chimera_config::application::UpdateSource;
+use chimera_contracts::{
+    bundle_metadata::BundleMetadata,
+    core_compat::BlockReason,
+    net::{SelfProxyPortSource, SystemProxySource},
+};
+use chimera_core::client::app_update::{
+    AppUpdateBackend, AppUpdateDownloadProgress, AppUpdateSettings, PreparedAppUpdate,
+    VerifiedAppUpdate, policy,
+};
 
 struct DownloadCandidates(Vec<(UpdateSource, Update)>);
 
@@ -50,51 +57,77 @@ impl AppUpdateBackend for TauriAppUpdateBackend {
         let check = async {
             let channel = settings.channel;
             let local = semver::Version::parse(self.bundle_metadata.app_version)?;
-            let build_time = time::OffsetDateTime::parse(
-                self.bundle_metadata.build_date,
-                &time::format_description::well_known::Rfc3339,
-            )?;
-            let mut builder = self
-                .app
-                .updater_builder()
-                .endpoints(
-                    crate::bundle::update_endpoints(channel, &self.bundle_metadata)
-                        .into_iter()
-                        .map(|endpoint| endpoint.parse())
-                        .collect::<std::result::Result<Vec<_>, _>>()?,
-                )?
-                .timeout(Duration::from_secs(30))
-                .configure_client(|client| {
-                    client
-                        .connect_timeout(Duration::from_secs(15))
-                        .read_timeout(Duration::from_secs(60))
-                })
-                .version_comparator(move |_, remote| {
-                    crate::bundle::is_newer_release(channel, &local, &remote, build_time)
-                })
-                .on_before_exit({
-                    let app = self.app.clone();
-                    move || {
-                        crate::log_err!(crate::utils::exit::shutdown_before_exit_blocking(&app));
-                        app.cleanup_before_exit();
-                    }
-                });
-            if let Some(port) = self.proxy_port.mixed_port() {
-                builder = builder.proxy(format!("http://127.0.0.1:{port}").parse()?);
+            let build_time = self.bundle_metadata.build_date.parse::<jiff::Timestamp>()?;
+            let installed = self.bundle_metadata.release_channel;
+            let mut offered = None;
+            for feed in policy::update_feeds(installed, channel) {
+                let local = local.clone();
+                let mut builder = self
+                    .app
+                    .updater_builder()
+                    .endpoints(
+                        crate::bundle::update_endpoints(feed, &self.bundle_metadata)
+                            .into_iter()
+                            .map(|endpoint| endpoint.parse())
+                            .collect::<std::result::Result<Vec<_>, _>>()?,
+                    )?
+                    .timeout(Duration::from_secs(30))
+                    .configure_client(|client| {
+                        client
+                            .connect_timeout(Duration::from_secs(15))
+                            .read_timeout(Duration::from_secs(60))
+                    })
+                    .version_comparator(move |_, remote| {
+                        crate::bundle::is_newer_in_feed(feed, channel, &local, &remote, build_time)
+                    })
+                    .on_before_exit({
+                        let app = self.app.clone();
+                        move || {
+                            crate::utils::exit::shutdown_before_exit_blocking(&app);
+                            app.cleanup_before_exit();
+                        }
+                    });
+                if let Some(port) = self.proxy_port.mixed_port() {
+                    builder = builder.proxy(chimera_net::policy::get_self_proxy(port).parse()?);
+                }
+                if let Ok(Some(proxy)) = self.system_proxy.system_proxy() {
+                    builder = builder.proxy(proxy.parse().context("invalid system proxy")?);
+                }
+                offered = builder.build()?.check().await?;
+                if offered.is_some() {
+                    break;
+                }
             }
-            if let Ok(Some(proxy)) = self.system_proxy.system_proxy() {
-                builder = builder.proxy(proxy.parse().context("invalid system proxy")?);
-            }
-            let Some(mut update) = builder.build()?.check().await? else {
+            let Some(mut update) = offered else {
                 return Ok(None);
             };
             // The check has a total deadline; package downloads only have connection
             // and stalled-read deadlines, so a large, steadily downloading package
             // is not interrupted by the check's short timeout.
             update.timeout = None;
+            let config = self.app.config();
+            let key = config
+                .plugins
+                .0
+                .get("updater")
+                .and_then(|value| value["pubkey"].as_str())
+                .context(BlockReason::InvalidPolicy)?;
+            let declaration = declaration::verify(
+                &update.raw_json["platforms"][&update.target]["core_compat"],
+                key,
+                &update.version,
+                channel,
+                &update.target,
+            )
+            .context(BlockReason::InvalidPolicy)?;
             let identity = format!(
-                "{:?}|{}|{}|{}|{:?}",
-                channel, update.target, update.version, update.signature, update.date,
+                "{:?}|{}|{}|{}|{:?}|{}",
+                channel,
+                update.target,
+                update.version,
+                update.signature,
+                update.date,
+                String::from(declaration.declaration_sha256),
             );
             let candidates = crate::bundle::update_download_urls(
                 &update.download_url,
@@ -111,6 +144,7 @@ impl AppUpdateBackend for TauriAppUpdateBackend {
             .collect::<Vec<_>>();
             Ok(Some(PreparedAppUpdate {
                 identity,
+                declaration,
                 release: AppUpdateRelease {
                     version: update.version,
                     date: update.date.map(|date| {
@@ -139,12 +173,13 @@ impl AppUpdateBackend for TauriAppUpdateBackend {
             .context
             .downcast_ref::<DownloadCandidates>()
             .context("application update has no platform download context")?;
+        let declaration = &update.declaration;
         let (source, bytes) = download_first(&candidates.0, &cancellation, |source, candidate| {
             let progress = progress.clone();
             async move {
                 progress(AppUpdateDownloadProgress::Attempt { source });
                 let mut downloaded = 0;
-                candidate
+                let bytes = candidate
                     .download(
                         |chunk, total| {
                             downloaded += chunk as u64;
@@ -152,7 +187,9 @@ impl AppUpdateBackend for TauriAppUpdateBackend {
                         },
                         || progress(AppUpdateDownloadProgress::Verifying),
                     )
-                    .await
+                    .await?;
+                declaration.verify_package(&bytes)?;
+                Ok::<_, anyhow::Error>(bytes)
             }
         })
         .await?;
@@ -167,6 +204,7 @@ impl AppUpdateBackend for TauriAppUpdateBackend {
             .context
             .downcast_ref::<DownloadCandidates>()
             .context("application update has no platform installer context")?;
+        update.declaration.verify_package(&package.bytes)?;
         let installer = candidates
             .0
             .iter()

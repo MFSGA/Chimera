@@ -1,13 +1,22 @@
 //! Backend-owned application update state and task lifecycle.
 
-use chimera_contracts::{bundle_metadata::BundleMetadata, net::SelfProxyPortSource};
+use chimera_contracts::{
+    bundle_metadata::BundleMetadata, core_compat::BlockReason, net::SelfProxyPortSource,
+};
 
 use std::{any::Any, sync::Arc};
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
-use chimera_config::application::{ReleaseChannel, UpdateSource};
+use chimera_config::{
+    application::{ReleaseChannel, UpdateSource},
+    state::{AppUpdateCheckState, AppUpdateOfferHint},
+};
+use chimera_runtime_values::activity::TaskStep;
+pub use chimera_runtime_values::app_update::{AppUpdatePhase, AppUpdateRelease, AppUpdateSnapshot};
+use jiff::Timestamp;
 use ractor::{Actor, ActorProcessingErr, ActorRef, RpcReplyPort, SupervisionEvent};
+use tokio::{sync::watch, time::Instant};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 #[derive(Debug, snafu::Snafu)]
@@ -15,8 +24,6 @@ pub enum Error {
     #[snafu(display("failed to spawn actor"))]
     SpawnActor { source: ractor::SpawnErr },
 }
-
-pub use chimera_runtime_values::app_update::{AppUpdatePhase, AppUpdateRelease, AppUpdateSnapshot};
 
 #[derive(Debug, Clone)]
 pub struct AppUpdateSettings {
@@ -31,6 +38,7 @@ pub struct AppUpdateSettings {
 #[derive(Clone)]
 pub struct PreparedAppUpdate {
     pub release: AppUpdateRelease,
+    pub declaration: UpdateDeclaration,
     /// Includes version, target, build identity, and signature for deduplication.
     pub identity: String,
     pub context: Arc<dyn Any + Send + Sync>,
@@ -80,9 +88,14 @@ pub trait AppUpdateEventSink: Send + Sync + 'static {
     fn publish(&self, snapshot: AppUpdateSnapshot);
 }
 
+mod declaration;
+pub use declaration::UpdateDeclaration;
 pub mod changelog;
 pub mod endpoints;
+pub mod policy;
 mod progress;
+
+use super::activity::{ActivityReporter, UpdateRun};
 
 use progress::{ProgressSample, ProgressSampler, SAMPLE_INTERVAL};
 
@@ -114,10 +127,32 @@ impl AppUpdateBackend for UnavailableAppUpdateBackend {
     }
 }
 
+/// Device-local check history. Saving a check must preserve unrelated session data.
+#[async_trait]
+pub trait CheckStore: Send + Sync {
+    fn load(&self) -> AppUpdateCheckState;
+    async fn save(&self, check: AppUpdateCheckState) -> Result<()>;
+}
+
+#[async_trait]
+pub trait UpgradeGate: Send + Sync {
+    /// A successful reservation is held only through installer handoff.
+    async fn admit(
+        &self,
+        policy: &chimera_contracts::core_compat::CorePolicy,
+    ) -> Result<tokio::sync::OwnedRwLockWriteGuard<()>, BlockReason>;
+}
+
 #[derive(Clone)]
 pub struct AppUpdateArgs {
+    pub gate: Arc<dyn UpgradeGate>,
+    pub clock: Arc<dyn Fn() -> Timestamp + Send + Sync>,
+    pub jitter: fn() -> u32,
+    pub check_store: Arc<dyn CheckStore>,
+    pub schedule_auto_checks: bool,
     pub backend: Arc<dyn AppUpdateBackend>,
     pub events: Arc<dyn AppUpdateEventSink>,
+    pub activity: Option<ActivityReporter>,
     pub settings: AppUpdateSettings,
     pub supported: bool,
     pub endpoints: Vec<String>,
@@ -137,6 +172,7 @@ enum OperationMessage {
     Install(
         PreparedAppUpdate,
         VerifiedAppUpdate,
+        tokio::sync::OwnedRwLockWriteGuard<()>,
         RpcReplyPort<OperationResult>,
     ),
 }
@@ -228,7 +264,7 @@ impl Actor for OperationActor {
                 };
                 let _ = reply.send(OperationResult::Downloaded(result));
             }
-            OperationMessage::Install(update, package, reply) => {
+            OperationMessage::Install(update, package, _lease, reply) => {
                 let result = state.backend.install(update, package).await;
                 let _ = reply.send(OperationResult::Installed(result));
             }
@@ -239,11 +275,11 @@ impl Actor for OperationActor {
 
 enum Message {
     Get(RpcReplyPort<Result<AppUpdateSnapshot>>),
+    RecheckCore,
+    Target(RpcReplyPort<Option<chimera_contracts::core_compat::CorePolicy>>),
     Configure(AppUpdateSettings),
-    Check {
-        automatic: bool,
-        reply: Option<RpcReplyPort<Result<AppUpdateSnapshot>>>,
-    },
+    Check(RpcReplyPort<Result<AppUpdateSnapshot>>),
+    AutoCheckDue(Timestamp),
     OperationFinished(u64, OperationResult),
     OperationPanicked(u64),
     OperationFailed(u64, ActorProcessingErr),
@@ -254,7 +290,8 @@ enum Message {
         automatic: bool,
         reply: Option<RpcReplyPort<Result<AppUpdateSnapshot>>>,
     },
-    Cancel(RpcReplyPort<Result<AppUpdateSnapshot>>),
+    Cancel(Option<u64>, RpcReplyPort<Result<AppUpdateSnapshot>>),
+    Retry(u64, RpcReplyPort<Result<AppUpdateSnapshot>>),
     Install(RpcReplyPort<Result<AppUpdateSnapshot>>),
     Discard(RpcReplyPort<Result<AppUpdateSnapshot>>),
 }
@@ -264,6 +301,8 @@ struct Operation {
     cancellation: CancellationToken,
     child: ActorRef<OperationMessage>,
     monitor: Option<tokio::task::JoinHandle<()>>,
+    /// Only a background check can be promoted. Downloads and installs stay exclusive.
+    automatic: bool,
     installing: bool,
     install_after_download: bool,
     settings_revision: u64,
@@ -313,17 +352,159 @@ struct State {
     package: Option<VerifiedAppUpdate>,
     operation: Option<Operation>,
     next_id: u64,
+    activity_run: Option<UpdateRun>,
     cancelled_release: Option<String>,
-    pending_auto_check: bool,
+    // Keep the most recent success per channel for rapid switches back and forth.
+    successes: Vec<(ReleaseChannel, Timestamp)>,
+    failures: u8,
+    next_due: Timestamp,
+    timer: watch::Sender<Option<Timestamp>>,
+}
+
+impl State {
+    fn schedule(&mut self, switched: bool) {
+        let channel = self.settings.channel;
+        let last = self
+            .successes
+            .iter()
+            .find(|(checked, _)| *checked == channel)
+            .map(|(_, at)| *at);
+        self.next_due = policy::next_check(
+            (self.args.clock)(),
+            channel,
+            last,
+            switched,
+            (self.args.jitter)(),
+        );
+    }
+
+    fn arm_timer(&self) {
+        let enabled = self.args.schedule_auto_checks
+            && self.snapshot.supported
+            && self.settings.auto_check
+            && self.operation.is_none()
+            && self.snapshot.phase != AppUpdatePhase::Ready;
+        let due = enabled.then_some(self.next_due);
+        self.timer.send_if_modified(|current| {
+            if *current == due {
+                return false;
+            }
+            *current = due;
+            true
+        });
+    }
+
+    async fn record_success(&mut self, now: Timestamp, offer: Option<&PreparedAppUpdate>) {
+        let channel = self.settings.channel;
+        self.successes.retain(|(checked, _)| *checked != channel);
+        self.successes.push((channel, now));
+        self.failures = 0;
+        self.schedule(false);
+        let check = AppUpdateCheckState {
+            checked_channel: Some(channel),
+            last_successful_check_at: Some(now.to_string()),
+            offer_hint: offer.map(|offer| AppUpdateOfferHint {
+                sources: self.settings.sources.clone(),
+                version: offer.release.version.clone(),
+                published_at: offer.release.date.clone(),
+            }),
+        };
+        if let Err(error) = self.args.check_store.save(check).await {
+            tracing::warn!(%error, "could not persist application update check");
+        }
+    }
+}
+
+/// Replacing the deadline interrupts the current wait. After firing, wait for the
+/// owner's next decision, even if a check takes several heartbeats to complete.
+async fn run_timer(
+    actor: ActorRef<Message>,
+    mut timer: watch::Receiver<Option<Timestamp>>,
+    clock: Arc<dyn Fn() -> Timestamp + Send + Sync>,
+    jitter: fn() -> u32,
+) {
+    loop {
+        let deadline = *timer.borrow_and_update();
+        if let Some(due) = deadline {
+            tokio::select! {
+                changed = timer.changed() => match changed {
+                    Ok(()) => continue,
+                    Err(_) => break,
+                },
+                () = wait_until(due, &*clock, jitter) => {
+                    if actor.cast(Message::AutoCheckDue(due)).is_err() { break; }
+                }
+            }
+        }
+        if timer.changed().await.is_err() {
+            break;
+        }
+    }
+}
+
+async fn wait_until(
+    mut due: Timestamp,
+    clock: &(dyn Fn() -> Timestamp + Sync),
+    jitter: fn() -> u32,
+) {
+    loop {
+        let before = clock();
+        if before >= due {
+            return;
+        }
+        let remaining = due.duration_since(before).unsigned_abs();
+        let sleep = remaining.min(policy::HEARTBEAT);
+        let started = Instant::now();
+        tokio::time::sleep(sleep).await;
+        let now = clock();
+        if now >= due
+            && policy::resumed(
+                now.duration_since(before).unsigned_abs(),
+                started.elapsed(),
+                sleep,
+            )
+        {
+            due = now + policy::startup_delay(jitter());
+        }
+    }
+}
+
+enum DownloadIntent {
+    Automatic,
+    DownloadAndInstall,
+    RetryDownload,
 }
 
 struct AppUpdateActor;
 
 impl AppUpdateActor {
     fn update_snapshot(state: &mut State, change: impl FnOnce(&mut AppUpdateSnapshot)) {
+        let previous = state.snapshot.core_compatibility;
         change(&mut state.snapshot);
+        if let Some(reason) = state.snapshot.core_compatibility
+            && previous != Some(reason)
+            && state.activity_run.as_ref().is_none_or(UpdateRun::finished)
+        {
+            state.next_id = state.next_id.saturating_add(1);
+            state.activity_run = Some(UpdateRun::new(
+                state.next_id,
+                TaskStep::Checking,
+                false,
+                false,
+            ));
+        }
+        if previous.is_some() && state.snapshot.core_compatibility.is_none() {
+            UpdateRun::resolve_block(state.args.activity.as_ref());
+        }
         state.snapshot.revision = state.snapshot.revision.saturating_add(1);
         state.args.events.publish(state.snapshot.clone());
+        if let Some(run) = &mut state.activity_run {
+            run.publish(
+                state.args.activity.as_ref(),
+                &state.snapshot,
+                state.operation.is_some(),
+            );
+        }
     }
 
     fn set_phase(state: &mut State, phase: AppUpdatePhase) {
@@ -378,9 +559,22 @@ impl AppUpdateActor {
             }
             return Ok(());
         }
-        if state.operation.is_some() {
+        if let Some(operation) = &mut state.operation {
             if let Some(reply) = reply {
-                let _ = reply.send(Err(anyhow!("application update operation is busy")));
+                if operation.automatic && operation.settings_revision == state.settings_revision {
+                    operation.automatic = false;
+                    state.activity_run = Some(UpdateRun::new(
+                        operation.id,
+                        TaskStep::Checking,
+                        false,
+                        false,
+                    ));
+                    state.cancelled_release = None;
+                    Self::set_phase(state, AppUpdatePhase::Checking);
+                    let _ = reply.send(Ok(state.snapshot.clone()));
+                } else {
+                    let _ = reply.send(Err(anyhow!("application update operation is busy")));
+                }
             }
             return Ok(());
         }
@@ -407,23 +601,83 @@ impl AppUpdateActor {
             cancellation,
             child,
             monitor: Some(monitor),
+            automatic,
             installing: false,
             install_after_download: false,
             settings_revision: state.settings_revision,
         });
-        Self::set_phase(state, AppUpdatePhase::Checking);
+        if !automatic {
+            state.activity_run = Some(UpdateRun::new(id, TaskStep::Checking, false, false));
+            Self::set_phase(state, AppUpdatePhase::Checking);
+        }
         if let Some(reply) = reply {
             let _ = reply.send(Ok(state.snapshot.clone()));
         }
         Ok(())
     }
 
+    // Reconcile a retained offer without a feed request or automatic install.
+    async fn recheck_core(state: &mut State, offline: Option<String>) {
+        if state.operation.is_some() || state.args.shutdown.is_cancelled() {
+            return;
+        }
+        let Some(offer) = &state.offer else { return };
+        let blocked = state.args.gate.admit(&offer.declaration.policy).await.err();
+        if offline.is_none() && blocked == state.snapshot.core_compatibility {
+            return;
+        }
+        if blocked.is_some() {
+            state.cancelled_release = Some(offer.identity.clone());
+        }
+        let ready = state.package.is_some();
+        let now = (state.args.clock)();
+        Self::update_snapshot(state, |snapshot| {
+            snapshot.core_compatibility = blocked;
+            snapshot.phase = if blocked.is_some() {
+                AppUpdatePhase::Failed
+            } else if ready {
+                AppUpdatePhase::Ready
+            } else {
+                AppUpdatePhase::Available
+            };
+            if offline.is_some() {
+                snapshot.last_checked_at = Some(now.to_string());
+            }
+            snapshot.error = blocked.map(|reason| reason.to_string()).or(offline);
+        });
+    }
+
+    async fn reserve(
+        state: &mut State,
+        offer: &PreparedAppUpdate,
+    ) -> Option<tokio::sync::OwnedRwLockWriteGuard<()>> {
+        match state.args.gate.admit(&offer.declaration.policy).await {
+            Ok(lease) => {
+                if state.snapshot.core_compatibility.is_some() {
+                    Self::update_snapshot(state, |snapshot| snapshot.core_compatibility = None);
+                }
+                Some(lease)
+            }
+            Err(reason) => {
+                state.cancelled_release = Some(offer.identity.clone());
+                Self::update_snapshot(state, |snapshot| {
+                    snapshot.core_compatibility = Some(reason);
+                    snapshot.phase = AppUpdatePhase::Failed;
+                    snapshot.error = Some(reason.to_string());
+                });
+                None
+            }
+        }
+    }
+
     async fn start_download(
         myself: ActorRef<Message>,
         state: &mut State,
-        automatic: bool,
+        intent: DownloadIntent,
         reply: Option<RpcReplyPort<Result<AppUpdateSnapshot>>>,
     ) -> Result<(), ActorProcessingErr> {
+        let automatic = matches!(intent, DownloadIntent::Automatic);
+        let install_after_download = matches!(intent, DownloadIntent::DownloadAndInstall);
         if !state.snapshot.supported || state.args.shutdown.is_cancelled() {
             if let Some(reply) = reply {
                 let _ = reply.send(Err(anyhow!(
@@ -444,8 +698,14 @@ impl AppUpdateActor {
             }
             return Ok(());
         };
+        if Self::reserve(state, &offer).await.is_none() {
+            if let Some(reply) = reply {
+                let _ = reply.send(Ok(state.snapshot.clone()));
+            }
+            return Ok(());
+        }
         if let Some(package) = state.package.clone() {
-            if !automatic {
+            if install_after_download {
                 Self::start_install(myself, state, offer, package).await?;
             }
             if let Some(reply) = reply {
@@ -480,10 +740,17 @@ impl AppUpdateActor {
             cancellation,
             child,
             monitor: Some(monitor),
+            automatic: false,
             installing: false,
-            install_after_download: !automatic,
+            install_after_download,
             settings_revision: state.settings_revision,
         });
+        state.activity_run = Some(UpdateRun::new(
+            id,
+            TaskStep::Downloading,
+            automatic,
+            install_after_download,
+        ));
         Self::update_snapshot(state, |snapshot| {
             snapshot.phase = AppUpdatePhase::Downloading;
             snapshot.downloaded = 0;
@@ -503,6 +770,9 @@ impl AppUpdateActor {
         offer: PreparedAppUpdate,
         package: VerifiedAppUpdate,
     ) -> Result<(), ActorProcessingErr> {
+        let Some(lease) = Self::reserve(state, &offer).await else {
+            return Ok(());
+        };
         let id = state.next_id.saturating_add(1);
         state.next_id = id;
         let cancellation = state.args.shutdown.child_token();
@@ -513,7 +783,7 @@ impl AppUpdateActor {
             child.clone(),
             child_task,
             myself.clone(),
-            move |reply| OperationMessage::Install(offer, package, reply),
+            move |reply| OperationMessage::Install(offer, package, lease, reply),
             |error| OperationResult::Installed(Err(error)),
         ));
         state.operation = Some(Operation {
@@ -521,10 +791,18 @@ impl AppUpdateActor {
             cancellation,
             child,
             monitor: Some(monitor),
+            automatic: false,
             installing: true,
             install_after_download: false,
             settings_revision: state.settings_revision,
         });
+        if !state
+            .activity_run
+            .as_ref()
+            .is_some_and(UpdateRun::continues_install)
+        {
+            state.activity_run = Some(UpdateRun::new(id, TaskStep::Installing, false, false));
+        }
         Self::set_phase(state, AppUpdatePhase::Installing);
         Ok(())
     }
@@ -541,8 +819,20 @@ impl Actor for AppUpdateActor {
         args: AppUpdateArgs,
     ) -> Result<State, ActorProcessingErr> {
         let settings = args.settings.clone();
-        let state = State {
+        let saved = args.check_store.load();
+        let last = saved
+            .last_successful_check_at
+            .as_deref()
+            .and_then(|value| value.parse::<Timestamp>().ok())
+            .filter(|&at| at <= (args.clock)());
+        let recheck = policy::should_recheck_offer(&saved, &settings, &args.bundle_metadata);
+        let (timer, receiver) = watch::channel(None);
+        if args.schedule_auto_checks && args.supported {
+            tokio::spawn(run_timer(myself, receiver, args.clock.clone(), args.jitter));
+        }
+        let mut state = State {
             snapshot: AppUpdateSnapshot {
+                core_compatibility: None,
                 revision: 0,
                 phase: AppUpdatePhase::Idle,
                 release: None,
@@ -551,7 +841,7 @@ impl Actor for AppUpdateActor {
                 speed: 0.0,
                 source: None,
                 error: None,
-                last_checked_at: None,
+                last_checked_at: last.map(|at| at.to_string()),
                 supported: args.supported,
                 endpoints: args.endpoints.clone(),
             },
@@ -562,16 +852,20 @@ impl Actor for AppUpdateActor {
             package: None,
             operation: None,
             next_id: 0,
+            activity_run: None,
             cancelled_release: None,
-            pending_auto_check: false,
+            successes: saved.checked_channel.zip(last).into_iter().collect(),
+            failures: 0,
+            next_due: Timestamp::UNIX_EPOCH,
+            timer,
         };
-        state.args.events.publish(state.snapshot.clone());
-        if state.settings.auto_check {
-            let _ = myself.cast(Message::Check {
-                automatic: true,
-                reply: None,
-            });
+        if recheck {
+            state.next_due = (state.args.clock)() + policy::startup_delay((state.args.jitter)());
+        } else {
+            state.schedule(false);
         }
+        state.arm_timer();
+        state.args.events.publish(state.snapshot.clone());
         Ok(state)
     }
 
@@ -582,6 +876,15 @@ impl Actor for AppUpdateActor {
         state: &mut State,
     ) -> Result<(), ActorProcessingErr> {
         match message {
+            Message::RecheckCore => Self::recheck_core(state, None).await,
+            Message::Target(reply) => {
+                let _ = reply.send(
+                    state
+                        .offer
+                        .as_ref()
+                        .map(|offer| offer.declaration.policy.clone()),
+                );
+            }
             Message::Get(reply) => {
                 let _ = reply.send(Ok(state.snapshot.clone()));
             }
@@ -594,7 +897,8 @@ impl Actor for AppUpdateActor {
                 if !changed {
                     return Ok(());
                 }
-                let auto_check = settings.auto_check;
+                let enabled = !state.settings.auto_check && settings.auto_check;
+                let download_enabled = !state.settings.auto_download && settings.auto_download;
                 let installing = state
                     .operation
                     .as_ref()
@@ -603,6 +907,10 @@ impl Actor for AppUpdateActor {
                 let channel = state.settings.channel;
                 if identity_changed && !installing {
                     state.settings_revision = state.settings_revision.saturating_add(1);
+                    state.failures = 0;
+                    state.schedule(true);
+                } else if enabled {
+                    state.schedule(false);
                 }
                 let endpoints = endpoints::update_endpoints_for_target(
                     channel,
@@ -616,6 +924,7 @@ impl Actor for AppUpdateActor {
                     state.offer = None;
                     state.package = None;
                     Self::update_snapshot(state, |snapshot| {
+                        snapshot.core_compatibility = None;
                         snapshot.release = None;
                         snapshot.source = None;
                         snapshot.downloaded = 0;
@@ -627,17 +936,24 @@ impl Actor for AppUpdateActor {
                     });
                     if let Some(operation) = state.operation.as_ref() {
                         operation.cancellation.cancel();
-                        state.pending_auto_check = auto_check;
                         Self::set_phase(state, AppUpdatePhase::Cancelling);
-                    } else if auto_check {
-                        Self::start_check(myself.clone(), state, true, None).await?;
                     }
-                } else if auto_check && state.operation.is_none() {
-                    Self::start_check(myself.clone(), state, true, None).await?;
+                } else if download_enabled
+                    && state.settings.auto_check
+                    && state.snapshot.phase == AppUpdatePhase::Available
+                    && state.operation.is_none()
+                {
+                    Self::start_download(myself.clone(), state, DownloadIntent::Automatic, None)
+                        .await?;
                 }
             }
-            Message::Check { automatic, reply } => {
-                Self::start_check(myself.clone(), state, automatic, reply).await?;
+            Message::Check(reply) => {
+                Self::start_check(myself.clone(), state, false, Some(reply)).await?;
+            }
+            Message::AutoCheckDue(due) => {
+                if *state.timer.borrow() == Some(due) {
+                    Self::start_check(myself.clone(), state, true, None).await?;
+                }
             }
             Message::OperationFinished(id, result) => {
                 let Some(operation) = state.operation.as_ref() else {
@@ -646,6 +962,7 @@ impl Actor for AppUpdateActor {
                 if operation.id != id {
                     return Ok(());
                 }
+                let automatic = operation.automatic;
                 let stale = operation.settings_revision != state.settings_revision;
                 let cancelled = operation.cancellation.is_cancelled();
                 let installing = operation.installing;
@@ -656,14 +973,53 @@ impl Actor for AppUpdateActor {
                         if stale {
                             Self::set_phase(state, AppUpdatePhase::Idle);
                         } else {
-                            match result {
+                            let now = (state.args.clock)();
+                            if let Ok(offer) = &result {
+                                state.record_success(now, offer.as_ref()).await;
+                            }
+                            let blocked = match &result {
                                 Ok(Some(offer)) => {
+                                    state.args.gate.admit(&offer.declaration.policy).await.err()
+                                }
+                                _ => None,
+                            };
+                            match result {
+                                Ok(Some(offer))
+                                    if blocked.is_none()
+                                        && automatic
+                                        && (state.snapshot.phase == AppUpdatePhase::Cancelled
+                                            || (state.snapshot.phase
+                                                == AppUpdatePhase::Available
+                                                && !state.settings.auto_download))
+                                        && state
+                                            .offer
+                                            .as_ref()
+                                            .is_some_and(|old| old.identity == offer.identity) =>
+                                {
+                                    Self::update_snapshot(state, |snapshot| {
+                                        snapshot.last_checked_at = Some(now.to_string());
+                                    });
+                                }
+                                Ok(Some(offer)) => {
+                                    // Report background checks only once there is a result. Failed
+                                    // probes must not leave a running task in the activity center.
+                                    if automatic {
+                                        state.activity_run = Some(UpdateRun::new(
+                                            id,
+                                            TaskStep::Checking,
+                                            true,
+                                            false,
+                                        ));
+                                    }
                                     let same_release =
                                         state.offer.as_ref().is_some_and(|previous| {
                                             previous.identity == offer.identity
                                         });
                                     if !same_release {
                                         state.package = None;
+                                    }
+                                    if blocked.is_some() {
+                                        state.cancelled_release = Some(offer.identity.clone());
                                     }
                                     let release = offer.release.clone();
                                     state.offer = Some(offer);
@@ -672,8 +1028,11 @@ impl Actor for AppUpdateActor {
                                         state.package.as_ref().map(|p| p.bytes.len() as u64);
                                     let package_source = state.package.as_ref().map(|p| p.source);
                                     Self::update_snapshot(state, |snapshot| {
+                                        snapshot.core_compatibility = blocked;
                                         snapshot.release = Some(release);
-                                        snapshot.phase = if package_ready {
+                                        snapshot.phase = if blocked.is_some() {
+                                            AppUpdatePhase::Failed
+                                        } else if package_ready {
                                             AppUpdatePhase::Ready
                                         } else {
                                             AppUpdatePhase::Available
@@ -681,10 +1040,11 @@ impl Actor for AppUpdateActor {
                                         snapshot.downloaded = package_size.unwrap_or(0);
                                         snapshot.total = package_size;
                                         snapshot.source = package_source;
-                                        snapshot.error = None;
-                                        snapshot.last_checked_at = Some(now_rfc3339());
+                                        snapshot.error = blocked.map(|reason| reason.to_string());
+                                        snapshot.last_checked_at = Some(now.to_string());
                                     });
-                                    if state.settings.auto_download
+                                    if blocked.is_none()
+                                        && state.settings.auto_download
                                         && state.settings.auto_check
                                         && state.cancelled_release.as_deref()
                                             != state
@@ -693,14 +1053,28 @@ impl Actor for AppUpdateActor {
                                                 .map(|offer| offer.identity.as_str())
                                         && state.package.is_none()
                                     {
-                                        Self::start_download(myself.clone(), state, true, None)
-                                            .await?;
+                                        Self::start_download(
+                                            myself.clone(),
+                                            state,
+                                            DownloadIntent::Automatic,
+                                            None,
+                                        )
+                                        .await?;
                                     }
                                 }
                                 Ok(None) => {
+                                    if automatic {
+                                        state.activity_run = Some(UpdateRun::new(
+                                            id,
+                                            TaskStep::Checking,
+                                            true,
+                                            false,
+                                        ));
+                                    }
                                     state.offer = None;
                                     state.package = None;
                                     Self::update_snapshot(state, |snapshot| {
+                                        snapshot.core_compatibility = None;
                                         snapshot.release = None;
                                         snapshot.phase = AppUpdatePhase::UpToDate;
                                         snapshot.downloaded = 0;
@@ -708,36 +1082,61 @@ impl Actor for AppUpdateActor {
                                         snapshot.speed = 0.0;
                                         snapshot.source = None;
                                         snapshot.error = None;
-                                        snapshot.last_checked_at = Some(now_rfc3339());
+                                        snapshot.last_checked_at = Some(now.to_string());
                                     });
                                 }
+                                Err(error)
+                                    if error.downcast_ref::<BlockReason>()
+                                        == Some(&BlockReason::InvalidPolicy) =>
+                                {
+                                    // A malformed newer offer revokes any previously cached package.
+                                    state.offer = None;
+                                    state.package = None;
+                                    state.schedule(false);
+                                    Self::update_snapshot(state, |snapshot| {
+                                        snapshot.release = None;
+                                        snapshot.phase = AppUpdatePhase::Failed;
+                                        snapshot.core_compatibility =
+                                            Some(BlockReason::InvalidPolicy);
+                                        snapshot.source = None;
+                                        snapshot.downloaded = 0;
+                                        snapshot.total = None;
+                                        snapshot.speed = 0.0;
+                                        snapshot.error = Some(error.to_string());
+                                        snapshot.last_checked_at = Some(now.to_string());
+                                    });
+                                }
+                                Err(error) if automatic => {
+                                    state.failures = state.failures.saturating_add(1).min(5);
+                                    let retry = policy::retry_delay(
+                                        state.settings.channel,
+                                        state.failures,
+                                        (state.args.jitter)(),
+                                    );
+                                    state.next_due = now + retry;
+                                    tracing::warn!(?retry, %error, "background application update check failed");
+                                }
                                 Err(error) => {
+                                    if state.next_due <= now {
+                                        state.schedule(false);
+                                    }
                                     if state.package.is_some() {
-                                        Self::update_snapshot(state, |snapshot| {
-                                            snapshot.phase = AppUpdatePhase::Ready;
-                                            snapshot.error = Some(format!("{error:#}"));
-                                            snapshot.last_checked_at = Some(now_rfc3339());
-                                        });
+                                        Self::recheck_core(state, Some(format!("{error:#}"))).await;
                                     } else {
                                         state.offer = None;
                                         Self::update_snapshot(state, |snapshot| {
                                             snapshot.phase = AppUpdatePhase::Failed;
+                                            snapshot.core_compatibility = None;
                                             snapshot.release = None;
                                             snapshot.source = None;
                                             snapshot.downloaded = 0;
                                             snapshot.total = None;
                                             snapshot.speed = 0.0;
                                             snapshot.error = Some(format!("{error:#}"));
-                                            snapshot.last_checked_at = Some(now_rfc3339());
+                                            snapshot.last_checked_at = Some(now.to_string());
                                         });
                                     }
                                 }
-                            }
-                        }
-                        if state.pending_auto_check {
-                            state.pending_auto_check = false;
-                            if state.settings.auto_check {
-                                Self::start_check(myself.clone(), state, true, None).await?;
                             }
                         }
                     }
@@ -781,18 +1180,14 @@ impl Actor for AppUpdateActor {
                                         );
                                         Self::start_install(myself.clone(), state, offer, package)
                                             .await?;
+                                    } else {
+                                        Self::recheck_core(state, None).await;
                                     }
                                 }
                                 Err(error) => Self::update_snapshot(state, |snapshot| {
                                     snapshot.phase = AppUpdatePhase::Failed;
                                     snapshot.error = Some(format!("{error:#}"));
                                 }),
-                            }
-                        }
-                        if state.pending_auto_check {
-                            state.pending_auto_check = false;
-                            if state.settings.auto_check {
-                                Self::start_check(myself.clone(), state, true, None).await?;
                             }
                         }
                     }
@@ -870,11 +1265,33 @@ impl Actor for AppUpdateActor {
                 });
             }
             Message::Download { automatic, reply } => {
-                Self::start_download(myself.clone(), state, automatic, reply).await?;
+                let intent = if automatic {
+                    DownloadIntent::Automatic
+                } else {
+                    DownloadIntent::DownloadAndInstall
+                };
+                Self::start_download(myself.clone(), state, intent, reply).await?;
             }
-            Message::Cancel(reply) => match state.operation.as_ref() {
+            Message::Retry(expected, reply) => {
+                if state.operation.is_none()
+                    && state.snapshot.phase == AppUpdatePhase::Failed
+                    && state.offer.is_some()
+                    && state.package.is_none()
+                    && state
+                        .activity_run
+                        .as_ref()
+                        .is_some_and(|run| run.can_retry(expected))
+                {
+                    Self::start_download(myself, state, DownloadIntent::RetryDownload, Some(reply))
+                        .await?;
+                } else {
+                    let _ = reply.send(Err(anyhow!("application update changed")));
+                }
+            }
+            Message::Cancel(expected, reply) => match state.operation.as_ref() {
                 Some(operation)
-                    if !operation.installing
+                    if expected.is_none_or(|id| id == operation.id)
+                        && !operation.installing
                         && matches!(
                             state.snapshot.phase,
                             AppUpdatePhase::Downloading
@@ -925,6 +1342,7 @@ impl Actor for AppUpdateActor {
                     state.package = None;
                     Self::update_snapshot(state, |snapshot| {
                         snapshot.phase = AppUpdatePhase::Idle;
+                        snapshot.core_compatibility = None;
                         snapshot.release = None;
                         snapshot.source = None;
                         snapshot.downloaded = 0;
@@ -936,6 +1354,7 @@ impl Actor for AppUpdateActor {
                 }
             }
         }
+        state.arm_timer();
         Ok(())
     }
 
@@ -981,12 +1400,6 @@ impl Actor for AppUpdateActor {
     }
 }
 
-fn now_rfc3339() -> String {
-    time::OffsetDateTime::now_utc()
-        .format(&time::format_description::well_known::Rfc3339)
-        .unwrap_or_default()
-}
-
 struct Inner(ActorRef<Message>);
 impl Drop for Inner {
     fn drop(&mut self) {
@@ -1005,8 +1418,7 @@ impl AppUpdateClient {
         let (actor, _) = Actor::spawn(None, AppUpdateActor, args.clone())
             .await
             .map_err(|source| Error::SpawnActor { source })?;
-        let shutdown = args.shutdown.clone();
-        chimera_owner_support::shutdown::drain_on_shutdown(tasks, shutdown, actor.get_cell());
+        chimera_owner_support::shutdown::drain_on_shutdown(tasks, args.shutdown, actor.get_cell());
         Ok(Self(Arc::new(Inner(actor))))
     }
 
@@ -1020,15 +1432,25 @@ impl AppUpdateClient {
         }
     }
 
+    /// Notify the update owner after the core or service lease has been released.
+    pub(crate) fn recheck_core(&self) {
+        let _ = self.0.0.cast(Message::RecheckCore);
+    }
+
+    pub(crate) async fn target_policy(
+        &self,
+    ) -> Result<Option<chimera_contracts::core_compat::CorePolicy>> {
+        match self.0.0.call(Message::Target, None).await? {
+            ractor::rpc::CallResult::Success(result) => Ok(result),
+            _ => Err(anyhow!("application update target unavailable")),
+        }
+    }
+
     pub async fn state(&self) -> Result<AppUpdateSnapshot> {
         self.call(Message::Get).await
     }
     pub async fn check(&self) -> Result<AppUpdateSnapshot> {
-        self.call(|reply| Message::Check {
-            automatic: false,
-            reply: Some(reply),
-        })
-        .await
+        self.call(Message::Check).await
     }
     pub async fn download(&self) -> Result<AppUpdateSnapshot> {
         self.call(|reply| Message::Download {
@@ -1038,7 +1460,15 @@ impl AppUpdateClient {
         .await
     }
     pub async fn cancel_download(&self) -> Result<AppUpdateSnapshot> {
-        self.call(Message::Cancel).await
+        self.call(|reply| Message::Cancel(None, reply)).await
+    }
+    /// Cancel only if this operation is still the active download.
+    pub async fn cancel_run(&self, id: u64) -> Result<AppUpdateSnapshot> {
+        self.call(|reply| Message::Cancel(Some(id), reply)).await
+    }
+    /// Retry a failed download without attempting install, even if initiated manually.
+    pub async fn retry_run(&self, id: u64) -> Result<AppUpdateSnapshot> {
+        self.call(|reply| Message::Retry(id, reply)).await
     }
     pub async fn install(&self) -> Result<AppUpdateSnapshot> {
         self.call(Message::Install).await

@@ -70,6 +70,11 @@ impl ChimeraClient {
         Preflight: FnOnce(&ChimeraAppConfigPatch) -> Result<()>,
         Save: FnOnce() -> Result<()>,
     {
+        let _lease = if patch.core.is_some() || patch.enable_service_mode.is_some() {
+            Some(self.inner.handoff.clone().try_read_owned()?)
+        } else {
+            None
+        };
         let (before, candidate) = self.validate_application_candidate(&patch)?;
         preflight(&patch)?;
         #[cfg(windows)]

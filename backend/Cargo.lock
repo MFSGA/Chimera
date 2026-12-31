@@ -1719,6 +1719,7 @@ dependencies = [
  "jiff 1.1.1",
  "log",
  "mime",
+ "minisign-verify",
  "mockall",
  "nanoid",
  "nix 0.31.3",

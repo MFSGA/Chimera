@@ -147,7 +147,8 @@ impl ChimeraClient {
             return Ok(Vec::new());
         };
         let current: CorePolicy = serde_json::from_slice(POLICY_BYTES)?;
-        let target: Option<CorePolicy> = None;
+        let target = self.app_updater()?.target_policy().await?;
+        let mut choices = self.inner.application.snapshot().state.core_variants;
 
         let mut slots = Vec::with_capacity(ClashCore::VARIANTS.len());
         for &core in ClashCore::VARIANTS {
@@ -155,7 +156,9 @@ impl ChimeraClient {
                 continue;
             }
             let installed = self.inner.core_versions.resolve(core).await.ok();
-            let selected_tags = catalog.default_tags(core);
+            let selected_tags = choices
+                .remove(&core)
+                .unwrap_or_else(|| catalog.default_tags(core));
             let variants = catalog
                 .variants(core)
                 .unwrap_or_default()
@@ -209,5 +212,27 @@ impl ChimeraClient {
             });
         }
         Ok(slots)
+    }
+    pub async fn set_core_variant(&self, core: ClashCore, tags: BTreeSet<String>) -> Result<()> {
+        // Serialize read-modify-write of the single device preference across slots.
+        anyhow::ensure!(core.has_compatibility_policy(), "unsupported slot");
+        let _guard = self.inner.variant_write.lock().await;
+        let catalog = self
+            .cached_catalog()
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("no verified core catalog"))?;
+        catalog
+            .resolve(core, Some(&tags))
+            .map_err(anyhow::Error::from)?;
+        let mut choices = self.inner.application.snapshot().state.core_variants;
+        choices.insert(core, tags);
+        self.inner
+            .application
+            .patch_typed(chimera_config::application::ChimeraAppConfigPatch {
+                core_variants: Some(choices),
+                ..Default::default()
+            })
+            .await?;
+        Ok(())
     }
 }

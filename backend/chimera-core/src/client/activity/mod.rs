@@ -3,6 +3,8 @@
 
 mod actor;
 mod core_download;
+mod updates;
+pub(in crate::client) use updates::UpdateRun;
 mod model;
 mod summary;
 mod tasks;

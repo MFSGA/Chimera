@@ -99,6 +99,9 @@ pub struct ApplicationObservers {
 
 /// Start after the source mutation gate is installed, as in the existing graph.
 pub async fn spawn_application_observers(
+    gate: Arc<dyn app_update::UpgradeGate>,
+    check_store: Arc<dyn app_update::CheckStore>,
+    activity: super::activity::ActivityReporter,
     core: CoreClient,
     app: &ChimeraAppConfig,
     bundle_metadata: BundleMetadata,
@@ -110,6 +113,12 @@ pub async fn spawn_application_observers(
     let channel = bundle_metadata.release_channel.resolve(app.release_channel);
     let app_updater = AppUpdateClient::spawn(
         AppUpdateArgs {
+            gate,
+            check_store,
+            activity: Some(activity),
+            clock: Arc::new(jiff::Timestamp::now),
+            jitter: || uuid::Uuid::new_v4().as_fields().0,
+            schedule_auto_checks: true,
             backend,
             events,
             settings: AppUpdateSettings {
