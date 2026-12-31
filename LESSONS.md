@@ -1744,3 +1744,8 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - Windows Desktop (push) 52958509747 / 163965396018，856ff324。控制器回退用例在 finally 刷新后读到运行时 false，开关却返回 null。after-test 截图只显示根路由加载提示，不能证明断言瞬间的界面状态。
 - 本地与 ref 的根路由在加载时都能渲染子节点。根节点非空不足以证明设置可用。通过 WebDriver 点击可见开关，刷新后等待其可访问状态恢复，再分别断言运行时与开关值。保留端口回退断言和原有等待上限。类型检查通过，Windows 验证以新运行结果为准。
+
+### 2026-12-31 · 首次启动 RPC 注册清单
+
+- 证据：`d163849f` 的 [Ubuntu Unit Test](https://github.com/MFSGA/Chimera/actions/runs/52972145670/job/164011429927) 在 `registry/tests.rs:197` 得到 143，旧清单只预期 141。首次启动新增的 `get_first_run_status` 与 `get_usage_notice_required` 均未列出。
+- 防复发：新增共享命令时同时核对实际链接数量、逐项命令名称和 Desktop 目标。运行 `cargo test -p chimera-rpc --lib linked_declarations_match_the_resource_table_and_unlinked_commands_stay_known`，仅生成权限表无法覆盖这个断言。
