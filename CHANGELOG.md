@@ -1,3 +1,127 @@
+## [0.32.0] - 2026-12-31 04:47:05
+
+### ✅ Testing
+
+- **desktop:** Verify all six service operations through the shared client by @MFSGA
+
+- **desktop:** Isolate legacy configuration and child fixtures by @MFSGA
+
+- **integrations:** Align browser coverage with upstream by @MFSGA
+
+- **reconciler:** Remove obsolete startup timeout scenario by @MFSGA
+
+### ✨ Features
+
+- **core:** Port shared configuration backups and storage relocation by @MFSGA
+
+- **core:** Align storage paths, usage and backup catalog with upstream by @MFSGA
+
+- **core:** Share version reads and align update decisions with upstream by @MFSGA
+
+- **core:** Persist explicit run intent and restore it on startup by @MFSGA
+
+- **desktop:** Enable isolated Boa, unify runtime builds and adapt metric streams by @MFSGA
+
+- **desktop:** Align startup reporters, migrations and script storage with ref by @MFSGA
+
+- **desktop:** Run pending storage relocation before opening stores by @MFSGA
+
+- **desktop:** Bind window and lifecycle commands to shared RPC by @MFSGA
+
+- **desktop:** Route native dialogs and clipboard through shared RPC by @MFSGA
+
+- **dns:** Edit saved DNS and hosts in a dedicated window by @MFSGA
+
+- **logging:** Align rotation, reload and limit controls with ref by @MFSGA
+
+- **logs:** Align core log storage controls and archive timestamps with ref by @MFSGA
+
+- **logs:** Share archive export between native save and HTTP download by @MFSGA
+
+- **profiles:** Align desktop file reveal and editor selection with ref by @MFSGA
+
+- **tray:** Follow the system bar appearance for the normal icon by @MFSGA
+
+- **tray:** Align click actions, state and icon sizing with ref by @MFSGA
+
+### 🐛 Bug Fixes
+
+- **desktop:** Drain owners after fatal panics by @MFSGA
+
+- **desktop:** Handle confirmed Windows session endings by @MFSGA
+
+- **desktop:** Align startup diagnostics and WebView2 recovery with ref by @MFSGA
+
+- **desktop:** Resolve startup roots and migrate before logging and defaults by @MFSGA
+
+- **desktop:** Coordinate restart and instance handoff before Tauri setup by @MFSGA
+
+- **jobs:** Guard recoverable blocking handlers on their worker by @MFSGA
+
+- **migration:** Omit generated runtime candidates from config backups by @MFSGA
+
+- **profiles:** Settle tracked downloads across panic and shutdown by @MFSGA
+
+- **profiles:** Reconcile external mirrors on producer startup by @MFSGA
+
+### 📚 Documentation
+
+- **lessons:** Record isolated fatal exit regressions by @MFSGA
+
+- **lessons:** Record recoverable workers and isolated desktop tests by @MFSGA
+
+- **lessons:** Record desktop handoff and shortcut failures by @MFSGA
+
+- **storage:** Clarify startup integration and relocation fixture branding by @MFSGA
+
+### 🔨 Refactor
+
+- **core:** Require the service actor and share service management across clients by @MFSGA
+
+- **core:** Align shared client settings and updates with upstream by @MFSGA
+
+- **core:** Share job startup and profile sync reads by @MFSGA
+
+- **desktop:** Use native RPC for CLI and log actions by @MFSGA
+
+- **desktop:** Route file and profile openers through native RPC by @MFSGA
+
+- **desktop:** Align CLI adapter and system commands with ref by @MFSGA
+
+- **desktop:** Align window presentation and session geometry with ref by @MFSGA
+
+- **desktop:** Align startup and tray proxy selection with ref by @MFSGA
+
+- **desktop:** Track hotkeys through shutdown and handoff by @MFSGA
+
+- **desktop:** Route pending links to the selected window by @MFSGA
+
+- **desktop:** Track connection streams from the shared client by @MFSGA
+
+- **effects:** Align desktop dispatch and core log levels with ref by @MFSGA
+
+- **logs:** Align shared log sessions and event reporting with ref by @MFSGA
+
+- **rpc:** Route desktop icons through the shared registry by @MFSGA
+
+- **rpc:** Forward desktop events through the shared bus by @MFSGA
+
+- **rpc:** Register desktop transports after setup by @MFSGA
+
+- **startup:** Align bundle setup and desktop builder ordering by @MFSGA
+
+- **startup:** Separate the RPC transport from Specta schema export by @MFSGA
+
+- **startup:** Align migration output, logging and profile initialization by @MFSGA
+
+- **startup:** Align profiling and deep link delivery with upstream by @MFSGA
+
+- **startup:** Share runtime owners and preserve resolved paths by @MFSGA
+
+---
+
+**Full Changelog**: https://github.com/MFSGA/Chimera/compare/v0.31.0...v0.32.0
+
 ## [0.31.0] - 2026-12-29 13:11:08
 
 ### ✅ Testing
