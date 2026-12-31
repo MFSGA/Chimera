@@ -31,14 +31,13 @@ impl CoreLifecycleWorkflow {
         );
 
         self.core
-            .reconcile_profiles(
+            .reconcile_with_profile_source(
                 candidate_clash,
                 core,
                 run_type,
-                candidate_profiles,
-                candidate_app.clone(),
-                staged_content,
+                Some((candidate_profiles, candidate_app.clone(), staged_content)),
                 Some(candidate_target),
+                false,
             )
             .await?;
 
@@ -66,14 +65,13 @@ impl CoreLifecycleWorkflow {
                 .await?;
             let rollback = self
                 .core
-                .reconcile_profiles(
+                .reconcile_with_profile_source(
                     previous_clash,
                     previous_core,
                     run_type,
-                    previous_profiles,
-                    previous_app,
-                    staged_content,
+                    Some((previous_profiles, previous_app, staged_content)),
                     Some(previous_target),
+                    false,
                 )
                 .await;
             return match rollback {

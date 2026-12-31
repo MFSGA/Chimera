@@ -31,7 +31,13 @@ impl CoreLifecycleWorkflow {
         let interruption = match options.interrupt_connections {
             Some(scope) => Some(PreparedInterruption {
                 scope,
-                source: self.core.api_client_if_running().await,
+                source: match &self.router {
+                    Some(core) => core.api_client_if_running().await,
+                    #[cfg(any(test, feature = "test-support"))]
+                    None => self.core.api_client_if_running().await,
+                    #[cfg(not(any(test, feature = "test-support")))]
+                    None => Err(ApiError::Unavailable("Core router unavailable".into())),
+                },
             }),
             None => None,
         };

@@ -204,21 +204,23 @@ impl CoreLifecycleWorkflow {
         let Some(_profiles) = &self.profiles else {
             let target_core = app.core;
             let run_type = RunType::classify(app.enable_service_mode, service_connected);
-            return self.core.reconcile(clash, target_core, run_type).await;
+            return self
+                .core
+                .reconcile_with_profile_source(clash, target_core, run_type, None, None, false)
+                .await;
         };
         let (target, app, clash, profiles, staged_content) =
             self.capture_reconcile_committed_target(app, clash).await?;
         let target_core = app.core;
         let run_type = RunType::classify(app.enable_service_mode, service_connected);
         self.core
-            .reconcile_profiles(
+            .reconcile_with_profile_source(
                 clash,
                 target_core,
                 run_type,
-                profiles,
-                app,
-                staged_content,
+                Some((profiles, app, staged_content)),
                 Some(target),
+                false,
             )
             .await
     }
@@ -258,14 +260,13 @@ impl CoreLifecycleWorkflow {
                 )
                 .await?;
             self.core
-                .reconcile_profiles(
+                .reconcile_with_profile_source(
                     clash,
                     target_core,
                     run_type,
-                    profiles,
-                    app,
-                    profile_content,
+                    Some((profiles, app, profile_content)),
                     Some(expected_digest.to_owned()),
+                    false,
                 )
                 .await
         }

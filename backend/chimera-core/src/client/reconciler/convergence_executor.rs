@@ -144,14 +144,13 @@ impl CoreLifecycleWorkflow {
                                     let (app, clash, current, content) = inputs.into_parts()?;
                                     self.core
                                         .as_ref()
-                                        .reconcile_profiles(
+                                        .reconcile_with_profile_source(
                                             clash,
                                             app.core,
                                             run_type,
-                                            current,
-                                            app,
-                                            content,
+                                            Some((current, app, content)),
                                             Some(target.clone()),
+                                            false,
                                         )
                                         .await
                                 }
@@ -207,7 +206,14 @@ impl CoreLifecycleWorkflow {
                             self.progress.lock().stage(target.clone(), execution_host);
                             self.core
                                 .as_ref()
-                                .reconcile(clash, target_core, run_type)
+                                .reconcile_with_profile_source(
+                                    clash,
+                                    target_core,
+                                    run_type,
+                                    None,
+                                    None,
+                                    false,
+                                )
                                 .await
                         }
                         Err(previous_refusal) => Err(previous_refusal.into()),

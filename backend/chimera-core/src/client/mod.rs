@@ -786,6 +786,10 @@ impl ChimeraClient {
         sync: crate::sync::client::SyncClient,
         sync_status: Arc<sync::SyncStatusHub>,
     ) -> Self {
+        let runtime_host = parts.core.runtime_host();
+        let session = runtime_host.as_ref().map(|host| host.preparation_session());
+        #[cfg(any(test, feature = "test-support"))]
+        let session = session.or_else(|| parts.core.runtime_preparation_session());
         Self {
             inner: Arc::new(ChimeraClientInner {
                 network_automation: Default::default(),
@@ -798,10 +802,7 @@ impl ChimeraClient {
                 configuration_mutations: parts.configuration_mutations,
                 window: parts.window,
                 effects: parts.effects,
-                ports: parts
-                    .core
-                    .runtime_preparation_session()
-                    .map(|session| session.ports),
+                ports: session.map(|session| session.ports),
                 reconciler: reconciler::RuntimeReconcilerClient::new(
                     #[cfg(not(any(test, feature = "test-support")))]
                     Some(parts.core_api.observer()),
@@ -817,7 +818,7 @@ impl ChimeraClient {
                     router: parts.core_api,
                     port: parts.core.clone(),
                 },
-                runtime_host: parts.core.runtime_host(),
+                runtime_host,
                 core: parts.core,
                 script_storage: parts.script_storage,
                 runtime_build: parts.runtime_build,

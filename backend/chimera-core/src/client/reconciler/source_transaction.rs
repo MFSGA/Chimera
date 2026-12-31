@@ -289,14 +289,13 @@ impl CoreLifecycleWorkflow {
             (self.legacy_service_connected)(),
         );
         self.core
-            .reconcile_profiles(
+            .reconcile_with_profile_source(
                 clash,
                 target_core,
                 run_type,
-                profiles,
-                app,
-                staged_content,
+                Some((profiles, app, staged_content)),
                 Some(target),
+                false,
             )
             .await
     }

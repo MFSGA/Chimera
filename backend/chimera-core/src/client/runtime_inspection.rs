@@ -740,7 +740,10 @@ impl super::ChimeraClient {
         receipt: &crate::client::runtime::RuntimeApplyReceipt,
     ) -> anyhow::Result<Option<CoreEffectiveConfig>> {
         let Some(core) = self.core_api() else {
+            #[cfg(any(test, feature = "test-support"))]
             return self.core().active_effective_config().await;
+            #[cfg(not(any(test, feature = "test-support")))]
+            return Ok(None);
         };
         let before = core.refresh_status().await?;
         if !matches!(

@@ -319,6 +319,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     /// The canonical prepared-runtime session, only present when this port
     /// delegates to the active LocalRuntimeHost. A compatibility port without
     /// that owner cannot safely start a new independent revision/port pool.
+    #[cfg(any(test, feature = "test-support"))]
     fn runtime_preparation_session(
         &self,
     ) -> Option<crate::client::ports::RuntimePreparationSession> {
@@ -360,12 +361,74 @@ pub trait CoreLifecyclePort: Send + Sync {
         )
     }
 
-    async fn reconcile(
+    #[cfg(not(any(test, feature = "test-support")))]
+    async fn reconcile_with_profile_source(
         &self,
         clash: ClashConfig,
         target_core: ClashCore,
         run_type: RunType,
+        profile_source: Option<(
+            Arc<chimera_config::profile::Profiles>,
+            chimera_config::application::ChimeraAppConfig,
+            std::collections::BTreeMap<String, String>,
+        )>,
+        target: Option<String>,
+        service_owner_released: bool,
     ) -> anyhow::Result<()>;
+    #[cfg(any(test, feature = "test-support"))]
+    async fn reconcile_with_profile_source(
+        &self,
+        clash: ClashConfig,
+        target_core: ClashCore,
+        run_type: RunType,
+        profile_source: Option<(
+            Arc<chimera_config::profile::Profiles>,
+            chimera_config::application::ChimeraAppConfig,
+            std::collections::BTreeMap<String, String>,
+        )>,
+        target: Option<String>,
+        service_owner_released: bool,
+    ) -> anyhow::Result<()> {
+        match (profile_source, service_owner_released) {
+            (Some((profiles, app, content)), true) => {
+                self.reconcile_profiles_after_service_release(
+                    clash,
+                    target_core,
+                    profiles,
+                    app,
+                    content,
+                    target,
+                )
+                .await
+            }
+            (Some((profiles, app, content)), false) => {
+                self.reconcile_profiles(
+                    clash,
+                    target_core,
+                    run_type,
+                    profiles,
+                    app,
+                    content,
+                    target,
+                )
+                .await
+            }
+            (None, true) => {
+                self.reconcile_after_service_release(clash, target_core)
+                    .await
+            }
+            (None, false) => self.reconcile(clash, target_core, run_type).await,
+        }
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    async fn reconcile(
+        &self,
+        _clash: ClashConfig,
+        _target_core: ClashCore,
+        _run_type: RunType,
+    ) -> anyhow::Result<()> {
+        anyhow::bail!("fixture has no runtime source handler")
+    }
     /// The upstream checked-product apply port. No adapter may re-build the
     /// candidate at this boundary; unsupported ports must explicitly refuse.
     #[cfg(any(test, feature = "test-support"))]
@@ -435,6 +498,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     /// Capture the *previous* running Core's instance-bound API before
     /// replacing/patching it. Missing proof is not a license to interrupt
     /// whichever Core happens to be running after the apply.
+    #[cfg(any(test, feature = "test-support"))]
     async fn api_client_if_running(
         &self,
     ) -> Result<Option<crate::actor_v2::api::ApiClient>, crate::actor_v2::api::ApiError> {
@@ -460,6 +524,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     /// Reconcile Local after fresh evidence established that this application
     /// no longer owns the shared Service core. The production adapter skips
     /// the generic Service Stop handoff here.
+    #[cfg(any(test, feature = "test-support"))]
     async fn reconcile_after_service_release(
         &self,
         clash: ClashConfig,
@@ -470,6 +535,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     /// Candidate Profile input for the ref-aligned runtime builder. Existing
     /// lifecycle adapters can retain their compatibility behavior until they
     /// implement the typed snapshot path.
+    #[cfg(any(test, feature = "test-support"))]
     async fn reconcile_profiles(
         &self,
         clash: ClashConfig,
@@ -482,6 +548,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     ) -> anyhow::Result<()> {
         self.reconcile(clash, target_core, run_type).await
     }
+    #[cfg(any(test, feature = "test-support"))]
     async fn reconcile_profiles_after_service_release(
         &self,
         clash: ClashConfig,
@@ -603,6 +670,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     }
 
     /// Read-only and instance-bound: unsupported compatibility ports return no view.
+    #[cfg(any(test, feature = "test-support"))]
     async fn active_effective_config(
         &self,
     ) -> anyhow::Result<Option<chimera_ipc::api::core::v2::CoreEffectiveConfig>> {
@@ -617,12 +685,14 @@ pub trait CoreLifecyclePort: Send + Sync {
             "this core lifecycle adapter does not expose authoritative runtime baseline evidence"
         )
     }
+    #[cfg(any(test, feature = "test-support"))]
     async fn restore_runtime_receipt(
         &self,
         _receipt: Arc<RuntimeApplyReceipt>,
     ) -> anyhow::Result<()> {
         anyhow::bail!("this core lifecycle adapter cannot restore a confirmed runtime receipt")
     }
+    #[cfg(any(test, feature = "test-support"))]
     async fn restore_runtime_baseline(&self, baseline: &KnownRuntimeState) -> anyhow::Result<()> {
         match baseline {
             KnownRuntimeState::Applied(receipt) => {
@@ -646,6 +716,7 @@ pub trait CoreLifecyclePort: Send + Sync {
 
     /// Ref pending-product maintenance: no new Core submit is permitted.
     /// The production bridge checks the currently accepted runtime receipt.
+    #[cfg(any(test, feature = "test-support"))]
     fn candidate_context(&self) -> Option<crate::client::reconciler::apply::CandidateContext> {
         None
     }

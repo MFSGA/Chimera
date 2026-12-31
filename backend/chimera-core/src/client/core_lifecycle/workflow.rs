@@ -39,7 +39,7 @@ pub struct CoreLifecycleWorkflow {
         Option<Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>>,
     pub core: Arc<dyn CoreLifecyclePort>,
     runtime_host: Option<Arc<crate::actor_v2::local_runtime::LocalRuntimeHost>>,
-    router: Option<crate::actor_v2::CoreClient>,
+    pub(super) router: Option<crate::actor_v2::CoreClient>,
     shared_core: Option<super::ports::SharedCore>,
     pub(in crate::client) candidates: Option<crate::client::reconciler::apply::CandidateContext>,
     pub(in crate::client) ports: Option<Arc<crate::client::ports::SessionPortResolver>>,
@@ -281,6 +281,17 @@ impl CoreLifecycleWorkflow {
         installer: Arc<dyn BinaryInstaller>,
         service: Arc<dyn ServiceLifecyclePort>,
     ) -> Self {
+        let runtime_host = core.runtime_host();
+        let candidates = runtime_host
+            .as_ref()
+            .and_then(|host| host.candidate_context());
+        let session = runtime_host.as_ref().map(|host| host.preparation_session());
+        #[cfg(any(test, feature = "test-support"))]
+        let (session, candidates) = if runtime_host.is_none() {
+            (core.runtime_preparation_session(), core.candidate_context())
+        } else {
+            (session, candidates)
+        };
         Self {
             application,
             clash,
@@ -289,13 +300,11 @@ impl CoreLifecycleWorkflow {
             checked_gate: std::sync::OnceLock::new(),
             progress: parking_lot::Mutex::new(RuntimeProgress::default()),
             source_authority: None,
-            runtime_host: core.runtime_host(),
+            runtime_host,
             router: core.core_router(),
             shared_core: core.shared_core(),
-            candidates: core.candidate_context(),
-            ports: core
-                .runtime_preparation_session()
-                .map(|session| session.ports),
+            candidates,
+            ports: session.map(|session| session.ports),
             core,
             installer,
             service,

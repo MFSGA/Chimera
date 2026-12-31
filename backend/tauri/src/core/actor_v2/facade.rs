@@ -226,6 +226,7 @@ impl CoreLifecyclePort for CoreFacade {
             }
         }
     }
+    #[cfg(test)]
     async fn reconcile(
         &self,
         clash: ClashConfig,
@@ -235,14 +236,107 @@ impl CoreLifecyclePort for CoreFacade {
         self.reconcile_with_profile_source(clash, target_core, run_type, None, None, false)
             .await
     }
-    async fn reconcile_after_service_release(
+    async fn reconcile_with_profile_source(
         &self,
         clash: ClashConfig,
         target_core: ClashCore,
+        run_type: RunType,
+        profile_source: Option<(
+            Arc<chimera_config::profile::Profiles>,
+            chimera_config::application::ChimeraAppConfig,
+            std::collections::BTreeMap<String, String>,
+        )>,
+        target: Option<String>,
+        service_owner_released: bool,
     ) -> anyhow::Result<()> {
-        self.reconcile_with_profile_source(clash, target_core, RunType::Normal, None, None, true)
-            .await
+        if let Some(local_runtime) = self.local_runtime.as_ref() {
+            let local_runtime = local_runtime.clone();
+            let previous_run_type = local_runtime.run_type();
+            let core_router = self.core_router.clone();
+            let service_endpoint = self.service_endpoint.clone();
+            let stop_uncertain = self.outcome_uncertain.clone();
+            let endpoint = self.endpoint_for_run_type(run_type)?;
+            return self
+                .run_local_mutation("core reconcile", async move {
+                    let expected_owner = if let Some(router) = core_router {
+                        let target: Arc<dyn ControlEndpoint> = match run_type {
+                            RunType::Normal => Arc::new(local_runtime.local_endpoint()),
+                            RunType::Service => Arc::new(service_endpoint.clone()),
+                            RunType::Elevated => {
+                                anyhow::bail!("elevated core execution is not implemented")
+                            }
+                        };
+                        // Ordinary user changes and initial startup follow
+                        // the same generation-fenced handoff. The workflow
+                        // may have already proven Service released.
+                        select_routed_host(&local_runtime, &router, target, service_owner_released)
+                            .await?;
+                        let observed = router.refresh_status().await?;
+                        anyhow::ensure!(
+                            observed.host == endpoint.host()
+                                && matches!(
+                                    observed.connectivity,
+                                    chimera_core::actor_v2::EndpointConnectivity::Connected
+                                ),
+                            "the reconciled host is not the connected routing owner"
+                        );
+                        Some((observed.host, observed.generation))
+                    } else {
+                        match (previous_run_type, run_type) {
+                            (RunType::Service, RunType::Normal) => {
+                                if service_owner_released {
+                                    local_runtime.invalidate_ports();
+                                } else {
+                                    stop_service_core(service_endpoint, stop_uncertain, None)
+                                        .await?;
+                                    local_runtime.invalidate_ports();
+                                }
+                            }
+                            (RunType::Normal, RunType::Service) => {
+                                local_runtime.stop_core().await?;
+                            }
+                            _ => {}
+                        }
+                        None
+                    };
+                    match profile_source {
+                        Some((profiles, app, staged_content)) => {
+                            local_runtime
+                                .reconcile_with_profiles(
+                                    clash,
+                                    target_core,
+                                    endpoint.as_ref(),
+                                    profiles,
+                                    app,
+                                    staged_content,
+                                    target,
+                                    expected_owner,
+                                )
+                                .await
+                        }
+                        None => {
+                            local_runtime
+                                .reconcile(clash, target_core, endpoint.as_ref(), expected_owner)
+                                .await
+                        }
+                    }
+                })
+                .await;
+        }
+        // The manager-only compatibility path predates typed Profiles and has
+        // no candidate-input contract. Production uses LocalRuntimeHost, where
+        // the ref-aligned Profiles snapshot reaches the shared RuntimeBuilder.
+        let _ = (profile_source, target);
+        let manager = self.manager.clone();
+        self.run_local_mutation("core reconcile", async move {
+            let lease = manager.begin_lifecycle().await;
+            lease
+                .rebuild_running_config_with(clash, target_core, run_type)
+                .await
+        })
+        .await
     }
+
     /// Core-owned Profile Try using the canonical PreparedRuntime product.
     /// Unlike a committed-source Apply, this must preserve a held candidate
     /// across the source TCC decision, so Confirm/Cancel remain the only
@@ -515,6 +609,7 @@ impl CoreLifecyclePort for CoreFacade {
         self.local_runtime.clone()
     }
 
+    #[cfg(test)]
     async fn restore_runtime_receipt(
         &self,
         receipt: Arc<RuntimeApplyReceipt>,
@@ -587,6 +682,7 @@ impl CoreLifecyclePort for CoreFacade {
         }
         self.manager.promoted_runtime_snapshot()
     }
+    #[cfg(test)]
     fn candidate_context(
         &self,
     ) -> Option<chimera_core::client::reconciler::apply::CandidateContext> {
@@ -654,6 +750,7 @@ impl CoreLifecyclePort for CoreFacade {
 
         self.manager.active_clash_info().await
     }
+    #[cfg(test)]
     async fn api_client_if_running(
         &self,
     ) -> Result<Option<chimera_core::actor_v2::api::ApiClient>, chimera_core::actor_v2::api::ApiError>
@@ -695,6 +792,7 @@ impl CoreLifecyclePort for CoreFacade {
     /// evidence for the mixed-proxy listener.
     /// On-demand effective configuration only when the same core instance and
     /// revision stay active throughout the read. This never changes core state.
+    #[cfg(test)]
     async fn active_effective_config(
         &self,
     ) -> anyhow::Result<Option<chimera_ipc::api::core::v2::CoreEffectiveConfig>> {
@@ -880,6 +978,7 @@ impl CoreLifecyclePort for CoreFacade {
             tracing::warn!(%error, "failed to interrupt connections after profile change");
         }
     }
+    #[cfg(test)]
     fn runtime_preparation_session(
         &self,
     ) -> Option<crate::client::ports::RuntimePreparationSession> {
@@ -892,48 +991,6 @@ impl CoreLifecyclePort for CoreFacade {
     ) -> anyhow::Result<chimera_ipc::api::network::transparent_proxy::NetworkTransparentProxyStatus>
     {
         self.reconcile_transparent_proxy(request.clone()).await
-    }
-
-    async fn reconcile_profiles(
-        &self,
-        clash: chimera_config::clash::config::ClashConfig,
-        target_core: ClashCore,
-        run_type: RunType,
-        profiles: Arc<chimera_config::profile::Profiles>,
-        app: chimera_config::application::ChimeraAppConfig,
-        staged_content: std::collections::BTreeMap<String, String>,
-        target: Option<String>,
-    ) -> anyhow::Result<()> {
-        self.reconcile_with_profiles(
-            clash,
-            target_core,
-            run_type,
-            profiles,
-            app,
-            staged_content,
-            target,
-        )
-        .await
-    }
-
-    async fn reconcile_profiles_after_service_release(
-        &self,
-        clash: chimera_config::clash::config::ClashConfig,
-        target_core: ClashCore,
-        profiles: Arc<chimera_config::profile::Profiles>,
-        app: chimera_config::application::ChimeraAppConfig,
-        staged_content: std::collections::BTreeMap<String, String>,
-        target: Option<String>,
-    ) -> anyhow::Result<()> {
-        self.reconcile_with_profiles_after_service_release(
-            clash,
-            target_core,
-            profiles,
-            app,
-            staged_content,
-            target,
-        )
-        .await
     }
 
     async fn discard_profile_runtime(&self, operation_id: chimera_core_manager::OperationId) {
@@ -1165,152 +1222,10 @@ impl CoreFacade {
             .await
     }
 
-    pub(crate) async fn reconcile_with_profiles(
-        &self,
-        clash: ClashConfig,
-        target_core: ClashCore,
-        run_type: RunType,
-        profiles: Arc<chimera_config::profile::Profiles>,
-        app: chimera_config::application::ChimeraAppConfig,
-        staged_content: std::collections::BTreeMap<String, String>,
-        target: Option<String>,
-    ) -> anyhow::Result<()> {
-        self.reconcile_with_profile_source(
-            clash,
-            target_core,
-            run_type,
-            Some((profiles, app, staged_content)),
-            target,
-            false,
-        )
-        .await
-    }
-
-    pub(crate) async fn reconcile_with_profiles_after_service_release(
-        &self,
-        clash: ClashConfig,
-        target_core: ClashCore,
-        profiles: Arc<chimera_config::profile::Profiles>,
-        app: chimera_config::application::ChimeraAppConfig,
-        staged_content: std::collections::BTreeMap<String, String>,
-        target: Option<String>,
-    ) -> anyhow::Result<()> {
-        self.reconcile_with_profile_source(
-            clash,
-            target_core,
-            RunType::Normal,
-            Some((profiles, app, staged_content)),
-            target,
-            true,
-        )
-        .await
-    }
-
     pub(crate) async fn discard_profile_runtime(&self, operation_id: &OperationId) {
         if let Some(local_runtime) = self.local_runtime.as_ref() {
             local_runtime.discard_profile_runtime(operation_id).await;
         }
-    }
-
-    async fn reconcile_with_profile_source(
-        &self,
-        clash: ClashConfig,
-        target_core: ClashCore,
-        run_type: RunType,
-        profile_source: Option<(
-            Arc<chimera_config::profile::Profiles>,
-            chimera_config::application::ChimeraAppConfig,
-            std::collections::BTreeMap<String, String>,
-        )>,
-        target: Option<String>,
-        service_owner_released: bool,
-    ) -> anyhow::Result<()> {
-        if let Some(local_runtime) = self.local_runtime.as_ref() {
-            let local_runtime = local_runtime.clone();
-            let previous_run_type = local_runtime.run_type();
-            let core_router = self.core_router.clone();
-            let service_endpoint = self.service_endpoint.clone();
-            let stop_uncertain = self.outcome_uncertain.clone();
-            let endpoint = self.endpoint_for_run_type(run_type)?;
-            return self
-                .run_local_mutation("core reconcile", async move {
-                    let expected_owner = if let Some(router) = core_router {
-                        let target: Arc<dyn ControlEndpoint> = match run_type {
-                            RunType::Normal => Arc::new(local_runtime.local_endpoint()),
-                            RunType::Service => Arc::new(service_endpoint.clone()),
-                            RunType::Elevated => {
-                                anyhow::bail!("elevated core execution is not implemented")
-                            }
-                        };
-                        // Ordinary user changes and initial startup follow
-                        // the same generation-fenced handoff. The workflow
-                        // may have already proven Service released.
-                        select_routed_host(&local_runtime, &router, target, service_owner_released)
-                            .await?;
-                        let observed = router.refresh_status().await?;
-                        anyhow::ensure!(
-                            observed.host == endpoint.host()
-                                && matches!(
-                                    observed.connectivity,
-                                    chimera_core::actor_v2::EndpointConnectivity::Connected
-                                ),
-                            "the reconciled host is not the connected routing owner"
-                        );
-                        Some((observed.host, observed.generation))
-                    } else {
-                        match (previous_run_type, run_type) {
-                            (RunType::Service, RunType::Normal) => {
-                                if service_owner_released {
-                                    local_runtime.invalidate_ports();
-                                } else {
-                                    stop_service_core(service_endpoint, stop_uncertain, None)
-                                        .await?;
-                                    local_runtime.invalidate_ports();
-                                }
-                            }
-                            (RunType::Normal, RunType::Service) => {
-                                local_runtime.stop_core().await?;
-                            }
-                            _ => {}
-                        }
-                        None
-                    };
-                    match profile_source {
-                        Some((profiles, app, staged_content)) => {
-                            local_runtime
-                                .reconcile_with_profiles(
-                                    clash,
-                                    target_core,
-                                    endpoint.as_ref(),
-                                    profiles,
-                                    app,
-                                    staged_content,
-                                    target,
-                                    expected_owner,
-                                )
-                                .await
-                        }
-                        None => {
-                            local_runtime
-                                .reconcile(clash, target_core, endpoint.as_ref(), expected_owner)
-                                .await
-                        }
-                    }
-                })
-                .await;
-        }
-        // The manager-only compatibility path predates typed Profiles and has
-        // no candidate-input contract. Production uses LocalRuntimeHost, where
-        // the ref-aligned Profiles snapshot reaches the shared RuntimeBuilder.
-        let _ = (profile_source, target);
-        let manager = self.manager.clone();
-        self.run_local_mutation("core reconcile", async move {
-            let lease = manager.begin_lifecycle().await;
-            lease
-                .rebuild_running_config_with(clash, target_core, run_type)
-                .await
-        })
-        .await
     }
 
     pub(crate) async fn status(&self) -> CoreStatusSnapshot {

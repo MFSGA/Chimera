@@ -170,7 +170,14 @@ impl CoreLifecycleWorkflow {
             }
             return self
                 .core
-                .reconcile_after_service_release(clash, app.core)
+                .reconcile_with_profile_source(
+                    clash,
+                    app.core,
+                    crate::client::core_lifecycle::status::RunType::Normal,
+                    None,
+                    None,
+                    true,
+                )
                 .await;
         }
         anyhow::ensure!(
@@ -242,13 +249,13 @@ impl CoreLifecycleWorkflow {
 
         let (app, clash, profiles, staged_content) = inputs.into_parts()?;
         self.core
-            .reconcile_profiles_after_service_release(
+            .reconcile_with_profile_source(
                 clash,
                 app.core,
-                profiles,
-                app,
-                staged_content,
+                crate::client::core_lifecycle::status::RunType::Normal,
+                Some((profiles, app, staged_content)),
                 Some(target),
+                true,
             )
             .await
     }
