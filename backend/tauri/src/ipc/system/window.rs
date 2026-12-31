@@ -38,7 +38,13 @@ pub async fn create_editor_window(
 pub async fn create_main_window(webview: Webview, windows: State<'_, WindowManager>) -> Result<()> {
     // The tray asks for the dashboard. The UI switch explicitly requests
     // Main before committing the selection and must not be redirected.
-    if webview.label() == crate::consts::TRAY_MENU_WINDOW_LABEL {
+    if webview
+        .state::<crate::client::ChimeraClient>()
+        .first_run_status()
+        .notice_required()
+        || windows.is_wanted(crate::consts::FIRST_RUN_WINDOW_LABEL)
+        || webview.label() == crate::consts::TRAY_MENU_WINDOW_LABEL
+    {
         use crate::desktop::first_run::{self, EntryTrigger};
         first_run::open_app_entry_and_wait(webview.app_handle(), EntryTrigger::User).await?;
     } else {
@@ -50,7 +56,16 @@ pub async fn create_main_window(webview: Webview, windows: State<'_, WindowManag
 #[chimera_rpc::rpc(capabilities(window))]
 #[tauri::command]
 #[specta::specta]
-pub async fn create_legacy_window(windows: State<'_, WindowManager>) -> Result<()> {
+pub async fn create_legacy_window(app: AppHandle, windows: State<'_, WindowManager>) -> Result<()> {
+    if app
+        .state::<crate::client::ChimeraClient>()
+        .first_run_status()
+        .notice_required()
+        || windows.is_wanted(crate::consts::FIRST_RUN_WINDOW_LABEL)
+    {
+        use crate::desktop::first_run::{self, EntryTrigger};
+        return Ok(first_run::open_app_entry_and_wait(&app, EntryTrigger::User).await?);
+    }
     windows.open_presented(&LegacyWindow)?.wait().await?;
     Ok(())
 }
@@ -97,5 +112,20 @@ pub async fn save_window_size_state(
         return Err(anyhow::anyhow!("unknown window label: {label}").into());
     }
     windows.save_window_geometry(&label).await?;
+    Ok(())
+}
+
+use crate::window::kinds::CandidateConfigWindow;
+use chimera_runtime_values::candidate::CandidateSnapshotId;
+/// Opens the candidate a failed change kept, one window per candidate.
+#[chimera_rpc::rpc(capabilities(window))]
+#[tauri::command]
+#[specta::specta]
+pub async fn open_candidate_config_window(
+    windows: State<'_, WindowManager>,
+    snapshot_id: CandidateSnapshotId,
+) -> Result<()> {
+    let (window, params) = CandidateConfigWindow::for_snapshot(&snapshot_id);
+    windows.open(&window, params)?;
     Ok(())
 }

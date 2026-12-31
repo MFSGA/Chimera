@@ -1813,6 +1813,7 @@ export type ChimeraAppConfigPatch =
 export type ChimeraAppConfigPatch_Deserialize = {
   app_singleton_port?: number | null;
   app_log_level?: LoggingLevel_Deserialize | null;
+  first_run?: FirstRunState_Deserialize | null;
   language?: I18nLanguage_Deserialize | null;
   theme_mode?: ThemeMode | null;
   enable_local_ip_probe?: boolean | null;
@@ -1865,6 +1866,7 @@ export type ChimeraAppConfigPatch_Deserialize = {
 export type ChimeraAppConfigPatch_Serialize = {
   app_singleton_port?: number | null;
   app_log_level?: LoggingLevel_Serialize | null;
+  first_run?: FirstRunState_Serialize | null;
   language?: I18nLanguage_Serialize | null;
   theme_mode?: ThemeMode | null;
   enable_local_ip_probe?: boolean | null;
@@ -1924,6 +1926,7 @@ export type ChimeraAppConfig_Deserialize = {
   /**  app listening port for app singleton */
   app_singleton_port?: number;
   app_log_level?: LoggingLevel_Deserialize;
+  first_run?: FirstRunState_Deserialize;
   language?: I18nLanguage_Deserialize;
   theme_mode?: ThemeMode;
   /**  Public-IP discovery requires explicit opt-in (ref defaults to false). */
@@ -2012,6 +2015,7 @@ export type ChimeraAppConfig_Serialize = {
   /**  app listening port for app singleton */
   app_singleton_port: number;
   app_log_level: LoggingLevel_Serialize;
+  first_run: FirstRunState_Serialize;
   language: I18nLanguage_Serialize;
   theme_mode: ThemeMode;
   /**  Public-IP discovery requires explicit opt-in (ref defaults to false). */
@@ -3905,6 +3909,18 @@ export type Filter = {
   text: string | null;
 };
 
+export type FirstRunState = FirstRunState_Serialize | FirstRunState_Deserialize;
+
+export type FirstRunState_Deserialize = {
+  /**  `None`: never accepted on this installation. */
+  notice?: NoticeAcceptance_Deserialize | null;
+};
+
+export type FirstRunState_Serialize = {
+  /**  `None`: never accepted on this installation. */
+  notice?: NoticeAcceptance_Serialize | null;
+};
+
 /**
  *  Stable identifier of a profile folder. It is minted by the profiles actor and
  *  never reused, so a folder keeps its identity across renames and reorders.
@@ -4868,6 +4884,30 @@ export type NewProfileRequest_Serialize = {
   /**  Folder the new Config profile joins in the same commit. */
   folder?: FolderId | null;
 };
+
+export type NoticeAcceptance =
+  NoticeAcceptance_Serialize | NoticeAcceptance_Deserialize;
+
+export type NoticeAcceptance_Deserialize = {
+  revision: NoticeRevision;
+  accepted_at: string;
+  /**  The language the notice was shown in. */
+  language: I18nLanguage_Deserialize;
+  /**  The app version that recorded the acceptance. */
+  app_version: string;
+};
+
+export type NoticeAcceptance_Serialize = {
+  revision: NoticeRevision;
+  accepted_at: string;
+  /**  The language the notice was shown in. */
+  language: I18nLanguage_Serialize;
+  /**  The app version that recorded the acceptance. */
+  app_version: string;
+};
+
+/**  Revision of the usage notice text. Raised only for a substantive change. */
+export type NoticeRevision = number;
 
 export type OneOrMany = string | string[];
 

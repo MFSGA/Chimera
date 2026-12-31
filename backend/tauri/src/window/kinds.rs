@@ -112,6 +112,9 @@ impl AppWindow for MainWindow {
         if !_window
             .state::<WindowManager>()
             .is_wanted(crate::consts::LEGACY_WINDOW_LABEL)
+            && !_window
+                .state::<WindowManager>()
+                .is_wanted(crate::consts::FIRST_RUN_WINDOW_LABEL)
         {
             crate::utils::dock::macos::hide_dock_icon();
         }
@@ -152,6 +155,9 @@ impl AppWindow for LegacyWindow {
         if !_window
             .state::<WindowManager>()
             .is_wanted(crate::consts::MAIN_WINDOW_LABEL)
+            && !_window
+                .state::<WindowManager>()
+                .is_wanted(crate::consts::FIRST_RUN_WINDOW_LABEL)
         {
             crate::utils::dock::macos::hide_dock_icon();
         }
@@ -328,6 +334,86 @@ impl AppWindow for EditorWindow {
 
     fn close_override(&self, settings: &WindowCloseSettings) -> WindowCloseOverride {
         settings.editor
+    }
+}
+
+use chimera_runtime_values::candidate::CandidateSnapshotId;
+#[derive(Clone)]
+pub struct FirstRunWindow;
+
+impl AppWindow for FirstRunWindow {
+    fn label(&self) -> &str {
+        crate::consts::FIRST_RUN_WINDOW_LABEL
+    }
+
+    fn title(&self) -> &str {
+        crate::consts::APP_NAME
+    }
+
+    fn url(&self) -> &str {
+        "/first-run"
+    }
+
+    fn config(&self) -> WindowConfig {
+        WindowConfig::new()
+            .singleton(true)
+            .default_size(640.0, 620.0)
+            .min_size(400.0, 560.0)
+            .center(true)
+            .always_on_top(false)
+            .skip_taskbar(false)
+    }
+
+    fn close_override(&self, _: &WindowCloseSettings) -> WindowCloseOverride {
+        WindowCloseOverride::Destroy
+    }
+
+    fn on_dismissed(&self, window: &WebviewWindow) {
+        crate::desktop::first_run::on_first_run_dismissed(window.app_handle());
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct CandidateConfigWindow {
+    label: String,
+}
+
+impl CandidateConfigWindow {
+    /// The candidate's ID is validated on the wire, so it is safe in a
+    /// label and a query string.
+    pub(crate) fn for_snapshot(snapshot_id: &CandidateSnapshotId) -> (Self, Option<WindowParams>) {
+        (
+            Self {
+                label: format!("candidate-config-{snapshot_id}"),
+            },
+            WindowParamsBuilder::new()
+                .param("id", snapshot_id.as_str())
+                .build(),
+        )
+    }
+}
+
+impl AppWindow for CandidateConfigWindow {
+    fn label(&self) -> &str {
+        &self.label
+    }
+    fn title(&self) -> &str {
+        "Clash Chimera - Candidate config"
+    }
+    fn url(&self) -> &str {
+        "/candidate-config"
+    }
+    fn config(&self) -> WindowConfig {
+        WindowConfig::new()
+            .singleton(true)
+            .default_size(1100.0, 720.0)
+            .min_size(400.0, 500.0)
+            .center(true)
+    }
+    /// A candidate lives only as long as this session keeps it, so a closed
+    /// viewer is destroyed and never shows a candidate again from hiding.
+    fn close_override(&self, _settings: &WindowCloseSettings) -> WindowCloseOverride {
+        WindowCloseOverride::Destroy
     }
 }
 

@@ -66,7 +66,7 @@ pub(super) enum Declared {
 }
 
 /// The one resource `meta` holds: capability discovery, which every resolved caller may call.
-const META_COMMAND: &str = "rpc_describe";
+const META_COMMANDS: &[&str] = &["get_usage_notice_required", "rpc_describe"];
 
 /// The overrides an exposure may name; the desktop is always exposed.
 const EXPOSABLE: [&str; 2] = ["http", "local"];
@@ -807,6 +807,13 @@ fn command_row(
     let derived = derive_command(function, &declaration.namespace, inherited)
         .map_err(|reason| invalid(&reason))?;
     let options = derived.options;
+    if derived.resource == "meta"
+        && (native || !options.query || derived.access != "read" || derived.sensitive)
+    {
+        return Err(invalid(
+            "`meta` commands must be shared non-sensitive queries",
+        ));
+    }
     let permission = permission_tokens(
         &format_ident!("{}", derived.resource),
         &format_ident!("{}", derived.access),
@@ -947,10 +954,15 @@ fn render(declarations: &[Declaration]) -> Result<String, Vec<Invalid>> {
             Declared::Resource(resource) => Some(resource.name.value()),
             Declared::Namespace(_) => None,
         };
-        if let Some(name) = name.filter(|name| in_meta && name != META_COMMAND) {
+        if let Some(name) = name.filter(|name| {
+            in_meta
+                && (!matches!(declaration.item, Declared::Command(_))
+                    || !META_COMMANDS.contains(&name.as_str()))
+        }) {
             errors.push(Invalid {
                 name,
-                reason: format!("`meta` holds only capability discovery, `{META_COMMAND}`"),
+                reason: "`meta` holds only capability discovery and the GUI entry-gate query"
+                    .into(),
             });
             continue;
         }
@@ -1136,6 +1148,13 @@ fn export_new_shared_rpc_command() {
     let namespace = format!("namespace : {:?} ,", declaration.namespace.join("."));
     let anchor = catalog
         .rfind(&namespace)
+        .or_else(|| {
+            // The first new submodule during the settings migration shares
+            // the existing Settings resource. Never create a new root here.
+            (declaration.namespace.join(".") == "settings.first_run")
+                .then(|| catalog.rfind("namespace : \"settings.app\" ,"))
+                .flatten()
+        })
         .expect("new namespaces require a full export");
     let end = anchor + catalog[anchor..].find('\n').unwrap() + 1;
     let newline = if catalog[..end].ends_with("\r\n") {
@@ -1795,28 +1814,35 @@ fn the_sensitive_marking_comes_from_the_tree_or_the_command() {
 }
 
 #[test]
-fn meta_holds_only_capability_discovery() {
+fn meta_holds_only_reviewed_public_queries() {
     assert_eq!(
         derived_rejection(
             r#"
             mod meta {
                 chimera_rpc::namespace!(expose = [http, local]);
                 #[chimera_rpc::rpc(query)] fn rpc_describe() -> bool { true }
+                #[chimera_rpc::rpc(query)] fn get_usage_notice_required() -> bool { true }
                 #[chimera_rpc::rpc(query)] fn get_status() -> bool { true }
                 chimera_rpc::resource!(event "status-changed", targets = [desktop]);
             }
             "#
         ),
         [
-            "get_status: `meta` holds only capability discovery, `rpc_describe`",
-            "status-changed: `meta` holds only capability discovery, `rpc_describe`",
+            "get_status: `meta` holds only capability discovery and the GUI entry-gate query",
+            "status-changed: `meta` holds only capability discovery and the GUI entry-gate query",
         ]
     );
     assert_eq!(
         derived_rejection(
             r#"mod meta { chimera_rpc::namespace!(expose = [http]); #[chimera_rpc::rpc(query)] fn get_status() -> bool { true } }"#
         ),
-        ["get_status: `meta` holds only capability discovery, `rpc_describe`"]
+        ["get_status: `meta` holds only capability discovery and the GUI entry-gate query"]
+    );
+    assert_eq!(
+        derived_rejection(
+            r#"mod meta { chimera_rpc::namespace!(expose = [http]); #[chimera_rpc::rpc()] fn get_usage_notice_required() -> bool { true } }"#
+        ),
+        ["get_usage_notice_required: `meta` commands must be shared non-sensitive queries"]
     );
 }
 

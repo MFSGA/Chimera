@@ -1,4 +1,9 @@
-import { queries, unwrapQueryOptions } from '@chimera/interface';
+import {
+  commands,
+  queries,
+  unwrapQueryOptions,
+  unwrapResult,
+} from '@chimera/interface';
 import AnimatedTabs, { AnimatedTabsItem } from '@chimera/ui/animated-tabs';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
@@ -47,6 +52,7 @@ export function defaultTab(step: Step): InspectTab {
  * logs. The page keys it by step, so its find state starts over with a step.
  */
 export default function StepDetail({
+  candidateId,
   snapshotId,
   step,
   steps,
@@ -56,6 +62,7 @@ export default function StepDetail({
   onTabChange,
   fieldQuery,
 }: {
+  candidateId?: string;
   snapshotId: string;
   step: Step;
   /** Every step, whatever the page filters, for the position and the baseline. */
@@ -73,13 +80,26 @@ export default function StepDetail({
   const findInputRef = useRef<HTMLInputElement>(null);
 
   const contentQuery = queries.inspectRuntimeNode(snapshotId, step.node.id);
-  const content = useQuery({
+  const live = useQuery({
+    enabled: !candidateId,
     ...unwrapQueryOptions(contentQuery, contentQuery.queryFn!),
     staleTime: Infinity,
     retry: false,
     refetchOnWindowFocus: false,
     gcTime: 0,
   });
+  const candidate = useQuery({
+    queryKey: ['inspect_candidate_node', candidateId, step.node.id],
+    queryFn: async () =>
+      unwrapResult(
+        await commands.inspectCandidateNode(candidateId!, step.node.id),
+      ),
+    enabled: !!candidateId,
+    retry: false,
+    staleTime: Infinity,
+  });
+  const content = candidateId ? candidate : live;
+
   const data = content.data;
 
   const yamlLines = useMemo(() => data?.yaml.split('\n') ?? [], [data?.yaml]);

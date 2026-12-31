@@ -573,3 +573,7 @@ storage::tests::. Revert with the RPC projection that consumes this enum.
 ### Usage notice model (L2, approved)
 
 ref 14b32ed5 application/first_run and client/first_run → same Chimera modules. Accept only the current revision through the existing configuration mutation owner until the ref client API lands. Generic patches exclude acceptance. No UI activation or migration on read. Offline config/core first_run, preferences and system_settings filters passed (15). Revert with downstream gate to roll back.
+
+### Desktop entry and candidate windows (L2, approved)
+
+ref 14b32ed5 desktop/first_run, window/kinds, settings/first_run, meta and first-run/inspector routes → matching paths. Preserve explicit UI switch, legacy and queued deep links. Until section windows and selected-core status exist, use current main/legacy window owners and omit the optional core badge. Shared InspectViewer uses the existing step detail component and separate snapshot/node reads. No remote acceptance or remote candidate open. Additive permission export preserves unmigrated native rows. Root gate wraps both UIs before custom CSS. Korean covers notice and candidate strings with base fallback elsewhere. E2E setup clicks visible agreement and accept, checks window handoff, then retains the existing selected-window assertions. Offline entry/schema/permission filters passed (10), regenerated bindings, UI and E2E typechecked. Desktop interaction, other platforms and CI unverified. Revert before model rollback.

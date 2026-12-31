@@ -58,6 +58,19 @@ export const nativeCommands = {
     invoke<SharedUnitMutationOutcome>('set_profile_file_opener', { opener }),
   saveWindowSizeState: (label: string) =>
     invoke<null>('save_window_size_state', { label }),
+  acceptUsageNotice: ({
+    revision,
+    language,
+  }: {
+    revision: import('../bindings').NoticeRevision;
+    language: import('../bindings').I18nLanguage_Serialize;
+  }) =>
+    invoke<SharedUnitMutationOutcome>('accept_usage_notice', {
+      revision,
+      language,
+    }),
+  openCandidateConfigWindow: (snapshotId: string) =>
+    invoke<null>('open_candidate_config_window', { snapshotId }),
   createMainWindow: () => invoke<null>('create_main_window'),
   createDebugTrayMenuWindow: () =>
     invoke<null>('create_debug_tray_menu_window'),

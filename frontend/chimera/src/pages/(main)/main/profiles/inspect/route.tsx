@@ -1,7 +1,9 @@
 import {
+  commands,
   events,
   queries,
   unwrapQueryOptions,
+  unwrapResult,
   useKvStorage,
 } from '@chimera/interface';
 import { Button } from '@chimera/ui/button';
@@ -66,9 +68,32 @@ function invalidateSnapshots(queryClient: QueryClient) {
 }
 
 function RouteComponent() {
-  const queryClient = useQueryClient();
   const navigate = useNavigate({ from: Route.fullPath });
   const { step: stepParam } = Route.useSearch();
+  return (
+    <InspectViewer
+      stepParam={stepParam}
+      selectStep={(step) =>
+        navigate({
+          to: '.',
+          search: (previous) => ({ ...previous, step }),
+          replace: true,
+          state: keepReturn,
+        })
+      }
+    />
+  );
+}
+export function InspectViewer({
+  candidateId,
+  stepParam,
+  selectStep,
+}: {
+  candidateId?: string;
+  stepParam?: string;
+  selectStep: (step: string) => void;
+}) {
+  const queryClient = useQueryClient();
   const profiles = useProfileLookup();
   const openProfile = useOpenProfile(profiles);
 
@@ -103,11 +128,23 @@ function RouteComponent() {
     view === 'applied'
       ? queries.inspectAppliedRuntime()
       : queries.inspectRuntime();
-  const inspection = useQuery({
+  const live = useQuery({
+    enabled: !candidateId,
     ...unwrapQueryOptions(inspectionQuery, inspectionQuery.queryFn!),
     refetchOnWindowFocus: false,
     retry: false,
   });
+  const candidate = useQuery({
+    queryKey: ['inspect_candidate_runtime', candidateId],
+    queryFn: async () =>
+      unwrapResult(await commands.inspectCandidateRuntime(candidateId!)),
+    enabled: !!candidateId,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const inspection = candidateId
+    ? { ...candidate, data: candidate.data?.inspection }
+    : live;
   const snapshot = inspection.data;
 
   // Every rebuild or apply publishes a configuration status change, so the
@@ -150,14 +187,6 @@ function RouteComponent() {
         : undefined,
     [steps, fieldQuery],
   );
-
-  const selectStep = (step: string) =>
-    navigate({
-      to: '.',
-      search: (previous) => ({ ...previous, step }),
-      replace: true,
-      state: keepReturn,
-    });
 
   // Enter in the search steps through the steps that changed a matching field.
   const cycleMatch = (delta: 1 | -1) => {
@@ -223,19 +252,33 @@ function RouteComponent() {
       data-slot="inspect-page"
       className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
-      <InspectToolbar
-        snapshot={snapshot}
-        view={view}
-        onViewChange={setView}
-        layout={layout}
-        onLayoutChange={setLayout}
-        fieldQuery={fieldQuery}
-        onFieldQueryChange={setFieldQuery}
-        onCycleMatch={cycleMatch}
-        onRefresh={() => invalidateSnapshots(queryClient)}
-        onShowSteps={() => setStepsOpen(true)}
-        loading={inspection.isFetching}
-      />
+      {candidateId ? (
+        <div role="status" className="p-3">
+          {candidate.data?.halted && (
+            <p>
+              {m.inspect_candidate_halted()} {candidate.data.halted.reason}
+            </p>
+          )}
+          {candidate.data?.stage === 'prechecked' &&
+            m.inspect_candidate_prechecked()}
+          {candidate.data?.stage === 'applied_unpublished' &&
+            m.inspect_candidate_applied_unpublished()}
+        </div>
+      ) : (
+        <InspectToolbar
+          snapshot={snapshot}
+          view={view}
+          onViewChange={setView}
+          layout={layout}
+          onLayoutChange={setLayout}
+          fieldQuery={fieldQuery}
+          onFieldQueryChange={setFieldQuery}
+          onCycleMatch={cycleMatch}
+          onRefresh={() => invalidateSnapshots(queryClient)}
+          onShowSteps={() => setStepsOpen(true)}
+          loading={inspection.isFetching}
+        />
+      )}
 
       {inspection.isPending && (
         <p
@@ -279,6 +322,7 @@ function RouteComponent() {
 
           <StepDetail
             key={`${snapshot.snapshot_id}:${selected.key}`}
+            candidateId={candidateId}
             snapshotId={snapshot.snapshot_id}
             step={selected}
             steps={steps}

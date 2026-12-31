@@ -79,6 +79,7 @@ macro_rules! command_errors {
     )*};
 }
 command_errors!(
+    chimera_core::client::first_run::AcceptNoticeError,
     anyhow::Error,
     ClashReadError,
     ConfigError,

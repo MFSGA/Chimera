@@ -61,6 +61,7 @@ defineCustomClientStrategy('custom-extension', {
 export const languageOptions: Record<Language, string> = {
   en: 'English',
   ja: '日本語',
+  ko: '한국어',
   ru: 'Русский',
   'zh-cn': '简体中文',
   'zh-tw': '繁體中文',
@@ -105,6 +106,8 @@ export const toI18nLanguage = (locale: Locale): I18nLanguage_Serialize => {
   switch (locale) {
     case 'en':
       return 'en';
+    case 'ko':
+      return 'ko';
     case 'ja':
       return 'ja';
     case 'ru':

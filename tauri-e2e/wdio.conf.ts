@@ -258,6 +258,32 @@ async function releaseControllerPortReservation(): Promise<void> {
 async function captureInitialEntryUrl(): Promise<void> {
   if (browser.isMultiremote || !browser.sessionId) return;
 
+  // Fresh isolated sessions and upgrades must enter through the visible
+  // notice. An already accepted restart must retain its selected UI.
+  if ((await browser.getWindowHandles()).includes('first-run')) {
+    await browser.switchToWindow('first-run');
+    const agreement = browser.$('[data-slot="usage-notice-agree"]');
+    await agreement.waitForDisplayed();
+    await agreement.click();
+    const accept = browser.$(
+      '[data-slot="usage-notice-actions"] button[type="submit"]',
+    );
+    await accept.waitForEnabled();
+    await accept.click();
+    await browser.waitUntil(
+      async () => {
+        const available = await browser.getWindowHandles();
+        return (
+          available.includes(initialWindowLabel) &&
+          !available.includes('first-run')
+        );
+      },
+      {
+        timeoutMsg:
+          'Accepting the usage notice did not present the selected interface.',
+      },
+    );
+  }
   const handles = await browser.getWindowHandles();
   if (!handles.includes(initialWindowLabel)) {
     throw new Error(

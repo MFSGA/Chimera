@@ -44,6 +44,7 @@ pub static BUILD_INFO: Lazy<BuildInfo> = Lazy::new(|| BuildInfo {
 pub static IS_APPIMAGE: Lazy<bool> = Lazy::new(|| std::env::var("APPIMAGE").is_ok());
 
 pub const LEGACY_WINDOW_LABEL: &str = "legacy";
+pub const FIRST_RUN_WINDOW_LABEL: &str = "first-run";
 pub const MAIN_WINDOW_LABEL: &str = "main";
 pub const EDITOR_WINDOW_LABEL: &str = "editor";
 pub const TRAY_MENU_WINDOW_LABEL: &str = "tray-menu";

@@ -12,6 +12,8 @@ import { Route as rootRouteImport } from './pages/__root'
 import { Route as legacyRouteRouteImport } from './pages/(legacy)/route'
 import { Route as mainRouteRouteImport } from './pages/(main)/route'
 import { Route as editorEditorRouteRouteImport } from './pages/(editor)/editor/route'
+import { Route as firstRunFirstRunRouteRouteImport } from './pages/(first-run)/first-run/route'
+import { Route as inspectorCandidateConfigRouteRouteImport } from './pages/(inspector)/candidate-config/route'
 import { Route as legacyIndexRouteImport } from './pages/(legacy)/index'
 import { Route as legacyConnectionsRouteImport } from './pages/(legacy)/connections'
 import { Route as legacyDashboardRouteImport } from './pages/(legacy)/dashboard'
@@ -23,6 +25,8 @@ import { Route as legacyRulesRouteImport } from './pages/(legacy)/rules'
 import { Route as legacySettingsRouteImport } from './pages/(legacy)/settings'
 import { Route as legacySubscriptionOnboardingRouteImport } from './pages/(legacy)/subscription-onboarding'
 import { Route as trayMenuTrayMenuRouteRouteImport } from './pages/(tray-menu)/tray-menu/route'
+import { Route as firstRunFirstRunIndexRouteImport } from './pages/(first-run)/first-run/index'
+import { Route as inspectorCandidateConfigIndexRouteImport } from './pages/(inspector)/candidate-config/index'
 import { Route as mainMainIndexRouteImport } from './pages/(main)/main/index'
 import { Route as mainMainAssistantRouteRouteImport } from './pages/(main)/main/assistant/route'
 import { Route as mainMainConnectionsRouteRouteImport } from './pages/(main)/main/connections/route'
@@ -114,6 +118,17 @@ const editorEditorRouteRoute = editorEditorRouteRouteImport.update({
   path: '/editor',
   getParentRoute: () => rootRouteImport,
 } as any)
+const firstRunFirstRunRouteRoute = firstRunFirstRunRouteRouteImport.update({
+  id: '/(first-run)/first-run',
+  path: '/first-run',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const inspectorCandidateConfigRouteRoute =
+  inspectorCandidateConfigRouteRouteImport.update({
+    id: '/(inspector)/candidate-config',
+    path: '/candidate-config',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const legacyIndexRoute = legacyIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -170,6 +185,17 @@ const trayMenuTrayMenuRouteRoute = trayMenuTrayMenuRouteRouteImport.update({
   path: '/tray-menu',
   getParentRoute: () => rootRouteImport,
 } as any)
+const firstRunFirstRunIndexRoute = firstRunFirstRunIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => firstRunFirstRunRouteRoute,
+} as any)
+const inspectorCandidateConfigIndexRoute =
+  inspectorCandidateConfigIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => inspectorCandidateConfigRouteRoute,
+  } as any)
 const mainMainIndexRoute = mainMainIndexRouteImport.update({
   id: '/main/',
   path: '/main/',
@@ -615,6 +641,8 @@ const mainMainSettingsChimeraTrayIconIndexRoute =
 export interface FileRoutesByFullPath {
   '/': typeof legacyIndexRoute
   '/editor': typeof editorEditorRouteRouteWithChildren
+  '/first-run': typeof firstRunFirstRunRouteRouteWithChildren
+  '/candidate-config': typeof inspectorCandidateConfigRouteRouteWithChildren
   '/tray-menu': typeof trayMenuTrayMenuRouteRouteWithChildren
   '/connections': typeof legacyConnectionsRoute
   '/dashboard': typeof legacyDashboardRoute
@@ -636,6 +664,8 @@ export interface FileRoutesByFullPath {
   '/main/settings': typeof mainMainSettingsRouteRouteWithChildren
   '/main/topology': typeof mainMainTopologyRouteRouteWithChildren
   '/tray-menu/proxies': typeof trayMenuTrayMenuProxiesRouteRouteWithChildren
+  '/first-run/': typeof firstRunFirstRunIndexRoute
+  '/candidate-config/': typeof inspectorCandidateConfigIndexRoute
   '/main/': typeof mainMainIndexRoute
   '/tray-menu/': typeof trayMenuTrayMenuIndexRoute
   '/main/profiles/global': typeof mainMainProfilesGlobalRouteRoute
@@ -716,6 +746,8 @@ export interface FileRoutesByTo {
   '/settings': typeof legacySettingsRoute
   '/subscription-onboarding': typeof legacySubscriptionOnboardingRoute
   '/main/assistant': typeof mainMainAssistantRouteRoute
+  '/first-run': typeof firstRunFirstRunIndexRoute
+  '/candidate-config': typeof inspectorCandidateConfigIndexRoute
   '/main': typeof mainMainIndexRoute
   '/tray-menu': typeof trayMenuTrayMenuIndexRoute
   '/main/profiles/global': typeof mainMainProfilesGlobalRouteRoute
@@ -784,6 +816,8 @@ export interface FileRoutesById {
   '/(legacy)': typeof legacyRouteRouteWithChildren
   '/(main)': typeof mainRouteRouteWithChildren
   '/(editor)/editor': typeof editorEditorRouteRouteWithChildren
+  '/(first-run)/first-run': typeof firstRunFirstRunRouteRouteWithChildren
+  '/(inspector)/candidate-config': typeof inspectorCandidateConfigRouteRouteWithChildren
   '/(tray-menu)/tray-menu': typeof trayMenuTrayMenuRouteRouteWithChildren
   '/(legacy)/connections': typeof legacyConnectionsRoute
   '/(legacy)/dashboard': typeof legacyDashboardRoute
@@ -806,6 +840,8 @@ export interface FileRoutesById {
   '/(main)/main/settings': typeof mainMainSettingsRouteRouteWithChildren
   '/(main)/main/topology': typeof mainMainTopologyRouteRouteWithChildren
   '/(tray-menu)/tray-menu/proxies': typeof trayMenuTrayMenuProxiesRouteRouteWithChildren
+  '/(first-run)/first-run/': typeof firstRunFirstRunIndexRoute
+  '/(inspector)/candidate-config/': typeof inspectorCandidateConfigIndexRoute
   '/(main)/main/': typeof mainMainIndexRoute
   '/(tray-menu)/tray-menu/': typeof trayMenuTrayMenuIndexRoute
   '/(main)/main/profiles/global': typeof mainMainProfilesGlobalRouteRoute
@@ -878,6 +914,8 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/editor'
+    | '/first-run'
+    | '/candidate-config'
     | '/tray-menu'
     | '/connections'
     | '/dashboard'
@@ -899,6 +937,8 @@ export interface FileRouteTypes {
     | '/main/settings'
     | '/main/topology'
     | '/tray-menu/proxies'
+    | '/first-run/'
+    | '/candidate-config/'
     | '/main/'
     | '/tray-menu/'
     | '/main/profiles/global'
@@ -979,6 +1019,8 @@ export interface FileRouteTypes {
     | '/settings'
     | '/subscription-onboarding'
     | '/main/assistant'
+    | '/first-run'
+    | '/candidate-config'
     | '/main'
     | '/tray-menu'
     | '/main/profiles/global'
@@ -1046,6 +1088,8 @@ export interface FileRouteTypes {
     | '/(legacy)'
     | '/(main)'
     | '/(editor)/editor'
+    | '/(first-run)/first-run'
+    | '/(inspector)/candidate-config'
     | '/(tray-menu)/tray-menu'
     | '/(legacy)/connections'
     | '/(legacy)/dashboard'
@@ -1068,6 +1112,8 @@ export interface FileRouteTypes {
     | '/(main)/main/settings'
     | '/(main)/main/topology'
     | '/(tray-menu)/tray-menu/proxies'
+    | '/(first-run)/first-run/'
+    | '/(inspector)/candidate-config/'
     | '/(main)/main/'
     | '/(tray-menu)/tray-menu/'
     | '/(main)/main/profiles/global'
@@ -1140,6 +1186,8 @@ export interface RootRouteChildren {
   legacyRouteRoute: typeof legacyRouteRouteWithChildren
   mainRouteRoute: typeof mainRouteRouteWithChildren
   editorEditorRouteRoute: typeof editorEditorRouteRouteWithChildren
+  firstRunFirstRunRouteRoute: typeof firstRunFirstRunRouteRouteWithChildren
+  inspectorCandidateConfigRouteRoute: typeof inspectorCandidateConfigRouteRouteWithChildren
   trayMenuTrayMenuRouteRoute: typeof trayMenuTrayMenuRouteRouteWithChildren
 }
 
@@ -1164,6 +1212,20 @@ declare module '@tanstack/react-router' {
       path: '/editor'
       fullPath: '/editor'
       preLoaderRoute: typeof editorEditorRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/(first-run)/first-run': {
+      id: '/(first-run)/first-run'
+      path: '/first-run'
+      fullPath: '/first-run'
+      preLoaderRoute: typeof firstRunFirstRunRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/(inspector)/candidate-config': {
+      id: '/(inspector)/candidate-config'
+      path: '/candidate-config'
+      fullPath: '/candidate-config'
+      preLoaderRoute: typeof inspectorCandidateConfigRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/(legacy)/': {
@@ -1242,6 +1304,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/tray-menu'
       preLoaderRoute: typeof trayMenuTrayMenuRouteRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/(first-run)/first-run/': {
+      id: '/(first-run)/first-run/'
+      path: '/'
+      fullPath: '/first-run/'
+      preLoaderRoute: typeof firstRunFirstRunIndexRouteImport
+      parentRoute: typeof firstRunFirstRunRouteRoute
+    }
+    '/(inspector)/candidate-config/': {
+      id: '/(inspector)/candidate-config/'
+      path: '/'
+      fullPath: '/candidate-config/'
+      preLoaderRoute: typeof inspectorCandidateConfigIndexRouteImport
+      parentRoute: typeof inspectorCandidateConfigRouteRoute
     }
     '/(main)/main/': {
       id: '/(main)/main/'
@@ -2183,6 +2259,33 @@ const editorEditorRouteRouteChildren: editorEditorRouteRouteChildren = {
 const editorEditorRouteRouteWithChildren =
   editorEditorRouteRoute._addFileChildren(editorEditorRouteRouteChildren)
 
+interface firstRunFirstRunRouteRouteChildren {
+  firstRunFirstRunIndexRoute: typeof firstRunFirstRunIndexRoute
+}
+
+const firstRunFirstRunRouteRouteChildren: firstRunFirstRunRouteRouteChildren = {
+  firstRunFirstRunIndexRoute: firstRunFirstRunIndexRoute,
+}
+
+const firstRunFirstRunRouteRouteWithChildren =
+  firstRunFirstRunRouteRoute._addFileChildren(
+    firstRunFirstRunRouteRouteChildren,
+  )
+
+interface inspectorCandidateConfigRouteRouteChildren {
+  inspectorCandidateConfigIndexRoute: typeof inspectorCandidateConfigIndexRoute
+}
+
+const inspectorCandidateConfigRouteRouteChildren: inspectorCandidateConfigRouteRouteChildren =
+  {
+    inspectorCandidateConfigIndexRoute: inspectorCandidateConfigIndexRoute,
+  }
+
+const inspectorCandidateConfigRouteRouteWithChildren =
+  inspectorCandidateConfigRouteRoute._addFileChildren(
+    inspectorCandidateConfigRouteRouteChildren,
+  )
+
 interface trayMenuTrayMenuProxiesGroupRouteRouteChildren {
   trayMenuTrayMenuProxiesGroupNameRoute: typeof trayMenuTrayMenuProxiesGroupNameRoute
 }
@@ -2235,6 +2338,9 @@ const rootRouteChildren: RootRouteChildren = {
   legacyRouteRoute: legacyRouteRouteWithChildren,
   mainRouteRoute: mainRouteRouteWithChildren,
   editorEditorRouteRoute: editorEditorRouteRouteWithChildren,
+  firstRunFirstRunRouteRoute: firstRunFirstRunRouteRouteWithChildren,
+  inspectorCandidateConfigRouteRoute:
+    inspectorCandidateConfigRouteRouteWithChildren,
   trayMenuTrayMenuRouteRoute: trayMenuTrayMenuRouteRouteWithChildren,
 }
 export const routeTree = rootRouteImport

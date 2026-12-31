@@ -5,7 +5,9 @@ import {
   events,
   invokeMutation,
   invokeQuery,
+  isTauri,
   MutationUnconfirmedError,
+  nativeCommands,
   queries,
   sourceMessage,
   unwrapResult,
@@ -302,6 +304,17 @@ function ConfigurationStatusContent() {
                   </p>
 
                   {operation.message && <p>{operation.message}</p>}
+                  {operation.candidate_snapshot_id && isTauri() && (
+                    <Button
+                      onClick={() =>
+                        nativeCommands.openCandidateConfigWindow(
+                          operation.candidate_snapshot_id!,
+                        )
+                      }
+                    >
+                      {m.inspect_candidate_view()}
+                    </Button>
+                  )}
                 </div>
               ))}
             </SettingsCardContent>

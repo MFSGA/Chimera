@@ -163,7 +163,9 @@ impl WindowManager {
                     window.label() == preferred
                         || !matches!(
                             window.label(),
-                            crate::consts::MAIN_WINDOW_LABEL | crate::consts::LEGACY_WINDOW_LABEL
+                            crate::consts::MAIN_WINDOW_LABEL
+                                | crate::consts::LEGACY_WINDOW_LABEL
+                                | crate::consts::FIRST_RUN_WINDOW_LABEL
                         )
                 });
             }
@@ -526,7 +528,9 @@ fn apply(handle: &AppHandle, label: &str) {
         #[cfg(target_os = "macos")]
         if matches!(
             label,
-            crate::consts::MAIN_WINDOW_LABEL | crate::consts::LEGACY_WINDOW_LABEL
+            crate::consts::MAIN_WINDOW_LABEL
+                | crate::consts::LEGACY_WINDOW_LABEL
+                | crate::consts::FIRST_RUN_WINDOW_LABEL
         ) {
             crate::utils::dock::macos::show_dock_icon();
         }

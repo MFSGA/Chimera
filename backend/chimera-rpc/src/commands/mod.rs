@@ -38,6 +38,8 @@ mod schema_tests {
             commands::system::proxy::patch_runtime_access,
             commands::system::proxy::patch_system_settings,
             commands::meta::rpc_describe,
+            commands::meta::get_usage_notice_required,
+            commands::settings::first_run::get_first_run_status,
             commands::profile::content::save_profile_file,
             commands::profile::content::read_profile_file,
             commands::profile::layout::create_profile_folder,
