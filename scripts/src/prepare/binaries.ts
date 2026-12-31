@@ -9,12 +9,7 @@ import type {
   SupportedArch,
   VersionManifest,
 } from './types.ts';
-import {
-  extractVersionFromAssetList,
-  fetchText,
-  isValidVersion,
-  normalizeVersion,
-} from './versions.ts';
+import { fetchText, isValidVersion, normalizeVersion } from './versions.ts';
 
 const MIHOMO_ALPHA_ASSETS_URL =
   'https://github.com/MetaCubeX/mihomo/releases/expanded_assets/Prerelease-Alpha';
@@ -166,21 +161,39 @@ export function createBinaryResolvers(options: BinaryResolverOptions) {
     }
   }
 
-  async function getClashMetaAlphaInfo(): Promise<BinInfo> {
+  async function getClashMetaAlphaInfo(refresh = false): Promise<BinInfo> {
     const { ARCH_MAPPING, URL_PREFIX, VERSION_URL } = clashMetaAlphaManifest;
     const archLabel = mapArch(platform, arch);
     const assetTemplate = ARCH_MAPPING[archLabel];
     const versionFromFile = normalizeVersion(
       (await fetchAlphaText(VERSION_URL!))?.trim(),
     );
-    const versionFromAssets = extractVersionFromAssetList(
-      (await fetchAlphaText(MIHOMO_ALPHA_ASSETS_URL)) ?? '',
-      assetTemplate,
-    );
+    // Rolling releases may publish version.txt before the native archive.
+    // Resolve the exact platform asset, ignoring Go-specific builds and checksums.
+    const publishedVersion = (page: string) => {
+      for (const [candidate] of page.matchAll(/alpha-[a-f0-9]{7,40}/gi)) {
+        const name = assetTemplate.replace('{}', candidate);
+        if (
+          page === name ||
+          page.includes('/' + name + '"') ||
+          page.includes('"' + name + '"')
+        )
+          return candidate;
+      }
+      return undefined;
+    };
+    const release = refresh
+      ? await fetchAlphaText(
+          'https://api.github.com/repos/MetaCubeX/mihomo/releases/tags/Prerelease-Alpha',
+        )
+      : undefined;
+    const versionFromAssets =
+      publishedVersion(release ?? '') ??
+      publishedVersion((await fetchAlphaText(MIHOMO_ALPHA_ASSETS_URL)) ?? '');
     const fallbackVersion = normalizeVersion(
       versionManifest.latest.mihomo_alpha,
     );
-    const version = [versionFromFile, versionFromAssets, fallbackVersion].find(
+    const version = [versionFromAssets, versionFromFile, fallbackVersion].find(
       isValidVersion,
     );
     if (!version) throw new Error('cannot resolve mihomo-alpha version');
@@ -194,7 +207,7 @@ export function createBinaryResolvers(options: BinaryResolverOptions) {
       exeFile: `${name}${platform === 'win32' ? '.exe' : ''}`,
       tmpFile: name,
       downloadURL: `${URL_PREFIX}/${name}`,
-      refresh: () => getClashMetaAlphaInfo(),
+      refresh: () => getClashMetaAlphaInfo(true),
     };
   }
 

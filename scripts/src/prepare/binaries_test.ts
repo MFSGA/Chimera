@@ -418,3 +418,27 @@ test('Chimera Service sidecar version and checksum follow the local crate', asyn
     assertEquals(service.checksumURL, `${releaseURL}.sha256`);
   }
 });
+
+test('Mihomo Alpha prefers the published target and refreshes stale release metadata', async () => {
+  const resolver = createBinaryResolvers({
+    versionManifest,
+    platform: 'linux',
+    arch: 'x64',
+    sidecarHost: 'x86_64-unknown-linux-gnu',
+    workspaceRoot: '/workspace',
+    fetchText: async (url) => {
+      if (url.endsWith('version.txt')) return 'alpha-1111111';
+      if (url.startsWith('https://api.github.com/'))
+        return JSON.stringify({
+          assets: [{ name: 'mihomo-linux-amd64-v1-alpha-3333333.gz' }],
+        });
+      return '<a href="/mihomo-linux-amd64-v1-go120-alpha-2222222.gz"></a><a href="/mihomo-linux-amd64-v1-alpha-2222222.gz"></a>';
+    },
+  });
+  const first = await resolver.mihomoAlpha();
+  assertEquals(first.tmpFile, 'mihomo-linux-amd64-v1-alpha-2222222.gz');
+  assertEquals(
+    (await first.refresh!()).tmpFile,
+    'mihomo-linux-amd64-v1-alpha-3333333.gz',
+  );
+});
