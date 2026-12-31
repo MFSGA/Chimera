@@ -298,9 +298,26 @@ async fn full_plan_dispatches_each_effect_in_reference_order() {
         adapters.tray_refreshes.lock().unwrap().as_slice(),
         [(TrayRefresh::Full, inputs.tray_view())]
     );
-    assert_eq!(statuses[2].kind, EffectKind::CoreLogLevel);
-    assert_eq!(statuses[7].kind, EffectKind::TransparentProxy);
-    assert_eq!(statuses[8].kind, EffectKind::Hotkeys);
+    assert_eq!(
+        statuses
+            .iter()
+            .map(|status| status.kind)
+            .collect::<Vec<_>>(),
+        [
+            EffectKind::Locale,
+            EffectKind::Logger,
+            EffectKind::CoreLogLevel,
+            EffectKind::CoreLogStorage,
+            EffectKind::TransparentProxy,
+            EffectKind::AutoLaunch,
+            EffectKind::SystemProxy,
+            EffectKind::ProxyGuard,
+            EffectKind::Hotkeys,
+            EffectKind::Widget,
+            EffectKind::WidgetLogo,
+            EffectKind::Tray,
+        ]
+    );
     assert!(
         statuses
             .iter()

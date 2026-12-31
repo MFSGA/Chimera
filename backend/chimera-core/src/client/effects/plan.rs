@@ -1362,7 +1362,11 @@ mod tests {
 
         let merged = plan.with_retries(
             &full,
-            &BTreeSet::from([EffectKind::SystemProxy, EffectKind::Logger]),
+            &BTreeSet::from([
+                EffectKind::SystemProxy,
+                EffectKind::TransparentProxy,
+                EffectKind::Logger,
+            ]),
         );
 
         assert_eq!(
@@ -1370,6 +1374,7 @@ mod tests {
             vec![
                 EffectKind::Locale,
                 EffectKind::Logger,
+                EffectKind::TransparentProxy,
                 EffectKind::SystemProxy,
                 EffectKind::Tray,
             ]
