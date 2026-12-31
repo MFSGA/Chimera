@@ -1115,3 +1115,17 @@ by name and token comparison after removing test-only functions and moves.
 Two of these are the source_versions and committed_version helpers for ref's
 begin_round fallback. Chimera's startup still uses its own failure identity
 and does not call these yet. Exclude those two from integrated counts.
+
+### Start a committed runtime round (L2, ref 14b32ed567f3f9768c01167e67f9758da279625b)
+
+Map reconciler/startup::begin_round to the same module and RuntimeReconciler.
+Use the checked gate's RuntimePreparation for committed content, including
+external profile policy. Observe recovery versions on capture failure. Close
+before submission and consume settled Core actions before trusting inputs.
+Chimera's mailbox still owns the final Round and release policy. Pass its
+lifecycle explicitly to avoid locking candidate retention across async I/O.
+Reject a source advance or changed handoff target before applying. Keep
+ungated capture for construction and fixtures. Leave Stop independent.
+No UI, IPC, privilege, branding or persistence changes. Roll back this commit
+to restore the split capture path. Locked offline core build and seven focused
+startup, preparation and recovery tests passed, without a live Service.

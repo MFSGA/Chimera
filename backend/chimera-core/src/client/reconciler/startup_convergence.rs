@@ -20,9 +20,22 @@ impl CoreLifecycleWorkflow {
         app: ChimeraAppConfig,
         clash: ClashConfig,
     ) -> anyhow::Result<(String, RuntimeInputs)> {
-        let inputs = self
-            .capture_committed_profile_inputs_for(app, clash)
-            .await?;
+        let inputs = if let Some(gate) = self.checked_gate.get() {
+            use crate::state::mutation::impact::{application_target, clash_target};
+            let inputs =
+                super::workflow::RuntimeReconciler::begin_round(self, &gate.preparation).await?;
+            // A handoff may already have been planned against the caller's
+            // selection. Never silently substitute a different target.
+            if application_target(&inputs.app) != application_target(&app)
+                || clash_target(&inputs.clash) != clash_target(&clash)
+            {
+                return Err(CommittedTargetAdvanced.into());
+            }
+            inputs
+        } else {
+            self.capture_committed_profile_inputs_for(app, clash)
+                .await?
+        };
         let target = inputs.checked_target_key()?;
         Ok((target, inputs))
     }

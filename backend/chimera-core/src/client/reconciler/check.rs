@@ -88,7 +88,7 @@ impl KeepChecked for Prechecked {
 pub struct CandidateCheck {
     application: StateSnapshot<ChimeraAppConfig>,
     clash: StateSnapshot<ClashConfig>,
-    preparation: RuntimePreparation,
+    pub(super) preparation: RuntimePreparation,
     validator: Arc<dyn RuntimeValidatorPort>,
     workflow: Arc<dyn CheckedCandidatePort>,
 }

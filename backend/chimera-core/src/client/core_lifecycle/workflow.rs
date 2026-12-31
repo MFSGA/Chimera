@@ -41,7 +41,7 @@ pub struct CoreLifecycleWorkflow {
     pub(in crate::client) runtime_host:
         Option<Arc<crate::actor_v2::local_runtime::LocalRuntimeHost>>,
     pub(super) router: Option<crate::actor_v2::CoreClient>,
-    shared_core: Option<super::ports::SharedCore>,
+    pub(in crate::client) shared_core: Option<super::ports::SharedCore>,
     pub(in crate::client) candidates: Option<crate::client::reconciler::apply::CandidateContext>,
     runtime: Option<RuntimeSnapshotStore>,
     pub(in crate::client) ports: Option<Arc<crate::client::ports::SessionPortResolver>>,

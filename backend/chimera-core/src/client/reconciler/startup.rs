@@ -100,6 +100,56 @@ pub enum CommittedRound {
     Settled(anyhow::Result<()>),
 }
 
+impl super::workflow::RuntimeReconciler {
+    /// Freeze a committed round before admission. Candidate retention has its
+    /// own lock and must not be held over either file capture or Core settlement.
+    pub(super) async fn begin_round(
+        lifecycle: &crate::client::core_lifecycle::CoreLifecycleWorkflow,
+        preparation: &super::preparation::RuntimePreparation,
+    ) -> anyhow::Result<super::inputs::RuntimeInputs> {
+        use super::attempt::{CommittedTargetAdvanced, OwnershipTransitionPending};
+        let application = lifecycle.application.snapshot();
+        let clash = lifecycle.clash.snapshot();
+        let captured = preparation
+            .capture_committed_inputs(application.state, clash.state)
+            .await;
+        let (profiles, script_storage) = match &captured {
+            Ok((version, inputs)) => (*version, inputs.script_storage_revision),
+            Err(_) => preparation.source_versions(),
+        };
+        if lifecycle.closing.is_cancelled() {
+            anyhow::bail!("runtime reconciliation is closing");
+        }
+        let inputs = match captured {
+            Ok((_, inputs)) => inputs,
+            Err(error) => {
+                tracing::debug!(
+                    application = application.version,
+                    clash = clash.version,
+                    profiles = *profiles,
+                    script_storage,
+                    "profile content unavailable at round start"
+                );
+                return Err(error.into());
+            }
+        };
+        if let Some(core) = &lifecycle.shared_core {
+            core.lock()
+                .await
+                .consume_settled_action()
+                .await
+                .map_err(OwnershipTransitionPending::waiting)?;
+        }
+        if lifecycle.application.snapshot().version != application.version
+            || lifecycle.clash.snapshot().version != clash.version
+            || preparation.source_versions() != (profiles, script_storage)
+        {
+            return Err(CommittedTargetAdvanced.into());
+        }
+        Ok(inputs)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -247,6 +247,13 @@ impl CoreLifecycleWorkflow {
         app: ChimeraAppConfig,
         clash: chimera_config::clash::config::ClashConfig,
     ) -> anyhow::Result<RuntimeInputs> {
+        if let Some(gate) = self.checked_gate.get() {
+            return Ok(gate
+                .preparation
+                .capture_committed_inputs(app, clash)
+                .await?
+                .1);
+        }
         if self.content_reader.is_none() && self.profiles.is_none() {
             anyhow::bail!("Profile state is unavailable for committed runtime capture");
         }
