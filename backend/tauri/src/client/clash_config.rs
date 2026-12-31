@@ -332,6 +332,7 @@ impl ChimeraClient {
         use crate::state::mutation::{DomainChange, RuntimeCandidate};
 
         let proposed = RuntimeCandidate {
+            background: None,
             change: DomainChange::Clash {
                 candidate: Arc::new(candidate),
             },

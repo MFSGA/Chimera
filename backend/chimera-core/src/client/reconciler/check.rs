@@ -64,7 +64,7 @@ pub trait CheckedCandidatePort: Send + Sync + 'static {
 
 use crate::{
     client::{
-        candidate_inspection::{CandidateEvidence, CandidateStore},
+        candidate_inspection::{CandidateEvidence, CandidateSource, CandidateStore},
         runtime_inspection::CandidateStage,
     },
     state::mutation::ports::{CheckPass, KeepChecked},
@@ -106,14 +106,15 @@ pub struct Args {
 }
 
 impl CandidateCheck {
-    fn prechecked(&self, prepared: &PreparedRuntime) -> CheckPass {
+    fn prechecked(&self, prepared: &PreparedRuntime, source: Option<CandidateSource>) -> CheckPass {
         let Some(candidates) = self.preparation.candidates() else {
             return CheckPass::default();
         };
         CheckPass::new(Prechecked {
             candidates,
             candidate: CandidateEvidence::of_snapshot(&prepared.snapshot)
-                .at(CandidateStage::Prechecked),
+                .at(CandidateStage::Prechecked)
+                .from_source(source),
         })
     }
     pub fn new(args: Args) -> Self {
@@ -152,6 +153,7 @@ impl CandidateCheck {
         ),
         Arc<RuntimeError>,
     > {
+        let source = candidate.background.as_ref().map(CandidateSource::profile);
         let domain = match &candidate.change {
             DomainChange::Application { .. } => ConfigDomain::Application,
             DomainChange::Clash { .. } => ConfigDomain::Clash,
@@ -191,7 +193,7 @@ impl CandidateCheck {
         }
         let prepared = self
             .preparation
-            .prepare_candidate_inputs(inputs)
+            .prepare_source_candidate(inputs, source.clone())
             .await
             .map_err(Arc::new)?;
         #[cfg(feature = "e2e")]
@@ -200,15 +202,16 @@ impl CandidateCheck {
         }
         let core_spec = match self.preparation.core_spec(&prepared.snapshot.target_core) {
             Ok(spec) => spec,
-            Err(source) => {
+            Err(binary_error) => {
                 return Err(Arc::new(
                     self.preparation
-                        .keep(
+                        .keep_from(
                             RuntimeError::ResolveCoreBinary {
-                                source,
+                                source: binary_error,
                                 candidate_snapshot_id: None,
                             },
                             &prepared.snapshot,
+                            source,
                         )
                         .await,
                 ));
@@ -235,24 +238,26 @@ impl CandidateCheck {
             }
             RuntimeCheckOutcome::Rejected { kind, message } => Err(Arc::new(
                 self.preparation
-                    .keep(
+                    .keep_from(
                         RuntimeError::CoreRejectedConfig {
                             core_kind: kind,
                             message,
                             candidate_snapshot_id: None,
                         },
                         &prepared.snapshot,
+                        source,
                     )
                     .await,
             )),
             RuntimeCheckOutcome::Unavailable(reason) => Err(Arc::new(
                 self.preparation
-                    .keep(
+                    .keep_from(
                         RuntimeError::CheckUnavailable {
                             reason,
                             candidate_snapshot_id: None,
                         },
                         &prepared.snapshot,
+                        source,
                     )
                     .await,
             )),
@@ -274,7 +279,22 @@ impl CandidateCheck {
             prepared.target.as_deref() == Some(target.as_str()),
             "Profile Try candidate target changed during preparation"
         );
-        let spec = self.preparation.core_spec(&prepared.snapshot.target_core)?;
+        let spec = match self.preparation.core_spec(&prepared.snapshot.target_core) {
+            Ok(spec) => spec,
+            Err(source) => {
+                return Err(self
+                    .preparation
+                    .keep(
+                        RuntimeError::ResolveCoreBinary {
+                            source,
+                            candidate_snapshot_id: None,
+                        },
+                        &prepared.snapshot,
+                    )
+                    .await
+                    .into());
+            }
+        };
         Ok((prepared, spec))
     }
 
@@ -290,10 +310,24 @@ impl CandidateCheck {
         let (prepared, core_spec) = self
             .prepare_profile_tcc_candidate(inputs)
             .await
-            .map_err(|error| RuntimeCheckFailure::candidate_unavailable(error.to_string()))?;
+            .map_err(RuntimeCheckFailure::from_preparation)?;
         self.validate_prepared_profile(&prepared, &core_spec).await
     }
 
+    pub(in crate::client) async fn keep_profile_failure(
+        &self,
+        snapshot: &crate::client::runtime::RuntimeSnapshot,
+        mut error: anyhow::Error,
+    ) -> anyhow::Error {
+        if let Some(failure) = error.downcast_mut::<super::check_record::RuntimeCheckFailure>()
+            && failure.candidate_snapshot_id.is_none()
+            && let Some(store) = self.preparation.candidates()
+        {
+            failure.candidate_snapshot_id =
+                store.save(CandidateEvidence::of_snapshot(snapshot)).await;
+        }
+        error
+    }
     /// Validate an already built strict Profile product without enqueuing
     /// another source operation. Deferred committed retries submit this exact
     /// candidate after the S4 source and owner fences.
@@ -303,7 +337,7 @@ impl CandidateCheck {
         core_spec: &chimera_core_manager::CoreSpec,
     ) -> anyhow::Result<super::check_record::CheckRecord> {
         use super::check_record::{CheckRecord, RuntimeCheckFailure};
-        match self
+        let result: anyhow::Result<CheckRecord> = match self
             .validator
             .check(RuntimeCheckRequest {
                 core_spec: core_spec.clone(),
@@ -313,6 +347,7 @@ impl CandidateCheck {
         {
             RuntimeCheckOutcome::Passed => Ok(CheckRecord::Passed),
             RuntimeCheckOutcome::Rejected { kind, message } => Err(RuntimeCheckFailure {
+                candidate_snapshot_id: None,
                 message: message.clone(),
                 outcome: RuntimeCheckOutcome::Rejected { kind, message },
             }
@@ -343,11 +378,16 @@ impl CandidateCheck {
                     | RuntimeCheckUnavailable::Other { reason } => reason.clone(),
                 };
                 Err(RuntimeCheckFailure {
+                    candidate_snapshot_id: None,
                     message,
                     outcome: RuntimeCheckOutcome::Unavailable(reason),
                 }
                 .into())
             }
+        };
+        match result {
+            Ok(record) => Ok(record),
+            Err(error) => Err(self.keep_profile_failure(&prepared.snapshot, error).await),
         }
     }
 
@@ -397,7 +437,7 @@ impl CandidateCheck {
         let (runtime, spec) = self
             .prepare_profile_tcc_candidate(inputs)
             .await
-            .map_err(|error| RuntimeCheckFailure::candidate_unavailable(error.to_string()))?;
+            .map_err(RuntimeCheckFailure::from_preparation)?;
         self.validate_prepared_profile(&runtime, &spec).await?;
         Ok((
             super::apply::PreparedCandidate {
@@ -463,6 +503,7 @@ impl CandidateCheck {
         candidate: RuntimeCandidate,
         interrupt_mode: bool,
     ) -> Result<(String, CheckPass), Arc<RuntimeError>> {
+        let source = candidate.background.as_ref().map(CandidateSource::profile);
         let (domain, prepared, core_spec) = self.validate(candidate).await?;
         if interrupt_mode && domain != ConfigDomain::Clash {
             return Err(Arc::new(RuntimeError::CheckUnavailable {
@@ -473,7 +514,7 @@ impl CandidateCheck {
                 },
             }));
         }
-        let pass = self.prechecked(&prepared);
+        let pass = self.prechecked(&prepared, source);
         let request = chimera_core_manager::OperationId::generate().to_string();
         self.workflow
             .checked_for_request(domain, prepared, core_spec, request.clone(), interrupt_mode)
@@ -516,12 +557,13 @@ impl RuntimeGate for CandidateCheck {
         &self,
         candidate: RuntimeCandidate,
     ) -> Result<CheckPass, Arc<RuntimeError>> {
+        let source = candidate.background.as_ref().map(CandidateSource::profile);
         let (domain, prepared, core_spec) = self.validate(candidate).await?;
         #[cfg(feature = "e2e")]
         if domain == ConfigDomain::Profiles {
             tracing::warn!(target: "chimera::e2e_profile", stage = "candidate_checked_admission_start", "Profile RuntimeGate stage");
         }
-        let pass = self.prechecked(&prepared);
+        let pass = self.prechecked(&prepared, source);
         let result = self.workflow.checked(domain, prepared, core_spec).await;
         #[cfg(feature = "e2e")]
         if domain == ConfigDomain::Profiles {
@@ -583,12 +625,16 @@ mod tests {
 
     #[derive(Default)]
     struct StubBuilder {
+        store: std::sync::OnceLock<Arc<CandidateStore>>,
         prepared: Mutex<Vec<(bool, String)>>,
         reject_core_spec: AtomicBool,
     }
 
     #[async_trait::async_trait]
     impl RuntimeBuildPort for StubBuilder {
+        fn candidates(&self) -> Option<Arc<CandidateStore>> {
+            self.store.get().cloned()
+        }
         async fn capture_content(&self, _: &Profiles) -> FrozenProfileContent {
             FrozenProfileContent::default()
         }
@@ -763,6 +809,7 @@ mod tests {
 
     fn candidate() -> RuntimeCandidate {
         RuntimeCandidate {
+            background: None,
             change: DomainChange::Application {
                 candidate: Arc::new(ChimeraAppConfig::default()),
             },
@@ -817,7 +864,7 @@ mod tests {
             content: FrozenProfileContent::default(),
         };
         let core_kind = chimera_core_manager::CoreErrorKind::InvalidConfig;
-        let (rejected, _, validator, inbox) = gate(
+        let (rejected, builder, validator, inbox) = gate(
             RuntimeCheckOutcome::Rejected {
                 kind: Some(core_kind),
                 message: "invalid precommit Profile".into(),
@@ -825,11 +872,13 @@ mod tests {
             false,
         )
         .await;
+        let store = builder.store.get_or_init(CandidateStore::for_tests);
         let error = rejected
             .validate_stopped_profile_tcc(inputs())
             .await
             .unwrap_err();
         let failure = error.downcast_ref::<RuntimeCheckFailure>().unwrap();
+        assert!(store.holds(failure.candidate_snapshot_id.as_ref().unwrap()));
         assert_eq!(
             failure.record(),
             CheckRecord::Rejected("invalid precommit Profile".into())
@@ -844,7 +893,7 @@ mod tests {
         assert_eq!(validator.checked.lock().unwrap().len(), 1);
         assert!(inbox.checked.lock().unwrap().is_empty());
 
-        let (unavailable, _, validator, inbox) = gate(
+        let (unavailable, builder, validator, inbox) = gate(
             RuntimeCheckOutcome::Unavailable(RuntimeCheckUnavailable::Backend {
                 kind: Some(chimera_core_manager::CoreErrorKind::BackendUnavailable),
                 message: "Core check endpoint offline".into(),
@@ -853,11 +902,13 @@ mod tests {
             false,
         )
         .await;
+        let store = builder.store.get_or_init(CandidateStore::for_tests);
         let error = unavailable
             .validate_stopped_profile_tcc(inputs())
             .await
             .unwrap_err();
         let failure = error.downcast_ref::<RuntimeCheckFailure>().unwrap();
+        assert!(store.holds(failure.candidate_snapshot_id.as_ref().unwrap()));
         assert_eq!(
             failure.record(),
             CheckRecord::Unserviceable("Core check endpoint offline".into())
@@ -1223,6 +1274,7 @@ mod tests {
     async fn read_only_clash_validation_does_not_admit_checked_bytes() {
         let (gate, builder, validator, inbox) = gate(RuntimeCheckOutcome::Passed, false).await;
         let clash = RuntimeCandidate {
+            background: None,
             change: DomainChange::Clash {
                 candidate: Arc::new(ClashConfig::default()),
             },
@@ -1238,6 +1290,7 @@ mod tests {
         // The real RuntimeGate path still admits a newly validated candidate;
         // validation-only calls never populate or consume its Checked inbox.
         gate.check(RuntimeCandidate {
+            background: None,
             change: DomainChange::Clash {
                 candidate: Arc::new(ClashConfig::default()),
             },
@@ -1256,6 +1309,7 @@ mod tests {
     async fn application_host_change_publishes_only_fresh_reconcile_after_validation() {
         let (gate, builder, validator, inbox) = gate(RuntimeCheckOutcome::Passed, false).await;
         let candidate = RuntimeCandidate {
+            background: None,
             change: DomainChange::Application {
                 candidate: Arc::new(ChimeraAppConfig {
                     enable_service_mode: true,
@@ -1313,6 +1367,7 @@ mod tests {
     async fn checked_gate_preserves_the_actual_source_domain_for_each_candidate() {
         let (gate, _builder, _validator, inbox) = gate(RuntimeCheckOutcome::Passed, false).await;
         gate.check(RuntimeCandidate {
+            background: None,
             change: DomainChange::Profiles {
                 candidate: Arc::new(Profiles::default()),
             },
@@ -1321,6 +1376,7 @@ mod tests {
         .await
         .unwrap();
         gate.check(RuntimeCandidate {
+            background: None,
             change: DomainChange::Clash {
                 candidate: Arc::new(ClashConfig::default()),
             },

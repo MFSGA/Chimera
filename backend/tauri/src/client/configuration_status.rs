@@ -85,6 +85,7 @@ impl ChimeraClient {
                 reconciler,
                 sources,
                 effects,
+                client.inner.shared.subscribe_refused_changes(),
                 client.inner.shared.subscribe_candidate_evictions(),
                 shutdown,
                 || {

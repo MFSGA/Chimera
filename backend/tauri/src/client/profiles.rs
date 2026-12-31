@@ -2422,7 +2422,8 @@ mod tests {
         assert!(matches!(
             &client.sources().entries[0].outcome,
             SourceOutcome::Committed {
-                operation_id: Some(_)
+                operation_id: Some(_),
+                ..
             }
         ));
         let version = client.snapshot_handle().load().version;

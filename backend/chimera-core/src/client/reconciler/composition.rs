@@ -413,6 +413,7 @@ mod tests {
         let validator = Arc::new(RecordingValidator::default());
         let gate = candidate_gate_with_ports(sources, validator.clone(), inbox.clone());
         gate.check(RuntimeCandidate {
+            background: None,
             change: DomainChange::Application {
                 candidate: Arc::new(app),
             },

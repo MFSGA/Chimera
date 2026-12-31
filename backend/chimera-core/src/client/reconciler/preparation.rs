@@ -57,13 +57,22 @@ impl RuntimePreparation {
         error: RuntimeError,
         snapshot: &super::super::runtime::RuntimeSnapshot,
     ) -> RuntimeError {
+        self.keep_from(error, snapshot, None).await
+    }
+    pub(super) async fn keep_from(
+        &self,
+        error: RuntimeError,
+        snapshot: &super::super::runtime::RuntimeSnapshot,
+        source: Option<crate::client::candidate_inspection::CandidateSource>,
+    ) -> RuntimeError {
         if !error.carries_candidate_snapshot_id() || error.candidate_snapshot_id().is_some() {
             return error;
         }
         let Some(store) = self.candidates() else {
             return error;
         };
-        let evidence = super::super::candidate_inspection::CandidateEvidence::of_snapshot(snapshot);
+        let evidence = super::super::candidate_inspection::CandidateEvidence::of_snapshot(snapshot)
+            .from_source(source);
         match store.save(evidence).await {
             Some(id) => error.with_candidate_snapshot_id(id),
             None => error,
@@ -144,20 +153,28 @@ impl RuntimePreparation {
         &self,
         inputs: super::inputs::RuntimeInputs,
     ) -> Result<PreparedRuntime, RuntimeError> {
-        self.prepare_inputs_with_policy(inputs, false).await
+        self.prepare_inputs_with_policy(inputs, false, None).await
     }
 
     pub async fn prepare_candidate_inputs(
         &self,
         inputs: super::inputs::RuntimeInputs,
     ) -> Result<PreparedRuntime, RuntimeError> {
-        self.prepare_inputs_with_policy(inputs, true).await
+        self.prepare_inputs_with_policy(inputs, true, None).await
     }
 
+    pub(super) async fn prepare_source_candidate(
+        &self,
+        inputs: super::inputs::RuntimeInputs,
+        source: Option<crate::client::candidate_inspection::CandidateSource>,
+    ) -> Result<PreparedRuntime, RuntimeError> {
+        self.prepare_inputs_with_policy(inputs, true, source).await
+    }
     async fn prepare_inputs_with_policy(
         &self,
         inputs: super::inputs::RuntimeInputs,
         strict_transforms: bool,
+        source: Option<crate::client::candidate_inspection::CandidateSource>,
     ) -> Result<PreparedRuntime, RuntimeError> {
         let revision = self
             .revisions
@@ -184,7 +201,10 @@ impl RuntimePreparation {
             .await
         {
             Ok(snapshot) => snapshot,
-            Err(failure) => {
+            Err(mut failure) => {
+                if let Some(candidate) = failure.candidate.as_mut() {
+                    candidate.source = source;
+                }
                 if strict_transforms {
                     crate::client::runtime_build::publish_transform_failure(
                         self.ports.lifecycle(),

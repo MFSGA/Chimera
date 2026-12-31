@@ -227,6 +227,18 @@ impl ReconcilerStatus {
     /// Reconcile status owns only the projection of publication debt. The
     /// actual receipt and derived-file writer live in LocalRuntimeHost; the
     /// Actor samples that owner once after the Core operation has settled.
+    pub(super) fn observe_publication_candidate(
+        &mut self,
+        target: Option<&str>,
+        id: Option<chimera_runtime_values::candidate::CandidateSnapshotId>,
+    ) {
+        self.observe_product_publication(target);
+        let id = id.filter(|_| target.is_some());
+        if self.maintenance_candidate != id {
+            self.maintenance_candidate = id;
+            self.seq = self.seq.saturating_add(1);
+        }
+    }
     pub fn observe_product_publication(&mut self, target: Option<&str>) {
         if self.pending_product_target.as_deref() != target {
             self.seq = self.seq.saturating_add(1);

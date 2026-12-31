@@ -96,7 +96,8 @@ impl RuntimeGateVerdict {
                 ),
             };
             RuntimeError::CoreRejectedConfig {
-                candidate_snapshot_id: None,
+                candidate_snapshot_id: detailed
+                    .and_then(|failure| failure.candidate_snapshot_id.clone()),
                 core_kind,
                 message,
             }
@@ -142,7 +143,8 @@ impl RuntimeGateVerdict {
                 },
             };
             RuntimeError::CheckUnavailable {
-                candidate_snapshot_id: None,
+                candidate_snapshot_id: detailed
+                    .and_then(|failure| failure.candidate_snapshot_id.clone()),
                 reason,
             }
         }

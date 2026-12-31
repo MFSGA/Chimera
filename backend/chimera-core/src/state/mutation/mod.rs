@@ -49,11 +49,52 @@ enum Connection {
 /// the effects owner are connected. The channel carries startup wiring, not
 /// shared mutable actor state.
 #[derive(Clone)]
-pub struct MutationCoordinator(watch::Sender<Connection>);
+pub struct MutationCoordinator(
+    watch::Sender<Connection>,
+    pub(crate) crate::client::refused_changes::RefusedChanges,
+    Arc<std::sync::Mutex<ports::OwnerOutcomes>>,
+);
 
 impl MutationCoordinator {
+    pub(crate) fn refused(&self, version: u64, error: &anyhow::Error) {
+        let id = error
+            .downcast_ref::<Arc<chimera_contracts::runtime_error::RuntimeError>>()
+            .map(Arc::as_ref)
+            .or_else(|| error.downcast_ref::<chimera_contracts::runtime_error::RuntimeError>())
+            .and_then(|e| e.candidate_snapshot_id());
+        // Detailed status also feeds sensitive RPC events. Keep the original
+        // error on the transaction, never copy nested paths or URLs into this row.
+        let diagnostic = std::io::Error::other("background configuration change refused");
+        self.2.lock().unwrap_or_else(|e| e.into_inner()).failed(
+            &self.1,
+            ports::Attribution::current(),
+            crate::state::Version::new(version),
+            &diagnostic,
+            id,
+        );
+    }
+    pub(crate) fn committed(
+        &self,
+        by: ports::Attribution,
+        settings: impl IntoIterator<
+            Item = chimera_runtime_values::configuration::BackgroundChangeOrigin,
+        >,
+        version: u64,
+    ) {
+        self.2.lock().unwrap_or_else(|e| e.into_inner()).committed(
+            &self.1,
+            by,
+            settings,
+            crate::state::Version::new(version),
+        );
+    }
+
     pub fn pending() -> Self {
-        Self(watch::channel(Connection::Pending).0)
+        Self(
+            watch::channel(Connection::Pending).0,
+            crate::client::refused_changes::RefusedChanges::new(),
+            Default::default(),
+        )
     }
 
     pub fn connect(
@@ -67,7 +108,11 @@ impl MutationCoordinator {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn isolated() -> Self {
-        Self(watch::channel(Connection::Isolated).0)
+        Self(
+            watch::channel(Connection::Isolated).0,
+            crate::client::refused_changes::RefusedChanges::new(),
+            Default::default(),
+        )
     }
 
     /// The effects owner a source hands its own slice to once it committed.

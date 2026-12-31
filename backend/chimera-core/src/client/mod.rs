@@ -64,6 +64,7 @@ pub mod artifact_snapshot;
 pub mod runtime_build;
 
 pub mod reconciler;
+pub mod refused_changes;
 
 mod core_run_intent;
 pub mod core_spec;
@@ -639,6 +640,11 @@ impl ChimeraClient {
             .as_ref()
             .map_or(0, |build| build.candidates.evictions())
     }
+    pub fn subscribe_refused_changes(
+        &self,
+    ) -> tokio::sync::watch::Receiver<refused_changes::RefusedChangesSnapshot> {
+        self.application().mutations.1.subscribe()
+    }
     pub fn subscribe_candidate_evictions(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         self.inner
             .runtime_build
@@ -650,6 +656,9 @@ impl ChimeraClient {
         snapshot: &mut configuration::ConfigurationStatus,
         evictions: u64,
     ) {
+        let refused = self.application().mutations.1.snapshot();
+        snapshot.refused_changes = refused.entries().cloned().collect();
+        snapshot.event_seq = snapshot.event_seq.saturating_add(refused.seq);
         if let Some(build) = &self.inner.runtime_build {
             configuration_status::filter_candidates(snapshot, &build.candidates);
         }

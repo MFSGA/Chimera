@@ -354,6 +354,7 @@ pub struct MaterializationRecoveryFailure {
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct CommitReport {
+    pub deferred_candidate: Option<chimera_runtime_values::candidate::CandidateSnapshotId>,
     pub snapshot: Arc<Profiles>,
     /// Dependency-closure judgement per the T04 affects_current rule table.
     pub affects_current: bool,
@@ -471,17 +472,29 @@ enum RefreshConclusion {
     Rejected(ProfilesError),
 }
 
+fn committed_receipt(report: &CommitReport) -> SourceOutcome {
+    let deferred = report
+        .degradations
+        .iter()
+        .find(|degradation| degradation.code == ProfileDegradationCode::MaterializationDeferred)
+        .map(
+            |_| chimera_runtime_values::configuration::DeferredCompletion {
+                message: "profile materialization completion deferred".into(),
+                candidate_snapshot_id: report.deferred_candidate.clone(),
+            },
+        );
+    SourceOutcome::Committed {
+        operation_id: report.receipt.operation_id.clone(),
+        deferred,
+    }
+}
+
 impl RefreshConclusion {
     // Source diagnostics are UI-visible. Do not persist URLs, subscription
     // credentials, file paths or downloaded configuration from error chains.
     fn settle(self) -> (SourceOutcome, Result<CommitReport, ProfilesError>) {
         match self {
-            Self::Committed(report) => (
-                SourceOutcome::Committed {
-                    operation_id: report.receipt.operation_id.clone(),
-                },
-                Ok(report),
-            ),
+            Self::Committed(report) => (committed_receipt(&report), Ok(report)),
             Self::Superseded(error) => (
                 SourceOutcome::Superseded {
                     reason: "profile definition changed during refresh".into(),
@@ -491,13 +504,15 @@ impl RefreshConclusion {
             Self::Failed(error) => (
                 SourceOutcome::Failed {
                     message: "subscription download or validation failed".into(),
+                    candidate_snapshot_id: error.candidate_snapshot_id().cloned(),
                 },
                 Err(error),
             ),
             Self::Rejected(error) => (
-                SourceOutcome::rejected(
+                SourceOutcome::refused(
                     SourceOutcome::SUBSCRIPTION_REJECTED,
                     "subscription source transaction refused",
+                    error.candidate_snapshot_id().cloned(),
                 ),
                 Err(error),
             ),
@@ -894,6 +909,7 @@ impl ProfilesActor {
                 .runtime_gate()
                 .map_err(Self::runtime_gate_failure)?
                 .check_pass(crate::state::mutation::RuntimeCandidate {
+                    background: None,
                     change: crate::state::mutation::DomainChange::Profiles {
                         candidate: Arc::new(next.clone()),
                     },
@@ -1110,6 +1126,7 @@ impl ProfilesActor {
             Ok(fingerprint) => fingerprint,
             Err(_) => {
                 return SourceOutcome::Failed {
+                    candidate_snapshot_id: None,
                     message: "external profile could not be read or fingerprinted".into(),
                 };
             }
@@ -1118,6 +1135,7 @@ impl ProfilesActor {
             Ok(content) => content,
             Err(_) => {
                 return SourceOutcome::Failed {
+                    candidate_snapshot_id: None,
                     message: "external profile could not be read or fingerprinted".into(),
                 };
             }
@@ -1165,6 +1183,7 @@ impl ProfilesActor {
         match Self::commit_file_first(
             myself,
             state,
+            Some(uid.clone()),
             expected_version,
             before,
             next,
@@ -1174,12 +1193,11 @@ impl ProfilesActor {
         )
         .await
         {
-            Ok(report) => SourceOutcome::Committed {
-                operation_id: report.receipt.operation_id,
-            },
-            Err(_error) => SourceOutcome::rejected(
+            Ok(report) => committed_receipt(&report),
+            Err(error) => SourceOutcome::refused(
                 SourceOutcome::EXTERNAL_SOURCE_REJECTED,
                 "external profile source transaction refused",
+                error.candidate_snapshot_id().cloned(),
             ),
         }
     }
@@ -1264,6 +1282,7 @@ impl ProfilesActor {
         match Self::commit_file_first(
             myself,
             state,
+            Some(uid.clone()),
             expected_version,
             before,
             next,
@@ -1300,6 +1319,7 @@ impl ProfilesActor {
         #[cfg(feature = "e2e")]
         tracing::warn!(target: "chimera::e2e_profile", stage = "state_write_reconcile_finished", "Profile source transaction stage");
         Ok(CommitReport {
+            deferred_candidate: None,
             affects_current: Self::evaluate_affects(&affects, &before, &snapshot),
             snapshot,
             degradations: Vec::new(),
@@ -1519,6 +1539,7 @@ impl ProfilesActor {
     async fn commit_with_resources(
         myself: &ActorRef<ProfilesActorMessage>,
         state: &mut ProfilesActorState,
+        background: Option<ProfileId>,
         expected_version: Version,
         before: Profiles,
         next: Profiles,
@@ -1578,6 +1599,7 @@ impl ProfilesActor {
                 .runtime_gate()
                 .map_err(Self::runtime_gate_failure)?
                 .check_pass(crate::state::mutation::RuntimeCandidate {
+                    background,
                     change: crate::state::mutation::DomainChange::Profiles {
                         candidate: Arc::new(candidate.clone()),
                     },
@@ -1836,6 +1858,7 @@ impl ProfilesActor {
                 degradations.extend(Self::finish_cleanup(state, cleanup, &snapshot).await);
             }
             Ok(CommitReport {
+                deferred_candidate: None,
                 affects_current: Self::evaluate_affects(&affects, &before, &snapshot),
                 snapshot,
                 degradations,
@@ -1843,9 +1866,19 @@ impl ProfilesActor {
                 runtime_degradations,
                 created,
             })
-        }.await;
+        }
+        .await;
         match outcome {
-            Ok(value) => Ok(value),
+            Ok(mut report) => {
+                if report
+                    .degradations
+                    .iter()
+                    .any(|d| d.code == ProfileDegradationCode::MaterializationDeferred)
+                {
+                    report.deferred_candidate = pass.keep().await;
+                }
+                Ok(report)
+            }
             Err(error) => Err(pass.keep_for(error).await),
         }
     }
@@ -1854,6 +1887,7 @@ impl ProfilesActor {
     async fn commit_file_first(
         myself: &ActorRef<ProfilesActorMessage>,
         state: &mut ProfilesActorState,
+        background: Option<ProfileId>,
         expected_version: Version,
         before: Profiles,
         next: Profiles,
@@ -1864,6 +1898,7 @@ impl ProfilesActor {
         Self::commit_with_resources(
             myself,
             state,
+            background,
             expected_version,
             before,
             next,
@@ -2289,6 +2324,7 @@ impl Actor for ProfilesActor {
                     Self::commit_file_first(
                         &myself,
                         state,
+                        None,
                         versioned.version,
                         before.clone(),
                         before,
@@ -2409,6 +2445,7 @@ impl Actor for ProfilesActor {
                                 Self::commit_with_resources(
                                     &myself,
                                     state,
+                                    None,
                                     expected_version,
                                     before,
                                     next,
@@ -2457,6 +2494,7 @@ impl Actor for ProfilesActor {
                     Self::commit_with_resources(
                         &myself,
                         state,
+                        None,
                         expected_version,
                         before,
                         next,
@@ -2753,6 +2791,7 @@ impl Actor for ProfilesActor {
                             &uid,
                             origin.source(),
                             SourceOutcome::Failed {
+                                candidate_snapshot_id: None,
                                 message: "subscription definition could not be fingerprinted"
                                     .into(),
                             },
@@ -2968,6 +3007,7 @@ impl Actor for ProfilesActor {
                                 Self::commit_with_resources(
                                     &myself,
                                     state,
+                                    None,
                                     expected_version,
                                     before,
                                     next,
@@ -3036,14 +3076,13 @@ impl Actor for ProfilesActor {
                 })
                 .await;
                 let outcome = match result {
-                    Ok(report) => SourceOutcome::Committed {
-                        operation_id: report.receipt.operation_id,
-                    },
+                    Ok(report) => committed_receipt(&report),
                     Err(error) => {
                         tracing::warn!(uid = %uid, %error, "failed to commit external profile change");
-                        SourceOutcome::rejected(
+                        SourceOutcome::refused(
                             SourceOutcome::EXTERNAL_SOURCE_REJECTED,
                             "external profile source transaction refused",
+                            error.candidate_snapshot_id().cloned(),
                         )
                     }
                 };
@@ -3120,6 +3159,7 @@ impl Actor for ProfilesActor {
                                 Self::commit_with_resources(
                                     &myself,
                                     state,
+                                    None,
                                     expected_version,
                                     before,
                                     next,
@@ -3140,7 +3180,12 @@ impl Actor for ProfilesActor {
                     return Ok(());
                 }
                 match Self::reconcile_materializations(state).await {
-                    Ok(report) => Self::log_reconcile_report(&report),
+                    Ok(report) => {
+                        Self::log_reconcile_report(&report);
+                        if report.degradations.is_empty() {
+                            state.sources.complete_deferred();
+                        }
+                    }
                     Err(error) => {
                         tracing::warn!(
                             error = %error,

@@ -21,7 +21,7 @@ pub use chimera_contracts::runtime_error::RuntimeError;
 /// Do not invent a kind for unrelated failures: they retain their exact
 /// diagnostic reason as ConfigurationNotInEffect until a domain type exists.
 pub fn runtime_apply_error(error: &anyhow::Error, uncertain: bool) -> RuntimeError {
-    if let Some(core_error) = error.downcast_ref::<CoreError>() {
+    let cause = if let Some(core_error) = error.downcast_ref::<CoreError>() {
         let failure = core_failure(core_error.clone());
         if uncertain {
             RuntimeError::SubmissionUnobserved {
@@ -36,6 +36,23 @@ pub fn runtime_apply_error(error: &anyhow::Error, uncertain: bool) -> RuntimeErr
         }
     } else {
         RuntimeError::new(error.to_string())
+    };
+    let id = error
+        .downcast_ref::<super::check_record::RuntimeCheckFailure>()
+        .and_then(|failure| failure.candidate_snapshot_id.clone())
+        .or_else(|| {
+            error
+                .downcast_ref::<RuntimeError>()
+                .and_then(|e| e.candidate_snapshot_id().cloned())
+        })
+        .or_else(|| {
+            error
+                .downcast_ref::<std::sync::Arc<RuntimeError>>()
+                .and_then(|e| e.candidate_snapshot_id().cloned())
+        });
+    match id {
+        Some(id) => cause.with_candidate_snapshot_id(id),
+        None => cause,
     }
 }
 

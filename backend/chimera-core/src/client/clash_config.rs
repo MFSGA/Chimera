@@ -14,7 +14,7 @@ use ractor::{Actor, ActorRef, rpc::CallResult};
 use std::sync::Arc;
 #[derive(Clone)]
 pub struct ClashConfigClient {
-    mutations: crate::state::mutation::MutationCoordinator,
+    pub(super) mutations: crate::state::mutation::MutationCoordinator,
     state: Arc<ClashConfigStateBackend>,
 }
 
@@ -193,48 +193,57 @@ impl ClashConfigClient {
         let prepared = self.prepare_replace(candidate).await?;
         let reaches_runtime =
             crate::state::mutation::impact::reaches_runtime(&before.state, prepared.state(), &[]);
-        let receipt = if reaches_runtime || force_check {
-            Some(
-                CheckedReceipt::check(
-                    self.mutations.runtime_gate().map_err(anyhow::Error::new)?,
-                    chimera_contracts::mutation::ConfigDomain::Clash,
-                    RuntimeCandidate {
-                        change: DomainChange::Clash {
-                            candidate: Arc::new(prepared.state().clone()),
+        let result = async {
+            let receipt = if reaches_runtime || force_check {
+                Some(
+                    CheckedReceipt::check(
+                        self.mutations.runtime_gate().map_err(anyhow::Error::new)?,
+                        chimera_contracts::mutation::ConfigDomain::Clash,
+                        RuntimeCandidate {
+                            background: None,
+                            change: DomainChange::Clash {
+                                candidate: Arc::new(prepared.state().clone()),
+                            },
+                            staged: Default::default(),
                         },
-                        staged: Default::default(),
-                    },
-                    interrupt_mode,
-                )
-                .await?,
-            )
-        } else {
-            None
-        };
-        match self.state.as_ref() {
-            ClashConfigStateBackend::Actor { actor_ref, .. } => {
-                match actor_ref
-                    .call(
-                        |reply| ClashConfigActorMessage::CommitNative {
-                            expected_version,
-                            prepared,
-                            receipt,
-                            requested,
-                            reply,
-                        },
-                        None,
+                        interrupt_mode,
                     )
-                    .await?
-                {
-                    CallResult::Success(result) => result,
-                    _ => anyhow::bail!("checked clash_config source owner did not reply"),
+                    .await?,
+                )
+            } else {
+                None
+            };
+            match self.state.as_ref() {
+                ClashConfigStateBackend::Actor { actor_ref, .. } => {
+                    match actor_ref
+                        .call(
+                            |reply| ClashConfigActorMessage::CommitNative {
+                                attribution: crate::state::mutation::ports::Attribution::current(),
+                                expected_version,
+                                prepared,
+                                receipt,
+                                requested,
+                                reply,
+                            },
+                            None,
+                        )
+                        .await?
+                    {
+                        CallResult::Success(result) => result,
+                        _ => anyhow::bail!("checked clash_config source owner did not reply"),
+                    }
+                }
+                #[cfg(any(test, feature = "test-support"))]
+                ClashConfigStateBackend::Static { .. } => {
+                    anyhow::bail!("native commits require the persistent source owner")
                 }
             }
-            #[cfg(any(test, feature = "test-support"))]
-            ClashConfigStateBackend::Static { .. } => {
-                anyhow::bail!("native commits require the persistent source owner")
-            }
         }
+        .await;
+        if let Err(error) = &result {
+            self.mutations.refused(expected_version, error);
+        }
+        result
     }
 
     pub async fn prepare_replace(

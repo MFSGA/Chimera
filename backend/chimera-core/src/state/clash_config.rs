@@ -55,6 +55,7 @@ pub struct ClashConfigActorState {
 #[allow(dead_code)]
 pub enum ClashConfigActorMessage {
     CommitNative {
+        attribution: crate::state::mutation::ports::Attribution,
         expected_version: u64,
         prepared: PreparedTypedReplace<ClashConfig>,
         receipt: Option<CheckedReceipt>,
@@ -134,6 +135,7 @@ impl ClashConfigActor {
     /// so a legacy lifecycle command awaiting a source CAS cannot deadlock it.
     async fn commit_native(
         state: &mut ClashConfigActorState,
+        attribution: crate::state::mutation::ports::Attribution,
         expected_version: u64,
         prepared: PreparedTypedReplace<ClashConfig>,
         receipt: Option<CheckedReceipt>,
@@ -160,6 +162,9 @@ impl ClashConfigActor {
             !reaches_runtime || receipt.is_some(),
             "runtime input changed without a checked proposal"
         );
+        let settings: Vec<_> =
+            crate::state::mutation::ports::TraySetting::changed_clash(&current.state, &next)
+                .collect();
         let version = current.version;
         drop(current);
         let gate = state.mutations.runtime_gate().map_err(anyhow::Error::new)?;
@@ -168,6 +173,9 @@ impl ClashConfigActor {
             Ok(ReplaceIfVersionResult::Replaced) => {
                 mirror.apply();
                 let mut snapshot = Self::snapshot(state);
+                state
+                    .mutations
+                    .committed(attribution, settings, snapshot.version);
                 snapshot.reaches_runtime = reaches_runtime || receipt.is_some();
                 snapshot.operation_id = snapshot.reaches_runtime.then(OperationId::generate);
                 if let Some(receipt) = receipt {
@@ -258,6 +266,7 @@ impl Actor for ClashConfigActor {
     ) -> Result<(), ActorProcessingErr> {
         match message {
             ClashConfigActorMessage::CommitNative {
+                attribution,
                 expected_version,
                 prepared,
                 receipt,
@@ -265,8 +274,15 @@ impl Actor for ClashConfigActor {
                 reply,
             } => {
                 let _ = reply.send(
-                    Self::commit_native(state, expected_version, prepared, receipt, requested)
-                        .await,
+                    Self::commit_native(
+                        state,
+                        attribution,
+                        expected_version,
+                        prepared,
+                        receipt,
+                        requested,
+                    )
+                    .await,
                 );
             }
             ClashConfigActorMessage::Get(reply) => {

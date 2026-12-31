@@ -358,6 +358,7 @@ mod tests {
             .runtime_gate()
             .unwrap()
             .check(RuntimeCandidate {
+                background: None,
                 change: DomainChange::Profiles {
                     candidate: Arc::new(chimera_config::profile::Profiles::default()),
                 },

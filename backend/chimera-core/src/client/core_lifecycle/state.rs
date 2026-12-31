@@ -410,18 +410,18 @@ impl CoreLifecycleState {
         }
         let run_type =
             super::status::RunType::classify(inputs.app.enable_service_mode, service_connected());
-        let (prepared, core_spec) =
-            gate.prepare_profile_tcc_candidate(inputs)
-                .await
-                .map_err(|error| {
-                    anyhow::Error::new(
-                    crate::client::reconciler::workflow_mutation::RuntimeCheckFailure::
-                        candidate_unavailable(error.to_string()),
-                )
-                })?;
-        self.core
+        let (prepared, core_spec) = gate.prepare_profile_tcc_candidate(inputs).await.map_err(
+            crate::client::reconciler::workflow_mutation::RuntimeCheckFailure::from_preparation,
+        )?;
+        let snapshot = prepared.snapshot.clone();
+        match self
+            .core
             .prepare_profile_runtime_prepared(prepared, core_spec, run_type, operation_id.clone())
             .await
+        {
+            Ok(candidate) => Ok(candidate),
+            Err(error) => Err(gate.keep_profile_failure(&snapshot, error).await),
+        }
     }
 
     pub async fn confirm_profile_runtime(

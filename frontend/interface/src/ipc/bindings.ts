@@ -16,7 +16,7 @@ export const commands = {
     ),
   /**  Detailed read for the trusted local desktop, not the broadcast event. */
   getConfigurationStatus: () =>
-    __TAURI_INVOKE<ConfigurationStatus>('get_configuration_status'),
+    __TAURI_INVOKE<ConfigurationStatus_Serialize>('get_configuration_status'),
   getConfigurationStatusSummary: () =>
     __TAURI_INVOKE<ConfigurationStatusSummary>(
       'get_configuration_status_summary',
@@ -28,7 +28,7 @@ export const commands = {
       __TAURI_INVOKE('retry_configuration_effect', { kind }),
     ),
   getProfileSyncStatus: (uid: string) =>
-    typedError<ProfileSyncStatus, string>(
+    typedError<ProfileSyncStatus_Serialize, string>(
       __TAURI_INVOKE('get_profile_sync_status', { uid }),
     ),
   /**  Dashboard-safe status: do not expose registration errors containing profile URLs. */
@@ -1624,6 +1624,23 @@ export type ApplicationSettings_Serialize = {
   tray_menu_close_behavior: TrayMenuCloseBehavior;
 };
 
+/**  Where a change no caller waited on came from. */
+export type BackgroundChangeOrigin =
+  /**  Library sync applying the application settings. */
+  | 'sync_application'
+  /**  Library sync applying the Clash settings. */
+  | 'sync_clash'
+  /**  Library sync applying the profiles. */
+  | 'sync_profiles'
+  /**  A tray item or a global shortcut changing the proxy mode. */
+  | 'action_clash_mode'
+  /**  A tray item or a global shortcut changing the system proxy. */
+  | 'action_system_proxy'
+  /**  A tray item or a global shortcut changing TUN mode. */
+  | 'action_tun_mode'
+  /**  A tray item or a global shortcut changing the transparent proxy. */
+  | 'action_transparent_proxy';
+
 export type BreakConnectionStrategy = {
   /**  切换代理时中断连接 */
   on_proxy_change: ProxyChangeBreakMode;
@@ -2750,17 +2767,8 @@ export type ConfigRevisionInfo = {
   effective_hash: string;
 };
 
-export type ConfigurationStatus = {
-  event_seq: number;
-  maintenance: string | null;
-  source_versions: SourceVersions;
-  runtime: RuntimeConvergence;
-  effects: EffectConvergence[];
-  /**  The latest background-source receipt per profile. */
-  sources: SourceStatus[];
-  active: string | null;
-  recent_operations: OperationStatus[];
-};
+export type ConfigurationStatus =
+  ConfigurationStatus_Serialize | ConfigurationStatus_Deserialize;
 
 /**  The secret-free view of [`ConfigurationStatus`]. */
 export type ConfigurationStatusSummary = {
@@ -2777,6 +2785,42 @@ export type ConfigurationStatusSummary = {
 };
 
 export type ConfigurationStatusSummaryChanged = ConfigurationStatusSummary;
+
+export type ConfigurationStatus_Deserialize = {
+  event_seq: number;
+  maintenance: string | null;
+  source_versions: SourceVersions;
+  runtime: RuntimeConvergence;
+  effects: EffectConvergence[];
+  /**  The latest background-source receipt per profile. */
+  sources: SourceStatus_Deserialize[];
+  /**
+   *  The latest change per origin that no caller waited on and whose
+   *  failure kept a candidate; held for this session only. Left out when
+   *  empty, so the status reads as it did before.
+   */
+  refused_changes?: RefusedBackgroundChange_Deserialize[];
+  active: string | null;
+  recent_operations: OperationStatus[];
+};
+
+export type ConfigurationStatus_Serialize = {
+  event_seq: number;
+  maintenance: string | null;
+  source_versions: SourceVersions;
+  runtime: RuntimeConvergence;
+  effects: EffectConvergence[];
+  /**  The latest background-source receipt per profile. */
+  sources: SourceStatus_Serialize[];
+  /**
+   *  The latest change per origin that no caller waited on and whose
+   *  failure kept a candidate; held for this session only. Left out when
+   *  empty, so the status reads as it did before.
+   */
+  refused_changes?: RefusedBackgroundChange_Serialize[];
+  active: string | null;
+  recent_operations: OperationStatus[];
+};
 
 export type Connection = Connection_Serialize | Connection_Deserialize;
 
@@ -3396,6 +3440,30 @@ export type CreateRemoteAccessTokenRequest = {
 export type CreatedRemoteAccessToken = {
   summary: AccessTokenSummary;
   token: string;
+};
+
+/**  A committed source whose file could not be completed yet. */
+export type DeferredCompletion =
+  DeferredCompletion_Serialize | DeferredCompletion_Deserialize;
+
+/**  A committed source whose file could not be completed yet. */
+export type DeferredCompletion_Deserialize = {
+  message: string;
+  /**
+   *  The candidate the committed content was checked with, kept for
+   *  inspection in this session.
+   */
+  candidate_snapshot_id?: string | null;
+};
+
+/**  A committed source whose file could not be completed yet. */
+export type DeferredCompletion_Serialize = {
+  message: string;
+  /**
+   *  The candidate the committed content was checked with, kept for
+   *  inspection in this session.
+   */
+  candidate_snapshot_id?: string | null;
 };
 
 export type Degradation = {
@@ -5312,7 +5380,10 @@ export type ProfileSubscriptionInfo = {
   expire?: number | null;
 };
 
-export type ProfileSyncStatus = {
+export type ProfileSyncStatus =
+  ProfileSyncStatus_Serialize | ProfileSyncStatus_Deserialize;
+
+export type ProfileSyncStatus_Deserialize = {
   scheduled: boolean;
   next_run_at: string | null;
   latest_run_sequence: string | null;
@@ -5320,7 +5391,18 @@ export type ProfileSyncStatus = {
   journal_degraded: boolean;
   registration_error: string | null;
   history_limit: number;
-  source: SourceStatus | null;
+  source: SourceStatus_Deserialize | null;
+};
+
+export type ProfileSyncStatus_Serialize = {
+  scheduled: boolean;
+  next_run_at: string | null;
+  latest_run_sequence: string | null;
+  active: RunDto[];
+  journal_degraded: boolean;
+  registration_error: string | null;
+  history_limit: number;
+  source: SourceStatus_Serialize | null;
 };
 
 /**
@@ -5692,6 +5774,36 @@ export type Ranking = {
 export type Rate = {
   upload: number;
   download: number;
+};
+
+/**
+ *  A change no caller waited on that the configuration check refused, or
+ *  whose commit failed after it, with the candidate it kept while this
+ *  session still holds it.
+ */
+export type RefusedBackgroundChange =
+  RefusedBackgroundChange_Serialize | RefusedBackgroundChange_Deserialize;
+
+/**
+ *  A change no caller waited on that the configuration check refused, or
+ *  whose commit failed after it, with the candidate it kept while this
+ *  session still holds it.
+ */
+export type RefusedBackgroundChange_Deserialize = {
+  origin: BackgroundChangeOrigin;
+  message: string;
+  candidate_snapshot_id?: string | null;
+};
+
+/**
+ *  A change no caller waited on that the configuration check refused, or
+ *  whose commit failed after it, with the candidate it kept while this
+ *  session still holds it.
+ */
+export type RefusedBackgroundChange_Serialize = {
+  origin: BackgroundChangeOrigin;
+  message: string;
+  candidate_snapshot_id?: string | null;
 };
 
 export type ReleaseChannel = 'stable' | 'beta' | 'nightly';
@@ -6316,22 +6428,105 @@ export type SnapshotDiffHunk = {
 export type SourceOrigin =
   'scheduled_refresh' | 'manual_refresh' | 'external_file';
 
-export type SourceOutcome =
-  | { kind: 'committed'; operation_id: string | null }
-  /**  Its result no longer applied to the profile and was dropped (V31). */
-  | { kind: 'superseded'; reason: string }
-  | { kind: 'failed'; message: string }
-  /**
-   *  The content reached the source transaction and was refused; nothing
-   *  was committed and an external file is never rewritten (V33).
-   */
-  | { kind: 'rejected'; code: string; message: string };
+export type SourceOutcome = SourceOutcome_Serialize | SourceOutcome_Deserialize;
 
 export type SourceOutcomeSummary =
   | { kind: 'committed'; operation_id: string | null }
   | { kind: 'superseded' }
   | { kind: 'failed' }
   | { kind: 'rejected'; code: SourceRejection };
+
+export type SourceOutcome_Deserialize =
+  | ({
+      kind: 'committed';
+      operation_id: string | null;
+      /**
+       *  The committed content's file is not completed yet; maintenance
+       *  retries it.
+       */
+      deferred?: DeferredCompletion_Deserialize | null;
+    } & {
+      candidate_snapshot_id?: never;
+      code?: never;
+      message?: never;
+      reason?: never;
+    })
+  /**  Its result no longer applied to the profile and was dropped (V31). */
+  | ({ kind: 'superseded'; reason: string } & {
+      candidate_snapshot_id?: never;
+      code?: never;
+      deferred?: never;
+      message?: never;
+      operation_id?: never;
+    })
+  | ({
+      kind: 'failed';
+      message: string;
+      /**  The candidate the failure kept for inspection in this session. */
+      candidate_snapshot_id?: string | null;
+    } & {
+      code?: never;
+      deferred?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  /**
+   *  The content reached the source transaction and was refused; nothing
+   *  was committed and an external file is never rewritten (V33).
+   */
+  | ({
+      kind: 'rejected';
+      code: string;
+      message: string;
+      /**  The candidate the failure kept for inspection in this session. */
+      candidate_snapshot_id?: string | null;
+    } & { deferred?: never; operation_id?: never; reason?: never });
+
+export type SourceOutcome_Serialize =
+  | ({
+      kind: 'committed';
+      operation_id: string | null;
+      /**
+       *  The committed content's file is not completed yet; maintenance
+       *  retries it.
+       */
+      deferred?: DeferredCompletion_Serialize | null;
+    } & {
+      candidate_snapshot_id?: never;
+      code?: never;
+      message?: never;
+      reason?: never;
+    })
+  /**  Its result no longer applied to the profile and was dropped (V31). */
+  | ({ kind: 'superseded'; reason: string } & {
+      candidate_snapshot_id?: never;
+      code?: never;
+      deferred?: never;
+      message?: never;
+      operation_id?: never;
+    })
+  | ({
+      kind: 'failed';
+      message: string;
+      /**  The candidate the failure kept for inspection in this session. */
+      candidate_snapshot_id?: string | null;
+    } & {
+      code?: never;
+      deferred?: never;
+      operation_id?: never;
+      reason?: never;
+    })
+  /**
+   *  The content reached the source transaction and was refused; nothing
+   *  was committed and an external file is never rewritten (V33).
+   */
+  | ({
+      kind: 'rejected';
+      code: string;
+      message: string;
+      /**  The candidate the failure kept for inspection in this session. */
+      candidate_snapshot_id?: string | null;
+    } & { deferred?: never; operation_id?: never; reason?: never });
 
 /**  The refusal reason a source receipt names, from the closed set the source owner raises. */
 export type SourceRejection =
@@ -6340,11 +6535,23 @@ export type SourceRejection =
   /**  A code this build does not classify; never read as success. */
   | 'other';
 
-export type SourceStatus = {
+export type SourceStatus = SourceStatus_Serialize | SourceStatus_Deserialize;
+
+export type SourceStatus_Deserialize = {
   profile: ProfileId;
   name: string;
   origin: SourceOrigin;
-  outcome: SourceOutcome;
+  outcome: SourceOutcome_Deserialize;
+  health: ConvergenceHealth;
+  /**  Unix milliseconds. */
+  at: number;
+};
+
+export type SourceStatus_Serialize = {
+  profile: ProfileId;
+  name: string;
+  origin: SourceOrigin;
+  outcome: SourceOutcome_Serialize;
   health: ConvergenceHealth;
   /**  Unix milliseconds. */
   at: number;

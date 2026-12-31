@@ -250,6 +250,7 @@ impl CoreLifecycleState {
             anyhow::bail!("Application preflight requires the typed Profiles source");
         }
         let candidate = RuntimeCandidate {
+            background: None,
             change: DomainChange::Application {
                 candidate: Arc::new(app.clone()),
             },

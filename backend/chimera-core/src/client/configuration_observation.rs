@@ -45,6 +45,11 @@ mod tests {
     fn configuration() -> ConfigurationStatus {
         let profile: ProfileId = serde_json::from_value(json!("pAbc1234")).unwrap();
         ConfigurationStatus {
+            refused_changes: vec![RefusedBackgroundChange {
+                origin: BackgroundChangeOrigin::ActionClashMode,
+                message: hostile(),
+                candidate_snapshot_id: None,
+            }],
             event_seq: 9,
             maintenance: Some(hostile()),
             source_versions: SourceVersions {
@@ -74,7 +79,10 @@ mod tests {
                     profile: profile.clone(),
                     name: hostile(),
                     origin: SourceOrigin::ScheduledRefresh,
-                    outcome: SourceOutcome::Failed { message: hostile() },
+                    outcome: SourceOutcome::Failed {
+                        candidate_snapshot_id: None,
+                        message: hostile(),
+                    },
                     health: ConvergenceHealth::Blocked,
                     at: 7,
                 },
@@ -102,6 +110,7 @@ mod tests {
                     name: hostile(),
                     origin: SourceOrigin::ExternalFile,
                     outcome: SourceOutcome::Rejected {
+                        candidate_snapshot_id: None,
                         code: hostile(),
                         message: hostile(),
                     },

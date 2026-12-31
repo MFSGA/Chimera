@@ -55,7 +55,22 @@ impl SourceLedger {
         self.publish();
     }
 
-    /// Drops the entries of deleted profiles and follows renames.
+    /// Clear a deferred receipt only after a clean reconciliation.
+    pub(super) fn complete_deferred(&mut self) {
+        let mut changed = false;
+        for status in self.entries.values_mut() {
+            if let SourceOutcome::Committed { deferred, .. } = &mut status.outcome
+                && deferred.take().is_some()
+            {
+                status.health = status.outcome.health();
+                changed = true;
+            }
+        }
+        if changed {
+            self.publish();
+        }
+    }
+
     pub(super) fn reconcile(&mut self, profiles: &Profiles) {
         let mut changed = false;
         self.entries
@@ -102,14 +117,57 @@ mod tests {
 
     fn failed() -> SourceOutcome {
         SourceOutcome::Failed {
+            candidate_snapshot_id: None,
             message: "download failed".into(),
         }
+    }
+
+    // A clean reconciliation clears the pending file without losing the
+    // original commit. Repeating it must not generate a new status event.
+    #[test]
+    fn clean_pass_completes_only_deferred_sources_once() {
+        let (tx, rx) = watch::channel(SourcesSnapshot::default());
+        let mut ledger = SourceLedger::new(tx);
+        let profiles = profiles(&["r1", "r2"]);
+        ledger.record(
+            &profiles,
+            &ProfileId("r1".into()),
+            SourceOrigin::ScheduledRefresh,
+            SourceOutcome::Committed {
+                operation_id: Some("op".into()),
+                deferred: Some(chimera_runtime_values::configuration::DeferredCompletion {
+                    message: "pending".into(),
+                    candidate_snapshot_id: None,
+                }),
+            },
+        );
+        ledger.record(
+            &profiles,
+            &ProfileId("r2".into()),
+            SourceOrigin::ScheduledRefresh,
+            failed(),
+        );
+        let before = rx.borrow().clone();
+        assert_eq!(before.entries[0].health, ConvergenceHealth::RetryScheduled);
+        ledger.complete_deferred();
+        ledger.complete_deferred();
+        let after = rx.borrow();
+        assert_eq!(after.event_seq, before.event_seq + 1);
+        assert_eq!(after.entries[0].health, ConvergenceHealth::Healthy);
+        assert!(
+            matches!(&after.entries[0].outcome,SourceOutcome::Committed{operation_id:Some(id),deferred:None} if id=="op")
+        );
+        assert_eq!(after.entries[1], before.entries[1]);
     }
 
     #[test]
     fn health_marks_failed_and_rejected_as_blocked() {
         assert_eq!(
-            SourceOutcome::Committed { operation_id: None }.health(),
+            SourceOutcome::Committed {
+                deferred: None,
+                operation_id: None
+            }
+            .health(),
             ConvergenceHealth::Healthy
         );
         assert_eq!(
@@ -122,6 +180,7 @@ mod tests {
         assert_eq!(failed().health(), ConvergenceHealth::Blocked);
         assert_eq!(
             SourceOutcome::Rejected {
+                candidate_snapshot_id: None,
                 code: SourceOutcome::SUBSCRIPTION_REJECTED.into(),
                 message: "refused".into()
             }
@@ -149,6 +208,7 @@ mod tests {
             &r1,
             SourceOrigin::ManualRefresh,
             SourceOutcome::Committed {
+                deferred: None,
                 operation_id: Some("op".into()),
             },
         );

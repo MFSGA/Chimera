@@ -1407,6 +1407,7 @@ mod tests {
             self.validations.fetch_add(1, Ordering::SeqCst);
             if self.fail_validation.load(Ordering::Acquire) {
                 return Err(super::super::mutation::RuntimeCheckFailure {
+                    candidate_snapshot_id: None,
                     outcome:
                         crate::client::application_workflow::ports::RuntimeCheckOutcome::Rejected {
                             kind: Some(chimera_core_manager::CoreErrorKind::ConfigCheckFailed),

@@ -1,7 +1,158 @@
 //! Source-owned boundaries for independent checks and committed-state notifications.
 
+use chimera_config::{application::ChimeraAppConfig, clash::config::ClashConfig};
+use chimera_runtime_values::{
+    candidate::CandidateSnapshotId, configuration::BackgroundChangeOrigin,
+};
+
+/// Who asked a source owner for a change. A caller that does not wait on
+/// the answer names its origin, so the owner reports the outcome under it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Attribution {
+    /// The origin a failure of this change is reported under; `None` for
+    /// a caller that receives the error itself.
+    pub refused: Option<BackgroundChangeOrigin>,
+    /// The origin whose failures this change's commit concludes, besides
+    /// the settings the commit changes.
+    pub concludes: Option<BackgroundChangeOrigin>,
+}
+
+/// The setting a tray item or a shortcut changes, as the owner of that
+/// setting compares a commit's states to tell whether the commit changed
+/// it, and so concluded the setting's earlier refusals.
+#[derive(Clone, Copy)]
+pub(crate) enum TraySetting {
+    Application(fn(&ChimeraAppConfig, &ChimeraAppConfig) -> bool),
+    Clash(fn(&ClashConfig, &ClashConfig) -> bool),
+}
+
+impl TraySetting {
+    /// Every origin a tray item or a shortcut reports under. The hotkey
+    /// tests hold each action's origin to this list.
+    pub(crate) const ORIGINS: [BackgroundChangeOrigin; 4] = [
+        BackgroundChangeOrigin::ActionClashMode,
+        BackgroundChangeOrigin::ActionSystemProxy,
+        BackgroundChangeOrigin::ActionTunMode,
+        BackgroundChangeOrigin::ActionTransparentProxy,
+    ];
+
+    /// The setting `origin` refers to; a new origin must say which commit
+    /// clears its row.
+    pub(crate) fn of(origin: BackgroundChangeOrigin) -> Option<Self> {
+        match origin {
+            BackgroundChangeOrigin::SyncApplication
+            | BackgroundChangeOrigin::SyncClash
+            | BackgroundChangeOrigin::SyncProfiles => None,
+            BackgroundChangeOrigin::ActionClashMode => Some(Self::Clash(|before, after| {
+                before.overrides.mode() != after.overrides.mode()
+            })),
+            BackgroundChangeOrigin::ActionSystemProxy => {
+                Some(Self::Application(|before, after| {
+                    before.enable_system_proxy != after.enable_system_proxy
+                }))
+            }
+            BackgroundChangeOrigin::ActionTunMode => Some(Self::Clash(|before, after| {
+                before.enable_tun_mode != after.enable_tun_mode
+            })),
+            BackgroundChangeOrigin::ActionTransparentProxy => Some(Self::Clash(|before, after| {
+                before.transparent_proxy.mode != after.transparent_proxy.mode
+            })),
+        }
+    }
+
+    /// The tray settings an application commit changed.
+    pub(crate) fn changed_application(
+        before: &ChimeraAppConfig,
+        after: &ChimeraAppConfig,
+    ) -> impl Iterator<Item = BackgroundChangeOrigin> {
+        Self::ORIGINS.into_iter().filter(|origin| {
+            matches!(Self::of(*origin), Some(Self::Application(changed)) if changed(before, after))
+        })
+    }
+
+    /// The tray settings a Clash commit changed.
+    pub(crate) fn changed_clash(
+        before: &ClashConfig,
+        after: &ClashConfig,
+    ) -> impl Iterator<Item = BackgroundChangeOrigin> {
+        Self::ORIGINS.into_iter().filter(|origin| {
+            matches!(Self::of(*origin), Some(Self::Clash(changed)) if changed(before, after))
+        })
+    }
+}
+
+/// Where source owners report the changes they decide, as they decide them.
+pub(crate) trait OutcomeRecord: Send + Sync + 'static {
+    /// The commit at `version` concluded `origins`.
+    fn committed(&self, origins: &[BackgroundChangeOrigin], version: u64);
+    /// A change from `origin` failed after `version`, as its owner's
+    /// `refusal`-th failure, and kept `candidate`.
+    fn refused(
+        &self,
+        origin: BackgroundChangeOrigin,
+        version: u64,
+        refusal: u64,
+        message: String,
+        candidate: CandidateSnapshotId,
+    );
+}
+
+/// An owner's side of [`OutcomeRecord`]: it numbers the failures it
+/// reports, so they stay in the order it decided them.
+#[derive(Default)]
+pub(crate) struct OwnerOutcomes {
+    refusals: u64,
+}
+
+impl OwnerOutcomes {
+    /// The commit at `version` changed `settings`.
+    pub(crate) fn committed(
+        &self,
+        record: &dyn OutcomeRecord,
+        attribution: Attribution,
+        settings: impl IntoIterator<Item = BackgroundChangeOrigin>,
+        version: crate::state::Version,
+    ) {
+        let origins: Vec<_> = settings.into_iter().chain(attribution.concludes).collect();
+        if !origins.is_empty() {
+            record.committed(&origins, *version.as_ref());
+        }
+    }
+
+    /// The change failed while the owner stood at `version`; only a failure
+    /// a caller does not wait on and that kept a candidate is reported.
+    pub(crate) fn failed(
+        &mut self,
+        record: &dyn OutcomeRecord,
+        attribution: Attribution,
+        version: crate::state::Version,
+        error: &(dyn std::error::Error + 'static),
+        candidate: Option<&CandidateSnapshotId>,
+    ) {
+        let (Some(origin), Some(candidate)) = (attribution.refused, candidate) else {
+            return;
+        };
+        self.refusals += 1;
+        record.refused(
+            origin,
+            *version.as_ref(),
+            self.refusals,
+            snafu::Report::from_error(error).to_string(),
+            candidate.clone(),
+        );
+    }
+}
+
+tokio::task_local! { pub(crate) static ATTRIBUTION: Attribution; }
+impl Attribution {
+    pub(crate) fn current() -> Self {
+        ATTRIBUTION.try_with(|by| *by).unwrap_or_default()
+    }
+}
 /// A candidate is checked without changing the running core or publishing source state.
 pub struct RuntimeCandidate {
+    /// Repeated refreshes replace the previous evidence for this profile.
+    pub background: Option<chimera_config::profile::ProfileId>,
     pub change: super::DomainChange,
     pub staged: std::collections::BTreeMap<String, String>,
 }
@@ -253,6 +404,7 @@ mod tests {
             gate,
             ConfigDomain::Application,
             RuntimeCandidate {
+                background: None,
                 change: super::super::DomainChange::Application {
                     candidate: Arc::new(Default::default()),
                 },

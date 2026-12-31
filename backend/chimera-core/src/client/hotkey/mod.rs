@@ -15,11 +15,36 @@ use chimera_config::{
 };
 use chimera_contracts::runtime::MutationOutcome;
 
+use super::configuration::BackgroundChangeOrigin;
+use crate::state::mutation::ports::{ATTRIBUTION, Attribution};
+fn action_origin(action: HotkeyAction) -> Option<BackgroundChangeOrigin> {
+    Some(match action {
+        HotkeyAction::OpenOrCloseDashboard => return None,
+        HotkeyAction::ClashModeRule
+        | HotkeyAction::ClashModeGlobal
+        | HotkeyAction::ClashModeScript
+        | HotkeyAction::ClashModeDirect => BackgroundChangeOrigin::ActionClashMode,
+        HotkeyAction::ToggleSystemProxy
+        | HotkeyAction::EnableSystemProxy
+        | HotkeyAction::DisableSystemProxy => BackgroundChangeOrigin::ActionSystemProxy,
+        HotkeyAction::ToggleTunMode
+        | HotkeyAction::EnableTunMode
+        | HotkeyAction::DisableTunMode => BackgroundChangeOrigin::ActionTunMode,
+        HotkeyAction::ToggleTransparentProxy
+        | HotkeyAction::EnableTransparentProxy
+        | HotkeyAction::DisableTransparentProxy => BackgroundChangeOrigin::ActionTransparentProxy,
+    })
+}
+
 impl ChimeraClient {
     /// Runs a shortcut or tray action through the same committed configuration
     /// transactions as settings edits. The shell supplies only its native ports.
     pub async fn dispatch_hotkey_action(&self, action: HotkeyAction) -> anyhow::Result<()> {
         anyhow::ensure!(!self.shutdown().is_cancelled(), "client is shutting down");
+        let by = Attribution {
+            refused: action_origin(action),
+            concludes: None,
+        };
         match action {
             HotkeyAction::OpenOrCloseDashboard => {
                 self.window_control()
@@ -28,50 +53,53 @@ impl ChimeraClient {
                     .await?;
                 Ok(())
             }
-            HotkeyAction::ClashModeRule => self.set_clash_mode(Mode::Rule).await,
-            HotkeyAction::ClashModeGlobal => self.set_clash_mode(Mode::Global).await,
-            HotkeyAction::ClashModeDirect => self.set_clash_mode(Mode::Direct).await,
-            HotkeyAction::ClashModeScript => self.set_clash_mode(Mode::Script).await,
+            HotkeyAction::ClashModeRule => self.set_clash_mode(Mode::Rule, by).await,
+            HotkeyAction::ClashModeGlobal => self.set_clash_mode(Mode::Global, by).await,
+            HotkeyAction::ClashModeDirect => self.set_clash_mode(Mode::Direct, by).await,
+            HotkeyAction::ClashModeScript => self.set_clash_mode(Mode::Script, by).await,
             HotkeyAction::ToggleSystemProxy => {
                 let enabled = self.get_app_config()?.enable_system_proxy;
-                self.set_system_proxy(!enabled).await
+                self.set_system_proxy(!enabled, by).await
             }
-            HotkeyAction::EnableSystemProxy => self.set_system_proxy(true).await,
-            HotkeyAction::DisableSystemProxy => self.set_system_proxy(false).await,
+            HotkeyAction::EnableSystemProxy => self.set_system_proxy(true, by).await,
+            HotkeyAction::DisableSystemProxy => self.set_system_proxy(false, by).await,
             HotkeyAction::ToggleTunMode => {
                 let enabled = self.get_clash_config()?.enable_tun_mode;
-                self.set_tun_mode(!enabled).await
+                self.set_tun_mode(!enabled, by).await
             }
-            HotkeyAction::EnableTunMode => self.set_tun_mode(true).await,
-            HotkeyAction::DisableTunMode => self.set_tun_mode(false).await,
+            HotkeyAction::EnableTunMode => self.set_tun_mode(true, by).await,
+            HotkeyAction::DisableTunMode => self.set_tun_mode(false, by).await,
             HotkeyAction::ToggleTransparentProxy => {
                 let enabled = self.get_clash_config()?.transparent_proxy.mode
                     != TransparentProxyMode::Disabled;
-                self.set_transparent_proxy(!enabled).await
+                self.set_transparent_proxy(!enabled, by).await
             }
-            HotkeyAction::EnableTransparentProxy => self.set_transparent_proxy(true).await,
-            HotkeyAction::DisableTransparentProxy => self.set_transparent_proxy(false).await,
+            HotkeyAction::EnableTransparentProxy => self.set_transparent_proxy(true, by).await,
+            HotkeyAction::DisableTransparentProxy => self.set_transparent_proxy(false, by).await,
         }
     }
 
-    async fn set_clash_mode(&self, mode: Mode) -> anyhow::Result<()> {
-        let outcome = self.set_proxy_mode(mode).await?;
+    async fn set_clash_mode(&self, mode: Mode, by: Attribution) -> anyhow::Result<()> {
+        let outcome = ATTRIBUTION.scope(by, self.set_proxy_mode(mode)).await?;
         log_degradations(&outcome);
         Ok(())
     }
 
-    async fn set_system_proxy(&self, enabled: bool) -> anyhow::Result<()> {
-        let outcome = self
-            .patch_app_config(ChimeraAppConfigPatch {
-                enable_system_proxy: Some(enabled),
-                ..Default::default()
-            })
+    async fn set_system_proxy(&self, enabled: bool, by: Attribution) -> anyhow::Result<()> {
+        let outcome = ATTRIBUTION
+            .scope(
+                by,
+                self.patch_app_config(ChimeraAppConfigPatch {
+                    enable_system_proxy: Some(enabled),
+                    ..Default::default()
+                }),
+            )
             .await?;
         log_degradations(&outcome);
         Ok(())
     }
 
-    async fn set_transparent_proxy(&self, enabled: bool) -> anyhow::Result<()> {
+    async fn set_transparent_proxy(&self, enabled: bool, by: Attribution) -> anyhow::Result<()> {
         anyhow::ensure!(
             cfg!(target_os = "linux"),
             "transparent capture is supported only on Linux"
@@ -91,17 +119,22 @@ impl ChimeraClient {
                 "transparent capture status is unhealthy"
             );
         }
-        let outcome = self.patch_clash_config(patch).await?;
+        let outcome = ATTRIBUTION
+            .scope(by, self.patch_clash_config(patch))
+            .await?;
         log_degradations(&outcome);
         Ok(())
     }
 
-    async fn set_tun_mode(&self, enabled: bool) -> anyhow::Result<()> {
-        let outcome = self
-            .patch_clash_config(ClashConfigPatch {
-                enable_tun_mode: Some(enabled),
-                ..Default::default()
-            })
+    async fn set_tun_mode(&self, enabled: bool, by: Attribution) -> anyhow::Result<()> {
+        let outcome = ATTRIBUTION
+            .scope(
+                by,
+                self.patch_clash_config(ClashConfigPatch {
+                    enable_tun_mode: Some(enabled),
+                    ..Default::default()
+                }),
+            )
             .await?;
         log_degradations(&outcome);
         Ok(())

@@ -60,20 +60,19 @@ pub struct CandidateContext {
     pub(crate) lifecycle: Arc<RuntimeSnapshotStore>,
 }
 impl CandidateContext {
-    pub(super) async fn maintenance_candidate(&self) -> Option<CandidateSnapshotId> {
+    pub(super) async fn pending_publication(
+        &self,
+    ) -> (Option<String>, Option<CandidateSnapshotId>) {
         let mut attempts = self.build.attempts.lock().await;
         let pending = self.lifecycle.pending_confirmed_product();
         attempts.observe_pending(pending).await;
-        if !attempts.matches_pending(
-            self.lifecycle
-                .pending_confirmed_product()
-                .as_ref()
-                .map(|(r, _)| r),
-        ) {
+        let current = self.lifecycle.pending_confirmed_product();
+        if !attempts.matches_pending(current.as_ref().map(|(r, _)| r)) {
             attempts.pending_product = None;
         }
         attempts.hold_reportable();
-        attempts.maintenance_candidate()
+        let target = current.and_then(|(receipt, _)| receipt.target.clone());
+        (target, attempts.maintenance_candidate())
     }
 }
 pub(in crate::client) struct CandidateAttempts {
@@ -102,7 +101,11 @@ impl CandidateAttempts {
         &mut self,
         pending: Option<(Arc<RuntimeApplyReceipt>, Arc<RuntimeSnapshot>)>,
     ) {
-        if self.matches_pending(pending.as_ref().map(|(r, _)| r)) {
+        if self.matches_pending(pending.as_ref().map(|(r, _)| r))
+            && self
+                .maintenance_candidate()
+                .is_none_or(|id| self.candidates.holds(&id))
+        {
             return;
         }
         self.pending_product = match pending {
@@ -439,6 +442,11 @@ where
     if !read_current_target()
         .await
         .is_ok_and(|current| current == pending)
+    {
+        return Ok(false);
+    }
+    if core.outcome_uncertain()
+        || core.pending_runtime_product_target().as_deref() != Some(&pending)
     {
         return Ok(false);
     }

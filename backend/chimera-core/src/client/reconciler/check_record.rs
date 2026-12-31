@@ -34,6 +34,7 @@ pub enum CheckRecord {
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{message}")]
 pub struct RuntimeCheckFailure {
+    pub candidate_snapshot_id: Option<chimera_runtime_values::candidate::CandidateSnapshotId>,
     pub outcome: super::ports::RuntimeCheckOutcome,
     pub message: String,
 }
@@ -67,14 +68,23 @@ impl RuntimeCheckFailure {
             )
         };
         Self {
+            candidate_snapshot_id: None,
             outcome,
             message: error.to_string(),
         }
     }
 
+    pub fn from_preparation(error: anyhow::Error) -> Self {
+        let mut failure = Self::candidate_unavailable(error.to_string());
+        failure.candidate_snapshot_id = error
+            .downcast_ref::<chimera_contracts::runtime_error::RuntimeError>()
+            .and_then(|cause| cause.candidate_snapshot_id().cloned());
+        failure
+    }
     pub fn candidate_unavailable(message: impl Into<String>) -> Self {
         let message = message.into();
         Self {
+            candidate_snapshot_id: None,
             outcome: super::ports::RuntimeCheckOutcome::Unavailable(
                 chimera_contracts::runtime_error::RuntimeCheckUnavailable::CandidateUnavailable {
                     reason: message.clone(),

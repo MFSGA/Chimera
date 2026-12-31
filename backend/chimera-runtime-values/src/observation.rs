@@ -105,6 +105,7 @@ pub enum SourceOutcomeSummary {
 impl From<&ConfigurationStatus> for ConfigurationStatusSummary {
     fn from(status: &ConfigurationStatus) -> Self {
         let ConfigurationStatus {
+            refused_changes: _,
             event_seq,
             maintenance,
             source_versions,
@@ -210,13 +211,15 @@ impl From<&SourceStatus> for SourceSummary {
 impl From<&SourceOutcome> for SourceOutcomeSummary {
     fn from(outcome: &SourceOutcome) -> Self {
         match outcome {
-            SourceOutcome::Committed { operation_id } => Self::Committed {
+            SourceOutcome::Committed { operation_id, .. } => Self::Committed {
                 operation_id: operation_id.clone(),
             },
             // Free-form reasons and messages can quote the failing request's URL.
             SourceOutcome::Superseded { reason: _ } => Self::Superseded,
-            SourceOutcome::Failed { message: _ } => Self::Failed,
-            SourceOutcome::Rejected { code, message: _ } => Self::Rejected {
+            SourceOutcome::Failed { message: _, .. } => Self::Failed,
+            SourceOutcome::Rejected {
+                code, message: _, ..
+            } => Self::Rejected {
                 code: match code.as_str() {
                     SourceOutcome::SUBSCRIPTION_REJECTED => SourceRejection::SubscriptionRejected,
                     SourceOutcome::EXTERNAL_SOURCE_REJECTED => {
