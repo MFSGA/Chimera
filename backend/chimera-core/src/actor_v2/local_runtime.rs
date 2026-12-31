@@ -337,14 +337,13 @@ impl LocalRuntimeHost {
             .into_applied()
     }
 
-    pub async fn reconcile_prepared_submission(
+    pub(crate) fn validate_prepared_runtime(
         &self,
         prepared: &crate::client::core_lifecycle::ports::PreparedRuntime,
-        core_spec: chimera_core_manager::CoreSpec,
-        endpoint: &dyn ControlEndpoint,
-        expected_owner: (ExecutionHost, u64),
-        expected: &crate::actor_v2::endpoint::CoreStatusSnapshot,
-    ) -> anyhow::Result<crate::client::core_lifecycle::ports::RuntimeSubmission> {
+        core_spec: &chimera_core_manager::CoreSpec,
+        expected_host: ExecutionHost,
+        selected: ExecutionHost,
+    ) -> anyhow::Result<()> {
         anyhow::ensure!(
             !self.closed.load(Ordering::Acquire),
             "the local core control plane is shutting down"
@@ -354,7 +353,7 @@ impl LocalRuntimeHost {
             "the local core runtime outcome is uncertain; recover before applying"
         );
         anyhow::ensure!(
-            expected_owner.0 == endpoint.host(),
+            expected_host == selected,
             "the checked Core owner no longer matches the selected endpoint"
         );
         let target_core = prepared.snapshot.target_core;
@@ -380,6 +379,19 @@ impl LocalRuntimeHost {
             "checked runtime CoreSpec selects a different core"
         );
 
+        Ok(())
+    }
+
+    pub async fn reconcile_prepared_submission(
+        &self,
+        prepared: &crate::client::core_lifecycle::ports::PreparedRuntime,
+        core_spec: chimera_core_manager::CoreSpec,
+        endpoint: &dyn ControlEndpoint,
+        expected_owner: (ExecutionHost, u64),
+        expected: &crate::actor_v2::endpoint::CoreStatusSnapshot,
+    ) -> anyhow::Result<crate::client::core_lifecycle::ports::RuntimeSubmission> {
+        self.validate_prepared_runtime(prepared, &core_spec, expected_owner.0, endpoint.host())?;
+        let bytes = prepared.snapshot.product_bytes();
         let candidate = self
             .inputs
             .runtime_build
@@ -498,6 +510,27 @@ impl LocalRuntimeHost {
             }
         };
 
+        self.accept_prepared_runtime(
+            prepared,
+            core_spec,
+            expected_owner,
+            applied_revision,
+            applied_status.instance_id,
+            outcome,
+            Some(candidate),
+        )
+        .await
+    }
+    pub(crate) async fn accept_prepared_runtime(
+        &self,
+        prepared: &crate::client::core_lifecycle::ports::PreparedRuntime,
+        core_spec: chimera_core_manager::CoreSpec,
+        expected_owner: (ExecutionHost, u64),
+        applied_revision: chimera_ipc::api::status::ConfigRevisionInfo,
+        instance_id: Option<String>,
+        outcome: ReconcileOutcomeInfo,
+        candidate: Option<crate::client::runtime::CandidateFile>,
+    ) -> anyhow::Result<crate::client::core_lifecycle::ports::RuntimeSubmission> {
         let receipt = crate::client::core_lifecycle::CoreLifecycleWorkflow::record_confirmed_apply(
             &self.runtime,
             &prepared.snapshot,
@@ -505,25 +538,25 @@ impl LocalRuntimeHost {
                 revision: prepared.snapshot.revision,
                 config_text: prepared.intent.config_text.clone(),
                 config_digest: prepared.intent.digest.clone(),
-                target_core,
+                target_core: prepared.snapshot.target_core,
                 core_spec,
-                host: endpoint.host(),
+                host: expected_owner.0,
                 run_intent: crate::client::reconciler::mutation_policy::CoreRunIntent::Running,
                 local_ipc: prepared.intent.local_ipc,
                 applied_revision,
-                instance_id: applied_status.instance_id.clone(),
+                instance_id,
                 controller_generation: Some(expected_owner.1),
                 target: prepared.target.clone(),
                 ports: prepared.ports.clone(),
                 artifact: None,
             },
         );
-        *self.run_type.write() = match endpoint.host() {
+        *self.run_type.write() = match expected_owner.0 {
             ExecutionHost::Local => RunType::Normal,
             ExecutionHost::Service => RunType::Service,
         };
         let publication = match self
-            .publish_applied_product(Some(candidate), &receipt, prepared.snapshot.clone())
+            .publish_applied_product(candidate, &receipt, prepared.snapshot.clone())
             .await
         {
             Ok(()) => crate::client::core_lifecycle::ports::PreparedProductPublication::Published,
@@ -645,6 +678,7 @@ impl LocalRuntimeHost {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn prepare_profile_runtime_prepared(
         &self,
         prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
@@ -717,6 +751,7 @@ impl LocalRuntimeHost {
             .map_err(anyhow::Error::new)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn try_prepared_profile(
         &self,
         prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
@@ -923,6 +958,7 @@ impl LocalRuntimeHost {
         ))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn confirm_profile_runtime(
         &self,
         operation_id: &OperationId,
@@ -1552,7 +1588,7 @@ fn expected_applied_revision(
     Ok(super::facade::expected_applied_revision(Some(status))?)
 }
 
-fn confirmed_applied_revision(
+pub(crate) fn confirmed_applied_revision(
     _host: ExecutionHost,
     status: &crate::actor_v2::endpoint::CoreStatusSnapshot,
     expected: &chimera_ipc::api::status::ConfigRevisionInfo,

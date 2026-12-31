@@ -163,7 +163,7 @@ impl CoreLifecycleWorkflow {
             .runtime
             .as_ref()
             .and_then(|store| Some((store, store.last_confirmed_runtime_receipt()?)));
-        let result = core.reconcile_prepared_submission(prepared, spec).await;
+        let result = self.reconcile_prepared_submission(prepared, spec).await;
         // The new instance may already own the same port numbers. Neither a
         // lost reply nor an unobservable terminal proves the old binding.
         if (matches!(result, Ok(RuntimeSubmission::Unknown(_)))
@@ -173,6 +173,172 @@ impl CoreLifecycleWorkflow {
             store.invalidate_if_current(&receipt);
         }
         result
+    }
+
+    async fn reconcile_prepared_submission(
+        &self,
+        prepared: super::ports::PreparedRuntime,
+        spec: chimera_core_manager::CoreSpec,
+    ) -> anyhow::Result<RuntimeSubmission> {
+        use crate::actor_v2::{EndpointConnectivity, facade::ReconcileResult};
+        use anyhow::Context;
+        use chimera_ipc::api::core::v2::OperationOutputInfo;
+        let (Some(host), Some(router), Some(core), Some((operations, uncertain))) = (
+            &self.runtime_host,
+            &self.router,
+            &self.shared_core,
+            self.core.local_operations(),
+        ) else {
+            #[cfg(any(test, feature = "test-support"))]
+            return self
+                .core
+                .reconcile_prepared_submission(prepared, spec)
+                .await;
+            #[cfg(not(any(test, feature = "test-support")))]
+            anyhow::bail!("prepared runtime requires the shared Core owner")
+        };
+        let expected = match router.refresh_status().await {
+            Ok(status) => status,
+            Err(error) => return Ok(RuntimeSubmission::NotSubmitted(error)),
+        };
+        let selected = match host.run_type() {
+            super::status::RunType::Normal => ExecutionHost::Local,
+            super::status::RunType::Service => ExecutionHost::Service,
+            super::status::RunType::Elevated => {
+                anyhow::bail!("elevated core execution is not implemented")
+            }
+        };
+        anyhow::ensure!(
+            matches!(expected.connectivity, EndpointConnectivity::Connected),
+            "prepared runtime host is disconnected"
+        );
+        host.validate_prepared_runtime(&prepared, &spec, expected.host, selected)?;
+        if expected.snapshot.is_none() {
+            return Ok(RuntimeSubmission::NotSubmitted(
+                chimera_core_manager::CoreError::new(
+                    chimera_core_manager::CoreErrorKind::BackendUnavailable,
+                    "prepared runtime requires an authoritative Core status snapshot",
+                    false,
+                ),
+            ));
+        }
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let owner = (expected.host, expected.generation);
+        let runtime = self.runtime.as_ref().context("missing runtime session")?;
+        let core = core.clone();
+        let local = host.clone();
+        let fence = uncertain.clone();
+        operations
+            .run(
+                &uncertain,
+                || self.core.outcome_uncertain(),
+                || host.invalidate_ports(),
+                "checked runtime reconcile",
+                async move {
+                    let mut core = core.lock().await;
+                    let result = core
+                        .reconcile_terminal(&prepared.intent, spec.clone(), &expected)
+                        .await?;
+                    let verdict = match result {
+                        ReconcileResult::NotSubmitted(error) => {
+                            RuntimeSubmission::NotSubmitted(error)
+                        }
+                        ReconcileResult::Unchanged(error) => RuntimeSubmission::Unchanged(error),
+                        ReconcileResult::RolledBack(report) => {
+                            let OperationOutputInfo::Reconciled(outcome) = report.output else {
+                                anyhow::bail!("rollback missing reconcile report")
+                            };
+                            RuntimeSubmission::RolledBack(outcome)
+                        }
+                        ReconcileResult::Unknown(unknown) => {
+                            RuntimeSubmission::Unknown(unknown.error)
+                        }
+                        ReconcileResult::Reconciled(report) => {
+                            let status = core.refresh_status().await;
+                            let proof = (|| -> anyhow::Result<_> {
+                                let status = status?;
+                                anyhow::ensure!(
+                                    (status.host, status.generation) == owner
+                                        && matches!(
+                                            status.connectivity,
+                                            EndpointConnectivity::Connected
+                                        ),
+                                    "runtime owner changed after apply"
+                                );
+                                let observed = status.snapshot.context("missing applied status")?;
+                                let revision =
+                                    crate::actor_v2::local_runtime::confirmed_applied_revision(
+                                        status.host,
+                                        &observed,
+                                        &report.applied.revision,
+                                        &spec,
+                                    )?;
+                                Ok((revision, observed.instance_id))
+                            })();
+                            match proof {
+                                Ok((revision, instance_id)) => {
+                                    let OperationOutputInfo::Reconciled(outcome) = report.output
+                                    else {
+                                        anyhow::bail!("apply missing reconcile report")
+                                    };
+                                    let verdict = local
+                                        .accept_prepared_runtime(
+                                            &prepared,
+                                            spec,
+                                            owner,
+                                            revision,
+                                            instance_id,
+                                            outcome,
+                                            None,
+                                        )
+                                        .await?;
+                                    let _ = send.send(verdict);
+                                    return Ok(());
+                                }
+                                Err(error) => RuntimeSubmission::Unknown(
+                                    chimera_core_manager::CoreError::new(
+                                        chimera_core_manager::CoreErrorKind::RevisionConflict,
+                                        error.to_string(),
+                                        false,
+                                    ),
+                                ),
+                            }
+                        }
+                    };
+                    if matches!(verdict, RuntimeSubmission::Unknown(_)) {
+                        // Registry tasks outlive a cancelled waiter.
+                        fence.store(true, Ordering::Release);
+                        local.invalidate_ports();
+                    }
+                    let _ = send.send(verdict);
+                    Ok(())
+                },
+            )
+            .await?;
+        let Ok(verdict) = receive.await else {
+            host.invalidate_ports();
+            uncertain.store(true, Ordering::Release);
+            anyhow::bail!("prepared Core applied, but its settlement receipt was lost");
+        };
+
+        let verdict = verdict.observe_applied(router, owner, runtime).await;
+        if let RuntimeSubmission::Applied(settlement) = &verdict
+            && settlement.report.is_none()
+        {
+            if let Some(receipt) = &settlement.confirmed
+                && runtime.invalidate_if_current(receipt)
+            {
+                uncertain.store(true, Ordering::Release);
+            }
+            return Ok(RuntimeSubmission::Unknown(
+                chimera_core_manager::CoreError::new(
+                    chimera_core_manager::CoreErrorKind::RevisionConflict,
+                    "prepared Core ownership changed before observation",
+                    false,
+                ),
+            ));
+        }
+        Ok(verdict)
     }
 
     /// One publication owner for Checked Apply, Profile Confirm and recovery.
@@ -659,6 +825,7 @@ impl CoreLifecycleWorkflow {
         ).into())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn prepare_profile_runtime(
         &self,
         inputs: crate::client::reconciler::inputs::RuntimeInputs,
@@ -702,21 +869,26 @@ impl CoreLifecycleWorkflow {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn confirm_profile_runtime(
         &self,
         operation_id: &chimera_core_manager::OperationId,
         candidate: crate::client::reconciler::workflow_mutation::AppliedCandidate,
     ) -> anyhow::Result<()> {
+        if let Some(host) = &self.runtime_host {
+            return host.confirm_profile_runtime(operation_id, candidate).await;
+        }
         self.core
-            .confirm_profile_runtime(operation_id.clone(), candidate)
-            .await?;
-        Ok(())
+            .confirm_profile_runtime(*operation_id, candidate)
+            .await
     }
 
     pub async fn discard_profile_runtime(&self, operation_id: &chimera_core_manager::OperationId) {
-        self.core
-            .discard_profile_runtime(operation_id.clone())
-            .await
+        if let Some(host) = &self.runtime_host {
+            return host.discard_profile_runtime(operation_id).await;
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        self.core.discard_profile_runtime(*operation_id).await
     }
 }
 

@@ -474,21 +474,13 @@ pub trait CoreLifecyclePort: Send + Sync {
         })
     }
 
-    /// An observed, typed result of the actual Core operation. Production
-    /// overrides this instead of flattening RolledBack and Unknown into
-    /// general anyhow errors. Existing compatibility ports provide only
-    /// the safe legacy Applied/Err boundary.
+    /// Injected callers without the routed Core facade.
+    #[cfg(any(test, feature = "test-support"))]
     async fn reconcile_prepared_submission(
         &self,
         prepared: PreparedRuntime,
         core_spec: chimera_core_manager::CoreSpec,
     ) -> anyhow::Result<RuntimeSubmission> {
-        #[cfg(not(any(test, feature = "test-support")))]
-        {
-            let _ = (prepared, core_spec);
-            anyhow::bail!("this CoreLifecycle port cannot submit checked runtime bytes")
-        }
-        #[cfg(any(test, feature = "test-support"))]
         Ok(RuntimeSubmission::Applied(
             self.reconcile_prepared_settlement(prepared, core_spec)
                 .await?,
@@ -584,6 +576,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     /// candidate as source Checked, but retain its staged file until the
     /// source transaction explicitly Confirms or Cancels. Only the production
     /// Core host supports this path; no second revision allocator is allowed.
+    #[cfg(any(test, feature = "test-support"))]
     async fn prepare_profile_runtime_prepared(
         &self,
         _prepared: PreparedRuntime,
@@ -594,6 +587,7 @@ pub trait CoreLifecyclePort: Send + Sync {
         anyhow::bail!("this Core adapter cannot hold a prepared Profile TCC candidate")
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     async fn confirm_profile_runtime(
         &self,
         _operation_id: OperationId,
@@ -601,6 +595,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     ) -> anyhow::Result<()> {
         anyhow::bail!("this core lifecycle adapter cannot confirm a held Profile runtime")
     }
+    #[cfg(any(test, feature = "test-support"))]
     async fn discard_profile_runtime(&self, _operation_id: OperationId) {}
     async fn stop(&self) -> anyhow::Result<()>;
     /// Ref binary replacement must settle quarantined Core epochs before
@@ -617,6 +612,14 @@ pub trait CoreLifecyclePort: Send + Sync {
     async fn change_core(&self, clash_core: ClashCore) -> anyhow::Result<()>;
     async fn status(&self) -> anyhow::Result<CoreStatusSnapshot>;
     /// Only injected managers lack a Core actor and its serialized facade.
+    fn local_operations(
+        &self,
+    ) -> Option<(
+        &crate::actor_v2::local_operations::LocalOperationRegistry,
+        Arc<std::sync::atomic::AtomicBool>,
+    )> {
+        None
+    }
     fn runtime_host(&self) -> Option<Arc<crate::actor_v2::local_runtime::LocalRuntimeHost>> {
         None
     }

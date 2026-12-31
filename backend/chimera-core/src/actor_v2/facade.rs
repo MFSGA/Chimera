@@ -418,6 +418,38 @@ impl CoreFacade {
         core_spec: CoreSpec,
         expected: &CoreStatusProjection,
     ) -> Result<ReconcileResult, CoreError> {
+        let mut result = self.reconcile_terminal(intent, core_spec, expected).await?;
+        if let ReconcileResult::Reconciled(report) = &mut result {
+            let effective_config = self
+                .core
+                .effective_config()
+                .await
+                .ok()
+                .flatten()
+                .filter(|snapshot| snapshot.revision == report.applied.revision);
+            let status = self.core.status();
+            let effective_config = effective_config.filter(|_| {
+                (report.applied.host, report.applied.generation) == (status.host, status.generation)
+            });
+            if effective_config.is_none() {
+                tracing::warn!(
+                    "core applied configuration, but its effective snapshot is unavailable"
+                );
+            }
+            report.effective_config = effective_config;
+            report.status = status;
+        }
+        Ok(result)
+    }
+
+    /// The desktop registry bounds mutation only. Its caller inspects the
+    /// effective configuration after the receipt has been recorded.
+    pub(crate) async fn reconcile_terminal(
+        &mut self,
+        intent: &RuntimeIntent,
+        core_spec: CoreSpec,
+        expected: &CoreStatusProjection,
+    ) -> Result<ReconcileResult, CoreError> {
         let observed = match self.core.refresh_status().await {
             Ok(observed) => observed,
             Err(error) => return Ok(ReconcileResult::NotSubmitted(error)),
@@ -502,28 +534,15 @@ impl CoreFacade {
                 status: self.core.status(),
             }));
         }
-        let effective_config = self
-            .core
-            .effective_config()
-            .await
-            .ok()
-            .flatten()
-            .filter(|snapshot| snapshot.revision == outcome.revision);
-        let status = self.core.status();
-        let effective_config = effective_config
-            .filter(|_| (owner.host, owner.generation) == (status.host, status.generation));
-        if effective_config.is_none() {
-            tracing::warn!("core applied configuration, but its effective snapshot is unavailable");
-        }
         Ok(ReconcileResult::Reconciled(ReconcileReport {
             applied: AppliedConfigBinding {
                 revision: outcome.revision.clone(),
                 host: owner.host,
                 generation: owner.generation,
             },
-            effective_config,
+            effective_config: None,
             output,
-            status,
+            status: self.core.status(),
         }))
     }
 

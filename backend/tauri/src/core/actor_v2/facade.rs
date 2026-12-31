@@ -138,96 +138,8 @@ impl CoreLifecyclePort for CoreFacade {
                 .as_ref()
                 .is_some_and(|runtime| runtime.outcome_uncertain())
     }
-    async fn reconcile_prepared_submission(
-        &self,
-        prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
-        core_spec: chimera_core_manager::CoreSpec,
-    ) -> anyhow::Result<crate::client::core_lifecycle::ports::RuntimeSubmission> {
-        let local_runtime = self
-            .local_runtime
-            .as_ref()
-            .cloned()
-            .context("prepared runtime requires the shared CoreControl host")?;
-        let router = self
-            .core_router
-            .as_ref()
-            .context("prepared runtime requires the authoritative Core router")?;
-        use crate::client::core_lifecycle::ports::RuntimeSubmission;
-        let observed = match router.refresh_status().await {
-            Ok(observed) => observed,
-            Err(error) => return Ok(RuntimeSubmission::NotSubmitted(error)),
-        };
-        let selected = local_runtime.run_type();
-        let endpoint = self.endpoint_for_run_type(selected)?;
-        anyhow::ensure!(
-            observed.host == endpoint.host()
-                && matches!(
-                    observed.connectivity,
-                    chimera_core::actor_v2::EndpointConnectivity::Connected
-                ),
-            "prepared runtime host is not the proven selected Core owner"
-        );
-        // The lower-host operation registry owns admission, timeouts and
-        // uncertain outcomes, and intentionally has a Result<()> contract.
-        // Deliver the confirmed replacement kind through that same operation
-        // rather than invoking Core outside the serialized registry.
-        let (outcome_tx, outcome_rx) = tokio::sync::oneshot::channel();
-
-        let runtime = local_runtime.preparation_session().snapshot_store();
-        let owner = (observed.host, observed.generation);
-        let Some(expected) = observed.snapshot else {
-            return Ok(RuntimeSubmission::NotSubmitted(
-                chimera_core_manager::CoreError::new(
-                    chimera_core_manager::CoreErrorKind::BackendUnavailable,
-                    "prepared runtime requires an authoritative Core status snapshot",
-                    false,
-                ),
-            ));
-        };
-        self.run_local_mutation("checked runtime reconcile", async move {
-            let verdict = local_runtime
-                .reconcile_prepared_submission(
-                    &prepared,
-                    core_spec,
-                    endpoint.as_ref(),
-                    owner,
-                    &expected,
-                )
-                .await?;
-            let _ = outcome_tx.send(verdict);
-            Ok(())
-        })
-        .await?;
-        match outcome_rx.await {
-            Ok(verdict) => {
-                // The registry times only the mutation. A slow diagnostic read must
-                // not mark a replacement instance uncertain on registry timeout.
-                let mut verdict = verdict.observe_applied(router, owner, &runtime).await;
-                if let RuntimeSubmission::Applied(settlement) = &verdict
-                    && settlement.report.is_none()
-                {
-                    if let Some(receipt) = &settlement.confirmed
-                        && runtime.invalidate_if_current(receipt)
-                    {
-                        self.outcome_uncertain.store(true, Ordering::Release);
-                    }
-                    verdict = RuntimeSubmission::Unknown(chimera_core_manager::CoreError::new(
-                        chimera_core_manager::CoreErrorKind::RevisionConflict,
-                        "prepared Core ownership changed before observation",
-                        false,
-                    ));
-                }
-                Ok(verdict)
-            }
-            Err(_) => {
-                // The registry reported success but lost the only real
-                // AppliedCandidate evidence. Isolate until a live receipt
-                // can be recovered; never turn this into a safe retry.
-                self.invalidate_local_ports();
-                self.outcome_uncertain.store(true, Ordering::Release);
-                anyhow::bail!("prepared Core applied, but its settlement receipt was lost")
-            }
-        }
+    fn local_operations(&self) -> Option<(&LocalOperationRegistry, Arc<AtomicBool>)> {
+        Some((&self.local_operations, self.outcome_uncertain.clone()))
     }
     #[cfg(test)]
     async fn reconcile(
@@ -344,6 +256,7 @@ impl CoreLifecyclePort for CoreFacade {
     /// Unlike a committed-source Apply, this must preserve a held candidate
     /// across the source TCC decision, so Confirm/Cancel remain the only
     /// owners of its promotion or baseline restoration.
+    #[cfg(test)]
     async fn prepare_profile_runtime_prepared(
         &self,
         prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
@@ -414,20 +327,6 @@ impl CoreLifecyclePort for CoreFacade {
             .await
             .take()
             .context("prepared Profile Try completed without a held candidate")
-    }
-    async fn confirm_profile_runtime(
-        &self,
-        operation_id: OperationId,
-        candidate: crate::client::application_workflow::mutation::AppliedCandidate,
-    ) -> anyhow::Result<()> {
-        let local_runtime = self
-            .local_runtime
-            .as_ref()
-            .context("the compatibility core manager cannot confirm a held Profile runtime")?;
-        local_runtime
-            .confirm_profile_runtime(&operation_id, candidate)
-            .await?;
-        Ok(())
     }
     async fn stop(&self) -> anyhow::Result<()> {
         if let (Some(router), Some(local_runtime)) = (
@@ -976,10 +875,6 @@ impl CoreLifecyclePort for CoreFacade {
         self.reconcile_transparent_proxy(request.clone()).await
     }
 
-    async fn discard_profile_runtime(&self, operation_id: chimera_core_manager::OperationId) {
-        self.discard_profile_runtime(&operation_id).await;
-    }
-
     async fn status(&self) -> anyhow::Result<CoreStatusSnapshot> {
         Ok(self.status().await)
     }
@@ -1206,12 +1101,6 @@ impl CoreFacade {
                 future,
             )
             .await
-    }
-
-    pub(crate) async fn discard_profile_runtime(&self, operation_id: &OperationId) {
-        if let Some(local_runtime) = self.local_runtime.as_ref() {
-            local_runtime.discard_profile_runtime(operation_id).await;
-        }
     }
 
     pub(crate) async fn status(&self) -> CoreStatusSnapshot {
