@@ -459,7 +459,6 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     );
     let core_facade = Arc::new(crate::core::actor_v2::CoreFacade::new_local_with_control(
         control,
-        runtime_paths.clone(),
         core_v2.clone(),
         service.clone(),
         runtime_build.clone(),

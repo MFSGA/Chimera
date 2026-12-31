@@ -1190,7 +1190,6 @@ impl CoreFacade {
     /// [`Self::new_local`].
     pub(crate) fn new_local_with_control(
         control: chimera_core_manager::CoreControl,
-        runtime_paths: crate::client::RuntimePaths,
         core_router: CoreClient,
         service: chimera_core::actor_v2::service_actor::ServiceClient,
         runtime_build: Arc<chimera_core::client::runtime_build::RuntimeBuildService>,
@@ -1202,7 +1201,6 @@ impl CoreFacade {
             local_runtime: Some(Arc::new(
                 super::local_runtime::LocalRuntimeHost::new_with_shutdown(
                     control,
-                    runtime_paths,
                     shutdown,
                     tasks,
                     tauri::async_runtime::handle().inner(),

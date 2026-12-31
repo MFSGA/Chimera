@@ -58,7 +58,7 @@ pub struct CoreLifecycleWorkflow {
 use super::ServiceOperation;
 
 use crate::client::runtime::{
-    CandidateFile, RuntimeApplyReceipt, RuntimeSnapshot, RuntimeSnapshotStore, promote_candidate,
+    CandidateFile, RuntimeApplyReceipt, RuntimeSnapshot, RuntimeSnapshotStore,
 };
 /// A terminal Core command may have restored its old revision, or its reply
 /// may have become unobservable. Neither case is an AppliedCandidate.
@@ -174,26 +174,34 @@ impl CoreLifecycleWorkflow {
     /// One publication owner for Checked Apply, Profile Confirm and recovery.
     /// The caller holds the existing serialized lower-host operation boundary.
     /// Publication failure leaves the confirmed receipt intact for Retry.
-    pub async fn publish_applied_product(
+    pub(crate) async fn publish_applied_product(
         runtime: &RuntimeSnapshotStore,
-        candidate: CandidateFile,
-        path: impl AsRef<std::path::Path>,
+        preparation: &crate::client::runtime_build::RuntimeBuildService,
+        candidate: Option<CandidateFile>,
         receipt: &Arc<RuntimeApplyReceipt>,
         product: Arc<RuntimeSnapshot>,
     ) -> anyhow::Result<()> {
+        use crate::client::reconciler::ports::RuntimeBuildPort;
         runtime.ensure_confirmed_product(receipt, &product)?;
-        let bytes = candidate.read_verified().await?;
-        anyhow::ensure!(
-            bytes.as_slice() == product.product_bytes(),
-            "staged runtime product differs from the accepted Core product"
-        );
-        runtime.ensure_confirmed_product(receipt, &product)?;
-        let promoted = promote_candidate(&candidate, path).await;
-        if let Err(error) = candidate.cleanup().await {
+        if let Some(file) = &candidate {
+            anyhow::ensure!(
+                file.read_verified().await?.as_slice() == product.product_bytes(),
+                "staged runtime product differs from the accepted Core product"
+            );
+            runtime.ensure_confirmed_product(receipt, &product)?;
+        }
+        let published = preparation.publish(&product).await;
+        if let Some(file) = candidate
+            && let Err(error) = file.cleanup().await
+        {
             tracing::warn!(%error, "failed to clean a runtime publication candidate");
         }
+        published?;
         anyhow::ensure!(
-            promoted?.as_slice() == product.product_bytes(),
+            tokio::fs::read(preparation.paths.product())
+                .await?
+                .as_slice()
+                == product.product_bytes(),
             "promoted runtime product differs from the confirmed runtime receipt"
         );
         runtime.generated_confirmed(receipt, product)

@@ -36,7 +36,7 @@ pub struct RuntimeBuildService {
     content: Arc<dyn ProfileContentSource + Send + Sync>,
     core_specs: Arc<crate::actor_v2::local_host::CoreSpecResolver>,
     pub(crate) candidates: Arc<CandidateStore>,
-    paths: runtime::RuntimePaths,
+    pub(crate) paths: runtime::RuntimePaths,
     scripts: Arc<ScriptRunnerFactory>,
     final_artifact_policy: FinalArtifactPolicy,
 }

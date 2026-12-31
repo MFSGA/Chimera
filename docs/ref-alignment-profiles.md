@@ -967,3 +967,7 @@ so repeated transform IDs prefer the failing log. No persistence or wire
 change. Desktop all-features test build and 30 isolated local runtime,
 builder and preparation checks passed. Revert the store and its callers
 together.
+
+### Lifecycle publication (L2, ref 14b32ed5)
+
+Follow ref runtime build publication for initial apply and retry through one build service and one product path. Remove desktop path injection. Rewriting on retry also repairs a missing disk product. Retain staged byte verification and readback before confirming the receipt because desktop recovery and the legacy projection consume that file. Keep the serialized host boundary. No persisted format or IPC change. Local runtime, build and preparation fixtures passed (30). Revert this batch together to restore separate path wiring.

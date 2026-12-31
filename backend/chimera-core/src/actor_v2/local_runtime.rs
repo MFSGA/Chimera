@@ -63,7 +63,6 @@ pub struct RuntimeHostInputs {
 pub struct LocalRuntimeHost {
     control: CoreControl,
     inputs: RuntimeHostInputs,
-    runtime_paths: RuntimePaths,
     ports: Arc<crate::client::ports::SessionPortResolver>,
     runtime: crate::client::runtime::RuntimeSnapshotStore,
     workflow: Arc<tokio::sync::Mutex<crate::client::reconciler::workflow::RuntimeReconciler>>,
@@ -91,17 +90,15 @@ impl LocalRuntimeHost {
     pub fn new(control: CoreControl, runtime_paths: RuntimePaths) -> Self {
         Self::new_with_shutdown(
             control,
-            runtime_paths,
             CancellationToken::new(),
             &TaskTracker::new(),
             &tokio::runtime::Handle::current(),
-            tests::host_inputs(),
+            tests::host_inputs(runtime_paths),
         )
     }
 
     pub fn new_with_shutdown(
         control: CoreControl,
-        runtime_paths: RuntimePaths,
         shutdown: CancellationToken,
         tasks: &TaskTracker,
         executor: &tokio::runtime::Handle,
@@ -142,7 +139,6 @@ impl LocalRuntimeHost {
                 ),
             )),
             inputs,
-            runtime_paths,
             ports: Arc::new(crate::client::ports::SessionPortResolver::new(
                 runtime.clone(),
             )),
@@ -331,7 +327,12 @@ impl LocalRuntimeHost {
             "checked runtime CoreSpec selects a different core"
         );
 
-        let candidate = self.runtime_paths.create_candidate(bytes).await?;
+        let candidate = self
+            .inputs
+            .runtime_build
+            .paths
+            .create_candidate(bytes)
+            .await?;
         // An actor-validated candidate already has an authoritative check.
         // The host still verifies the content digest on submit; re-running
         // transforms or serializing YAML here would violate ref byte identity.
@@ -469,7 +470,7 @@ impl LocalRuntimeHost {
             ExecutionHost::Service => RunType::Service,
         };
         let publication = match self
-            .publish_profile_candidate(candidate, receipt.clone(), prepared.snapshot.clone())
+            .publish_applied_product(Some(candidate), &receipt, prepared.snapshot.clone())
             .await
         {
             Ok(()) => crate::client::core_lifecycle::ports::PreparedProductPublication::Published,
@@ -716,7 +717,7 @@ impl LocalRuntimeHost {
         let config_text = prepared.intent.config_text.clone();
         let snapshot = prepared.snapshot;
         let candidate = self
-            .runtime_paths
+            .inputs.runtime_build.paths
             .create_candidate(&config_bytes)
             .await
             .map_err(|error| {
@@ -906,7 +907,9 @@ impl LocalRuntimeHost {
                 // A prior Confirm may have consumed its staged file before
                 // interruption. Recreate the same verified product so replay
                 // can safely finish promotion and snapshot publication.
-                self.runtime_paths
+                self.inputs
+                    .runtime_build
+                    .paths
                     .create_candidate(candidate.product.product_bytes())
                     .await?
             }
@@ -919,7 +922,7 @@ impl LocalRuntimeHost {
             staged_bytes.as_slice() == candidate.product.product_bytes(),
             "held Profile TCC candidate differs from the accepted Core product"
         );
-        self.publish_profile_candidate(candidate_file, candidate.receipt, candidate.product)
+        self.publish_applied_product(Some(candidate_file), &candidate.receipt, candidate.product)
             .await
     }
 
@@ -930,14 +933,18 @@ impl LocalRuntimeHost {
             .remove(operation_id);
     }
 
-    async fn publish_profile_candidate(
+    async fn publish_applied_product(
         &self,
-        candidate_file: crate::client::runtime::CandidateFile,
-        receipt: Arc<RuntimeApplyReceipt>,
+        candidate: Option<crate::client::runtime::CandidateFile>,
+        receipt: &Arc<RuntimeApplyReceipt>,
         product: Arc<RuntimeSnapshot>,
     ) -> anyhow::Result<()> {
-        crate::client::core_lifecycle::CoreLifecycleWorkflow::publish_applied_product(&self.runtime,
-            candidate_file, self.runtime_paths.product(), &receipt, product.clone(),
+        crate::client::core_lifecycle::CoreLifecycleWorkflow::publish_applied_product(
+            &self.runtime,
+            &self.inputs.runtime_build,
+            candidate,
+            receipt,
+            product.clone(),
         ).await.context("the core applied the committed runtime, but Chimera could not publish its runtime product")?;
         (self.inputs.publish_legacy)(&product.config);
         Ok(())
@@ -994,7 +1001,12 @@ impl LocalRuntimeHost {
             digest == receipt.config_digest,
             "runtime receipt bytes do not match their recorded digest"
         );
-        let candidate = self.runtime_paths.create_candidate(&config_bytes).await?;
+        let candidate = self
+            .inputs
+            .runtime_build
+            .paths
+            .create_candidate(&config_bytes)
+            .await?;
         match endpoint
             .check_config(CheckSubmission {
                 transaction: None,
@@ -1115,14 +1127,8 @@ impl LocalRuntimeHost {
             ExecutionHost::Service => RunType::Service,
         };
 
-        if let Err(error) =
-            crate::client::core_lifecycle::CoreLifecycleWorkflow::publish_applied_product(
-                &self.runtime,
-                candidate,
-                self.runtime_paths.product(),
-                &restored_receipt,
-                snapshot.clone(),
-            )
+        if let Err(error) = self
+            .publish_applied_product(Some(candidate), &restored_receipt, snapshot)
             .await
         {
             // Preserve the existing restore transaction's conservative
@@ -1132,7 +1138,6 @@ impl LocalRuntimeHost {
                 "the core restored the runtime, but Chimera could not publish its runtime product",
             );
         }
-        (self.inputs.publish_legacy)(&snapshot.config);
         Ok(())
     }
 
@@ -1401,26 +1406,8 @@ impl LocalRuntimeHost {
         if !Arc::ptr_eq(&pending_receipt, receipt) {
             return Ok(false);
         }
-        let promoted = self
-            .runtime
-            .snapshot()
-            .promoted
-            .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, &product));
-        if !promoted {
-            // Core already accepted these exact bytes. Repair only the
-            // derived file; do not call Reconcile/prepare another candidate.
-            crate::client::runtime::restore_product(
-                self.runtime_paths.product(),
-                product.product_bytes(),
-            )
-            .await?;
-        }
-        // Disk now contains the accepted product. Publish both projections
-        // in the same owner update, without re-recording the confirmation.
-        self.runtime.generated_confirmed(receipt, product.clone())?;
-        let published = product;
-        (self.inputs.publish_legacy)(&published.config);
+        // Repair the already accepted bytes without another Core operation.
+        self.publish_applied_product(None, receipt, product).await?;
         Ok(true)
     }
 
@@ -1613,7 +1600,7 @@ mod tests {
         status::{ConfigRevisionInfo, RevisionIdInfo},
     };
 
-    pub(super) fn host_inputs() -> RuntimeHostInputs {
+    pub(super) fn host_inputs(runtime_paths: RuntimePaths) -> RuntimeHostInputs {
         RuntimeHostInputs {
             core_spec: |_| bail!("test must supply a checked CoreSpec"),
             runtime_build: Arc::new(crate::client::runtime_build::RuntimeBuildService::new(
@@ -1623,7 +1610,7 @@ mod tests {
                     ),
                 ),
                 Arc::new(|_| panic!("test must supply a checked CoreSpec")),
-                crate::client::runtime::RuntimePaths::from_config_root("/no-config".into()),
+                runtime_paths,
                 Arc::new(|| panic!("test must supply a prepared artifact")),
             )),
             publish_legacy: |_| {},
