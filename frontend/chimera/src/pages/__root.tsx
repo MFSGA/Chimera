@@ -20,7 +20,13 @@ import {
   useRouterState,
 } from '@tanstack/react-router';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { lazy, useEffect, useRef, useState } from 'react';
+import {
+  lazy,
+  useEffect,
+  useRef,
+  useState,
+  type PropsWithChildren,
+} from 'react';
 import { useChimeraStorageSubscribers } from '@/hooks/use-store';
 import 'dayjs/locale/ja';
 import 'dayjs/locale/ko';
@@ -254,6 +260,23 @@ function StartupStatusNotifier() {
   );
 }
 
+function WindowContent({
+  notice,
+  children,
+}: PropsWithChildren<{ notice: boolean }>) {
+  if (notice) return children;
+  return (
+    <FirstRunGate>
+      <CustomCssProvider>
+        <ImportUrlProvider>
+          <SchemeProvider />
+          {children}
+        </ImportUrlProvider>
+      </CustomCssProvider>
+    </FirstRunGate>
+  );
+}
+
 export default function App() {
   const notice = useRouterState({
     select: (s) => s.location.pathname.replace(/\/$/, '') === '/first-run',
@@ -268,30 +291,15 @@ export default function App() {
       <BlockTaskProvider>
         <LanguageProvider>
           <ExperimentalThemeProvider>
-            {notice ? (
-              <TooltipProvider>
-                <FloatingInsetProvider>
-                  <ToastProvider>
+            <TooltipProvider>
+              <FloatingInsetProvider>
+                <ToastProvider>
+                  <WindowContent notice={notice}>
                     <Outlet />
-                  </ToastProvider>
-                </FloatingInsetProvider>
-              </TooltipProvider>
-            ) : (
-              <FirstRunGate>
-                <CustomCssProvider>
-                  <TooltipProvider>
-                    <FloatingInsetProvider>
-                      <ToastProvider>
-                        <ImportUrlProvider>
-                          <SchemeProvider />
-                          <Outlet />
-                        </ImportUrlProvider>
-                      </ToastProvider>
-                    </FloatingInsetProvider>
-                  </TooltipProvider>
-                </CustomCssProvider>
-              </FirstRunGate>
-            )}
+                  </WindowContent>
+                </ToastProvider>
+              </FloatingInsetProvider>
+            </TooltipProvider>
           </ExperimentalThemeProvider>
           <TanStackRouterDevtools />
         </LanguageProvider>
