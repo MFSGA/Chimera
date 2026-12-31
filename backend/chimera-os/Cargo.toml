@@ -22,6 +22,8 @@ network-environment = [
 verge-dev = []
 
 [dependencies]
+serde_json = '1'
+fs4 = '1.1'
 ipnet = '2.12'
 getrandom = '0.4'
 if-addrs = '0.15'
@@ -83,5 +85,4 @@ rustls = '0.23'
 tokio-rustls = '0.26'
 futures = '0.3'
 mockall = '0.15'
-serde_json = '1'
 chimera-contracts = { path = '../chimera-contracts', default-features = false, features = ['test-support'] }

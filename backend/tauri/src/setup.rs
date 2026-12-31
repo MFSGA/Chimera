@@ -500,8 +500,11 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         ),
         icon_fetcher: network.clone(),
         network_diagnostics: network,
-        core_versions: Arc::new(chimera_os::core_version::SidecarCoreVersionReader::new(
-            Arc::new(crate::adapters::core_version::TauriCoreVersionExecutableSource),
+        core_versions: Arc::new(chimera_os::core_version::CorePrograms::filesystem(
+            chimera_os::core_version::SidecarCoreVersionReader::new(Arc::new(
+                crate::adapters::core_version::TauriCoreVersionExecutableSource,
+            )),
+            paths.clone(),
         )),
 
         profile_files: {

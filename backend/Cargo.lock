@@ -2285,6 +2285,7 @@ dependencies = [
  "chimera-utils",
  "dispatch2",
  "dunce",
+ "fs4",
  "futures",
  "getrandom 0.4.3",
  "if-addrs",

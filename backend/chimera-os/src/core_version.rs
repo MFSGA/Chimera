@@ -15,30 +15,35 @@ use chimera_contracts::core_version::{
     RunCoreVersionSnafu,
 };
 
-pub struct SidecarCoreVersionReader {
-    executable_source: Arc<dyn CoreVersionExecutableSource>,
+use chimera_contracts::core_install::managed::ManagedCoreStore;
+use chimera_paths::PathResolver;
+/// Version queries, lifecycle admission and diagnostics use the same slot resolver.
+pub struct CorePrograms {
+    paths: PathResolver,
+    sidecar: SidecarCoreVersionReader,
+    managed: Arc<dyn ManagedCoreStore>,
 }
 
-impl SidecarCoreVersionReader {
-    fn binary_path(&self, core: ClashCore) -> Result<PathBuf, CoreVersionError> {
-        let executable = self.executable_source.current_exe(core)?;
-        let directory = executable.parent().expect("the executable has a parent");
-        let directory = if directory.ends_with("deps") {
-            directory.parent().unwrap_or(directory)
-        } else {
-            directory
-        };
-        let mut binary = directory.join(core.binary_name());
-        #[cfg(windows)]
-        if binary.extension().is_none_or(|ext| ext != "exe") {
-            binary.as_mut_os_string().push(".exe");
+impl CorePrograms {
+    pub fn new(
+        sidecar: SidecarCoreVersionReader,
+        paths: PathResolver,
+        managed: Arc<dyn ManagedCoreStore>,
+    ) -> Self {
+        Self {
+            paths,
+            managed,
+            sidecar,
         }
-        #[cfg(not(windows))]
-        if binary.extension().is_some_and(|ext| ext == "exe") {
-            binary.set_extension("");
-        }
-        Ok(binary)
     }
+
+    pub fn filesystem(sidecar: SidecarCoreVersionReader, paths: PathResolver) -> Self {
+        let managed = Arc::new(crate::core_install::managed::FsBinaryInstaller::new(
+            paths.clone(),
+        ));
+        Self::new(sidecar, paths, managed)
+    }
+
     async fn probe(core: ClashCore, path: PathBuf) -> Result<ResolvedCore, BlockReason> {
         let binary = path.clone();
         let digest = tokio::task::spawn_blocking(move || {
@@ -78,7 +83,75 @@ impl SidecarCoreVersionReader {
             provenance: None,
         })
     }
+}
 
+#[async_trait]
+impl CoreVersionReader for CorePrograms {
+    async fn resolve(&self, core: ClashCore) -> Result<ResolvedCore, BlockReason> {
+        if !core.has_compatibility_policy() {
+            return self.sidecar.resolve(core).await;
+        }
+        if let Some(record) = self
+            .managed
+            .current(core)
+            .await
+            .map_err(|_| BlockReason::InvalidRecord)?
+        {
+            let path = self
+                .paths
+                .managed_core_path(
+                    core.binary_name(),
+                    &record.identity.binary_sha256().to_string(),
+                )
+                .into_std_path_buf();
+            return Ok(ResolvedCore {
+                path,
+                identity: record.identity,
+                provenance: Some(record.provenance),
+            });
+        }
+        self.sidecar.resolve(core).await
+    }
+
+    async fn read(&self, core: ClashCore) -> Result<String, CoreVersionError> {
+        if !core.has_compatibility_policy() {
+            return self.sidecar.read(core).await;
+        }
+        match self.managed.current(core).await {
+            Ok(Some(record)) => Ok(record.identity.version().to_owned()),
+            Ok(None) => self.sidecar.read(core).await,
+            Err(source) => Err(CoreVersionError::RunCoreVersion {
+                core,
+                source: source.into(),
+            }),
+        }
+    }
+}
+
+pub struct SidecarCoreVersionReader {
+    executable_source: Arc<dyn CoreVersionExecutableSource>,
+}
+
+impl SidecarCoreVersionReader {
+    fn binary_path(&self, core: ClashCore) -> Result<PathBuf, CoreVersionError> {
+        let executable = self.executable_source.current_exe(core)?;
+        let directory = executable.parent().expect("the executable has a parent");
+        let directory = if directory.ends_with("deps") {
+            directory.parent().unwrap_or(directory)
+        } else {
+            directory
+        };
+        let mut binary = directory.join(core.binary_name());
+        #[cfg(windows)]
+        if binary.extension().is_none_or(|ext| ext != "exe") {
+            binary.as_mut_os_string().push(".exe");
+        }
+        #[cfg(not(windows))]
+        if binary.extension().is_some_and(|ext| ext == "exe") {
+            binary.set_extension("");
+        }
+        Ok(binary)
+    }
     pub fn new(executable_source: Arc<dyn CoreVersionExecutableSource>) -> Self {
         Self { executable_source }
     }
@@ -91,7 +164,7 @@ impl CoreVersionReader for SidecarCoreVersionReader {
             .binary_path(core)
             .map_err(|_| BlockReason::InvalidRecord)?;
         match path.try_exists() {
-            Ok(true) => Self::probe(core, path).await,
+            Ok(true) => CorePrograms::probe(core, path).await,
             Ok(false) => Err(BlockReason::Missing),
             Err(_) => Err(BlockReason::InvalidRecord),
         }

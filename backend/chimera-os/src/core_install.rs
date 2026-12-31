@@ -490,3 +490,5 @@ mod tests {
         assert_eq!(skill(&destination), "linked skill");
     }
 }
+
+pub mod managed;

@@ -403,6 +403,24 @@ impl PathResolver {
         self.app_data_dir().join("cores").join(core_binary_name)
     }
 
+    /// Managed programs are outside the replaceable companion directory.
+    pub fn core_bin_dir(&self) -> Utf8PathBuf {
+        self.app_data_dir().join("core-bin")
+    }
+
+    /// The only commit point for the given binary name.
+    pub fn core_record_path(&self, name: &str) -> Utf8PathBuf {
+        self.core_bin_dir().join(name).join("current.json")
+    }
+
+    /// Resolve an executable using a validated slot name and SHA-256.
+    pub fn managed_core_path(&self, name: &str, digest: &str) -> Utf8PathBuf {
+        self.core_bin_dir()
+            .join(name)
+            .join(digest)
+            .join(platform::executable_name(name))
+    }
+
     /// Create the config dir, then the data dir, failing on either. The profiles, logs,
     /// cache, and any overridden volatile runtime directories are created best-effort:
     /// they are recreated by whoever uses them.

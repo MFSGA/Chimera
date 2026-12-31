@@ -72,3 +72,5 @@ pub trait BinaryInstaller: Send + Sync + 'static {
         request: &CoreBinaryInstallRequest,
     ) -> Result<(), InstallCoreBinaryError>;
 }
+
+pub mod managed;
