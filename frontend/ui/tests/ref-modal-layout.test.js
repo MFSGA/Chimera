@@ -49,7 +49,9 @@ async function loadModal() {
         (next) => onChange?.(next),
       ],
     },
+    './back-gesture': { useBackGestureLayer: () => {} },
     'motion/react': {
+      useReducedMotion: () => false,
       AnimatePresence: 'AnimatePresence',
       motion: { div: 'motion.div' },
     },
@@ -67,6 +69,7 @@ async function loadModal() {
       useCallback: (callback) => callback,
       useContext: (context) => currentContext ?? context.defaultValue,
       useEffect: (effect) => effect(),
+      useLayoutEffect: (effect) => effect(),
       useId: () => `modal-trigger-${++nextId}`,
       useRef: (current) => ({ current }),
       useState: (initial) => {

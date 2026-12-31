@@ -373,6 +373,7 @@ export const DropdownMenuRadioGroup = ({
 };
 
 export const DropdownMenuContent = ({
+  'data-slot': dataSlot,
   children,
   className,
   align: alignProp,
@@ -385,6 +386,7 @@ export const DropdownMenuContent = ({
   style,
   ...props
 }: ComponentProps<typeof DropdownMenuPrimitive.Content> & {
+  'data-slot'?: string;
   variant?: DropdownMenuVariant;
   surface?: MenuSurfaceVariant;
   density?: MenuDensity;
@@ -418,7 +420,7 @@ export const DropdownMenuContent = ({
               asChild
             >
               <MenuSurface
-                data-slot="dropdown-menu-content"
+                data-slot={dataSlot ?? 'main-dropdown-menu-motion-content'}
                 surface={surface}
                 className={cn(menuContentVariants({ variant }), className)}
                 style={{

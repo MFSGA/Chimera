@@ -1759,3 +1759,8 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - `20a444bf` 的 [CI](https://github.com/MFSGA/Chimera/actions/runs/52977528740) 六个作业和 [Windows E2E](https://github.com/MFSGA/Chimera/actions/runs/52977528736) 都在准备阶段下载 Mihomo Alpha 收到 404。桌面测试尚未启动，无失败画面。排查时 Prerelease-Alpha 只有 toolchain、vendor 和 version.txt，版本文件存在不能证明平台包可用。
 - 按 ref `14b32ed5` 仅默认捆绑稳定版 Mihomo，同步准备任务、Tauri、资源检查和署名清单。保留 Alpha 按需解析和托管安装，缺包时不能冒用稳定版。用 `pnpm test:prepare:node` 检查三平台选择、显式解析及打包夹具，另跑 `pnpm typecheck:prepare` 和 `pnpm test:credits`。夹具不验证真实下载或安装。回退时还原同一提交的清单和任务选择，先确认各平台归档已恢复。
+
+### 2026-12-31 · 移植共享弹窗和菜单时同时验证桌面契约
+
+- `f626f868` 的 [Ubuntu 前端单测](https://github.com/MFSGA/Chimera/actions/runs/52992588066/job/164079690302) 中 949 项通过、6 项失败。5 个 Modal 夹具未提供 ref 新增的 back-gesture 模块，另一个 DOM 测试找不到主界面菜单定位属性。此处为 Vitest 夹具，无真实窗口截图。
+- 保持未声明依赖报错，显式注入手势、动效偏好和布局钩子。菜单表面恢复默认定位属性并允许调用方覆盖。运行 `pnpm exec vitest run frontend/ui/tests/ref-modal-layout.test.js frontend/ui/tests/ref-ui-behavior-dom.test.ts`，9 项通过。手势替身不证明真实手势行为。
