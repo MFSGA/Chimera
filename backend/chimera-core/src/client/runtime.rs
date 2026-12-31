@@ -605,14 +605,14 @@ impl RuntimeSnapshotStore {
 
     /// Ref's transition fence: retain the recovery baseline, but do not
     /// lend its ports or publish its derived product during host handoff.
-    pub fn begin_transition(&self) {
+    pub fn begin_transition(&self) -> bool {
         self.state.send_if_modified(|state| {
             if state.transition {
                 return false;
             }
             state.transition = true;
             true
-        });
+        })
     }
 
     pub fn accept_transition(&self) {

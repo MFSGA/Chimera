@@ -236,14 +236,16 @@ impl LocalRuntimeHost {
         *self.run_type.read()
     }
 
-    pub fn begin_execution_transition(&self, host: ExecutionHost) {
+    pub fn begin_execution_transition(&self, host: ExecutionHost) -> bool {
         let target = match host {
             ExecutionHost::Local => RunType::Normal,
             ExecutionHost::Service => RunType::Service,
         };
-        if self.run_type() != target {
-            self.lifecycle.begin_transition();
-        }
+        self.run_type() != target && self.lifecycle.begin_transition()
+    }
+
+    pub fn cancel_execution_transition(&self) {
+        self.lifecycle.accept_transition();
     }
 
     pub fn reconfirm_observed_apply(

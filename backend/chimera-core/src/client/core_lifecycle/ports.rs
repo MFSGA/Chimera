@@ -581,6 +581,19 @@ pub trait CoreLifecyclePort: Send + Sync {
         )
     }
 
+    /// Startup may adopt an existing daemon but must not install or start it.
+    async fn adopt_service_host(&self) -> anyhow::Result<()> {
+        self.select_execution_host(crate::actor_v2::endpoint::ExecutionHost::Service)
+            .await
+    }
+
+    async fn change_execution_host(
+        &self,
+        host: crate::actor_v2::endpoint::ExecutionHost,
+    ) -> anyhow::Result<()> {
+        self.select_execution_host(host).await
+    }
+
     async fn select_execution_host(
         &self,
         host: crate::actor_v2::endpoint::ExecutionHost,

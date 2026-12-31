@@ -755,3 +755,17 @@ retains verified file promotion and receipt identity checks because the local
 host also restores from this artifact. Keep those checks until all hosts use
 the ref preparation port. 17 isolated submission, profile and publication
 checks passed and the desktop all-feature test targets compiled.
+
+### Service host handoff (L2)
+
+Pinned 14b32ed5 core_lifecycle/workflow.rs and reconciler/startup.rs.
+The startup path dispatches move_execution_host and adopt_ready_service
+through the shared CoreFacade from setup rather than starting a daemon.
+Use the same pending action as endpoint recovery. Consume a settled action
+before retry, and keep an unresolved one blocked. Cancel a refused transition
+only when this attempt acquired it. The desktop operation registry still
+serializes adoption with the local run-type mirror. The existing Local fallback
+after a confirmed Service release retains its explicit release proof. Automatic
+startup does not use the converging Service path. No real daemon was contacted.
+Check host handoff, startup and pending-action fixtures. Revert this batch
+for rollback.

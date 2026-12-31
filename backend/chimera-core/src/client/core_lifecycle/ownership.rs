@@ -48,7 +48,7 @@ pub async fn confirm_local_owner_stopped(
             "the Local Core owner changed before it could be stopped".into(),
         ));
     }
-    let stop_result = core.stop().await;
+    let stop_result = super::CoreLifecycleWorkflow::retire_unreceipted(core).await;
     if core.outcome_uncertain() {
         return Err(StartupOwnerFailure::RecoveryRequired(
             "the Local Core stop outcome is uncertain".into(),
@@ -316,7 +316,7 @@ where
                 )))
             })
     } else {
-        core.stop().await
+        super::CoreLifecycleWorkflow::retire_unreceipted(core).await
     };
     if core.outcome_uncertain() {
         anyhow::bail!("S3 Core stop outcome is uncertain; do not apply a second runtime");

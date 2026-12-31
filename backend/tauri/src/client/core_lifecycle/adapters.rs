@@ -507,11 +507,32 @@ impl CoreLifecyclePort for LegacyCoreBridge {
             .await
     }
 
+    async fn adopt_service_host(&self) -> anyhow::Result<()> {
+        self.facade()
+            .move_execution_host(
+                chimera_core::actor_v2::endpoint::ExecutionHost::Service,
+                false,
+                self.service_recovery.clone(),
+            )
+            .await
+    }
+
+    async fn change_execution_host(
+        &self,
+        host: chimera_core::actor_v2::endpoint::ExecutionHost,
+    ) -> anyhow::Result<()> {
+        self.facade()
+            .move_execution_host(host, true, self.service_recovery.clone())
+            .await
+    }
+
     async fn select_execution_host(
         &self,
         host: chimera_core::actor_v2::endpoint::ExecutionHost,
     ) -> anyhow::Result<()> {
-        self.facade().select_execution_host(host).await
+        self.facade()
+            .move_execution_host(host, false, self.service_recovery.clone())
+            .await
     }
 
     async fn active_runtime_receipt(

@@ -542,7 +542,7 @@ impl CoreLifecycleWorkflow {
     }
 
     pub async fn startup_service_command_settled(&self) -> bool {
-        self.service.command_settled().await
+        self.settle_service_recovery_action().await && self.service.command_settled().await
     }
 
     pub fn startup_failed_generation(&self) -> u64 {
@@ -557,9 +557,36 @@ impl CoreLifecycleWorkflow {
         &self,
         host: crate::actor_v2::endpoint::ExecutionHost,
     ) -> anyhow::Result<()> {
-        self.core.select_execution_host(host).await?;
+        self.move_execution_host(host, false).await
+    }
+
+    pub async fn adopt_ready_service(&self) -> anyhow::Result<()> {
+        self.core.adopt_service_host().await?;
+        self.follow_service_recovery_host(ExecutionHost::Service);
+        Ok(())
+    }
+
+    pub async fn move_execution_host(
+        &self,
+        host: ExecutionHost,
+        converge: bool,
+    ) -> anyhow::Result<()> {
+        if host == ExecutionHost::Service && !converge {
+            return self.adopt_ready_service().await;
+        }
+        self.core.change_execution_host(host).await?;
         self.follow_service_recovery_host(host);
         Ok(())
+    }
+
+    pub(super) async fn retire_unreceipted(
+        core: &(impl CoreLifecyclePort + ?Sized),
+    ) -> anyhow::Result<()> {
+        let stopped = core.stop().await;
+        if let Some(session) = core.runtime_preparation_session() {
+            session.ports.invalidate();
+        }
+        stopped
     }
 
     pub fn clear_round_effects(&self) {

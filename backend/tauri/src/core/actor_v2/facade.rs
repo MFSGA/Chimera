@@ -837,9 +837,11 @@ impl CoreFacade {
         Ok(())
     }
 
-    pub(crate) async fn select_execution_host(
+    pub(crate) async fn move_execution_host(
         &self,
         host: chimera_core::actor_v2::endpoint::ExecutionHost,
+        converge: bool,
+        shared: Option<Arc<tokio::sync::Mutex<chimera_core::actor_v2::facade::CoreFacade>>>,
     ) -> anyhow::Result<()> {
         let Some(local_runtime) = self.local_runtime.as_ref().cloned() else {
             let (_, _, run_type) = self.manager.status().await;
@@ -857,6 +859,27 @@ impl CoreFacade {
         let core_router = self.core_router.clone();
         let service_endpoint = self.service_endpoint.clone();
         self.run_local_mutation("startup execution host selection", async move {
+            if let Some(shared) = shared {
+                let mut core = shared.lock().await;
+                core.consume_settled_action()
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+                let began = local_runtime.begin_execution_transition(host);
+                let result = if host == chimera_core::actor_v2::endpoint::ExecutionHost::Service
+                    && !converge
+                {
+                    core.adopt_service_host().await
+                } else {
+                    core.change_execution_host(host).await
+                };
+                if let Err(failure) = result {
+                    if began && !failure.handoff_started {
+                        local_runtime.cancel_execution_transition();
+                    }
+                    return Err(failure.error.into());
+                }
+                return local_runtime.select_execution_host(host);
+            }
             if let Some(router) = core_router {
                 let target: Arc<dyn ControlEndpoint> = match host {
                     chimera_core::actor_v2::endpoint::ExecutionHost::Local => {
