@@ -16,130 +16,135 @@ use chimera_contracts::execution_host::ExecutionHost;
 use chimera_ipc::api::status::CoreState;
 use std::sync::Arc;
 
-async fn submit_prepared_verdict(
-    lifecycle: &CoreLifecycleWorkflow,
-    prepared: PreparedRuntime,
-    spec: chimera_core_manager::CoreSpec,
-) -> anyhow::Result<PreparedCoreSettlement> {
-    let (mapped, result) = submit_prepared(lifecycle, prepared, spec).await;
-    // Only the single existing CoreLifecycle worker mutates the runtime.
-    // Keep ref's observed terminal for the Actor's final source/receipt
-    // fence, including rollback and unknown-operation evidence.
-    lifecycle.stage_prepared_outcome(mapped);
-    result
-}
-
-/// The sole Core owner's checked runtime execution. Carry the pre-apply
-/// source-instance API and Core replacement verdict through this one
-/// operation; never issue a second Core submit or interrupt a newly
-/// started instance.
-pub async fn apply_checked_runtime(
-    lifecycle: &CoreLifecycleWorkflow,
-    operation_id: chimera_core_manager::OperationId,
-    prepared: PreparedRuntime,
-    core_spec: chimera_core_manager::CoreSpec,
-    domain: crate::client::reconciler::committed::SourceDomain,
-    version: u64,
-    authority: Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>,
-    interrupt_mode: bool,
-) -> anyhow::Result<()> {
-    let previous = lifecycle.progress.lock().selection();
-    let result = apply_checked(
-        lifecycle,
-        operation_id,
-        prepared,
-        core_spec,
-        domain,
-        version,
-        authority.as_ref(),
-        interrupt_mode,
-        previous.as_ref(),
-        |mapped| lifecycle.stage_prepared_outcome(mapped),
-    )
-    .await;
-    match result {
-        Ok((selection, interruption, context, replaced)) => {
-            // Only Completed can settle a source-fenced interruption.
-            lifecycle.progress.lock().record_apply(
-                selection,
-                interruption.map(|change| CheckedConnectionEffect {
-                    change,
-                    replaced,
-                    context,
-                }),
-            );
-            Ok(())
-        }
-        Err(error) => {
-            lifecycle.progress.lock().invalidate_selection();
-            Err(error)
-        }
+impl CoreLifecycleWorkflow {
+    async fn submit_prepared_verdict(
+        &self,
+        prepared: PreparedRuntime,
+        spec: chimera_core_manager::CoreSpec,
+    ) -> anyhow::Result<PreparedCoreSettlement> {
+        let (mapped, result) = submit_prepared(self, prepared, spec).await;
+        // Only the single existing CoreLifecycle worker mutates the runtime.
+        // Keep ref's observed terminal for the Actor's final source/receipt
+        // fence, including rollback and unknown-operation evidence.
+        self.stage_prepared_outcome(mapped);
+        result
     }
 }
 
-pub async fn reconcile_prepared_selected_with_policy(
-    lifecycle: &CoreLifecycleWorkflow,
-    operation_id: chimera_core_manager::OperationId,
-    target: &str,
-    inputs: &RuntimeInputs,
-    run_type: RunType,
-    deferred: bool,
-) -> Option<anyhow::Result<()>> {
-    if lifecycle.core.as_ref().outcome_uncertain() {
-        return None;
-    }
-    let authority = lifecycle.source_authority.as_deref()?;
-    let gate = lifecycle.checked_gate.get().map(|gate| gate.as_ref())?;
-    let before = lifecycle.core.as_ref().status().await.ok()?;
-    if before.run_type != run_type {
-        return None;
-    }
-    // An unverified Service probe is not proof of a stopped Core. This
-    // check is independent from the Core router's status projection.
-    let service_before = if run_type == RunType::Service {
-        let (service, generation) = lifecycle.service_evidence().await;
-        if !service_prepared_owner_proven(&before, &service) {
-            return Some(Err(
-                crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
-                    "Service owner is not Ready or does not match the selected Core state",
-                )
-                .into(),
-            ));
-        }
-        Some((service, generation))
-    } else {
-        None
-    };
-    let current_receipt = lifecycle.active_runtime_receipt().await.ok()?;
-    let (receipt, previous) = match &before.state {
-        CoreState::Running => {
-            let receipt = current_receipt?;
-            let expected_host = match run_type {
-                RunType::Normal => ExecutionHost::Local,
-                RunType::Service => ExecutionHost::Service,
-                RunType::Elevated => return None,
-            };
-            if receipt.host != expected_host {
-                return None;
+impl CoreLifecycleWorkflow {
+    /// The sole Core owner's checked runtime execution. Carry the pre-apply
+    /// source-instance API and Core replacement verdict through this one
+    /// operation; never issue a second Core submit or interrupt a newly
+    /// started instance.
+    pub async fn apply_checked_runtime(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        prepared: PreparedRuntime,
+        core_spec: chimera_core_manager::CoreSpec,
+        domain: crate::client::reconciler::committed::SourceDomain,
+        version: u64,
+        authority: Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>,
+        interrupt_mode: bool,
+    ) -> anyhow::Result<()> {
+        let previous = self.progress.lock().selection();
+        let result = apply_checked(
+            self,
+            operation_id,
+            prepared,
+            core_spec,
+            domain,
+            version,
+            authority.as_ref(),
+            interrupt_mode,
+            previous.as_ref(),
+            |mapped| self.stage_prepared_outcome(mapped),
+        )
+        .await;
+        match result {
+            Ok((selection, interruption, context, replaced)) => {
+                // Only Completed can settle a source-fenced interruption.
+                self.progress.lock().record_apply(
+                    selection,
+                    interruption.map(|change| CheckedConnectionEffect {
+                        change,
+                        replaced,
+                        context,
+                    }),
+                );
+                Ok(())
             }
-            // Upstream selection.interruption accepts an unknown prior
-            // selection. It must not block a valid live apply or invent
-            // a Mode/Profile change when the old selection is unknown.
-            (Some(receipt), lifecycle.progress.lock().selection())
+            Err(error) => {
+                self.progress.lock().invalidate_selection();
+                Err(error)
+            }
         }
-        CoreState::Stopped(_) if current_receipt.is_none() => (None, None),
-        _ => return None,
-    };
+    }
+}
 
-    let expected = match authority
-        .verify_committed_prepared_target(target, previous.as_ref())
-        .await
-    {
-        Ok(Some(expected)) => expected,
-        Ok(None) => return None,
-        Err(error) => return Some(Err(error)),
-    };
-    let result = async {
+impl CoreLifecycleWorkflow {
+    pub(in crate::client) async fn reconcile_prepared_selected_with_policy(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        target: &str,
+        inputs: &RuntimeInputs,
+        run_type: RunType,
+        deferred: bool,
+    ) -> Option<anyhow::Result<()>> {
+        if self.core.as_ref().outcome_uncertain() {
+            return None;
+        }
+        let authority = self.source_authority.as_deref()?;
+        let gate = self.checked_gate.get().map(|gate| gate.as_ref())?;
+        let before = self.core.as_ref().status().await.ok()?;
+        if before.run_type != run_type {
+            return None;
+        }
+        // An unverified Service probe is not proof of a stopped Core. This
+        // check is independent from the Core router's status projection.
+        let service_before = if run_type == RunType::Service {
+            let (service, generation) = self.service_evidence().await;
+            if !service_prepared_owner_proven(&before, &service) {
+                return Some(Err(
+                    crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
+                        "Service owner is not Ready or does not match the selected Core state",
+                    )
+                    .into(),
+                ));
+            }
+            Some((service, generation))
+        } else {
+            None
+        };
+        let current_receipt = self.active_runtime_receipt().await.ok()?;
+        let (receipt, previous) = match &before.state {
+            CoreState::Running => {
+                let receipt = current_receipt?;
+                let expected_host = match run_type {
+                    RunType::Normal => ExecutionHost::Local,
+                    RunType::Service => ExecutionHost::Service,
+                    RunType::Elevated => return None,
+                };
+                if receipt.host != expected_host {
+                    return None;
+                }
+                // Upstream selection.interruption accepts an unknown prior
+                // selection. It must not block a valid live apply or invent
+                // a Mode/Profile change when the old selection is unknown.
+                (Some(receipt), self.progress.lock().selection())
+            }
+            CoreState::Stopped(_) if current_receipt.is_none() => (None, None),
+            _ => return None,
+        };
+
+        let expected = match authority
+            .verify_committed_prepared_target(target, previous.as_ref())
+            .await
+        {
+            Ok(Some(expected)) => expected,
+            Ok(None) => return None,
+            Err(error) => return Some(Err(error)),
+        };
+        let result = async {
         let preparation = if deferred {
             gate.prepare_deferred_committed_candidate(
                 inputs.clone(), target, previous.as_ref(),
@@ -153,11 +158,11 @@ pub async fn reconcile_prepared_selected_with_policy(
             Ok(candidate) => candidate,
             Err(error) => {
                 if let Some(cause) = error.downcast_ref::<Arc<chimera_contracts::runtime_error::RuntimeError>>() {
-                    lifecycle.stage_prepared_outcome(Some(ApplyOutcome::Refused { cause: cause.clone() }));
+                    self.stage_prepared_outcome(Some(ApplyOutcome::Refused { cause: cause.clone() }));
                 } else if error.is::<chimera_contracts::runtime_error::RuntimeError>() {
                     // Move the actual typed error rather than reconstructing it.
                     let cause = Arc::new(error.downcast::<chimera_contracts::runtime_error::RuntimeError>().expect("checked runtime error type"));
-                    lifecycle.stage_prepared_outcome(Some(ApplyOutcome::Refused { cause: cause.clone() }));
+                    self.stage_prepared_outcome(Some(ApplyOutcome::Refused { cause: cause.clone() }));
                     return Err(anyhow::Error::new(cause));
                 }
                 return Err(error);
@@ -182,9 +187,9 @@ pub async fn reconcile_prepared_selected_with_policy(
                 "committed selection or interruption policy advanced during runtime build",
             ));
         }
-        let observed = lifecycle.core.as_ref().status().await?;
+        let observed = self.core.as_ref().status().await?;
         if let Some((service_before, generation_before)) = service_before.as_ref() {
-            let (service_after, generation_after) = lifecycle.service_evidence().await;
+            let (service_after, generation_after) = self.service_evidence().await;
             if generation_after != *generation_before
                 || service_after != *service_before
                 || !service_prepared_owner_proven(&observed, &service_after)
@@ -197,7 +202,7 @@ pub async fn reconcile_prepared_selected_with_policy(
                 );
             }
         }
-        let latest_receipt = lifecycle.active_runtime_receipt().await?;
+        let latest_receipt = self.active_runtime_receipt().await?;
         let still_receipted = same_active_receipt(receipt.as_ref(), latest_receipt.as_ref());
         if !same_core_status(&before, &observed) || !still_receipted {
             return Err(
@@ -207,14 +212,14 @@ pub async fn reconcile_prepared_selected_with_policy(
                 .into(),
             );
         }
-        let context = lifecycle.prepare_apply( operation_id,
+        let context = self.prepare_apply( operation_id,
             crate::client::core_lifecycle::apply::RuntimeApplyOptions {
                 interrupt_connections: candidate.interruption.map(|_| crate::connections::ConnectionScope::All),
             },
         ).await;
-        let final_owner = lifecycle.core.as_ref().status().await?;
-        let final_receipt = lifecycle.active_runtime_receipt().await?;
-        if lifecycle.core.as_ref().outcome_uncertain()
+        let final_owner = self.core.as_ref().status().await?;
+        let final_receipt = self.active_runtime_receipt().await?;
+        if self.core.as_ref().outcome_uncertain()
             || !same_core_status(&before, &final_owner)
             || !same_active_receipt(receipt.as_ref(), final_receipt.as_ref())
         {
@@ -227,7 +232,7 @@ pub async fn reconcile_prepared_selected_with_policy(
         {
             return Err(CommittedTargetAdvanced.into());
         }
-        let applied = submit_prepared_verdict(lifecycle, candidate.runtime, core_spec)
+        let applied = self.submit_prepared_verdict( candidate.runtime, core_spec)
             .await?;
         applied.validate_identity(target)?;
         let latest = authority
@@ -240,7 +245,7 @@ pub async fn reconcile_prepared_selected_with_policy(
             return Err(anyhow::Error::new(CommittedTargetAdvanced)
                 .context("committed selection or policy advanced after prepared Core apply"));
         }
-        lifecycle.progress.lock().record_apply(Some(candidate.selection), candidate.interruption.map(|change| CheckedConnectionEffect {
+        self.progress.lock().record_apply(Some(candidate.selection), candidate.interruption.map(|change| CheckedConnectionEffect {
             change,
             replaced: applied.replaced,
             context,
@@ -248,10 +253,11 @@ pub async fn reconcile_prepared_selected_with_policy(
         Ok(())
     }
     .await;
-    if result.is_err() {
-        lifecycle.progress.lock().invalidate_selection();
+        if result.is_err() {
+            self.progress.lock().invalidate_selection();
+        }
+        Some(result)
     }
-    Some(result)
 }
 
 use crate::client::core_lifecycle::CoreLifecycleWorkflow;

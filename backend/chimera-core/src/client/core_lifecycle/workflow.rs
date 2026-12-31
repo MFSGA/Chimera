@@ -50,9 +50,10 @@ pub struct CoreLifecycleWorkflow {
     pub service_status: Option<watch::Receiver<ServiceHostStatus>>,
     pub recovery: parking_lot::Mutex<ServiceRecovery>,
     pub closing: CancellationToken,
-    pub(super) profiles_dir: Arc<dyn Fn() -> anyhow::Result<std::path::PathBuf> + Send + Sync>,
+    pub(in crate::client) profiles_dir:
+        Arc<dyn Fn() -> anyhow::Result<std::path::PathBuf> + Send + Sync>,
     pub(in crate::client) legacy_service_connected: fn() -> bool,
-    pub(super) allow_legacy_fixture: bool,
+    pub(in crate::client) allow_legacy_fixture: bool,
 }
 
 use super::ServiceOperation;

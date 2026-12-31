@@ -3,14 +3,13 @@
 use super::command::ApplicationPatchResult;
 use super::{
     CoreLifecycleWorkflow,
-    ports::PreparedRuntime,
     status::{CoreStatusSnapshot, RunType},
 };
 use crate::client::reconciler::{
-    inputs::RuntimeInputs, plan::Trigger, release::ReleaseObservation, startup::CommittedRound,
+    inputs::RuntimeInputs, plan::Trigger, release::ReleaseObservation,
 };
 use chimera_config::application::{ChimeraAppConfig, ChimeraAppConfigPatch};
-use chimera_contracts::execution_host::ExecutionHost;
+
 use std::sync::Arc;
 impl CoreLifecycleWorkflow {
     pub(super) async fn replacement_intent(
@@ -35,71 +34,6 @@ impl CoreLifecycleWorkflow {
     }
 }
 impl CoreLifecycleWorkflow {
-    fn source_transaction(
-        &self,
-    ) -> crate::client::reconciler::source_transaction::SourceTransaction<'_> {
-        crate::client::reconciler::source_transaction::SourceTransaction {
-            state: self,
-            application: &self.application,
-            clash: &self.clash,
-        }
-    }
-
-    pub async fn capture_reconcile_target(
-        &self,
-        app: ChimeraAppConfig,
-        clash: chimera_config::clash::config::ClashConfig,
-        profiles: Arc<chimera_config::profile::Profiles>,
-        staged_content: std::collections::BTreeMap<String, String>,
-    ) -> anyhow::Result<(
-        String,
-        ChimeraAppConfig,
-        chimera_config::clash::config::ClashConfig,
-        Arc<chimera_config::profile::Profiles>,
-        std::collections::BTreeMap<String, String>,
-    )> {
-        self.source_transaction()
-            .capture_reconcile_target(
-                self.profiles_dir.as_ref(),
-                app,
-                clash,
-                profiles,
-                staged_content,
-            )
-            .await
-    }
-
-    pub async fn capture_profile_inputs_for(
-        &self,
-        app: ChimeraAppConfig,
-        clash: chimera_config::clash::config::ClashConfig,
-        profiles: Arc<chimera_config::profile::Profiles>,
-        staged_content: std::collections::BTreeMap<String, String>,
-    ) -> anyhow::Result<RuntimeInputs> {
-        self.source_transaction()
-            .capture_profile_inputs_for(
-                self.profiles_dir.as_ref(),
-                app,
-                clash,
-                profiles,
-                staged_content,
-            )
-            .await
-    }
-
-    /// Ref: sample committed Profiles and capture all managed file inputs
-    /// under one fence. The old workflow otherwise could pair a promoted file
-    /// with a snapshot from before its successful source commit.
-    pub async fn capture_committed_profile_inputs_for(
-        &self,
-        app: ChimeraAppConfig,
-        clash: chimera_config::clash::config::ClashConfig,
-    ) -> anyhow::Result<RuntimeInputs> {
-        self.source_transaction()
-            .capture_committed_profile_inputs_for(self.profiles_dir.as_ref(), app, clash)
-            .await
-    }
-
     pub async fn capture_reconcile_committed_target(
         &self,
         app: ChimeraAppConfig,
@@ -111,30 +45,9 @@ impl CoreLifecycleWorkflow {
         Arc<chimera_config::profile::Profiles>,
         std::collections::BTreeMap<String, String>,
     )> {
-        let (target, inputs) =
-            crate::client::reconciler::startup_convergence::capture_target(self, app, clash)
-                .await?;
+        let (target, inputs) = self.capture_target(app, clash).await?;
         let (app, clash, profiles, content) = inputs.into_parts()?;
         Ok((target, app, clash, profiles, content))
-    }
-
-    pub async fn startup_target_identity(&self) -> anyhow::Result<String> {
-        self.source_transaction()
-            .startup_target_identity(self.profiles_dir.as_ref())
-            .await
-    }
-
-    pub async fn unresolved_startup_target_identity(&self) -> Option<String> {
-        self.source_transaction()
-            .unresolved_startup_target_identity()
-            .await
-    }
-
-    pub fn startup_source_identity(
-        &self,
-        profiles: Option<&Arc<chimera_config::profile::Profiles>>,
-    ) -> anyhow::Result<String> {
-        self.source_transaction().startup_source_identity(profiles)
     }
 
     /// The ref source transition: a checked target is persisted before any
@@ -155,13 +68,6 @@ impl CoreLifecycleWorkflow {
     /// Snapshot every committed source version before the legacy validation
     /// starts, without sending an RPC to a source writer blocked on this
     /// CoreLifecycle actor.
-    pub fn committed_runtime_source_versions(
-        &self,
-    ) -> crate::client::reconciler::committed::SourceVersions {
-        self.source_transaction()
-            .committed_runtime_source_versions()
-    }
-
     pub async fn patch_application_config_with_result(
         &self,
         patch: ChimeraAppConfigPatch,
@@ -169,16 +75,7 @@ impl CoreLifecycleWorkflow {
     ) -> anyhow::Result<ApplicationPatchResult> {
         use crate::client::reconciler::source_transaction::ApplicationPatchCommit;
         match self
-            .source_transaction()
-            .commit_application_patch(
-                patch,
-                service_connected,
-                async |candidate, connected, checked| {
-                    self.check_application_candidate(candidate, connected, checked)
-                        .await
-                },
-                self.allow_legacy_fixture,
-            )
+            .commit_application_patch(patch, service_connected)
             .await?
         {
             ApplicationPatchCommit::Settled(result) => Ok(result),
@@ -257,12 +154,20 @@ impl CoreLifecycleWorkflow {
             },
             staged: Default::default(),
         };
-        if self.checked_gate.get().is_some() {
-            return self
-                .source_transaction()
-                .check_candidate(candidate, use_checked)
+        if let Some(gate) = self.checked_gate.get() {
+            if use_checked {
+                return gate
+                    .check_with_receipt(candidate)
+                    .await
+                    .map(Some)
+                    .map_err(anyhow::Error::new);
+            }
+            // Host transitions replan instead of queuing a direct checked apply.
+            return gate
+                .validate_only(candidate)
                 .await
-                .expect("installed candidate gate is retained");
+                .map(|()| None)
+                .map_err(anyhow::Error::new);
         }
         anyhow::ensure!(
             self.allow_legacy_fixture,
@@ -318,51 +223,6 @@ impl CoreLifecycleWorkflow {
             .await
     }
 
-    pub async fn reconcile_application_after_service_release(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        app: ChimeraAppConfig,
-        expected_target: Option<&str>,
-    ) -> anyhow::Result<()> {
-        crate::client::reconciler::startup_convergence::reconcile_application_after_service_release(
-            self,
-            operation_id,
-            self,
-            self.allow_legacy_fixture,
-            app,
-            expected_target,
-        )
-        .await
-    }
-
-    pub async fn reconcile_profiles(
-        &self,
-        profiles: Arc<chimera_config::profile::Profiles>,
-        staged_content: std::collections::BTreeMap<String, String>,
-    ) -> anyhow::Result<()> {
-        self.source_transaction()
-            .reconcile_profiles(
-                self.profiles_dir.as_ref(),
-                || (self.legacy_service_connected)(),
-                profiles,
-                staged_content,
-            )
-            .await
-    }
-
-    pub async fn retry_deferred_profiles(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        expected_digest: &str,
-    ) -> anyhow::Result<()> {
-        crate::client::reconciler::convergence_executor::retry_deferred_profiles(
-            self,
-            operation_id,
-            expected_digest,
-        )
-        .await
-    }
-
     pub async fn legacy_retry_deferred_profiles(
         &self,
         inputs: RuntimeInputs,
@@ -413,29 +273,6 @@ impl CoreLifecycleWorkflow {
 }
 
 impl CoreLifecycleWorkflow {
-    pub async fn apply_checked_runtime(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        prepared: PreparedRuntime,
-        core_spec: chimera_core_manager::CoreSpec,
-        domain: crate::client::reconciler::committed::SourceDomain,
-        version: u64,
-        authority: Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>,
-        interrupt_mode: bool,
-    ) -> anyhow::Result<()> {
-        crate::client::reconciler::apply_executor::apply_checked_runtime(
-            self,
-            operation_id,
-            prepared,
-            core_spec,
-            domain,
-            version,
-            authority,
-            interrupt_mode,
-        )
-        .await
-    }
-
     /// Ref's prepared submission for an S2-selected and S3-proven Core owner.
     /// Startup and Service handoffs still use their explicit S2 transitions:
     /// a prepared submission may *not* select or retire a Core host.
@@ -494,75 +331,9 @@ impl CoreLifecycleWorkflow {
         self.reconcile_prepared_selected_with_policy(operation_id, target, inputs, run_type, true)
             .await
     }
-
-    async fn reconcile_prepared_selected_with_policy(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        target: &str,
-        inputs: &RuntimeInputs,
-        run_type: RunType,
-        deferred: bool,
-    ) -> Option<anyhow::Result<()>> {
-        crate::client::reconciler::apply_executor::reconcile_prepared_selected_with_policy(
-            self,
-            operation_id,
-            target,
-            inputs,
-            run_type,
-            deferred,
-        )
-        .await
-    }
 }
 
 impl CoreLifecycleWorkflow {
-    pub async fn planned_committed_round(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        target: &str,
-        host: ExecutionHost,
-        trigger: Trigger,
-    ) -> anyhow::Result<CommittedRound> {
-        crate::client::reconciler::committed_round::planned_committed_round(
-            self,
-            operation_id,
-            target,
-            host,
-            trigger,
-        )
-        .await
-    }
-}
-
-impl CoreLifecycleWorkflow {
-    pub async fn try_startup_prepared_selected(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        app: &ChimeraAppConfig,
-        run_type: RunType,
-    ) -> Option<anyhow::Result<()>> {
-        crate::client::reconciler::startup_convergence::try_startup_prepared_selected(
-            self,
-            operation_id,
-            app,
-            run_type,
-        )
-        .await
-    }
-
-    pub async fn recover_committed_startup(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        observed: &CoreStatusSnapshot,
-    ) -> Option<anyhow::Result<()>> {
-        crate::client::reconciler::startup_convergence::recover_committed_startup(
-            self,
-            operation_id,
-            observed,
-        )
-        .await
-    }
-
     pub async fn startup_reconcile_application(
         &self,
         operation_id: chimera_core_manager::OperationId,
@@ -611,41 +382,6 @@ impl CoreLifecycleWorkflow {
             .await;
         self.refresh_service_recovery_host().await;
         result
-    }
-
-    /// Upstream Step::FallBackToLocal, adapted to Chimera's existing host
-    /// transition owner. A rejected Service target may fall back only after a
-    /// stable Stopped observation and an instance-bound Service release. The
-    /// Local apply re-captures committed inputs rather than replaying the old
-    /// pre-commit candidate. No second host controller is created here.
-    pub async fn fallback_after_service_refusal(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        target: &str,
-        refusal: anyhow::Error,
-    ) -> anyhow::Result<()> {
-        crate::client::reconciler::convergence_executor::fallback_after_service_refusal(
-            self,
-            operation_id,
-            target,
-            refusal,
-        )
-        .await
-    }
-}
-
-impl CoreLifecycleWorkflow {
-    pub async fn reconcile_with_trigger(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        trigger: Trigger,
-    ) -> anyhow::Result<()> {
-        crate::client::reconciler::convergence_executor::reconcile_with_trigger(
-            self,
-            operation_id,
-            trigger,
-        )
-        .await
     }
 }
 

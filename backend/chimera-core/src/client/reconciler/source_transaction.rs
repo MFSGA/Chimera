@@ -3,21 +3,13 @@
 use super::committed::SourceVersions;
 use super::{inputs::RuntimeInputs, source_capture::SourceCapture};
 use crate::client::{
-    application::ApplicationClient,
     application_operations::checked_application_patch_eligible,
-    clash_config::ClashConfigClient,
     core_lifecycle::{CoreLifecycleWorkflow, command::ApplicationPatchResult},
 };
 use chimera_config::application::{ChimeraAppConfig, ChimeraAppConfigPatch};
 use chimera_profile_io::content_source::FsProfileContentSource;
 use std::sync::Arc;
 use struct_patch::Patch;
-
-pub struct SourceTransaction<'a> {
-    pub state: &'a CoreLifecycleWorkflow,
-    pub application: &'a ApplicationClient,
-    pub clash: &'a ClashConfigClient,
-}
 
 pub enum ApplicationPatchCommit {
     Settled(ApplicationPatchResult),
@@ -29,15 +21,13 @@ pub enum ApplicationPatchCommit {
     },
 }
 
-impl SourceTransaction<'_> {
+impl CoreLifecycleWorkflow {
     pub async fn commit_application_patch(
         &self,
         patch: ChimeraAppConfigPatch,
         service_connected: bool,
-        preflight: impl AsyncFnOnce(ChimeraAppConfig, bool, bool) -> anyhow::Result<Option<String>>,
-        allow_legacy_fixture: bool,
     ) -> anyhow::Result<ApplicationPatchCommit> {
-        let canonical = self.state.canonical_convergence_session();
+        let canonical = self.canonical_convergence_session();
         if !crate::state::mutation::impact::application_patch_requires_reconcile(
             &patch,
             service_connected,
@@ -51,7 +41,7 @@ impl SourceTransaction<'_> {
         }
 
         anyhow::ensure!(
-            canonical || allow_legacy_fixture,
+            canonical || self.allow_legacy_fixture,
             "Application runtime commit requires the canonical Reconciler"
         );
 
@@ -59,9 +49,10 @@ impl SourceTransaction<'_> {
         // Unlike the old single-domain fence, ref reconciles the complete
         // committed runtime target. Track Clash and Profiles as well so an
         // overlapping domain commit cannot be claimed as a successful Apply.
-        let expected_sources =
-            allow_legacy_fixture.then(|| self.committed_runtime_source_versions());
-        let use_checked = self.state.checked_gate.get().is_some()
+        let expected_sources = self
+            .allow_legacy_fixture
+            .then(|| self.committed_runtime_source_versions());
+        let use_checked = self.checked_gate.get().is_some()
             && checked_application_patch_eligible(&patch, &previous.state, service_connected);
         let mut candidate = previous.state.clone();
         candidate.apply(patch);
@@ -70,7 +61,9 @@ impl SourceTransaction<'_> {
         // The ref check ACKs *exact* prepared bytes with the one Core owner.
         // For an eligible local-host update we will notify CheckedSourceCommitted
         // after durable CAS; host changes request a fresh ownership plan.
-        let checked_request = preflight(candidate.clone(), service_connected, use_checked).await?;
+        let checked_request = self
+            .check_application_candidate(candidate.clone(), service_connected, use_checked)
+            .await?;
 
         let committed = self
             .application
@@ -80,8 +73,7 @@ impl SourceTransaction<'_> {
             Ok(crate::state::ConditionalReplaceResult::Replaced(snapshot)) => snapshot.version,
             Ok(crate::state::ConditionalReplaceResult::Conflict { actual_version }) => {
                 if let Some(request) = checked_request.as_ref() {
-                    self.state
-                        .checked_gate
+                    self.checked_gate
                         .get()
                         .expect("checked Application gate admitted this proposal")
                         .abort_with_receipt(
@@ -96,8 +88,7 @@ impl SourceTransaction<'_> {
             }
             Err(error) => {
                 if let Some(request) = checked_request.as_ref() {
-                    self.state
-                        .checked_gate
+                    self.checked_gate
                         .get()
                         .expect("checked Application gate admitted this proposal")
                         .abort_with_receipt(
@@ -116,7 +107,6 @@ impl SourceTransaction<'_> {
             // ApplyChecked only after this source command finishes. No UI
             // callback is needed to make a successful source commit observable.
             let gate = self
-                .state
                 .checked_gate
                 .get()
                 .expect("checked gate admitted this commit");
@@ -136,8 +126,7 @@ impl SourceTransaction<'_> {
             // Host changes cannot authorize an ApplyChecked on the old
             // selected owner. Publish the durable version to ref S2/S3/S4;
             // that actor will re-observe the actual owner and latest source.
-            self.state
-                .checked_gate
+            self.checked_gate
                 .get()
                 .expect("canonical session has CandidateCheck")
                 .committed_for_reconcile(
@@ -151,12 +140,12 @@ impl SourceTransaction<'_> {
         }
 
         anyhow::ensure!(
-            allow_legacy_fixture,
+            self.allow_legacy_fixture,
             "Application runtime commit requires the canonical Reconciler"
         );
         // The normal source notice is already gated by RunIntent. This
         // compatibility path has an inline apply and must honor it too.
-        if self.state.progress.lock().stopped(&candidate) {
+        if self.progress.lock().stopped(&candidate) {
             return Ok(ApplicationPatchCommit::Settled(ApplicationPatchResult {
                 degradations: Vec::new(),
                 notified_version: None,
@@ -194,7 +183,6 @@ impl SourceTransaction<'_> {
     }
     pub async fn unresolved_startup_target_identity(&self) -> Option<String> {
         let profiles = self
-            .state
             .profiles
             .as_ref()
             .map(|profiles| Arc::new(profiles.load().state.clone()));
@@ -205,42 +193,13 @@ impl SourceTransaction<'_> {
         &self,
     ) -> crate::client::reconciler::committed::SourceVersions {
         crate::client::reconciler::committed::SourceVersions::from_committed(
-            self.application,
-            self.clash,
-            self.state.profiles.as_ref().map(|p| *p.load().version),
+            &self.application,
+            &self.clash,
+            self.profiles.as_ref().map(|p| *p.load().version),
         )
     }
-    pub async fn check_candidate(
-        &self,
-        candidate: crate::state::mutation::RuntimeCandidate,
-        use_checked: bool,
-    ) -> Option<anyhow::Result<Option<String>>> {
-        if let Some(gate) = self.state.checked_gate.get() {
-            if use_checked {
-                // The ACK proves that one Core owner retained the exact
-                // validated candidate before the source is made durable.
-                return Some(
-                    gate.check_with_receipt(candidate)
-                        .await
-                        .map(Some)
-                        .map_err(anyhow::Error::new),
-                );
-            }
-            // Core selection and Service mode require a fresh ownership
-            // plan; avoid an orphaned direct Checked inbox entry.
-            return Some(
-                gate.validate_only(candidate)
-                    .await
-                    .map(|()| None)
-                    .map_err(anyhow::Error::new),
-            );
-        }
-        None
-    }
-
     pub async fn capture_reconcile_target(
         &self,
-        profiles_dir: impl FnOnce() -> anyhow::Result<std::path::PathBuf> + Send,
         app: ChimeraAppConfig,
         clash: chimera_config::clash::config::ClashConfig,
         profiles: Arc<chimera_config::profile::Profiles>,
@@ -253,7 +212,7 @@ impl SourceTransaction<'_> {
         std::collections::BTreeMap<String, String>,
     )> {
         let inputs = self
-            .capture_profile_inputs_for(profiles_dir, app, clash, profiles, staged_content)
+            .capture_profile_inputs_for(app, clash, profiles, staged_content)
             .await?;
         let target = inputs.checked_target_key()?;
         let (app, clash, profiles, staged_content) = inputs.into_parts().map_err(|error| {
@@ -268,16 +227,15 @@ impl SourceTransaction<'_> {
 
     pub async fn capture_profile_inputs_for(
         &self,
-        profiles_dir: impl FnOnce() -> anyhow::Result<std::path::PathBuf> + Send,
         app: ChimeraAppConfig,
         clash: chimera_config::clash::config::ClashConfig,
         profiles: Arc<chimera_config::profile::Profiles>,
         staged_content: std::collections::BTreeMap<String, String>,
     ) -> anyhow::Result<RuntimeInputs> {
-        let source = FsProfileContentSource::new(profiles_dir()?);
+        let source = FsProfileContentSource::new((self.profiles_dir)()?);
         SourceCapture::new(
-            self.state.content_reader.as_ref(),
-            self.state.profiles.as_ref(),
+            self.content_reader.as_ref(),
+            self.profiles.as_ref(),
             &source,
         )
         .capture_inputs(app, clash, profiles, staged_content)
@@ -286,31 +244,26 @@ impl SourceTransaction<'_> {
 
     pub async fn capture_committed_profile_inputs_for(
         &self,
-        profiles_dir: impl FnOnce() -> anyhow::Result<std::path::PathBuf> + Send,
         app: ChimeraAppConfig,
         clash: chimera_config::clash::config::ClashConfig,
     ) -> anyhow::Result<RuntimeInputs> {
-        if self.state.content_reader.is_none() && self.state.profiles.is_none() {
+        if self.content_reader.is_none() && self.profiles.is_none() {
             anyhow::bail!("Profile state is unavailable for committed runtime capture");
         }
-        let source = FsProfileContentSource::new(profiles_dir()?);
+        let source = FsProfileContentSource::new((self.profiles_dir)()?);
         SourceCapture::new(
-            self.state.content_reader.as_ref(),
-            self.state.profiles.as_ref(),
+            self.content_reader.as_ref(),
+            self.profiles.as_ref(),
             &source,
         )
         .capture_committed_inputs(app, clash)
         .await
     }
 
-    pub async fn startup_target_identity(
-        &self,
-        profiles_dir: impl FnOnce() -> anyhow::Result<std::path::PathBuf> + Send,
-    ) -> anyhow::Result<String> {
-        if self.state.profiles.is_some() {
+    pub async fn startup_target_identity(&self) -> anyhow::Result<String> {
+        if self.profiles.is_some() {
             return self
                 .capture_committed_profile_inputs_for(
-                    profiles_dir,
                     self.application.get_typed(),
                     self.clash.get()?,
                 )
@@ -322,23 +275,20 @@ impl SourceTransaction<'_> {
 
     pub async fn reconcile_profiles(
         &self,
-        profiles_dir: impl FnOnce() -> anyhow::Result<std::path::PathBuf> + Send,
-        service_connected: impl FnOnce() -> bool + Send,
         profiles: Arc<chimera_config::profile::Profiles>,
         staged_content: std::collections::BTreeMap<String, String>,
     ) -> anyhow::Result<()> {
         let clash = self.clash.get()?;
         let app = self.application.get_typed();
         let (target, app, clash, profiles, staged_content) = self
-            .capture_reconcile_target(profiles_dir, app, clash, profiles, staged_content)
+            .capture_reconcile_target(app, clash, profiles, staged_content)
             .await?;
         let target_core = app.core;
         let run_type = crate::client::core_lifecycle::status::RunType::classify(
             app.enable_service_mode,
-            service_connected(),
+            (self.legacy_service_connected)(),
         );
-        self.state
-            .core
+        self.core
             .reconcile_profiles(
                 clash,
                 target_core,
