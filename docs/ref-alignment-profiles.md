@@ -807,3 +807,15 @@ Preserve strict transform diagnostics and attach source information when
 retaining the failed candidate. No persisted or RPC changes. 20 focused
 checks passed for preparation, inputs, capture, build and validation.
 Revert this batch together to restore builder-owned retention.
+
+### Observe the reconciler directly (L2, ref 14b32ed5)
+
+Map reconciler/mod.rs client reads and settlement to the shared watch,
+snapshot store and reconciler/status.rs. Desktop configuration_status uses
+the shared projection when connected. A direct fixture with missing owners
+still needs the desktop projection until its composition matches production.
+Keep separate source and runtime evidence because a source-only commit can
+advance the former without applying a config. Both paths return Closed on
+sender loss, even with a cached success. No RPC or storage changes. 17 focused
+status tests passed, including disconnection with a cached applied receipt.
+Revert this batch to restore reads through the command port.

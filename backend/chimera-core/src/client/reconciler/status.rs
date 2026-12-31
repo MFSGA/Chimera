@@ -97,17 +97,28 @@ pub(super) async fn script_storage_settled(
 
 /// Wait on observed source settlement without entering the actor mailbox.
 pub async fn settled(
-    mut watch: tokio::sync::watch::Receiver<ReconcilerStatus>,
+    mut status: tokio::sync::watch::Receiver<ReconcilerStatus>,
     domain: SourceDomain,
     version: u64,
 ) -> ReconcilerStatus {
     loop {
-        let current = watch.borrow_and_update().clone();
+        let current = status.borrow_and_update().clone();
+        if status.has_changed().is_err() {
+            return ReconcilerStatus {
+                conclusion: Conclusion::Closed,
+                active: None,
+                ..current
+            };
+        }
         if current.settled_for(domain, version) {
             return current;
         }
-        if watch.changed().await.is_err() {
-            return watch.borrow().clone();
+        if status.changed().await.is_err() {
+            return ReconcilerStatus {
+                conclusion: Conclusion::Closed,
+                active: None,
+                ..current
+            };
         }
     }
 }
@@ -120,14 +131,23 @@ pub async fn runtime_settled(
     version: u64,
 ) -> Option<ReconcilerStatus> {
     loop {
-        if let Some(status) = watch
-            .borrow_and_update()
-            .runtime_settlement_for(domain, version)
-        {
+        let current = watch.borrow_and_update().clone();
+        if watch.has_changed().is_err() {
+            return Some(ReconcilerStatus {
+                conclusion: Conclusion::Closed,
+                active: None,
+                ..current
+            });
+        }
+        if let Some(status) = current.runtime_settlement_for(domain, version) {
             return Some(status);
         }
         if watch.changed().await.is_err() {
-            return watch.borrow().runtime_settlement_for(domain, version);
+            return Some(ReconcilerStatus {
+                conclusion: Conclusion::Closed,
+                active: None,
+                ..current
+            });
         }
     }
 }
@@ -853,6 +873,28 @@ mod ref_outcome_tests {
         assert_eq!(empty.version(SourceDomain::Application), None);
         empty.observe(SourceDomain::Application, 0);
         assert_eq!(empty.version(SourceDomain::Application), Some(0));
+    }
+
+    #[tokio::test]
+    async fn closed_owner_cannot_confirm_a_cached_source_version() {
+        let domain = SourceDomain::Clash;
+        let mut status = ReconcilerStatus::default();
+        status.observe_source_only(domain, 5);
+        assert!(status.settled_for(domain, 5));
+        status.conclusion = Conclusion::Converged;
+        status.record_runtime_settlement(&status.seen.clone());
+        assert!(matches!(
+            status.runtime_settlement_for(domain, 5).unwrap().conclusion,
+            Conclusion::Converged
+        ));
+        let (sender, receiver) = tokio::sync::watch::channel(status);
+        drop(sender);
+        let applied = runtime_settled(receiver.clone(), domain, 5).await.unwrap();
+        assert!(matches!(applied.conclusion, Conclusion::Closed));
+        assert!(applied.active.is_none());
+        let closed = settled(receiver, domain, 5).await;
+        assert!(matches!(closed.conclusion, Conclusion::Closed));
+        assert!(closed.active.is_none());
     }
 
     #[tokio::test]

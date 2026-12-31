@@ -126,6 +126,8 @@ fn refuse(command: Command, error: &anyhow::Error) {
 /// Existing lifecycle commands still cross the desktop transition port.
 pub struct RuntimeReconcilerClient(Arc<ClientInner>);
 struct ClientInner {
+    runtime: Option<Arc<super::runtime::RuntimeSnapshotStore>>,
+    reconciler: Option<watch::Receiver<ReconcilerStatus>>,
     handoff: Arc<tokio::sync::RwLock<()>>,
     core: Option<CoreClient>,
     ref_facade: Option<CoreFacade>,
@@ -140,6 +142,10 @@ impl RuntimeReconcilerClient {
         lifecycle: Option<Arc<dyn facade::RuntimeReconciler>>,
     ) -> Self {
         Self(Arc::new(ClientInner {
+            runtime: lifecycle.as_ref().and_then(|owner| owner.snapshot_store()),
+            reconciler: lifecycle
+                .as_ref()
+                .and_then(|owner| owner.subscribe_reconciler()),
             handoff: lifecycle
                 .as_ref()
                 .map(|runtime| runtime.handoff())
@@ -160,6 +166,8 @@ impl RuntimeReconcilerClient {
     pub(super) fn replace_lifecycle(&mut self, lifecycle: Arc<dyn facade::RuntimeReconciler>) {
         let inner = Arc::get_mut(&mut self.0).expect("one fixture owner");
         inner.handoff = lifecycle.handoff();
+        inner.runtime = lifecycle.snapshot_store();
+        inner.reconciler = lifecycle.subscribe_reconciler();
         inner.lifecycle = Some(lifecycle);
     }
     #[cfg(feature = "test-support")]
@@ -240,23 +248,35 @@ impl RuntimeReconcilerClient {
     }
 
     pub(super) fn snapshot_store(&self) -> Option<Arc<super::runtime::RuntimeSnapshotStore>> {
-        self.0.lifecycle.as_ref()?.snapshot_store()
+        self.0.runtime.clone()
     }
 
     pub fn runtime(&self) -> super::runtime::RuntimeReadView {
         self.0
-            .lifecycle
+            .runtime
             .as_ref()
-            .map(|owner| owner.runtime())
+            .map(|store| store.read())
             .unwrap_or_default()
     }
 
     pub fn subscribe_reconciler(&self) -> Option<watch::Receiver<ReconcilerStatus>> {
-        self.0.lifecycle.as_ref()?.subscribe_reconciler()
+        self.0.reconciler.clone()
     }
 
     pub(super) fn reconciler_status(&self) -> anyhow::Result<ReconcilerStatus> {
-        Ok(self.commands()?.reconciler_status())
+        match &self.0.reconciler {
+            Some(status) => Ok(status.borrow().clone()),
+            None => Ok(self.commands()?.reconciler_status()),
+        }
+    }
+
+    pub(super) async fn settled(
+        &self,
+        domain: committed::SourceDomain,
+        version: u64,
+    ) -> Option<ReconcilerStatus> {
+        // A source-only acknowledgement cannot confirm a runtime application.
+        status::runtime_settled(self.subscribe_reconciler()?, domain, version).await
     }
 
     pub async fn startup_reconcile(&self) -> startup_policy::StartupReport {
@@ -272,11 +292,7 @@ impl RuntimeReconcilerClient {
     }
 
     pub(super) async fn script_storage_settled(&self, revision: u64) -> Option<ReconcilerStatus> {
-        self.0
-            .lifecycle
-            .as_ref()?
-            .script_storage_settled(revision)
-            .await
+        Some(status::script_storage_settled(self.subscribe_reconciler()?, revision).await)
     }
 
     pub fn source_committed(

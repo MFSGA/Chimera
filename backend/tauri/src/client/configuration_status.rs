@@ -7,6 +7,10 @@ use chimera_core::client::{
 
 impl ChimeraClient {
     pub(crate) fn configuration_status(&self) -> ConfigurationStatus {
+        if let Ok(snapshot) = self.inner.shared.configuration_status_snapshot() {
+            return snapshot;
+        }
+        // Direct clients can be constructed before all shared owners are connected.
         let evictions = self.inner.shared.candidate_evictions();
         let status = self.inner.reconciler().reconciler_status();
         #[cfg(not(any(target_os = "android", target_os = "ios")))]

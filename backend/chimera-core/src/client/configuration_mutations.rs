@@ -54,10 +54,11 @@ impl super::ChimeraClient {
         let extra = legacy_configuration_degradations(degradations);
         if await_runtime
             && receipt.runtime == RuntimeCommitStatus::Pending
-            && let Some(watch) = self.inner.reconciler.subscribe_reconciler()
             && let Ok(Some(settled)) = tokio::time::timeout(
                 std::time::Duration::from_secs(10),
-                super::reconciler::status::runtime_settled(watch, domain, receipt.source_version),
+                self.inner
+                    .reconciler
+                    .settled(domain, receipt.source_version),
             )
             .await
         {
