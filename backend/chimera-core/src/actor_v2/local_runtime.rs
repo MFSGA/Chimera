@@ -2881,7 +2881,7 @@ mod tests {
         });
         // Prepare publishes the Core-confirmed receipt before the source
         // transaction reaches Confirm.
-        host.runtime.publish_confirmed(receipt.clone());
+        host.runtime.record_confirmed_apply(receipt.clone());
 
         host.confirm_profile_runtime(
             &operation_id,

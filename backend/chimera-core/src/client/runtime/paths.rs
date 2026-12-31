@@ -982,7 +982,7 @@ mod tests {
         receipt.artifact = Some(product.clone());
         let receipt = Arc::new(receipt);
 
-        lifecycle.publish_confirmed(receipt.clone());
+        lifecycle.record_confirmed_apply(receipt.clone());
         let (staged_receipt, staged_product) = lifecycle
             .pending_confirmed_product()
             .expect("an accepted Core receipt retains the exact product before file promotion");

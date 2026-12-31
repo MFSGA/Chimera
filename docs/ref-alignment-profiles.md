@@ -987,3 +987,7 @@ Native call_as now executes on ActorClient. The dynamic facade exists only with 
 ### Service readiness (L2, same ref)
 
 Native composition observes ServiceActor directly and allocates no legacy watch. Manager fixtures can still provide one. Keep the instance-directory ownership projection and desktop health epoch because IPC disconnects also retire desktop connections. Production health events do not republish legacy readiness. Verified native desktop compilation, chimera-core e2e-only compilation and 14 isolated desktop Service checks. Review caught an E2E probe arm for a fixture-only message, now gated with that message. Revert composition, actor and probe together.
+
+### Runtime publication and rollback (L2, same ref)
+
+Use ref RuntimeSnapshotStore watch ownership and RuntimeLifecycleState for live reads. Keep RuntimeCheckpoint for rollback only. Its restore reuses the allocator, never restoring a historical revision counter. ConfirmedRuntime gates inspection and publication with one acceptance check. Retry selects the exact artifact from the receipt, never an equal-digest promoted allocation. The desktop host verifies the actual bytes and still fences transitions, unlike ref's more permissive inspection reads. Test-only unbound publication remains for isolated recovery fixtures. Native desktop compilation, 50 runtime/local host tests and explicit retry without another Core apply passed. Revert the store and its readers together.

@@ -251,7 +251,7 @@ impl RuntimeReconcilerClient {
         self.lifecycle()?.snapshot_store().cloned()
     }
 
-    pub fn runtime(&self) -> super::runtime::RuntimeReadView {
+    pub fn runtime(&self) -> super::runtime::RuntimeLifecycleState {
         self.lifecycle()
             .map(|owner| owner.runtime())
             .unwrap_or_default()

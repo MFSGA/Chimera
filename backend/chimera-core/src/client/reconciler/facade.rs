@@ -33,7 +33,7 @@ pub trait RuntimeReconciler: Send + Sync {
     fn snapshot_store(&self) -> Option<crate::client::runtime::RuntimeSnapshotStore> {
         None
     }
-    fn runtime(&self) -> crate::client::runtime::RuntimeReadView {
+    fn runtime(&self) -> crate::client::runtime::RuntimeLifecycleState {
         self.snapshot_store()
             .map(|store| store.read())
             .unwrap_or_default()
@@ -92,7 +92,7 @@ impl<W: Send + 'static> RuntimeReconciler for ActorClient<W, ProxyHandle> {
         ActorClient::snapshot_store(self).cloned()
     }
 
-    fn runtime(&self) -> crate::client::runtime::RuntimeReadView {
+    fn runtime(&self) -> crate::client::runtime::RuntimeLifecycleState {
         ActorClient::runtime(self)
     }
 

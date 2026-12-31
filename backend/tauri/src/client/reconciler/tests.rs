@@ -893,8 +893,9 @@ impl CoreLifecyclePort for PendingProductCore {
         receipt.revision = product.revision;
         receipt.config_digest = chimera_core_manager::payload_digest(product.product_bytes());
         receipt.target = target;
+        receipt.artifact = Some(product.clone());
         let receipt = Arc::new(receipt);
-        self.lifecycle.publish_confirmed(receipt.clone());
+        self.lifecycle.record_confirmed_apply(receipt.clone());
         self.lifecycle.publish_promoted(product);
         *self.confirmed.lock().unwrap() = Some(receipt);
         anyhow::bail!("injected derived RuntimeProduct publication failure")

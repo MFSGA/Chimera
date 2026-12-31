@@ -347,7 +347,7 @@ pub struct RuntimeTransformFailure {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct RuntimeLifecycleState {
+pub struct RuntimeCheckpoint {
     pub promoted: Option<Arc<RuntimeSnapshot>>,
     pub applied: Option<Arc<RuntimeSnapshot>>,
     pub confirmed: Option<Arc<RuntimeApplyReceipt>>,
@@ -373,6 +373,14 @@ pub(in crate::client) struct ConfirmedRuntime {
     inspection: InspectionState,
     effective: Option<Arc<RuntimeSnapshot>>,
     pub available: bool,
+}
+
+impl RuntimeApplyReceipt {
+    fn matches_product(&self, product: &RuntimeSnapshot) -> bool {
+        self.revision == product.revision
+            && self.target_core == product.target_core
+            && self.config_digest == chimera_core_manager::payload_digest(product.product_bytes())
+    }
 }
 
 impl ConfirmedRuntime {
@@ -416,22 +424,56 @@ impl ConfirmedRuntime {
 /// transitional unbound publisher needs a separate compatibility snapshot.
 #[derive(Debug, Clone, Default)]
 struct RuntimeStoreState {
+    revisions: RuntimeRevisionAllocator,
     promoted: Option<Arc<RuntimeSnapshot>>,
     confirmed: Option<ConfirmedRuntime>,
     transition: bool,
+    #[cfg(any(test, feature = "test-support"))]
     legacy_applied: Option<Arc<RuntimeSnapshot>>,
     last_transform_failure: Option<RuntimeTransformFailure>,
 }
 
 impl RuntimeStoreState {
-    fn snapshot(&self) -> RuntimeLifecycleState {
-        RuntimeLifecycleState {
+    fn active(&self, receipt: &Arc<RuntimeApplyReceipt>) -> Option<&ConfirmedRuntime> {
+        self.accepted()
+            .filter(|record| Arc::ptr_eq(&record.receipt, receipt))
+    }
+
+    fn active_mut(&mut self, receipt: &Arc<RuntimeApplyReceipt>) -> Option<&mut ConfirmedRuntime> {
+        self.confirmed.as_mut().filter(|record| {
+            !self.transition && record.available && Arc::ptr_eq(&record.receipt, receipt)
+        })
+    }
+
+    fn ensure_confirmed_product(
+        &self,
+        receipt: &Arc<RuntimeApplyReceipt>,
+        product: &Arc<RuntimeSnapshot>,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            self.active(receipt).is_some(),
+            "runtime product receipt is no longer the active confirmation"
+        );
+        anyhow::ensure!(
+            receipt.matches_product(product)
+                && receipt
+                    .artifact
+                    .as_ref()
+                    .is_some_and(|artifact| Arc::ptr_eq(artifact, product)),
+            "runtime product is not the exact Core-confirmed artifact"
+        );
+        Ok(())
+    }
+
+    fn snapshot(&self) -> RuntimeCheckpoint {
+        RuntimeCheckpoint {
             promoted: self.promoted.clone(),
-            applied: self
-                .confirmed
-                .as_ref()
-                .and_then(ConfirmedRuntime::applied)
-                .or_else(|| self.legacy_applied.clone()),
+            applied: {
+                let applied = self.confirmed.as_ref().and_then(ConfirmedRuntime::applied);
+                #[cfg(any(test, feature = "test-support"))]
+                let applied = applied.or_else(|| self.legacy_applied.clone());
+                applied
+            },
             confirmed: self.confirmed.as_ref().map(|record| record.receipt.clone()),
             confirmed_available: self
                 .confirmed
@@ -450,24 +492,18 @@ impl RuntimeStoreState {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct RuntimeReadView {
+pub struct RuntimeLifecycleState {
     pub promoted: Option<Arc<RuntimeSnapshot>>,
     pub applied: Option<Arc<RuntimeSnapshot>>,
     pub pending: Option<Arc<RuntimeSnapshot>>,
 }
 
 #[derive(Debug, Clone)]
-pub struct RuntimeSnapshotStore {
-    revisions: RuntimeRevisionAllocator,
-    state: tokio::sync::watch::Sender<RuntimeStoreState>,
-}
+pub struct RuntimeSnapshotStore(tokio::sync::watch::Sender<RuntimeStoreState>);
 
 impl Default for RuntimeSnapshotStore {
     fn default() -> Self {
-        Self {
-            revisions: RuntimeRevisionAllocator::default(),
-            state: tokio::sync::watch::Sender::new(RuntimeStoreState::default()),
-        }
+        Self(tokio::sync::watch::Sender::new(RuntimeStoreState::default()))
     }
 }
 
@@ -476,23 +512,23 @@ impl RuntimeSnapshotStore {
     /// the same monotonic session counter. Never create another allocator
     /// when wiring a new RuntimeReconciler producer into the running host.
     pub fn revision_allocator(&self) -> RuntimeRevisionAllocator {
-        self.revisions.clone()
+        self.0.borrow().revisions.clone()
     }
 
     pub fn allocate_revision(&self) -> Result<RuntimeRevision> {
-        self.revisions.allocate()
+        self.0.borrow().revisions.allocate()
     }
 
-    pub fn snapshot(&self) -> RuntimeLifecycleState {
-        self.state.borrow().snapshot()
+    pub fn snapshot(&self) -> RuntimeCheckpoint {
+        self.0.borrow().snapshot()
     }
 
     /// Live ref-shaped view: invalidated or transitioning records are not
     /// active inspections. Transaction snapshots retain the recovery baseline.
-    pub fn read(&self) -> RuntimeReadView {
-        let state = self.state.borrow();
+    pub fn read(&self) -> RuntimeLifecycleState {
+        let state = self.0.borrow();
         let confirmed = state.accepted();
-        RuntimeReadView {
+        RuntimeLifecycleState {
             promoted: state.promoted.clone(),
             applied: confirmed.and_then(ConfirmedRuntime::applied),
             pending: confirmed
@@ -501,20 +537,19 @@ impl RuntimeSnapshotStore {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn publish_promoted(&self, snapshot: Arc<RuntimeSnapshot>) {
-        self.state
-            .send_modify(|state| state.promoted = Some(snapshot));
-    }
-
-    pub fn publish_confirmed(&self, receipt: Arc<RuntimeApplyReceipt>) {
-        self.record_confirmed_apply(receipt);
+        self.0.send_modify(|state| state.promoted = Some(snapshot));
     }
 
     /// Ref records the confirmed Core receipt before publishing a derived
     /// product. Replaying publication must never reset or resurrect it.
     pub fn record_confirmed_apply(&self, receipt: Arc<RuntimeApplyReceipt>) {
-        self.state.send_modify(|state| {
-            state.legacy_applied = None;
+        self.0.send_modify(|state| {
+            #[cfg(any(test, feature = "test-support"))]
+            {
+                state.legacy_applied = None;
+            }
             state.confirmed = Some(ConfirmedRuntime::new(receipt));
             state.transition = false;
         });
@@ -525,23 +560,7 @@ impl RuntimeSnapshotStore {
         receipt: &Arc<RuntimeApplyReceipt>,
         product: &Arc<RuntimeSnapshot>,
     ) -> Result<()> {
-        anyhow::ensure!(
-            self.accepted_binding()
-                .is_some_and(|active| Arc::ptr_eq(&active, receipt)),
-            "runtime product receipt is no longer the active confirmation"
-        );
-        anyhow::ensure!(
-            receipt.revision == product.revision
-                && receipt.target_core == product.target_core
-                && receipt.config_digest
-                    == chimera_core_manager::payload_digest(product.product_bytes())
-                && receipt
-                    .artifact
-                    .as_ref()
-                    .is_some_and(|artifact| Arc::ptr_eq(artifact, product)),
-            "runtime product is not the exact Core-confirmed artifact"
-        );
-        Ok(())
+        self.0.borrow().ensure_confirmed_product(receipt, product)
     }
 
     /// Ref generated_confirmed: publish the derived view for the exact
@@ -553,25 +572,9 @@ impl RuntimeSnapshotStore {
         product: Arc<RuntimeSnapshot>,
     ) -> Result<()> {
         let mut result = Ok(());
-        self.state.send_if_modified(|state| {
+        self.0.send_if_modified(|state| {
             result = (|| -> Result<()> {
-                anyhow::ensure!(
-                    state
-                        .accepted()
-                        .is_some_and(|active| Arc::ptr_eq(&active.receipt, receipt)),
-                    "runtime product receipt is no longer the active confirmation"
-                );
-                anyhow::ensure!(
-                    receipt.revision == product.revision
-                        && receipt.target_core == product.target_core
-                        && receipt.config_digest
-                            == chimera_core_manager::payload_digest(product.product_bytes())
-                        && receipt
-                            .artifact
-                            .as_ref()
-                            .is_some_and(|artifact| Arc::ptr_eq(artifact, &product)),
-                    "runtime product is not the exact Core-confirmed artifact"
-                );
+                state.ensure_confirmed_product(receipt, &product)?;
                 state.promoted = Some(product.clone());
                 state
                     .confirmed
@@ -587,11 +590,11 @@ impl RuntimeSnapshotStore {
     }
 
     pub(in crate::client) fn confirmed(&self) -> Option<ConfirmedRuntime> {
-        self.state.borrow().confirmed.clone()
+        self.0.borrow().confirmed.clone()
     }
 
     pub fn accepted_binding(&self) -> Option<Arc<RuntimeApplyReceipt>> {
-        let state = self.state.borrow();
+        let state = self.0.borrow();
         state.accepted().map(|record| record.receipt.clone())
     }
 
@@ -602,7 +605,7 @@ impl RuntimeSnapshotStore {
     /// Ref's transition fence: retain the recovery baseline, but do not
     /// lend its ports or publish its derived product during host handoff.
     pub fn begin_transition(&self) -> bool {
-        self.state.send_if_modified(|state| {
+        self.0.send_if_modified(|state| {
             if state.transition {
                 return false;
             }
@@ -612,12 +615,8 @@ impl RuntimeSnapshotStore {
     }
 
     pub fn accept_transition(&self) {
-        self.state.send_if_modified(|state| {
-            if !state.transition {
-                return false;
-            }
+        self.0.send_modify(|state| {
             state.transition = false;
-            true
         });
     }
 
@@ -631,15 +630,12 @@ impl RuntimeSnapshotStore {
         observed: &super::runtime_recovery::ObservedRuntime,
     ) -> Option<Arc<RuntimeApplyReceipt>> {
         let mut accepted = None;
-        self.state.send_if_modified(|state| {
-            let Some(record) = state.confirmed.as_mut() else {
+        self.0.send_if_modified(|state| {
+            let Some(record) = state.active_mut(expected) else {
                 return false;
             };
             let receipt = &mut record.receipt;
-            if state.transition
-                || !record.available
-                || !Arc::ptr_eq(receipt, expected)
-                || !super::runtime_recovery::matches_confirmed_apply(receipt, observed)
+            if !super::runtime_recovery::matches_confirmed_apply(receipt, observed)
                 || (receipt.instance_id.is_some()
                     && observed.instance_id.is_some()
                     && receipt.instance_id != observed.instance_id)
@@ -671,20 +667,14 @@ impl RuntimeSnapshotStore {
         expected: &Arc<RuntimeApplyReceipt>,
         snapshot: Arc<RuntimeSnapshot>,
     ) -> bool {
-        self.state.send_if_modified(|state| {
-            if state.transition {
-                return false;
-            }
-            let Some(record) = state.confirmed.as_mut() else {
+        self.0.send_if_modified(|state| {
+            let Some(record) = state.active_mut(expected) else {
                 return false;
             };
-            if !record.available
-                || !Arc::ptr_eq(&record.receipt, expected)
-                || !record.bound.as_ref().is_some_and(|pending| {
-                    pending.identity_eq(&snapshot)
-                        && pending.applied_binding == snapshot.applied_binding
-                })
-                || snapshot.applied_binding.is_none()
+            if !record.bound.as_ref().is_some_and(|pending| {
+                pending.identity_eq(&snapshot)
+                    && pending.applied_binding == snapshot.applied_binding
+            }) || snapshot.applied_binding.is_none()
                 || snapshot.applied_binding != expected.applied_binding()
                 || !snapshot
                     .effective
@@ -702,22 +692,14 @@ impl RuntimeSnapshotStore {
         &self,
         expected: &Arc<RuntimeApplyReceipt>,
     ) -> Option<Arc<RuntimeSnapshot>> {
-        let state = self.state.borrow();
-        let record = state.accepted()?;
-        Arc::ptr_eq(&record.receipt, expected)
-            .then(|| record.bound.clone())
-            .flatten()
+        self.0.borrow().active(expected)?.bound.clone()
     }
 
     pub fn effective_inspection(
         &self,
         expected: &Arc<RuntimeApplyReceipt>,
     ) -> Option<Arc<RuntimeSnapshot>> {
-        let state = self.state.borrow();
-        let record = state.accepted()?;
-        Arc::ptr_eq(&record.receipt, expected)
-            .then(|| record.effective.clone())
-            .flatten()
+        self.0.borrow().active(expected)?.effective.clone()
     }
 
     /// Ref resolves a node against the published inspection snapshots.
@@ -728,10 +710,8 @@ impl RuntimeSnapshotStore {
         snapshot_id: &str,
         verified: Option<&Arc<RuntimeApplyReceipt>>,
     ) -> Option<Arc<RuntimeSnapshot>> {
-        let state = self.state.borrow();
-        let active = state
-            .accepted()
-            .filter(|record| verified.is_some_and(|receipt| Arc::ptr_eq(&record.receipt, receipt)));
+        let state = self.0.borrow();
+        let active = verified.and_then(|receipt| state.active(receipt));
         [
             state.promoted.as_ref(),
             active.and_then(|record| record.effective.as_ref()),
@@ -745,7 +725,7 @@ impl RuntimeSnapshotStore {
     }
 
     pub fn invalidate_if_current(&self, expected: &Arc<RuntimeApplyReceipt>) -> bool {
-        self.state.send_if_modified(|state| {
+        self.0.send_if_modified(|state| {
             let Some(record) = state.confirmed.as_mut() else {
                 return false;
             };
@@ -755,11 +735,10 @@ impl RuntimeSnapshotStore {
     }
 
     pub fn invalidate(&self) {
-        self.state.send_if_modified(|state| {
-            let Some(record) = state.confirmed.as_mut() else {
-                return false;
-            };
-            std::mem::replace(&mut record.available, false)
+        self.0.send_modify(|state| {
+            if let Some(record) = &mut state.confirmed {
+                record.available = false;
+            }
         });
     }
 
@@ -774,38 +753,21 @@ impl RuntimeSnapshotStore {
     pub fn pending_confirmed_product(
         &self,
     ) -> Option<(Arc<RuntimeApplyReceipt>, Arc<RuntimeSnapshot>)> {
-        let state = self.state.borrow();
+        let state = self.0.borrow();
         let confirmed = state.accepted()?;
         let receipt = confirmed.receipt.clone();
-        let matches_receipt = |product: &Arc<RuntimeSnapshot>| {
-            receipt.revision == product.revision
-                && receipt.config_digest
-                    == chimera_core_manager::payload_digest(product.product_bytes())
-                && receipt.target_core == product.target_core
-        };
-        let product = state
-            .promoted
-            .as_ref()
-            .filter(|product| matches_receipt(product))
-            .or_else(|| {
-                confirmed
-                    .artifact
-                    .as_ref()
-                    .filter(|product| matches_receipt(product))
-            })?
-            .clone();
-        if confirmed
-            .applied()
-            .as_ref()
-            .is_some_and(|applied| applied.identity_eq(&product))
-        {
+        if confirmed.inspection != InspectionState::Pending {
             return None;
         }
-        Some((receipt, product))
+        let product = receipt.artifact.as_ref()?.clone();
+        receipt
+            .matches_product(&product)
+            .then_some((receipt, product))
     }
 
     /// Retry only the derived Applied publication; never re-submit the Core
     /// or revive a product invalidated by a later accepted revision.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn republish_confirmed_product(
         &self,
         active: &Arc<RuntimeApplyReceipt>,
@@ -814,7 +776,7 @@ impl RuntimeSnapshotStore {
         // be checked and updated under ONE lock. An intervening confirmation
         // must never turn a stale product into a newly published snapshot.
         let mut published = None;
-        self.state.send_if_modified(|state| {
+        self.0.send_if_modified(|state| {
             let Some(confirmed) = state.accepted() else {
                 return false;
             };
@@ -826,10 +788,7 @@ impl RuntimeSnapshotStore {
                     .applied()
                     .as_ref()
                     .is_some_and(|applied| applied.identity_eq(&product))
-                || confirmed.receipt.revision != product.revision
-                || confirmed.receipt.config_digest
-                    != chimera_core_manager::payload_digest(product.product_bytes())
-                || confirmed.receipt.target_core != product.target_core
+                || !active.matches_product(&product)
             {
                 return false;
             }
@@ -845,9 +804,10 @@ impl RuntimeSnapshotStore {
         Ok(published)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn publish_applied(&self, snapshot: Arc<RuntimeSnapshot>) -> Result<()> {
         let mut result = Ok(());
-        self.state.send_if_modified(|state| {
+        self.0.send_if_modified(|state| {
             result = (|| -> Result<()> {
                 let promoted = state
                     .promoted
@@ -858,12 +818,7 @@ impl RuntimeSnapshotStore {
                 }
                 if let Some(record) = state.confirmed.as_mut() {
                     let receipt = &record.receipt;
-                    if state.transition
-                        || !record.available
-                        || receipt.revision != snapshot.revision
-                        || receipt.config_digest
-                            != chimera_core_manager::payload_digest(snapshot.product_bytes())
-                        || receipt.target_core != snapshot.target_core
+                    if state.transition || !record.available || !receipt.matches_product(&snapshot)
                     {
                         bail!("Applied snapshot does not match the confirmed runtime receipt");
                     }
@@ -880,17 +835,17 @@ impl RuntimeSnapshotStore {
     }
 
     pub fn publish_transform_failure(&self, failure: RuntimeTransformFailure) {
-        self.state
+        self.0
             .send_modify(|state| state.last_transform_failure = Some(failure));
     }
 
     pub fn clear_transform_failure(&self) {
-        self.state
+        self.0
             .send_modify(|state| state.last_transform_failure = None);
     }
 
-    pub fn restore(&self, state: RuntimeLifecycleState) {
-        let RuntimeLifecycleState {
+    pub fn restore(&self, state: RuntimeCheckpoint) {
+        let RuntimeCheckpoint {
             promoted,
             applied,
             confirmed,
@@ -898,6 +853,7 @@ impl RuntimeSnapshotStore {
             transition,
             last_transform_failure,
         } = state;
+        #[cfg(any(test, feature = "test-support"))]
         let mut legacy_applied = None;
         let confirmed = match confirmed {
             Some(receipt) => {
@@ -909,14 +865,20 @@ impl RuntimeSnapshotStore {
                 Some(record)
             }
             None => {
-                legacy_applied = applied;
+                #[cfg(any(test, feature = "test-support"))]
+                {
+                    legacy_applied = applied;
+                }
                 None
             }
         };
-        self.state.send_replace(RuntimeStoreState {
+        let revisions = self.revision_allocator();
+        self.0.send_replace(RuntimeStoreState {
+            revisions,
             promoted,
             confirmed,
             transition,
+            #[cfg(any(test, feature = "test-support"))]
             legacy_applied,
             last_transform_failure,
         });
@@ -926,7 +888,7 @@ impl RuntimeSnapshotStore {
 #[derive(Debug, Clone)]
 pub struct RuntimeTransactionSnapshot {
     pub product: Option<Vec<u8>>,
-    pub lifecycle: RuntimeLifecycleState,
+    pub lifecycle: RuntimeCheckpoint,
 }
 
 #[cfg(test)]
@@ -941,7 +903,7 @@ mod tests {
         assert_eq!(store.allocate_revision().unwrap().get(), 1);
         assert_eq!(clone.allocate_revision().unwrap().get(), 2);
         let receipt = Arc::new(test_runtime_receipt(Default::default()));
-        store.publish_confirmed(receipt.clone());
+        store.record_confirmed_apply(receipt.clone());
         assert!(Arc::ptr_eq(&receipt, &clone.accepted_binding().unwrap()));
         clone.invalidate();
         assert!(store.accepted_binding().is_none());
@@ -1185,7 +1147,7 @@ mod tests {
         receipt.revision = product.revision;
         receipt.config_digest = chimera_core_manager::payload_digest(product.product_bytes());
         receipt.artifact = Some(product.clone());
-        store.publish_confirmed(Arc::new(receipt));
+        store.record_confirmed_apply(Arc::new(receipt));
         store.publish_promoted(product.clone());
         store.invalidate();
         assert!(store.publish_applied(product).is_err());

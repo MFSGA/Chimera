@@ -593,7 +593,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         self.runtime.as_ref()
     }
 
-    pub fn runtime(&self) -> crate::client::runtime::RuntimeReadView {
+    pub fn runtime(&self) -> crate::client::runtime::RuntimeLifecycleState {
         self.runtime
             .as_ref()
             .map(|store| store.read())

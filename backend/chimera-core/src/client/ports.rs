@@ -272,7 +272,7 @@ impl SessionPortResolver {
     #[cfg(any(test, feature = "test-support"))]
     pub fn confirm(&self, candidate: &CandidatePortBindings) {
         self.runtime
-            .publish_confirmed(Arc::new(test_runtime_receipt(candidate.clone())));
+            .record_confirmed_apply(Arc::new(test_runtime_receipt(candidate.clone())));
     }
 
     pub fn confirmed(&self) -> Option<ResolvedPortBindings> {
