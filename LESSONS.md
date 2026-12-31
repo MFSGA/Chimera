@@ -1774,3 +1774,8 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - [master a95b9f94 的 CI](https://github.com/MFSGA/Chimera/actions/runs/52997384053) 中 Windows 和 Ubuntu 的 chimera-config 均为 438 通过、1 失败。network_rules_are_reduced_to_a_flag 匹配到了 section_open.rules 的 inherit 值。Rust 单测无窗口截图。
 - 按 ref 14b32ed5 仅匹配序列化的规则数组，继续检查规则标记、SSID、网关和启用标志。macOS 执行 cargo test --offline --locked -p chimera-config --lib -- application::settings_view::，4 项通过。双平台结果以推送后的运行记录为准。
+
+### 2026-12-31 · 更新事件测试保持完整载荷
+
+- `5e813ef7` 的 [Ubuntu 后端单测](https://github.com/MFSGA/Chimera/actions/runs/53002459537/job/164115958778) 中 RPC 测试 52 项通过、1 项失败。更新事件序列化包含 `core_compatibility: null`，旧样本缺少该字段。该测试直接比较事件总线 JSON，无桌面截图。
+- 按 ref `14b32ed5` 补全样本。以后变更更新快照时同时核对完整事件和摘要，保留严格相等断言。在 backend 运行 `cargo test --offline --locked -p chimera-rpc --lib -- events::tests::`，2 项通过。
