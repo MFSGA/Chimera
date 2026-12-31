@@ -819,3 +819,17 @@ advance the former without applying a config. Both paths return Closed on
 sender loss, even with a cached success. No RPC or storage changes. 17 focused
 status tests passed, including disconnection with a cached applied receipt.
 Revert this batch to restore reads through the command port.
+
+### Confirmed runtime submission (L2, ref 14b32ed5, base b12ece03)
+
+Map core_lifecycle/workflow.rs submit_runtime and runtime.rs confirmation to
+checked, staged profile and restore paths. Record the receipt before optional
+effective inspection. Preserve the original immutable product Arc for staged
+file promotion and rollback. Associate the bound inspection copy with that
+receipt instead of replacing the file identity. Observe the same controller
+inside the registry operation, reject lost ownership, and invalidate only the
+matching receipt so stale waiters cannot retire a replacement. Keep the
+registry until the remaining desktop commands share ref's actor. No changes
+to RPC, persisted data, privileges or host settings. The 30 focused runtime
+and local host checks include stale receipt isolation. Revert this batch for
+rollback. Review any future change to authority boundaries separately.

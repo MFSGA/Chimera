@@ -518,29 +518,30 @@ impl LocalRuntimeHost {
             }
         };
 
-        let receipt = Arc::new(RuntimeApplyReceipt {
-            revision: prepared.snapshot.revision,
-            config_text: prepared.intent.config_text.clone(),
-            config_digest: prepared.intent.digest.clone(),
-            target_core,
-            core_spec,
-            host: endpoint.host(),
-            run_intent: crate::client::reconciler::mutation_policy::CoreRunIntent::Running,
-            local_ipc: prepared.intent.local_ipc,
-            applied_revision,
-            instance_id: applied_status.instance_id.clone(),
-            controller_generation: Some(expected_owner.1),
-            target: prepared.target.clone(),
-            ports: prepared.ports.clone(),
-            artifact: Some(prepared.snapshot.clone()),
-        });
+        let receipt = crate::client::core_lifecycle::CoreLifecycleWorkflow::record_confirmed_apply(
+            &self.lifecycle,
+            &prepared.snapshot,
+            RuntimeApplyReceipt {
+                revision: prepared.snapshot.revision,
+                config_text: prepared.intent.config_text.clone(),
+                config_digest: prepared.intent.digest.clone(),
+                target_core,
+                core_spec,
+                host: endpoint.host(),
+                run_intent: crate::client::reconciler::mutation_policy::CoreRunIntent::Running,
+                local_ipc: prepared.intent.local_ipc,
+                applied_revision,
+                instance_id: applied_status.instance_id.clone(),
+                controller_generation: Some(expected_owner.1),
+                target: prepared.target.clone(),
+                ports: prepared.ports.clone(),
+                artifact: None,
+            },
+        );
         *self.run_type.write() = match endpoint.host() {
             ExecutionHost::Local => RunType::Normal,
             ExecutionHost::Service => RunType::Service,
         };
-        // Publish only the verified Core outcome. `publish_profile_candidate`
-        // handles exact-file promotion and applied snapshot identity checks.
-        self.lifecycle.record_confirmed_apply(receipt.clone());
         let publication = match self
             .publish_profile_candidate(candidate, receipt.clone(), prepared.snapshot.clone())
             .await
@@ -893,22 +894,26 @@ impl LocalRuntimeHost {
                 ));
             }
         };
-        let receipt = Arc::new(RuntimeApplyReceipt {
-            revision,
-            config_text,
-            config_digest: digest,
-            target_core,
-            core_spec,
-            host: endpoint.host(),
-            run_intent: crate::client::reconciler::mutation_policy::CoreRunIntent::Running,
-            local_ipc,
-            applied_revision,
-            instance_id: applied_status.instance_id.clone(),
-            controller_generation: expected_owner.map(|(_, generation)| generation),
-            target,
-            ports: candidate_ports,
-            artifact: Some(snapshot.clone()),
-        });
+        let receipt = crate::client::core_lifecycle::CoreLifecycleWorkflow::record_confirmed_apply(
+            &self.lifecycle,
+            &snapshot,
+            RuntimeApplyReceipt {
+                revision,
+                config_text,
+                config_digest: digest,
+                target_core,
+                core_spec,
+                host: endpoint.host(),
+                run_intent: crate::client::reconciler::mutation_policy::CoreRunIntent::Running,
+                local_ipc,
+                applied_revision,
+                instance_id: applied_status.instance_id.clone(),
+                controller_generation: expected_owner.map(|(_, generation)| generation),
+                target,
+                ports: candidate_ports,
+                artifact: None,
+            },
+        );
 
         *self.run_type.write() = match endpoint.host() {
             ExecutionHost::Local => RunType::Normal,
@@ -918,7 +923,6 @@ impl LocalRuntimeHost {
         // source transaction has not reached Confirm. Keep the receipt and
         // ports bound to what is actually running; Cancel restores its saved
         // baseline receipt through the same confirmed path.
-        self.lifecycle.record_confirmed_apply(receipt.clone());
 
         let replaced = reconcile_replaced(&reconcile_outcome);
         let mut pending = self.pending_profile_candidates.lock().await;
@@ -1157,24 +1161,27 @@ impl LocalRuntimeHost {
                 ));
             }
         };
-        let restored_receipt = Arc::new(RuntimeApplyReceipt {
-            revision,
-            config_text: receipt.config_text.clone(),
-            config_digest: digest,
-            target_core: receipt.target_core,
-            core_spec: receipt.core_spec.clone(),
-            host: receipt.host,
-            run_intent: receipt.run_intent,
-            local_ipc: receipt.local_ipc,
-            applied_revision,
-            instance_id: applied_status.instance_id.clone(),
-            controller_generation: expected_owner.map(|(_, generation)| generation),
-            target: receipt.target.clone(),
-            ports: receipt.ports.clone(),
-            artifact: Some(snapshot.clone()),
-        });
-        self.lifecycle
-            .record_confirmed_apply(restored_receipt.clone());
+        let restored_receipt =
+            crate::client::core_lifecycle::CoreLifecycleWorkflow::record_confirmed_apply(
+                &self.lifecycle,
+                &snapshot,
+                RuntimeApplyReceipt {
+                    revision,
+                    config_text: receipt.config_text.clone(),
+                    config_digest: digest,
+                    target_core: receipt.target_core,
+                    core_spec: receipt.core_spec.clone(),
+                    host: receipt.host,
+                    run_intent: receipt.run_intent,
+                    local_ipc: receipt.local_ipc,
+                    applied_revision,
+                    instance_id: applied_status.instance_id.clone(),
+                    controller_generation: expected_owner.map(|(_, generation)| generation),
+                    target: receipt.target.clone(),
+                    ports: receipt.ports.clone(),
+                    artifact: None,
+                },
+            );
         *self.run_type.write() = match endpoint.host() {
             ExecutionHost::Local => RunType::Normal,
             ExecutionHost::Service => RunType::Service,

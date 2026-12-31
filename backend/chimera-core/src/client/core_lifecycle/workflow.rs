@@ -81,6 +81,7 @@ impl RuntimeSubmission {
         router: &crate::actor_v2::CoreClient,
         report_endpoint: &dyn crate::actor_v2::endpoint::ControlEndpoint,
         owner: (ExecutionHost, u64),
+        runtime: &RuntimeSnapshotStore,
     ) -> Self {
         let Self::Applied(settlement) = &mut self else {
             return self;
@@ -97,12 +98,36 @@ impl RuntimeSubmission {
                 .ok()
                 .flatten()
                 .filter(|snapshot| snapshot.revision == outcome.revision);
+            let Some(applied) = receipt.applied_binding() else {
+                return self;
+            };
+            let status = router.status();
+            if (status.host, status.generation) != owner || !receipt.confirms_projection(&status) {
+                return self;
+            }
+            let effective_config = effective_config.filter(|effective| {
+                receipt
+                    .instance_id
+                    .as_ref()
+                    .is_none_or(|id| id == &effective.instance_id)
+            });
+            if let Some(effective) = effective_config.clone()
+                && let Some(snapshot) = runtime.bound_snapshot(receipt)
+            {
+                match snapshot.with_effective_config(effective, applied.host, applied.generation) {
+                    Ok(view) => {
+                        runtime.record_effective_inspection(receipt, Arc::new(view));
+                    }
+                    Err(error) => {
+                        tracing::warn!("effective config inspection unavailable: {error}")
+                    }
+                }
+            }
+            if runtime.bound_snapshot(receipt).is_none() {
+                return self;
+            }
             settlement.report = Some(Box::new(crate::actor_v2::facade::ReconcileReport {
-                applied: crate::actor_v2::facade::AppliedConfigBinding {
-                    revision: receipt.applied_revision.clone(),
-                    host: receipt.host,
-                    generation: status.generation,
-                },
+                applied,
                 effective_config,
                 output: chimera_ipc::api::core::v2::OperationOutputInfo::Reconciled(
                     outcome.clone(),
@@ -115,19 +140,36 @@ impl RuntimeSubmission {
 }
 
 impl CoreLifecycleWorkflow {
+    /// Bind the exact build once for checked, staged and restored submissions.
+    /// A late effective-config observation cannot delay the confirmed receipt.
+    pub(crate) fn record_confirmed_apply(
+        runtime: &RuntimeSnapshotStore,
+        snapshot: &Arc<RuntimeSnapshot>,
+        mut receipt: RuntimeApplyReceipt,
+    ) -> Arc<RuntimeApplyReceipt> {
+        receipt.artifact = Some(snapshot.clone());
+        let receipt = Arc::new(receipt);
+        runtime.record_confirmed_apply(receipt.clone());
+        receipt
+    }
+
     pub(in crate::client) async fn submit_runtime(
         core: &(impl CoreLifecyclePort + ?Sized),
         prepared: super::ports::PreparedRuntime,
         spec: chimera_core_manager::CoreSpec,
     ) -> anyhow::Result<RuntimeSubmission> {
+        let baseline = core.runtime_preparation_session().and_then(|session| {
+            let store = session.snapshot_store();
+            Some((store.clone(), store.last_confirmed_runtime_receipt()?))
+        });
         let result = core.reconcile_prepared_submission(prepared, spec).await;
         // The new instance may already own the same port numbers. Neither a
         // lost reply nor an unobservable terminal proves the old binding.
         if (matches!(result, Ok(RuntimeSubmission::Unknown(_)))
             || result.is_err() && core.outcome_uncertain())
-            && let Some(session) = core.runtime_preparation_session()
+            && let Some((store, receipt)) = baseline
         {
-            session.ports.invalidate();
+            store.invalidate_if_current(&receipt);
         }
         result
     }

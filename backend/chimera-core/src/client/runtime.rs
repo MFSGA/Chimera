@@ -367,6 +367,7 @@ pub enum InspectionState {
 
 #[derive(Debug, Clone)]
 pub(in crate::client) struct ConfirmedRuntime {
+    bound: Option<Arc<RuntimeSnapshot>>,
     pub receipt: Arc<RuntimeApplyReceipt>,
     artifact: Option<Arc<RuntimeSnapshot>>,
     inspection: InspectionState,
@@ -377,6 +378,11 @@ pub(in crate::client) struct ConfirmedRuntime {
 impl ConfirmedRuntime {
     fn new(receipt: Arc<RuntimeApplyReceipt>) -> Self {
         let artifact = receipt.artifact.clone();
+        let bound = receipt.applied_binding().and_then(|binding| {
+            let mut bound = artifact.as_deref()?.without_effective_config();
+            bound.applied_binding = Some(binding);
+            Some(Arc::new(bound))
+        });
         let inspection = if artifact.is_some() {
             InspectionState::Pending
         } else {
@@ -384,6 +390,7 @@ impl ConfirmedRuntime {
         };
         Self {
             receipt,
+            bound,
             artifact,
             inspection,
             effective: None,
@@ -701,6 +708,17 @@ impl RuntimeSnapshotStore {
         })
     }
 
+    pub(in crate::client) fn bound_snapshot(
+        &self,
+        expected: &Arc<RuntimeApplyReceipt>,
+    ) -> Option<Arc<RuntimeSnapshot>> {
+        let state = self.state.borrow();
+        let record = state.accepted()?;
+        Arc::ptr_eq(&record.receipt, expected)
+            .then(|| record.bound.clone())
+            .flatten()
+    }
+
     pub fn effective_inspection(
         &self,
         expected: &Arc<RuntimeApplyReceipt>,
@@ -733,6 +751,16 @@ impl RuntimeSnapshotStore {
         .flatten()
         .find(|snapshot| snapshot.inspection_id == snapshot_id)
         .cloned()
+    }
+
+    pub fn invalidate_if_current(&self, expected: &Arc<RuntimeApplyReceipt>) -> bool {
+        self.state.send_if_modified(|state| {
+            let Some(record) = state.confirmed.as_mut() else {
+                return false;
+            };
+            Arc::ptr_eq(&record.receipt, expected)
+                && std::mem::replace(&mut record.available, false)
+        })
     }
 
     pub fn invalidate(&self) {
@@ -994,6 +1022,12 @@ mod tests {
         store.accept_transition();
         let replacement = Arc::new((*receipt).clone());
         store.record_confirmed_apply(replacement.clone());
+        assert!(!store.invalidate_if_current(&receipt));
+        assert!(store.bound_snapshot(&receipt).is_none());
+        assert!(Arc::ptr_eq(
+            &store.accepted_binding().unwrap(),
+            &replacement
+        ));
         assert!(!store.record_effective_inspection(&receipt, view));
         assert!(store.effective_inspection(&replacement).is_none());
     }

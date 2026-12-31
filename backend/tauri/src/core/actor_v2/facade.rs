@@ -330,7 +330,9 @@ impl CoreFacade {
         // Deliver the confirmed replacement kind through that same operation
         // rather than invoking Core outside the serialized registry.
         let (outcome_tx, outcome_rx) = tokio::sync::oneshot::channel();
-        let report_endpoint = endpoint.clone();
+        let router = router.clone();
+        let uncertain = self.outcome_uncertain.clone();
+        let runtime = local_runtime.preparation_session().snapshot_store();
         let owner = (observed.host, observed.generation);
         let Some(expected) = observed.snapshot else {
             return Ok(RuntimeSubmission::NotSubmitted(
@@ -351,14 +353,29 @@ impl CoreFacade {
                     &expected,
                 )
                 .await?;
+            let mut verdict = verdict
+                .observe_applied(&router, endpoint.as_ref(), owner, &runtime)
+                .await;
+            if let RuntimeSubmission::Applied(settlement) = &verdict
+                && settlement.report.is_none()
+            {
+                if let Some(receipt) = &settlement.confirmed
+                    && runtime.invalidate_if_current(receipt)
+                {
+                    uncertain.store(true, Ordering::Release);
+                }
+                verdict = RuntimeSubmission::Unknown(chimera_core_manager::CoreError::new(
+                    chimera_core_manager::CoreErrorKind::RevisionConflict,
+                    "prepared Core ownership changed before observation",
+                    false,
+                ));
+            }
             let _ = outcome_tx.send(verdict);
             Ok(())
         })
         .await?;
         match outcome_rx.await {
-            Ok(verdict) => Ok(verdict
-                .observe_applied(router, report_endpoint.as_ref(), owner)
-                .await),
+            Ok(verdict) => Ok(verdict),
             Err(_) => {
                 // The registry reported success but lost the only real
                 // AppliedCandidate evidence. Isolate until a live receipt
