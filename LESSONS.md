@@ -1799,3 +1799,8 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - 隔离测试 `startup_lease_failure_caches_an_unsettled_report_and_is_idempotent` 首次调用提前返回租约错误。缓存命令记录 Unsettled 后返回业务失败，调用方展开了两层结果，跳过读取报告。
 - 两个缓存入口都先检查邮箱通信结果，再取回原报告。报告缺失时保留业务错误。原测试复跑通过，验证两次调用共享操作 ID、失败状态和一次租约申请。未操作系统服务。
+
+### 2026-12-31 · 桌面 RPC 配置测试的调用栈
+
+- `shared_rpc_configuration_respects_field_scope_and_preserves_commit_receipt` 在默认栈单独运行时溢出，同一二进制在 8 MiB 栈上通过。LLDB 显示 Direct 测试替身在 RPC 和配置提交的调用栈内继续轮询生命周期执行器。生产端使用独立工作任务，未确认生产端存在同样问题。
+- 在工作流替身中用 `Box::pin` 将执行器 future 放到堆上。默认栈复跑原 RPC 测试及两项切换内核测试，3 项通过。后续保留字段权限、提交回执和运行时应用失败断言，在默认栈验证，增大栈仅用于诊断。

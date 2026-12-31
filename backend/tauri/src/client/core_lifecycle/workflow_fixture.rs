@@ -278,12 +278,14 @@ impl CoreLifecycleWorkflow {
         let mut startup_retry_target = ();
         #[cfg(not(test))]
         let startup_retry_target = &mut startup_retry_target;
-        let result = chimera_core::client::core_lifecycle::executor::execute(
+        // Direct fixtures poll the entire RPC and lifecycle chain on one stack.
+        // Production already separates the worker from the caller.
+        let result = Box::pin(chimera_core::client::core_lifecycle::executor::execute(
             self,
             operation_id,
             command,
             startup_retry_target,
-        )
+        ))
         .await;
         let service_reconnected = matches!(result, Ok(true));
         let result = result.map(|_| ());
