@@ -67,11 +67,7 @@ impl Round {
         // exact-version selection check and must not be reset.
         if reconciled && !checked_apply {
             if result.is_ok() && verified_running && !source_advanced && !final_uncertain {
-                let selection = proven_selection_from_receipt(
-                    lifecycle.core.as_ref(),
-                    lifecycle.source_authority.as_deref(),
-                )
-                .await;
+                let selection = proven_selection_from_receipt(lifecycle).await;
                 lifecycle.progress.lock().set_selection(selection);
             } else {
                 lifecycle.progress.lock().invalidate_selection();

@@ -135,9 +135,7 @@ impl CoreLifecycleWorkflow {
     /// owns the selected Mode/Profile and last attempted target/host.
     #[cfg(test)]
     pub(in crate::client) async fn recover_applied_selection_from_receipt(&self) {
-        let selection =
-            proven_selection_from_receipt(self.core.as_ref(), self.source_authority.as_deref())
-                .await;
+        let selection = proven_selection_from_receipt(self.shared_state()).await;
         self.progress.lock().set_selection(selection);
     }
 

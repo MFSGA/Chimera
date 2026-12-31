@@ -38,10 +38,7 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::{api::ApiClient, endpoint::CoreStatusSnapshot};
 use crate::{
-    client::{
-        application_workflow::mutation::KnownRuntimeState,
-        runtime::{RuntimeApplyReceipt, RuntimeSnapshot, RuntimeTransformFailure},
-    },
+    client::runtime::{RuntimeApplyReceipt, RuntimeSnapshot, RuntimeTransformFailure},
     config::{chimera::ClashCore, clash::ClashInfo, core::Config},
     core::{
         clash::core::{CoreManager, RunType},
@@ -514,62 +511,10 @@ impl CoreLifecyclePort for CoreFacade {
             .await
             .map_err(|error| anyhow::anyhow!(error.message))
     }
-    async fn observe_runtime_baseline(&self) -> anyhow::Result<KnownRuntimeState> {
-        if let Some(local_runtime) = self.local_runtime.as_ref() {
-            if let Some(router) = &self.core_router {
-                let status = router.refresh_status().await?;
-                anyhow::ensure!(
-                    matches!(
-                        status.connectivity,
-                        chimera_core::actor_v2::EndpointConnectivity::Connected
-                    ),
-                    "core host is disconnected; Profile baseline is unconfirmed"
-                );
-                return match status
-                    .snapshot
-                    .as_ref()
-                    .and_then(|snapshot| snapshot.state.as_ref())
-                {
-                    Some(chimera_ipc::api::status::CoreStateDetail::Stopped { .. }) => {
-                        Ok(KnownRuntimeState::Stopped)
-                    }
-                    Some(chimera_ipc::api::status::CoreStateDetail::Running { .. }) => {
-                        Ok(local_runtime
-                            .confirmed_runtime_receipt()
-                            .filter(|receipt| receipt.confirms_projection(&status))
-                            .map_or(KnownRuntimeState::NeverApplied, KnownRuntimeState::Applied))
-                    }
-                    _ => anyhow::bail!(
-                        "core host has no stable runtime state; Profile baseline is unconfirmed"
-                    ),
-                };
-            }
-            let endpoint = self.endpoint_for_run_type(local_runtime.run_type())?;
-            let status = endpoint.status().await?;
-            return match status.state.as_ref() {
-                Some(chimera_ipc::api::status::CoreStateDetail::Stopped { .. }) => {
-                    Ok(KnownRuntimeState::Stopped)
-                }
-                Some(chimera_ipc::api::status::CoreStateDetail::Running { .. }) => {
-                    Ok(local_runtime
-                        .confirmed_runtime_receipt()
-                        .filter(|receipt| receipt.confirms(endpoint.host(), &status))
-                        .map_or(KnownRuntimeState::NeverApplied, KnownRuntimeState::Applied))
-                }
-                Some(
-                    chimera_ipc::api::status::CoreStateDetail::Starting { .. }
-                    | chimera_ipc::api::status::CoreStateDetail::Restarting { .. }
-                    | chimera_ipc::api::status::CoreStateDetail::Switching { .. }
-                    | chimera_ipc::api::status::CoreStateDetail::Stopping { .. },
-                ) => anyhow::bail!("core host is transitioning; Profile baseline is unconfirmed"),
-                None => anyhow::bail!("core host did not publish an authoritative runtime state"),
-            };
-        }
-
-        anyhow::bail!(
-            "the compatibility core manager does not expose detailed status needed to confirm a Profile baseline"
-        )
+    fn runtime_host(&self) -> Option<Arc<chimera_core::actor_v2::local_runtime::LocalRuntimeHost>> {
+        self.local_runtime.clone()
     }
+
     async fn restore_runtime_receipt(
         &self,
         receipt: Arc<RuntimeApplyReceipt>,
@@ -748,31 +693,6 @@ impl CoreLifecyclePort for CoreFacade {
     /// Returns only the runtime port receipt that still matches the selected
     /// host's live status. `ClashInfo::port` is the controller port and is not
     /// evidence for the mixed-proxy listener.
-    async fn active_runtime_receipt(&self) -> anyhow::Result<Option<Arc<RuntimeApplyReceipt>>> {
-        let Some(local_runtime) = self.local_runtime.as_ref() else {
-            return Ok(None);
-        };
-        if let Some(router) = &self.core_router {
-            // Capture the receipt before the asynchronous read; a newer
-            // apply must never be rebound using an older observation.
-            let expected = local_runtime.accepted_runtime_receipt();
-            let status = router.refresh_status().await?;
-            return Ok(expected
-                .as_ref()
-                .and_then(|receipt| local_runtime.reconfirm_observed_apply(receipt, &status)));
-        }
-        let endpoint = self.endpoint_for_run_type(local_runtime.run_type())?;
-        let status = endpoint.status().await?;
-        if !matches!(
-            status.state.as_ref(),
-            Some(chimera_ipc::api::status::CoreStateDetail::Running { .. })
-        ) {
-            return Ok(None);
-        }
-        Ok(local_runtime
-            .accepted_runtime_receipt()
-            .filter(|receipt| receipt.confirms(endpoint.host(), &status)))
-    }
     /// On-demand effective configuration only when the same core instance and
     /// revision stay active throughout the read. This never changes core state.
     async fn active_effective_config(
@@ -1095,6 +1015,12 @@ impl CoreLifecyclePort for CoreFacade {
 }
 
 impl CoreFacade {
+    async fn active_runtime_receipt(&self) -> anyhow::Result<Option<Arc<RuntimeApplyReceipt>>> {
+        let (Some(runtime), Some(router)) = (&self.local_runtime, &self.core_router) else {
+            return Ok(None);
+        };
+        runtime.active_runtime_receipt(router).await
+    }
     /// Read-only ref preparation session from the *same* LocalRuntimeHost
     /// used for the authoritative Core submission and runtime product.
     pub(crate) fn preparation_session(

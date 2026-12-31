@@ -48,7 +48,7 @@ impl CoreLifecycleWorkflow {
                 return false;
             }
         };
-        let first = match self.core.active_runtime_receipt().await {
+        let first = match self.active_runtime_receipt().await {
             Ok(Some(receipt)) => receipt,
             Ok(None) => return false,
             Err(error) => {
@@ -70,7 +70,7 @@ impl CoreLifecycleWorkflow {
         if !same_core_status(observed, &after) {
             return false;
         }
-        let still_active = match self.core.active_runtime_receipt().await {
+        let still_active = match self.active_runtime_receipt().await {
             Ok(Some(current)) => Arc::ptr_eq(&first, &current),
             _ => false,
         };
@@ -91,7 +91,7 @@ impl CoreLifecycleWorkflow {
         if !allow_receipt_reuse || !matches!(current.state, CoreState::Running) {
             return Ok(false);
         }
-        let receipt = match self.core.active_runtime_receipt().await {
+        let receipt = match self.active_runtime_receipt().await {
             Ok(Some(receipt)) => receipt,
             Ok(None) => return Ok(false),
             Err(error) => {
@@ -126,10 +126,10 @@ impl CoreLifecycleWorkflow {
         // update without changing either, so the final proof must query the
         // host again through the adapter that validates the complete applied
         // revision, source hash, epoch, and core kind.
-        let revalidated =
-            self.core.active_runtime_receipt().await.map_err(|error| {
-                format!("could not revalidate the running Core receipt: {error:#}")
-            })?;
+        let revalidated = self
+            .active_runtime_receipt()
+            .await
+            .map_err(|error| format!("could not revalidate the running Core receipt: {error:#}"))?;
         if !revalidated
             .as_ref()
             .is_some_and(|current| Arc::ptr_eq(&receipt, current))
@@ -203,13 +203,12 @@ impl CoreLifecycleWorkflow {
         {
             return false;
         }
-        if !matches!(self.core.active_runtime_receipt().await, Ok(None)) {
+        if !matches!(self.active_runtime_receipt().await, Ok(None)) {
             return false;
         }
         let Ok(after) = self.core.status().await else {
             return false;
         };
-        same_core_status(&before, &after)
-            && matches!(self.core.active_runtime_receipt().await, Ok(None))
+        same_core_status(&before, &after) && matches!(self.active_runtime_receipt().await, Ok(None))
     }
 }

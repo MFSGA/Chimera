@@ -550,6 +550,9 @@ pub trait CoreLifecyclePort: Send + Sync {
     async fn change_core(&self, clash_core: ClashCore) -> anyhow::Result<()>;
     async fn status(&self) -> anyhow::Result<CoreStatusSnapshot>;
     /// Only injected managers lack a Core actor and its serialized facade.
+    fn runtime_host(&self) -> Option<Arc<crate::actor_v2::local_runtime::LocalRuntimeHost>> {
+        None
+    }
     fn core_router(&self) -> Option<crate::actor_v2::CoreClient> {
         None
     }
@@ -594,6 +597,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     async fn confirmed_runtime_receipt(&self) -> anyhow::Result<Option<Arc<RuntimeApplyReceipt>>> {
         Ok(None)
     }
+    #[cfg(any(test, feature = "test-support"))]
     async fn active_runtime_receipt(&self) -> anyhow::Result<Option<Arc<RuntimeApplyReceipt>>> {
         Ok(None)
     }
@@ -607,6 +611,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     fn last_confirmed_runtime_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {
         None
     }
+    #[cfg(any(test, feature = "test-support"))]
     async fn observe_runtime_baseline(&self) -> anyhow::Result<KnownRuntimeState> {
         anyhow::bail!(
             "this core lifecycle adapter does not expose authoritative runtime baseline evidence"

@@ -17,7 +17,7 @@ impl super::CoreLifecycleWorkflow {
         // even when an older host omits its applied-kind field. If the host is
         // running but cannot provide that proof, stop conservatively before
         // replacing a binary that may be in use.
-        let active_receipt = match self.core.active_runtime_receipt().await {
+        let active_receipt = match self.active_runtime_receipt().await {
             Ok(receipt) => receipt,
             Err(error) => {
                 tracing::warn!(

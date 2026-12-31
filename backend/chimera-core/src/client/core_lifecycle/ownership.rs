@@ -93,7 +93,6 @@ impl CoreLifecycleWorkflow {
             return Ok(());
         }
         let baseline = self
-            .core
             .observe_runtime_baseline()
             .await
             .map(|baseline| {
@@ -249,7 +248,7 @@ impl CoreLifecycleWorkflow {
             )
             .into());
         }
-        let current = self.core.active_runtime_receipt().await.map_err(|_| {
+        let current = self.active_runtime_receipt().await.map_err(|_| {
             OwnershipTransitionPending::waiting(
                 "the accepted Core receipt became unreadable before S3 Stop",
             )
@@ -284,7 +283,7 @@ impl CoreLifecycleWorkflow {
                 )
                 .into());
             }
-            let final_receipt = self.core.active_runtime_receipt().await.map_err(|_| {
+            let final_receipt = self.active_runtime_receipt().await.map_err(|_| {
                 OwnershipTransitionPending::waiting(
                     "the Service receipt became unreadable before S3 retirement",
                 )

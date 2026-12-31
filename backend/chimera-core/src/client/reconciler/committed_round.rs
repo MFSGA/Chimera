@@ -67,7 +67,7 @@ pub async fn planned_committed_round(
                 )));
             }
         };
-        let receipt = match lifecycle.core.as_ref().active_runtime_receipt().await {
+        let receipt = match lifecycle.active_runtime_receipt().await {
             Ok(receipt) => receipt,
             Err(_) if !canonical_session && !stopped_for_replacement => {
                 return Ok(CommittedRound::LegacyRecovery);
@@ -147,7 +147,7 @@ pub async fn planned_committed_round(
         }
         // The accepted receipt (or its absence) is part of the same
         // S2/S3 Facts sample, including before the first S3 Stop.
-        match lifecycle.core.as_ref().active_runtime_receipt().await {
+        match lifecycle.active_runtime_receipt().await {
             Ok(current)
                 if crate::client::reconciler::decision::same_active_receipt(
                     receipt.as_ref(),

@@ -15,10 +15,8 @@ use super::attempt::observed_apply_verdict;
 use super::mutation::ApplyOutcome;
 use super::{
     attempt::{AttemptPolicy, LegacyApplyVerdict, PreviousRefusal},
-    authority::RuntimeSourceAuthority,
     committed::Selection,
 };
-use crate::client::core_lifecycle::ports::CoreLifecyclePort;
 
 /// A worker-side declaration that an actual target/host attempt was admitted.
 /// Never classify its terminal until the one Actor Completed message observes
@@ -146,11 +144,10 @@ impl RuntimeProgress {
 /// selected Profile/Mode after a legacy reconcile. A failed probe clears
 /// selection; this function never starts or submits a Core.
 pub async fn proven_selection_from_receipt(
-    core: &(impl CoreLifecyclePort + ?Sized),
-    authority: Option<&dyn RuntimeSourceAuthority>,
+    lifecycle: &crate::client::core_lifecycle::CoreLifecycleWorkflow,
 ) -> Option<Selection> {
-    let authority = authority?;
-    let first = match core.active_runtime_receipt().await {
+    let authority = lifecycle.source_authority.as_deref()?;
+    let first = match lifecycle.active_runtime_receipt().await {
         Ok(Some(receipt)) if receipt.target.is_some() => receipt,
         Ok(_) => return None,
         Err(error) => {
@@ -174,7 +171,7 @@ pub async fn proven_selection_from_receipt(
         .ok()
         .flatten();
     // Recheck the exact accepted receipt, including its process/connection identity.
-    let still_active = core
+    let still_active = lifecycle
         .active_runtime_receipt()
         .await
         .ok()

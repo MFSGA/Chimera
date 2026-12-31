@@ -110,12 +110,7 @@ pub async fn reconcile_prepared_selected_with_policy(
     } else {
         None
     };
-    let current_receipt = lifecycle
-        .core
-        .as_ref()
-        .active_runtime_receipt()
-        .await
-        .ok()?;
+    let current_receipt = lifecycle.active_runtime_receipt().await.ok()?;
     let (receipt, previous) = match &before.state {
         CoreState::Running => {
             let receipt = current_receipt?;
@@ -202,7 +197,7 @@ pub async fn reconcile_prepared_selected_with_policy(
                 );
             }
         }
-        let latest_receipt = lifecycle.core.as_ref().active_runtime_receipt().await?;
+        let latest_receipt = lifecycle.active_runtime_receipt().await?;
         let still_receipted = same_active_receipt(receipt.as_ref(), latest_receipt.as_ref());
         if !same_core_status(&before, &observed) || !still_receipted {
             return Err(
@@ -218,7 +213,7 @@ pub async fn reconcile_prepared_selected_with_policy(
             },
         ).await;
         let final_owner = lifecycle.core.as_ref().status().await?;
-        let final_receipt = lifecycle.core.as_ref().active_runtime_receipt().await?;
+        let final_receipt = lifecycle.active_runtime_receipt().await?;
         if lifecycle.core.as_ref().outcome_uncertain()
             || !same_core_status(&before, &final_owner)
             || !same_active_receipt(receipt.as_ref(), final_receipt.as_ref())

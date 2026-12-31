@@ -211,6 +211,46 @@ impl LocalRuntimeHost {
         self.outcome_uncertain.load(Ordering::Acquire)
     }
 
+    /// Snapshot the accepted binding before awaiting the router. Recheck
+    /// identity in the same session before accepting a new connection.
+    pub async fn active_runtime_receipt(
+        &self,
+        router: &super::CoreClient,
+    ) -> anyhow::Result<Option<Arc<RuntimeApplyReceipt>>> {
+        let expected = self.runtime.accepted_binding();
+        let status = router.refresh_status().await?;
+        Ok(expected
+            .as_ref()
+            .and_then(|receipt| self.reconfirm_observed_apply(receipt, &status)))
+    }
+
+    pub async fn observe_runtime_baseline(
+        &self,
+        router: &super::CoreClient,
+    ) -> anyhow::Result<crate::client::reconciler::workflow_mutation::KnownRuntimeState> {
+        use crate::client::reconciler::workflow_mutation::KnownRuntimeState;
+        let status = router.refresh_status().await?;
+        anyhow::ensure!(
+            matches!(status.connectivity, super::EndpointConnectivity::Connected),
+            "core host is disconnected; Profile baseline is unconfirmed"
+        );
+        match status
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.state.as_ref())
+        {
+            Some(CoreStateDetail::Stopped { .. }) => Ok(KnownRuntimeState::Stopped),
+            Some(CoreStateDetail::Running { .. }) => Ok(self
+                .runtime
+                .last_confirmed_runtime_receipt()
+                .filter(|receipt| receipt.confirms_projection(&status))
+                .map_or(KnownRuntimeState::NeverApplied, KnownRuntimeState::Applied)),
+            _ => anyhow::bail!(
+                "core host has no stable runtime state; Profile baseline is unconfirmed"
+            ),
+        }
+    }
+
     pub fn confirmed_runtime_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {
         self.runtime.last_confirmed_runtime_receipt()
     }

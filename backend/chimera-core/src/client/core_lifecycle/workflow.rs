@@ -38,6 +38,7 @@ pub struct CoreLifecycleWorkflow {
     pub source_authority:
         Option<Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>>,
     pub core: Arc<dyn CoreLifecyclePort>,
+    runtime_host: Option<Arc<crate::actor_v2::local_runtime::LocalRuntimeHost>>,
     router: Option<crate::actor_v2::CoreClient>,
     shared_core: Option<super::ports::SharedCore>,
     pub(in crate::client) candidates: Option<crate::client::reconciler::apply::CandidateContext>,
@@ -287,6 +288,7 @@ impl CoreLifecycleWorkflow {
             checked_gate: std::sync::OnceLock::new(),
             progress: parking_lot::Mutex::new(RuntimeProgress::default()),
             source_authority: None,
+            runtime_host: core.runtime_host(),
             router: core.core_router(),
             shared_core: core.shared_core(),
             candidates: core.candidate_context(),
@@ -383,6 +385,28 @@ impl CoreLifecycleWorkflow {
         self.startup_owner_unproven.store(false, Ordering::Release);
     }
 
+    pub(in crate::client) async fn active_runtime_receipt(
+        &self,
+    ) -> anyhow::Result<Option<Arc<crate::client::runtime::RuntimeApplyReceipt>>> {
+        if let (Some(runtime), Some(router)) = (&self.runtime_host, self.router.as_ref()) {
+            return runtime.active_runtime_receipt(router).await;
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        return self.core.active_runtime_receipt().await;
+        #[cfg(not(any(test, feature = "test-support")))]
+        Ok(None)
+    }
+    pub(in crate::client) async fn observe_runtime_baseline(
+        &self,
+    ) -> anyhow::Result<crate::client::reconciler::workflow_mutation::KnownRuntimeState> {
+        if let (Some(runtime), Some(router)) = (&self.runtime_host, self.router.as_ref()) {
+            return runtime.observe_runtime_baseline(router).await;
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        return self.core.observe_runtime_baseline().await;
+        #[cfg(not(any(test, feature = "test-support")))]
+        anyhow::bail!("runtime baseline requires a connected Core owner")
+    }
     pub fn startup_owner_unproven_handle(&self) -> Arc<AtomicBool> {
         self.startup_owner_unproven.clone()
     }
@@ -398,7 +422,7 @@ impl CoreLifecycleWorkflow {
     pub async fn effect_port_binding(
         &self,
     ) -> Option<chimera_config::runtime::executor::ResolvedPortBindings> {
-        let receipt = match self.core.active_runtime_receipt().await {
+        let receipt = match self.active_runtime_receipt().await {
             Ok(receipt) => receipt,
             Err(error) => {
                 tracing::debug!(%error, "no active runtime receipt is available after lifecycle work");

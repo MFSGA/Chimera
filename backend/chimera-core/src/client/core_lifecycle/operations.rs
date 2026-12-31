@@ -737,7 +737,7 @@ impl crate::client::reconciler::application_workflow::ProfileRuntime for CoreLif
     async fn observe_runtime_baseline(
         &self,
     ) -> anyhow::Result<crate::client::reconciler::workflow_mutation::KnownRuntimeState> {
-        self.core.observe_runtime_baseline().await
+        self.observe_runtime_baseline().await
     }
 
     async fn restore_runtime_baseline(

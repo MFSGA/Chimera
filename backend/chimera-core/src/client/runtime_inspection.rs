@@ -773,7 +773,7 @@ impl super::ChimeraClient {
         &self,
         snapshot: &RuntimeSnapshot,
     ) -> (RuntimeSnapshot, Option<ConfigRevisionInfo>) {
-        let active = self.core().active_runtime_receipt().await.ok().flatten();
+        let active = self.active_runtime_receipt().await.ok().flatten();
         let Some(receipt) = active.filter(|receipt| {
             receipt.revision == snapshot.revision
                 && receipt.target_core == snapshot.target_core
@@ -808,7 +808,7 @@ impl super::ChimeraClient {
         let effective = self.active_effective_inspection_config(&receipt).await;
         // Even a failed effective query may race another successful apply.
         // Recheck the original receipt before exposing Pending or Ready.
-        let latest = self.core().active_runtime_receipt().await.ok().flatten();
+        let latest = self.active_runtime_receipt().await.ok().flatten();
         if !latest
             .as_ref()
             .is_some_and(|active| Arc::ptr_eq(active, &receipt))
@@ -871,11 +871,11 @@ impl super::ChimeraClient {
         if let Some(store) = self.inner.reconciler.snapshot_store() {
             // Observe first so a same-instance reconnection can refresh the
             // binding before an effective inspection is attempted.
-            let receipt = self.core().active_runtime_receipt().await.ok().flatten()?;
+            let receipt = self.active_runtime_receipt().await.ok().flatten()?;
             let snapshot = receipt.artifact.as_ref()?;
             let (view, binding) = self.recover_effective_snapshot(snapshot).await;
             let binding = binding?;
-            let current = self.core().active_runtime_receipt().await.ok().flatten()?;
+            let current = self.active_runtime_receipt().await.ok().flatten()?;
             let published = store.effective_inspection(&current)?;
             if view.effective.is_none() || published.inspection_id != view.inspection_id {
                 return None;
@@ -899,7 +899,7 @@ impl super::ChimeraClient {
             let snapshot = match store.inspection_snapshot(snapshot_id, None) {
                 Some(snapshot) => Some(snapshot),
                 None => {
-                    let active = self.core().active_runtime_receipt().await.ok().flatten();
+                    let active = self.active_runtime_receipt().await.ok().flatten();
                     store.inspection_snapshot(snapshot_id, active.as_ref())
                 }
             }

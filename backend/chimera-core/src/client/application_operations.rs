@@ -171,7 +171,7 @@ impl ChimeraClient {
 
     pub async fn expected_system_proxy_port(&self) -> anyhow::Result<Option<u16>> {
         let clash = self.get_clash_config()?;
-        let receipt = match self.core().observe_runtime_baseline().await? {
+        let receipt = match self.observe_runtime_baseline().await? {
             KnownRuntimeState::Applied(receipt) => Some(receipt),
             KnownRuntimeState::Stopped => self.core().last_confirmed_runtime_receipt(),
             KnownRuntimeState::NeverApplied => None,
@@ -184,7 +184,7 @@ impl ChimeraClient {
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub async fn active_system_proxy_port(&self) -> anyhow::Result<Option<u16>> {
-        let receipt = match self.core().observe_runtime_baseline().await? {
+        let receipt = match self.observe_runtime_baseline().await? {
             KnownRuntimeState::Applied(receipt) => receipt,
             KnownRuntimeState::Stopped | KnownRuntimeState::NeverApplied => {
                 return Ok(None);
@@ -197,7 +197,7 @@ impl ChimeraClient {
     pub async fn confirmed_effect_port_binding(
         &self,
     ) -> Option<chimera_config::runtime::executor::ResolvedPortBindings> {
-        let receipt = match self.core().active_runtime_receipt().await {
+        let receipt = match self.active_runtime_receipt().await {
             Ok(receipt) => receipt,
             Err(error) => {
                 tracing::debug!(%error, "no active runtime receipt is available for application effects");

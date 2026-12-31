@@ -276,6 +276,7 @@ struct ChimeraClientInner {
     core_api: CoreClientV2,
     #[cfg(any(test, feature = "test-support"))]
     core_api: FixtureCoreApi,
+    runtime_host: Option<Arc<crate::actor_v2::local_runtime::LocalRuntimeHost>>,
     reconciler: reconciler::RuntimeReconcilerClient,
     script_storage: Option<Arc<crate::script_storage::ScriptStorage>>,
     runtime_build: Option<Arc<runtime_build::RuntimeBuildService>>,
@@ -816,6 +817,7 @@ impl ChimeraClient {
                     router: parts.core_api,
                     port: parts.core.clone(),
                 },
+                runtime_host: parts.core.runtime_host(),
                 core: parts.core,
                 script_storage: parts.script_storage,
                 runtime_build: parts.runtime_build,
@@ -1069,6 +1071,28 @@ impl ChimeraClient {
     }
     pub fn session_state(&self) -> &SessionStateClient {
         &self.inner.session_state
+    }
+    pub(in crate::client) async fn active_runtime_receipt(
+        &self,
+    ) -> anyhow::Result<Option<Arc<crate::client::runtime::RuntimeApplyReceipt>>> {
+        if let (Some(runtime), Some(router)) = (&self.inner.runtime_host, self.core_api()) {
+            return runtime.active_runtime_receipt(router).await;
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        return self.core().active_runtime_receipt().await;
+        #[cfg(not(any(test, feature = "test-support")))]
+        Ok(None)
+    }
+    pub(in crate::client) async fn observe_runtime_baseline(
+        &self,
+    ) -> anyhow::Result<crate::client::reconciler::workflow_mutation::KnownRuntimeState> {
+        if let (Some(runtime), Some(router)) = (&self.inner.runtime_host, self.core_api()) {
+            return runtime.observe_runtime_baseline(router).await;
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        return self.core().observe_runtime_baseline().await;
+        #[cfg(not(any(test, feature = "test-support")))]
+        anyhow::bail!("runtime baseline requires a connected Core owner")
     }
     pub fn core_api(&self) -> Option<&CoreClientV2> {
         #[cfg(any(test, feature = "test-support"))]
