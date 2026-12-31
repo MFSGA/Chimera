@@ -904,3 +904,16 @@ version DTO, delay options and connection identifier contract. No host or
 wire changes. Ran 19 shared projection/selection tests and 10 desktop checks
 (including the stopped controller after review). Revert the client batch to
 restore the previous acquisition route.
+
+### Inspect the retained binding (L2, ref 14b32ed5)
+
+Follow client/runtime.rs record_confirmed_apply and runtime_inspection.rs
+recover_effective_snapshot. Read the pending snapshot held by the store,
+checking the receipt, product and router generation before publication.
+Review caught a same-instance reconnect path that would retain the old
+generation. Rebind from the original artifact in the same watch update
+as the receipt. The original Arc remains necessary for file promotion and
+rollback. Only fixtures without a snapshot store reconstruct the pending
+view on read. No API or persistence change. Seventeen runtime and inspection
+tests passed, including generation 1 to 2 reconfirmation, old receipt rejection
+and publication on generation 2. Revert both files together for rollback.

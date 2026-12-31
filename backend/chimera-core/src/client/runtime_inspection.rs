@@ -787,9 +787,24 @@ impl super::ChimeraClient {
             // An unbound legacy port cannot authenticate a routed effective view.
             return (snapshot.without_effective_config(), Some(revision));
         };
-        let mut bound = snapshot.without_effective_config();
-        bound.applied_binding = Some(binding.clone());
         let store = self.inner.reconciler.snapshot_store();
+        let bound = match &store {
+            Some(store) => {
+                let Some(pending) = store.bound_snapshot(&receipt).filter(|pending| {
+                    pending.identity_eq(snapshot)
+                        && pending.applied_binding.as_ref() == Some(&binding)
+                }) else {
+                    return (snapshot.without_effective_config(), None);
+                };
+                (*pending).clone()
+            }
+            None => {
+                // Injected ports without a reconciler have no retained pending view.
+                let mut pending = snapshot.without_effective_config();
+                pending.applied_binding = Some(binding.clone());
+                pending
+            }
+        };
         let effective = self.active_effective_inspection_config(&receipt).await;
         // Even a failed effective query may race another successful apply.
         // Recheck the original receipt before exposing Pending or Ready.

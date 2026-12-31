@@ -376,13 +376,15 @@ pub(in crate::client) struct ConfirmedRuntime {
 }
 
 impl ConfirmedRuntime {
+    fn bind(receipt: &RuntimeApplyReceipt) -> Option<Arc<RuntimeSnapshot>> {
+        let mut rebound = receipt.artifact.as_deref()?.without_effective_config();
+        rebound.applied_binding = Some(receipt.applied_binding()?);
+        Some(Arc::new(rebound))
+    }
+
     fn new(receipt: Arc<RuntimeApplyReceipt>) -> Self {
         let artifact = receipt.artifact.clone();
-        let bound = receipt.applied_binding().and_then(|binding| {
-            let mut bound = artifact.as_deref()?.without_effective_config();
-            bound.applied_binding = Some(binding);
-            Some(Arc::new(bound))
-        });
+        let bound = Self::bind(&receipt);
         let inspection = if artifact.is_some() {
             InspectionState::Pending
         } else {
@@ -599,11 +601,7 @@ impl RuntimeSnapshotStore {
 
     pub fn accepted_binding(&self) -> Option<Arc<RuntimeApplyReceipt>> {
         let state = self.state.borrow();
-        (!state.transition)
-            .then(|| state.confirmed.as_ref())
-            .flatten()
-            .filter(|record| record.available)
-            .map(|record| record.receipt.clone())
+        state.accepted().map(|record| record.receipt.clone())
     }
 
     pub fn last_confirmed_runtime_receipt(&self) -> Option<Arc<RuntimeApplyReceipt>> {
@@ -666,6 +664,7 @@ impl RuntimeSnapshotStore {
                 if observed.instance_id.is_some() {
                     receipt.instance_id = observed.instance_id.clone();
                 }
+                record.bound = ConfirmedRuntime::bind(receipt);
             }
             accepted = Some(record.receipt.clone());
             changed
@@ -690,10 +689,10 @@ impl RuntimeSnapshotStore {
             };
             if !record.available
                 || !Arc::ptr_eq(&record.receipt, expected)
-                || !record
-                    .artifact
-                    .as_ref()
-                    .is_some_and(|artifact| artifact.identity_eq(&snapshot))
+                || !record.bound.as_ref().is_some_and(|pending| {
+                    pending.identity_eq(&snapshot)
+                        && pending.applied_binding == snapshot.applied_binding
+                })
                 || snapshot.applied_binding.is_none()
                 || snapshot.applied_binding != expected.applied_binding()
                 || !snapshot
@@ -745,6 +744,7 @@ impl RuntimeSnapshotStore {
         [
             state.promoted.as_ref(),
             active.and_then(|record| record.effective.as_ref()),
+            active.and_then(|record| record.bound.as_ref()),
             active.and_then(|record| record.artifact.as_ref()),
         ]
         .into_iter()
@@ -1110,7 +1110,16 @@ mod tests {
     fn host_transition_hides_binding_and_blocks_stale_reconfirmation() {
         use crate::client::runtime_recovery::ObservedRuntime;
         let store = RuntimeSnapshotStore::default();
+        let product = Arc::new(RuntimeSnapshot::new(
+            store.allocate_revision().unwrap(),
+            ClashCore::Mihomo,
+            b"mode: rule\n".to_vec(),
+            Mapping::new(),
+        ));
         let mut receipt = test_runtime_receipt(Default::default());
+        receipt.revision = product.revision;
+        receipt.config_digest = chimera_core_manager::payload_digest(product.product_bytes());
+        receipt.artifact = Some(product.clone());
         receipt.controller_generation = Some(1);
         receipt.instance_id = Some("instance-a".into());
         let observed = ObservedRuntime {
@@ -1141,6 +1150,21 @@ mod tests {
         store.accept_transition();
         let rebound = store.reconfirm_observed_apply(&receipt, &observed).unwrap();
         assert_eq!(rebound.controller_generation, Some(2));
+        assert!(store.bound_snapshot(&receipt).is_none());
+        let pending = store.bound_snapshot(&rebound).unwrap();
+        assert_eq!(pending.applied_binding.as_ref().unwrap().generation, 2);
+        let view = pending
+            .with_effective_config(
+                chimera_ipc::api::core::v2::CoreEffectiveConfig {
+                    instance_id: "instance-a".into(),
+                    revision: rebound.applied_revision.clone(),
+                    config: "mode: rule\n".into(),
+                },
+                rebound.host,
+                2,
+            )
+            .unwrap();
+        assert!(store.record_effective_inspection(&rebound, Arc::new(view)));
         assert!(
             store
                 .reconfirm_observed_apply(&receipt, &observed)
