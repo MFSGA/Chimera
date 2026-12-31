@@ -2,6 +2,7 @@
 //! desktop readiness observations. ServiceActor owns production restart policy.
 #[cfg(any(test, feature = "test-support"))]
 use super::service_policy::{ServiceRestartDecision, service_restart_decision};
+#[cfg(any(test, feature = "test-support"))]
 use super::{service_command_port::ServiceCommandPort, service_process::ServiceCommand};
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -15,7 +16,8 @@ pub struct ServiceTransitionHooks {
     pub mark_disconnected: fn(),
 }
 
-pub struct ServiceTransition {
+#[cfg(any(test, feature = "test-support"))]
+pub struct FixtureTransition {
     _guard: tokio::sync::MutexGuard<'static, ()>,
     service_commands: Arc<dyn ServiceCommandPort>,
     hooks: ServiceTransitionHooks,
@@ -23,7 +25,8 @@ pub struct ServiceTransition {
     legacy_restart: Option<(Arc<AtomicU8>, Arc<AtomicBool>)>,
 }
 
-impl ServiceTransition {
+#[cfg(any(test, feature = "test-support"))]
+impl FixtureTransition {
     pub async fn begin(
         lock: &'static tokio::sync::Mutex<()>,
         service_commands: Arc<dyn ServiceCommandPort>,
@@ -72,7 +75,8 @@ impl ServiceTransition {
         self
     }
 }
-impl ServiceTransition {
+#[cfg(any(test, feature = "test-support"))]
+impl FixtureTransition {
     #[cfg(any(test, feature = "test-support"))]
     fn rearm_restart_policy(&self) {
         if let Some((attempts, exhausted)) = &self.legacy_restart {
@@ -186,6 +190,65 @@ impl ServiceTransition {
         if !self.service_commands.daemon_not_running().await {
             anyhow::bail!("Chimera Service did not prove it stopped");
         }
+        (self.hooks.mark_disconnected)();
+        Ok(())
+    }
+}
+
+/// The host gate lives through readiness and post-command reconciliation.
+/// The shared CoreFacade alone owns pending actions, including cancelled calls.
+pub struct ServiceTransition {
+    _guard: tokio::sync::MutexGuard<'static, ()>,
+    core: Arc<tokio::sync::Mutex<super::facade::CoreFacade>>,
+    hooks: ServiceTransitionHooks,
+}
+
+impl ServiceTransition {
+    pub fn new(
+        guard: tokio::sync::MutexGuard<'static, ()>,
+        core: Arc<tokio::sync::Mutex<super::facade::CoreFacade>>,
+        hooks: ServiceTransitionHooks,
+    ) -> Self {
+        Self {
+            _guard: guard,
+            core,
+            hooks,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::client::core_lifecycle::ports::ServiceTransitionLease for ServiceTransition {
+    async fn install_daemon(&mut self) -> anyhow::Result<()> {
+        Ok(self.core.lock().await.install_service().await?)
+    }
+    async fn uninstall_daemon(&mut self) -> anyhow::Result<()> {
+        Ok(self.core.lock().await.uninstall_service().await?)
+    }
+    async fn update_daemon(&mut self) -> anyhow::Result<()> {
+        Ok(self.core.lock().await.update_service().await?)
+    }
+    async fn start_daemon(&mut self) -> anyhow::Result<()> {
+        Ok(self.core.lock().await.start_service().await?)
+    }
+    async fn stop_daemon(&mut self) -> anyhow::Result<()> {
+        Ok(self.core.lock().await.stop_service().await?)
+    }
+    async fn restart_daemon(&mut self) -> anyhow::Result<()> {
+        let mut core = self.core.lock().await;
+        core.stop_service().await?;
+        Ok(core.start_service().await?)
+    }
+
+    async fn confirm_ready(&mut self, timeout: Duration) -> anyhow::Result<()> {
+        (self.hooks.wait_until_ready)(timeout).await
+    }
+
+    async fn confirm_stopped(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.core.lock().await.daemon_not_running().await?,
+            "Chimera Service did not prove it stopped"
+        );
         (self.hooks.mark_disconnected)();
         Ok(())
     }

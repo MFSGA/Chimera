@@ -15,8 +15,9 @@ use chimera_core::actor_v2::local_operations::LocalOperationRegistry;
 use chimera_core::actor_v2::local_operations::{
     MutationResult, mutation_failure_error, run_in_place_mutation,
 };
+use chimera_core::actor_v2::{routed_endpoint::RoutedEndpoint, router::CoreClient};
+#[cfg(test)]
 use chimera_core::actor_v2::{
-    routed_endpoint::RoutedEndpoint, router::CoreClient,
     service_command_actor::ServiceCommandActor, service_command_port::ServiceCommandPort,
     service_process::ServiceCommand,
 };
@@ -84,6 +85,7 @@ pub(crate) struct CoreFacade {
     service_restart_attempts: Arc<AtomicU8>,
     #[cfg(test)]
     service_restart_exhausted: Arc<AtomicBool>,
+    #[cfg(test)]
     service_commands: Arc<dyn ServiceCommandPort>,
 }
 
@@ -91,10 +93,7 @@ impl std::fmt::Debug for CoreFacade {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("CoreFacade")
-            .field(
-                "service_unsettled",
-                &self.service_commands.has_unsettled_outcome(),
-            )
+            .field("service_unsettled", &self.service_unsettled())
             .field("outcome_uncertain", &self.outcome_uncertain())
             .finish_non_exhaustive()
     }
@@ -124,7 +123,7 @@ use crate::client::core_lifecycle::ports::{
 impl CoreLifecyclePort for CoreFacade {
     fn outcome_uncertain(&self) -> bool {
         self.outcome_uncertain.load(Ordering::Acquire)
-            || self.service_commands.has_unsettled_outcome()
+            || self.service_unsettled()
             || self
                 .local_runtime
                 .as_ref()
@@ -884,6 +883,7 @@ impl CoreLifecyclePort for CoreFacade {
         // whose separate TaskTracker watcher already drains it. Only a
         // facade constructed without that router (legacy/test fallback)
         // must explicitly join its retained elevated helper here.
+        #[cfg(test)]
         if self.core_router.is_none() {
             self.service_commands.drain_legacy_on_shutdown().await;
         }
@@ -1193,7 +1193,6 @@ impl CoreFacade {
         runtime_paths: crate::client::RuntimePaths,
         core_router: CoreClient,
         service: chimera_core::actor_v2::service_actor::ServiceClient,
-        service_commands: Arc<dyn ServiceCommandPort>,
         runtime_build: Arc<chimera_core::client::runtime_build::RuntimeBuildService>,
         shutdown: CancellationToken,
         tasks: &TaskTracker,
@@ -1218,14 +1217,19 @@ impl CoreFacade {
             ))),
             core_router: Some(core_router),
             service_endpoint: super::service_endpoint_factory::default_service_endpoint(),
-            source: crate::client::core_lifecycle::ServiceSource::Actor(service),
+            source: crate::client::core_lifecycle::ServiceSource::Actor(service.clone()),
             outcome_uncertain: Arc::new(AtomicBool::new(false)),
             local_operations: Arc::new(LocalOperationRegistry::new()),
             #[cfg(test)]
             service_restart_attempts: Arc::new(AtomicU8::new(0)),
             #[cfg(test)]
             service_restart_exhausted: Arc::new(AtomicBool::new(false)),
-            service_commands,
+            #[cfg(test)]
+            service_commands: Arc::new(
+                chimera_core::actor_v2::service_command_port::ServiceClientCommandPort::new(
+                    service,
+                ),
+            ),
         }
     }
 
@@ -1626,6 +1630,7 @@ impl CoreFacade {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn probe_service(
         &self,
     ) -> anyhow::Result<chimera_ipc::types::StatusInfo<'static>> {
@@ -1643,11 +1648,65 @@ impl CoreFacade {
         }
     }
 
+    fn service_unsettled(&self) -> bool {
+        if let Some(core) = &self.service_recovery {
+            return match core.try_lock() {
+                Ok(core) => core.pending_action().is_some(),
+                Err(_) => true,
+            };
+        }
+        #[cfg(test)]
+        return self.service_commands.has_unsettled_outcome();
+        #[cfg(not(test))]
+        true
+    }
+
+    pub(crate) async fn service_transition(
+        &self,
+        nonblocking: bool,
+    ) -> anyhow::Result<Box<dyn crate::client::core_lifecycle::ServiceTransitionLease>> {
+        let core = self
+            .service_recovery
+            .as_ref()
+            .context("missing Service lifecycle owner")?;
+        let lock = &crate::core::service::HOST_TRANSITION_LOCK;
+        let guard = if nonblocking {
+            lock.try_lock()
+                .context("another Service host transition is in progress")?
+        } else {
+            let guard = lock.lock().await;
+            anyhow::ensure!(
+                crate::client::core_lifecycle::ServiceLifecyclePort::command_settled(self).await,
+                "a previous elevated Service command is still running"
+            );
+            {
+                let mut owner = core.lock().await;
+                if owner.pending_action().is_some() {
+                    owner
+                        .consume_settled_action()
+                        .await
+                        .map_err(anyhow::Error::msg)?;
+                }
+            }
+            guard
+        };
+        anyhow::ensure!(
+            !self.outcome_uncertain(),
+            "previous lower core-host mutation has an uncertain outcome"
+        );
+        Ok(Box::new(ServiceTransition::new(
+            guard,
+            core.clone(),
+            service_transition_hooks(),
+        )))
+    }
+
+    #[cfg(test)]
     async fn acquire_service_transition(
         &self,
         nonblocking: bool,
-    ) -> anyhow::Result<ServiceTransition> {
-        let transition = ServiceTransition::begin(
+    ) -> anyhow::Result<chimera_core::actor_v2::service_transition::FixtureTransition> {
+        let transition = chimera_core::actor_v2::service_transition::FixtureTransition::begin(
             &crate::core::service::HOST_TRANSITION_LOCK,
             self.service_commands.clone(),
             service_transition_hooks(),
@@ -1663,14 +1722,21 @@ impl CoreFacade {
         Ok(transition)
     }
 
-    pub(crate) async fn begin_service_transition(&self) -> anyhow::Result<ServiceTransition> {
+    #[cfg(test)]
+    pub(crate) async fn begin_service_transition(
+        &self,
+    ) -> anyhow::Result<chimera_core::actor_v2::service_transition::FixtureTransition> {
         self.acquire_service_transition(false).await
     }
 
-    pub(crate) async fn try_begin_service_transition(&self) -> anyhow::Result<ServiceTransition> {
+    #[cfg(test)]
+    pub(crate) async fn try_begin_service_transition(
+        &self,
+    ) -> anyhow::Result<chimera_core::actor_v2::service_transition::FixtureTransition> {
         self.acquire_service_transition(true).await
     }
 
+    #[cfg(test)]
     pub(crate) async fn service_command_settled(&self) -> bool {
         self.service_commands.command_settled().await
     }

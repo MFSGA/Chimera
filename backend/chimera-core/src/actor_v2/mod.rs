@@ -43,6 +43,7 @@ pub mod routed_endpoint;
 pub mod router;
 pub mod service_actor;
 pub mod service_command_actor;
+#[cfg(any(test, feature = "test-support"))]
 pub mod service_command_port;
 pub mod service_endpoint_factory;
 pub mod service_policy;

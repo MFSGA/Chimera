@@ -660,6 +660,10 @@ impl CoreFacade {
         self.service.set_health_check(enabled);
     }
 
+    pub async fn daemon_not_running(&self) -> Result<bool, CoreError> {
+        self.service.daemon_not_running().await
+    }
+
     pub async fn probe_service_host(&self) -> Result<ServiceHostStatus, CoreError> {
         self.service.probe().await
     }
@@ -1522,6 +1526,29 @@ mod tests {
             })
         ));
         assert_eq!(local.submissions.lock().unwrap().len(), 1);
+        use crate::{
+            actor_v2::service_transition::{ServiceTransition, ServiceTransitionHooks},
+            client::core_lifecycle::ports::ServiceTransitionLease,
+        };
+        static TRANSITION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let owner = Arc::new(tokio::sync::Mutex::new(facade));
+        let mut transition = ServiceTransition::new(
+            TRANSITION.lock().await,
+            owner.clone(),
+            ServiceTransitionHooks {
+                wait_until_ready: |_| panic!("refusal must precede readiness"),
+                mark_disconnected: || panic!("refusal must not disconnect"),
+            },
+        );
+        let error = transition.restart_daemon().await.unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<chimera_core_manager::CoreError>()
+                .unwrap()
+                .kind,
+            Some(CoreErrorKind::OperationConflict)
+        );
+        let facade = owner.lock().await;
         assert!(matches!(
             facade.pending_action(),
             Some(PendingAction::Submission { operation: recorded, .. }) if *recorded == operation

@@ -407,13 +407,6 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         Ok::<_, Error>((control, core_v2, service, jobs))
     })?;
     drop(span);
-    let service_commands: Arc<
-        dyn chimera_core::actor_v2::service_command_port::ServiceCommandPort,
-    > = Arc::new(
-        chimera_core::actor_v2::service_command_port::ServiceClientCommandPort::new(
-            service.clone(),
-        ),
-    );
     let script_storage = Arc::new(
         chimera_core::script_storage::ScriptStorage::try_new(
             paths.script_storage_path().as_std_path(),
@@ -469,7 +462,6 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         runtime_paths.clone(),
         core_v2.clone(),
         service.clone(),
-        service_commands,
         runtime_build.clone(),
         shutdown.child_token(),
         &tasks,

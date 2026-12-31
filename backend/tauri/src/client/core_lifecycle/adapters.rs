@@ -2,10 +2,7 @@
 
 use async_trait::async_trait;
 
-use serde_yaml::Mapping;
-use std::sync::Arc;
-
-use super::ports::{RunningConfigPort, ServiceLifecyclePort, ServiceTransitionLease};
+use super::ports::{ServiceLifecyclePort, ServiceTransitionLease};
 
 /// Only manager fixtures can omit the actor. Desktop builds have one source.
 #[derive(Clone)]
@@ -15,8 +12,9 @@ pub(crate) enum ServiceSource {
     ManagerFixture,
 }
 
-struct LegacyServiceTransition {
-    inner: crate::core::actor_v2::facade::ServiceTransition,
+#[cfg(test)]
+struct FixtureServiceTransition {
+    inner: chimera_core::actor_v2::service_transition::FixtureTransition,
     /// Compatibility fallback for lifecycle fixtures without the shared Core
     /// recovery facade. Production re-adopts the returned endpoint in
     /// `CoreLifecyclePort::recover_service_endpoint` instead.
@@ -104,22 +102,31 @@ impl ServiceLifecyclePort for CoreFacade {
     }
 
     async fn begin_transition(&self) -> anyhow::Result<Box<dyn ServiceTransitionLease>> {
-        Ok(Box::new(LegacyServiceTransition {
-            inner: self.begin_service_transition().await?,
-            source: self.source.clone(),
-        }))
+        #[cfg(test)]
+        if self.preparation_session().is_none() {
+            return Ok(Box::new(FixtureServiceTransition {
+                inner: self.begin_service_transition().await?,
+                source: self.source.clone(),
+            }));
+        }
+        self.service_transition(false).await
     }
 
     async fn try_begin_transition(&self) -> anyhow::Result<Box<dyn ServiceTransitionLease>> {
-        Ok(Box::new(LegacyServiceTransition {
-            inner: self.try_begin_service_transition().await?,
-            source: self.source.clone(),
-        }))
+        #[cfg(test)]
+        if self.preparation_session().is_none() {
+            return Ok(Box::new(FixtureServiceTransition {
+                inner: self.try_begin_service_transition().await?,
+                source: self.source.clone(),
+            }));
+        }
+        self.service_transition(true).await
     }
 }
 
+#[cfg(test)]
 #[async_trait]
-impl ServiceTransitionLease for LegacyServiceTransition {
+impl ServiceTransitionLease for FixtureServiceTransition {
     async fn report_endpoint_down(&mut self) -> anyhow::Result<()> {
         match &self.source {
             ServiceSource::Actor(service) => {
@@ -167,31 +174,4 @@ impl ServiceTransitionLease for LegacyServiceTransition {
         self.inner.confirm_stopped().await
     }
 }
-use crate::core::{actor_v2::CoreFacade, clash::api::ClashRuntimeConfig};
-
-/// Production running Clash API config follows the ref CoreActor's
-/// instance-bound capability, not the desktop facade's host cache.
-pub(crate) struct ActorRunningConfigBridge {
-    core: chimera_core::actor_v2::CoreClient,
-}
-
-impl ActorRunningConfigBridge {
-    pub(crate) fn new(core: chimera_core::actor_v2::CoreClient) -> Self {
-        Self { core }
-    }
-
-    async fn api_client(&self) -> anyhow::Result<crate::core::actor_v2::api::ApiClient> {
-        Ok(self.core.api_client().await?)
-    }
-}
-
-#[async_trait]
-impl RunningConfigPort for ActorRunningConfigBridge {
-    async fn read(&self) -> anyhow::Result<ClashRuntimeConfig> {
-        self.api_client().await?.get_configs().await
-    }
-
-    async fn patch(&self, patch: &Mapping) -> anyhow::Result<()> {
-        self.api_client().await?.patch_configs(patch).await
-    }
-}
+use crate::core::actor_v2::CoreFacade;

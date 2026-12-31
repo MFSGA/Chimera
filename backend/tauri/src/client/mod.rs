@@ -3516,7 +3516,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn running_clash_config_requires_a_live_ref_core_api_capability() {
-        use crate::client::core_lifecycle::{ActorRunningConfigBridge, ports::RunningConfigPort};
+        use crate::client::core_lifecycle::ports::RunningConfigPort;
 
         // The old Facade could return a cached HTTP controller after the
         // owning Core had stopped. The ref bridge must instead acquire a
@@ -3524,7 +3524,7 @@ pub(crate) mod tests {
         let core = CoreClientV2::spawn(Arc::new(StoppedRoutedHost))
             .await
             .unwrap();
-        let running_config = ActorRunningConfigBridge::new(core.clone());
+        let running_config = core.clone();
         assert!(
             RunningConfigPort::read(&running_config).await.is_err(),
             "a stopped Core without an API binding cannot serve live config"

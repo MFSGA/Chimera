@@ -695,3 +695,14 @@ pub trait CoreLifecyclePort: Send + Sync {
 
     async fn on_profile_change(&self, break_when: bool);
 }
+
+#[async_trait]
+impl RunningConfigPort for crate::actor_v2::CoreClient {
+    async fn read(&self) -> anyhow::Result<ClashRuntimeConfig> {
+        self.api_client().await?.get_configs().await
+    }
+
+    async fn patch(&self, patch: &Mapping) -> anyhow::Result<()> {
+        self.api_client().await?.patch_configs(patch).await
+    }
+}

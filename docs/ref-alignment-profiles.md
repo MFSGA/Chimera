@@ -917,3 +917,17 @@ rollback. Only fixtures without a snapshot store reconstruct the pending
 view on read. No API or persistence change. Seventeen runtime and inspection
 tests passed, including generation 1 to 2 reconfirmation, old receipt rejection
 and publication on generation 2. Revert both files together for rollback.
+
+### Lifecycle ownership, ref 14b32ed5, base e9c44622 (L2)
+
+Use the ref actor_v2/facade.rs pending action for Service writes from setup.
+Follow core_lifecycle/workflow.rs restart order (stop, then start) and retain
+the ownership checks for update and uninstall. No elevated operation, host
+change, RPC change or data migration. The desktop host gate and readiness
+hooks remain until the startup and release callers no longer require their
+lease across reconciliation. The old command port and its separate failure
+flag are confined to fixtures. The running-config fixture now uses CoreClient.
+A read-only settlement probe runs outside the owner mutex so it cannot block
+a concurrent submission. Five isolated actor checks passed, including a
+production lease refusal with an unknown prior submission. No real daemon was
+changed. Revert the setup, facade and transition changes together.
