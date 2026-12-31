@@ -35,6 +35,7 @@ pub struct RuntimeObservers {
 
 /// The capture stream exists before the effects owner can set its level.
 pub async fn spawn_runtime_observers(
+    activity: super::activity::ActivityReporter,
     logging: LoggingSetup,
     app: &ChimeraAppConfig,
     clash: &ClashConfig,
@@ -74,6 +75,7 @@ pub async fn spawn_runtime_observers(
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let effects = EffectsClient::spawn_tracked(
         EffectsArgs {
+            activity: Some(activity),
             port: Arc::new(CoreRuntimeEffects::new(effects, streams.clone(), core)),
             initial: ApplicationEffectInputs::project(app, clash, None),
         },

@@ -113,7 +113,7 @@ pub async fn run_cycle(input: CycleInput<'_>) -> Result<CycleReport, CycleError>
         return Err(CycleError::Cancelled);
     }
     let policy = settings.conflict_policy;
-    status.phase = SyncPhase::Scanning;
+    enter(ports, status, SyncPhase::Scanning);
     let mut report = CycleReport::default();
     let mut loaded = ports.state.load().context(StateSnafu)?;
     // A device names itself on its first cycle; the id is saved with the
@@ -127,7 +127,7 @@ pub async fn run_cycle(input: CycleInput<'_>) -> Result<CycleReport, CycleError>
     report.blocked.clone_from(&scan.blocked);
     status.blocked_items.clone_from(&report.blocked);
 
-    status.phase = SyncPhase::Fetching;
+    enter(ports, status, SyncPhase::Fetching);
     let head = fetch_head(store.as_ref(), &loaded.meta).await?;
     let remote_head = remote_state(head.as_ref());
     let mut remote = remote_head.clone();
@@ -160,7 +160,7 @@ pub async fn run_cycle(input: CycleInput<'_>) -> Result<CycleReport, CycleError>
     report.diverged = diverged;
     status.diverged = diverged;
 
-    status.phase = SyncPhase::Planning;
+    enter(ports, status, SyncPhase::Planning);
     let baseline_state = baseline_state(&loaded.baseline);
     let pinned = pinned(&documents);
     let plan = plan(super::plan::PlanInput {
@@ -188,7 +188,7 @@ pub async fn run_cycle(input: CycleInput<'_>) -> Result<CycleReport, CycleError>
         total: plan.items.len() as u32,
     });
 
-    status.phase = SyncPhase::Snapshotting;
+    enter(ports, status, SyncPhase::Snapshotting);
     // A pre-image must be a pair that actually existed: file bytes come from
     // the guarded capture, and the documents are read now. Profiles keeps the
     // catalog bytes captured under the same guard as its files.
@@ -197,7 +197,7 @@ pub async fn run_cycle(input: CycleInput<'_>) -> Result<CycleReport, CycleError>
         ports.snapshots.capture(&pre_images).context(ApplySnafu)?;
     }
 
-    status.phase = SyncPhase::Downloading;
+    enter(ports, status, SyncPhase::Downloading);
     let downloaded = download(
         store.as_ref(),
         &plan,
@@ -211,7 +211,7 @@ pub async fn run_cycle(input: CycleInput<'_>) -> Result<CycleReport, CycleError>
     // uploaded as a new object. Computing it once keeps the two in step.
     let merged = merged_objects(&plan, &downloaded, &scan);
 
-    status.phase = SyncPhase::Applying;
+    enter(ports, status, SyncPhase::Applying);
     let outcomes = apply_local(
         ports,
         ApplyInput {
@@ -226,10 +226,10 @@ pub async fn run_cycle(input: CycleInput<'_>) -> Result<CycleReport, CycleError>
     )
     .await?;
 
-    status.phase = SyncPhase::Uploading;
+    enter(ports, status, SyncPhase::Uploading);
     upload(store.as_ref(), &plan, &scan.objects, &merged).await?;
 
-    status.phase = SyncPhase::Committing;
+    enter(ports, status, SyncPhase::Committing);
     let committed = commit(
         store.as_ref(),
         &loaded.meta,
@@ -248,14 +248,14 @@ pub async fn run_cycle(input: CycleInput<'_>) -> Result<CycleReport, CycleError>
     report.head = Some(super::status::head_of(&commit));
     status.head = report.head.clone();
 
-    status.phase = SyncPhase::Confirming;
+    enter(ports, status, SyncPhase::Confirming);
     let confirmed = list_commits(store.as_ref()).await?;
     // A contended exclusive commit was not recorded by this device, so the
     // baseline still adopts it: the head is the winner's commit and the next
     // cycle replans against it.
     let settled =
         committed.contended || confirmed.iter().any(|candidate| candidate.id == commit.id);
-    status.phase = SyncPhase::Finalizing;
+    enter(ports, status, SyncPhase::Finalizing);
     advance_baseline(
         ports,
         &plan,
@@ -290,6 +290,11 @@ pub async fn run_cycle(input: CycleInput<'_>) -> Result<CycleReport, CycleError>
         merged: report.merged,
     });
     Ok(report)
+}
+
+fn enter(ports: &SyncPorts, status: &mut SyncStatus, phase: SyncPhase) {
+    status.phase = phase;
+    ports.status.progress(status);
 }
 
 fn count(plan: &Plan, action: ItemAction) -> u32 {

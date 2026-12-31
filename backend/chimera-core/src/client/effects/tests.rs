@@ -105,6 +105,7 @@ async fn graph(port: Arc<dyn ApplicationEffectsPort>) -> (EffectsClient, Shutdow
     let shutdown = Shutdown::new();
     let client = EffectsClient::spawn_tracked(
         EffectsArgs {
+            activity: None,
             port,
             initial: inputs(),
         },

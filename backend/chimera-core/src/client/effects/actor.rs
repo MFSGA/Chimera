@@ -64,6 +64,7 @@ pub struct EffectsClient {
 }
 
 pub struct EffectsArgs {
+    pub activity: Option<crate::client::activity::ActivityReporter>,
     pub port: Arc<dyn ApplicationEffectsPort>,
     pub initial: ApplicationEffectInputs,
 }
@@ -75,6 +76,7 @@ struct Args {
     status: watch::Sender<EffectsSnapshot>,
 }
 struct State {
+    activity: Option<crate::client::activity::ActivityReporter>,
     port: Arc<dyn ApplicationEffectsPort>,
     desired: ApplicationEffectInputs,
     revision: u64,
@@ -199,6 +201,9 @@ impl State {
                 })
                 .collect(),
         });
+        if let Some(activity) = &self.activity {
+            activity.effects(&self.status.borrow())
+        }
     }
 
     fn enqueue(&mut self, inputs: ApplicationEffectInputs, refresh: bool, full: bool) {
@@ -478,6 +483,7 @@ impl Actor for EffectsActor {
     ) -> Result<State, ActorProcessingErr> {
         Ok(State {
             port: args.dependencies.port,
+            activity: args.dependencies.activity,
             desired: args.dependencies.initial,
             revision: 0,
             pending: BTreeMap::new(),
@@ -1064,6 +1070,7 @@ mod tests {
         let (release, gate) = tokio::sync::oneshot::channel();
         let completed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let effects = EffectsClient::spawn(EffectsArgs {
+            activity: None,
             port: Arc::new(BlockingEffectsPort {
                 started,
                 release: tokio::sync::Mutex::new(Some(gate)),
@@ -1104,6 +1111,7 @@ mod tests {
         let completed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let effects = EffectsClient::spawn_tracked(
             EffectsArgs {
+                activity: None,
                 port: Arc::new(BlockingEffectsPort {
                     started,
                     release: tokio::sync::Mutex::new(Some(gate)),
@@ -1174,6 +1182,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn stale_retry_callback_keeps_replacement_timer_and_shutdown_cancels_it() {
         let client = EffectsClient::spawn(EffectsArgs {
+            activity: None,
             port: Arc::new(RetryLocalePort),
             initial: inputs(),
         })
@@ -1256,6 +1265,7 @@ mod tests {
         let (sender, mut receiver) = mpsc::unbounded_channel();
         let initial = inputs();
         let effects = EffectsClient::spawn(EffectsArgs {
+            activity: None,
             port: Arc::new(RecordingEffectsPort { plans: sender }),
             initial: initial.clone(),
         })
@@ -1297,6 +1307,7 @@ mod tests {
         let (sender, mut receiver) = mpsc::unbounded_channel();
         let initial = inputs();
         let effects = EffectsClient::spawn(EffectsArgs {
+            activity: None,
             port: Arc::new(RecordingEffectsPort { plans: sender }),
             initial: initial.clone(),
         })
@@ -1349,6 +1360,7 @@ mod tests {
         let mut initial = inputs();
         initial.app.enable_system_proxy = true;
         let effects = EffectsClient::spawn(EffectsArgs {
+            activity: None,
             port: Arc::new(RecordingEffectsPort { plans: sender }),
             initial,
         })
@@ -1385,6 +1397,7 @@ mod tests {
         let mut initial = inputs();
         initial.ports = Some(ports.clone());
         let effects = EffectsClient::spawn(EffectsArgs {
+            activity: None,
             port: Arc::new(RecordingEffectsPort { plans: sender }),
             initial,
         })
@@ -1414,6 +1427,7 @@ mod tests {
             ..Default::default()
         });
         let effects = EffectsClient::spawn(EffectsArgs {
+            activity: None,
             port: Arc::new(RecordingEffectsPort { plans: sender }),
             initial: inputs(),
         })

@@ -438,6 +438,7 @@ impl ChimeraClient {
             }
         });
         let observers = composition::spawn_runtime_observers(
+            activity.reporter(activity::Producer::Effects),
             logging,
             &typed.application.get_typed(),
             &typed.clash_config.get()?,
@@ -542,7 +543,9 @@ impl ChimeraClient {
             }
             None => None,
         };
-        let sync_status = Arc::new(sync::SyncStatusHub::default());
+        let sync_status = Arc::new(sync::SyncStatusHub::observed(
+            activity.reporter(activity::Producer::Sync),
+        ));
         let sync = crate::client::sync::SyncSetup {
             paths: &paths,
             jobs,

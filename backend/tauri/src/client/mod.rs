@@ -589,6 +589,7 @@ impl ChimeraClient {
                 None,
             );
             effects::actor::EffectsClient::spawn(effects::actor::EffectsArgs {
+                activity: None,
                 port: Arc::new(effects::ports::NoopApplicationEffects),
                 initial,
             })
