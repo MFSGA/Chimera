@@ -440,13 +440,13 @@ impl CoreLifecycleWorkflow {
 impl crate::client::reconciler::application_workflow::ProfileRuntime for CoreLifecycleWorkflow {
     fn status(&self) -> crate::client::reconciler::mailbox::CoreLifecycleStatus {
         crate::client::reconciler::mailbox::CoreLifecycleStatus {
-            uncertain: self.core.outcome_uncertain() || self.startup_owner_unproven(),
+            uncertain: self.outcome_uncertain() || self.startup_owner_unproven(),
             ..Default::default()
         }
     }
 
     async fn core_status(&self) -> anyhow::Result<CoreStatusSnapshot> {
-        self.core.status().await
+        self.core_status().await
     }
 
     async fn effect_port_binding(

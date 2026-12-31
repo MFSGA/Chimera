@@ -34,7 +34,7 @@ impl Round {
         let observed_core = if result.is_ok()
             && (reconciled || matches!(trigger, Trigger::Stop | Trigger::Startup))
         {
-            lifecycle.core.status().await.ok()
+            lifecycle.core_status().await.ok()
         } else {
             None
         };

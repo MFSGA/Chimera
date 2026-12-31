@@ -25,7 +25,7 @@ impl CoreLifecycleWorkflow {
         let core = lifecycle.core.as_ref();
         self.mark_owner_unproven();
         let app = lifecycle.application.snapshot().state;
-        let current = match core.status().await {
+        let current = match lifecycle.core_status().await {
             Ok(current) => current,
             Err(error) => {
                 return StartupReport {
@@ -41,7 +41,7 @@ impl CoreLifecycleWorkflow {
         let initial_owner = host_for_run_type(current.run_type);
         let runtime = Some(runtime_evidence(&current));
 
-        if lifecycle.core.as_ref().outcome_uncertain() {
+        if lifecycle.outcome_uncertain() {
             return StartupReport {
                 operation_id,
                 observation: Some(StartupObservation {
@@ -88,7 +88,7 @@ impl CoreLifecycleWorkflow {
                 );
             }
         };
-        let current = match core.status().await {
+        let current = match lifecycle.core_status().await {
             Ok(current) => current,
             Err(error) => {
                 return StartupReport {
@@ -186,7 +186,7 @@ impl CoreLifecycleWorkflow {
                         );
                     }
                 };
-                current = match core.status().await {
+                current = match lifecycle.core_status().await {
                     Ok(current) => current,
                     Err(error) => {
                         return StartupReport {
@@ -259,7 +259,7 @@ impl CoreLifecycleWorkflow {
                         )
                         .await;
                 }
-                current = match core.status().await {
+                current = match lifecycle.core_status().await {
                     Ok(current) => current,
                     Err(error) => {
                         return StartupReport {
@@ -393,7 +393,7 @@ impl CoreLifecycleWorkflow {
                         )
                         .await;
                 }
-                current = match core.status().await {
+                current = match lifecycle.core_status().await {
                     Ok(current) => current,
                     Err(error) => {
                         return StartupReport {
@@ -507,7 +507,7 @@ impl CoreLifecycleWorkflow {
         };
 
         let mut result = if let Some(result) = canonical_recovery {
-            if !lifecycle.core.as_ref().outcome_uncertain()
+            if !lifecycle.outcome_uncertain()
                 && !result
                     .as_ref()
                     .err()
@@ -631,10 +631,7 @@ impl CoreLifecycleWorkflow {
         };
 
         if desired == ExecutionHost::Service
-            && startup_service_fallback_refused(
-                &result,
-                lifecycle.core.as_ref().outcome_uncertain(),
-            )
+            && startup_service_fallback_refused(&result, lifecycle.outcome_uncertain())
         {
             let failed_owner = core
                 .status()
@@ -736,7 +733,7 @@ impl CoreLifecycleWorkflow {
         let lifecycle = self;
         let outcome = match result {
             Ok(()) => StartupOutcome::Ready,
-            Err(error) if lifecycle.core.as_ref().outcome_uncertain() => {
+            Err(error) if lifecycle.outcome_uncertain() => {
                 self.mark_owner_unproven();
                 StartupOutcome::RecoveryRequired {
                     reason: format!(
@@ -782,7 +779,7 @@ impl CoreLifecycleWorkflow {
     ) -> StartupReport {
         self.mark_owner_unproven();
         let lifecycle = self;
-        let outcome = if lifecycle.core.as_ref().outcome_uncertain() {
+        let outcome = if lifecycle.outcome_uncertain() {
             StartupOutcome::RecoveryRequired {
                 reason: format!("startup owner transition has an uncertain outcome: {error:#}"),
             }
@@ -825,12 +822,11 @@ impl CoreLifecycleWorkflow {
 
     pub async fn service_host_change_due(&self) -> bool {
         let lifecycle = self;
-        let core = lifecycle.core.as_ref();
-        if core.outcome_uncertain() {
+        if lifecycle.outcome_uncertain() {
             return false;
         }
         let app = lifecycle.application.snapshot().state;
-        let Ok(current) = core.status().await else {
+        let Ok(current) = lifecycle.core_status().await else {
             return false;
         };
         // Ref's recovery-priority rule is evaluated by plan(Facts), rather
@@ -845,11 +841,11 @@ impl CoreLifecycleWorkflow {
         // S2 cannot queue a host handoff from a single stale Core/Service
         // pairing. Verify that both independently owned facts stayed fixed
         // across the asynchronous readiness observation, just as S3/S4 do.
-        let Ok(resampled_core) = core.status().await else {
+        let Ok(resampled_core) = lifecycle.core_status().await else {
             return false;
         };
         let (resampled_service, resampled_generation) = lifecycle.service_evidence().await;
-        let Ok(final_core) = core.status().await else {
+        let Ok(final_core) = lifecycle.core_status().await else {
             return false;
         };
         if !crate::client::reconciler::decision::stable_owner_facts(

@@ -346,6 +346,7 @@ pub enum CoreActorMessage {
         /// The caller proved an unreachable source holds no runtime, so the
         /// move away from a degraded host needs no stop leg.
         source_released: bool,
+        stopped_service: Option<ControllerGeneration>,
         reply: RpcReplyPort<Result<HandoffReport, CoreError>>,
     },
     /// Whether the handoff begun from `generation` has been processed to
@@ -1123,8 +1124,32 @@ impl Actor for CoreActor {
             CoreActorMessage::ChangeHost {
                 target,
                 source_released,
+                stopped_service,
                 reply,
             } => {
+                if let Some(generation) = stopped_service {
+                    if generation != state.generation
+                        || target.host() != ExecutionHost::Local
+                        || state.projection().host != ExecutionHost::Service
+                    {
+                        let _ = reply.send(Err(CoreError::new(
+                            CoreErrorKind::StopUnconfirmed,
+                            "Service ownership changed during daemon stop",
+                            true,
+                        )));
+                        return Ok(());
+                    }
+                    // The daemon was confirmed stopped while its status pump
+                    // could still be sleeping. Retire that exact endpoint now.
+                    if matches!(state.slot, EndpointSlot::Connected(_)) {
+                        state.retire_api().await;
+                        state.slot = EndpointSlot::Degraded {
+                            desired: ExecutionHost::Service,
+                            reason: "Service daemon stopped".into(),
+                        };
+                        state.publish();
+                    }
+                }
                 self.change_host(&myself, state, target, source_released, reply)
                     .await;
             }
@@ -1801,10 +1826,21 @@ impl CoreClient {
         target: EndpointHandle,
         source_released: bool,
     ) -> Result<HandoffReport, CoreError> {
+        self.change_host_observed(target, source_released, None)
+            .await
+    }
+
+    pub(crate) async fn change_host_observed(
+        &self,
+        target: EndpointHandle,
+        source_released: bool,
+        stopped_service: Option<ControllerGeneration>,
+    ) -> Result<HandoffReport, CoreError> {
         self.call(
             |reply| CoreActorMessage::ChangeHost {
                 target,
                 source_released,
+                stopped_service,
                 reply,
             },
             self.handoff_budget,

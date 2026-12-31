@@ -27,7 +27,7 @@ impl super::CoreLifecycleWorkflow {
                 None
             }
         };
-        let status = self.core.status().await?;
+        let status = self.core_status().await?;
         // Service status failures are projected to Stopped with timestamp 0;
         // that compatibility value is unknown, not proof that the process exited.
         let not_proven_stopped = active_receipt.is_some()
@@ -189,7 +189,7 @@ impl super::CoreLifecycleWorkflow {
             match self.core.stop().await {
                 Ok(()) => {}
                 Err(error)
-                    if !self.core.outcome_uncertain()
+                    if !self.outcome_uncertain()
                         && error
                             .downcast_ref::<CoreError>()
                             .is_some_and(|error| error.kind == Some(CoreErrorKind::NotStarted)) => {
@@ -202,7 +202,7 @@ impl super::CoreLifecycleWorkflow {
         // binary. A lost terminal must not authorize the install.
         self.core.recover_before_binary_install().await?;
         anyhow::ensure!(
-            !self.core.outcome_uncertain(),
+            !self.outcome_uncertain(),
             "Core quarantine recovery is uncertain; refusing binary replacement"
         );
 

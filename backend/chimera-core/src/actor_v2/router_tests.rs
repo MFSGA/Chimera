@@ -963,6 +963,32 @@ async fn shutdown_during_a_handoff_settles_once_and_stops_nothing_twice() {
 /// runtime stopped. Adopting another host there is how two owners end up
 /// driving one core.
 #[tokio::test]
+async fn confirmed_daemon_stop_fences_the_generation_and_avoids_a_second_stop() {
+    let service = FakeEndpoint::new(
+        ExecutionHost::Service,
+        CoreStateDetail::Running { epoch: 1, pid: 42 },
+    );
+    let client = CoreClient::spawn(service.clone()).await.unwrap();
+    let generation = client.status().generation;
+    let local = FakeEndpoint::new(
+        ExecutionHost::Local,
+        CoreStateDetail::Stopped { reason: None },
+    );
+    let stale = client
+        .change_host_observed(local.clone(), true, Some(generation + 1))
+        .await
+        .unwrap_err();
+    assert_eq!(stale.kind, Some(CoreErrorKind::StopUnconfirmed));
+    assert_eq!(client.status().host, ExecutionHost::Service);
+    client
+        .change_host_observed(local, true, Some(generation))
+        .await
+        .unwrap();
+    assert_eq!(client.status().host, ExecutionHost::Local);
+    assert_eq!(service.submits.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn a_degraded_source_cannot_be_replaced_by_another_host_without_proof() {
     let local = FakeEndpoint::new(
         ExecutionHost::Local,

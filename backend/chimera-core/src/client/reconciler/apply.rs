@@ -390,7 +390,7 @@ pub fn checked_mode_effect_can_finish(
 /// No automatic SourceCommitted/Tick replay of a stale pending product.
 impl crate::client::core_lifecycle::CoreLifecycleWorkflow {
     pub(super) async fn retry_pending_product(&self, trigger: Trigger) -> anyhow::Result<bool> {
-        if trigger != Trigger::Retry || self.core.outcome_uncertain() {
+        if trigger != Trigger::Retry || self.outcome_uncertain() {
             return Ok(false);
         }
         let Some(pending) = self.pending_runtime_product_target() else {
@@ -403,7 +403,7 @@ impl crate::client::core_lifecycle::CoreLifecycleWorkflow {
         {
             return Ok(false);
         }
-        if self.core.outcome_uncertain()
+        if self.outcome_uncertain()
             || self.pending_runtime_product_target().as_deref() != Some(&pending)
         {
             return Ok(false);
@@ -457,7 +457,7 @@ pub async fn submit_prepared(
                     cause: cause.clone(),
                 })
             } else if let Some(cause) = error.downcast_ref::<CoreError>() {
-                Some(if lifecycle.core.outcome_uncertain() {
+                Some(if lifecycle.outcome_uncertain() {
                     unknown_outcome(cause.clone())
                 } else {
                     not_submitted_outcome(cause.clone())
@@ -673,7 +673,7 @@ pub async fn apply_checked(
             )
             .await;
         authority.verify(domain, version, &checked_target).await?;
-        if lifecycle.core.outcome_uncertain() {
+        if lifecycle.outcome_uncertain() {
             return Err(OwnershipTransitionPending::waiting(
                 "the Core outcome became uncertain before checked S4 submission",
             )

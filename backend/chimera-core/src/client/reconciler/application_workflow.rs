@@ -385,8 +385,7 @@ impl NativeApplicationWorkflow {
             ApplicationCommandOutcome::RecoverPrevious => {
                 if let Some(id) = super::reestablish::reconciled_native_attempt(
                     self.progress.live.as_ref(),
-                    self.lifecycle.core.outcome_uncertain()
-                        || self.lifecycle.startup_owner_unproven(),
+                    self.lifecycle.outcome_uncertain() || self.lifecycle.startup_owner_unproven(),
                 )? {
                     self.lifecycle.discard_profile_runtime(&id).await;
                     self.progress.live = None;

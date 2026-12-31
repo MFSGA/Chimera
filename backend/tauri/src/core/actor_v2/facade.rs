@@ -469,6 +469,7 @@ impl CoreLifecyclePort for CoreFacade {
     /// Preserve that proof for the router's degraded-source handback rather
     /// than doing a second unproven Service stop. This only selects Local;
     /// committed runtime bytes are applied by the *next* Core mutation.
+    #[cfg(test)]
     async fn select_local_after_confirmed_service_release(&self) -> anyhow::Result<()> {
         use chimera_core::actor_v2::endpoint::ExecutionHost;
 

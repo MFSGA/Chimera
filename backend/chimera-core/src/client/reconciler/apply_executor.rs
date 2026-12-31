@@ -90,12 +90,12 @@ impl CoreLifecycleWorkflow {
         run_type: RunType,
         deferred: bool,
     ) -> Option<anyhow::Result<()>> {
-        if self.core.as_ref().outcome_uncertain() {
+        if self.outcome_uncertain() {
             return None;
         }
         let authority = self.source_authority.as_deref()?;
         let gate = self.checked_gate.get().map(|gate| gate.as_ref())?;
-        let before = self.core.as_ref().status().await.ok()?;
+        let before = self.core_status().await.ok()?;
         if before.run_type != run_type {
             return None;
         }
@@ -187,7 +187,7 @@ impl CoreLifecycleWorkflow {
                 "committed selection or interruption policy advanced during runtime build",
             ));
         }
-        let observed = self.core.as_ref().status().await?;
+        let observed = self.core_status().await?;
         if let Some((service_before, generation_before)) = service_before.as_ref() {
             let (service_after, generation_after) = self.service_evidence().await;
             if generation_after != *generation_before
@@ -217,9 +217,9 @@ impl CoreLifecycleWorkflow {
                 interrupt_connections: candidate.interruption.map(|_| crate::connections::ConnectionScope::All),
             },
         ).await;
-        let final_owner = self.core.as_ref().status().await?;
+        let final_owner = self.core_status().await?;
         let final_receipt = self.active_runtime_receipt().await?;
-        if self.core.as_ref().outcome_uncertain()
+        if self.outcome_uncertain()
             || !same_core_status(&before, &final_owner)
             || !same_active_receipt(receipt.as_ref(), final_receipt.as_ref())
         {

@@ -63,7 +63,7 @@ impl CoreLifecycleWorkflow {
         ) {
             return false;
         }
-        let after = match self.core.status().await {
+        let after = match self.core_status().await {
             Ok(after) => after,
             Err(_) => return false,
         };
@@ -113,7 +113,7 @@ impl CoreLifecycleWorkflow {
             return Ok(false);
         }
 
-        let observed = self.core.status().await.map_err(|error| {
+        let observed = self.core_status().await.map_err(|error| {
             format!("could not recheck the runtime after receipt verification: {error:#}")
         })?;
         if !same_core_status(current, &observed) {
@@ -191,10 +191,10 @@ impl CoreLifecycleWorkflow {
     /// with no accepted Core receipt. This independent proof also protects
     /// other errors that arrived after a concurrent owner transition.
     pub async fn startup_service_refusal_stopped(&self) -> bool {
-        if self.core.outcome_uncertain() {
+        if self.outcome_uncertain() {
             return false;
         }
-        let Ok(before) = self.core.status().await else {
+        let Ok(before) = self.core_status().await else {
             return false;
         };
         if before.run_type != RunType::Service
@@ -206,7 +206,7 @@ impl CoreLifecycleWorkflow {
         if !matches!(self.active_runtime_receipt().await, Ok(None)) {
             return false;
         }
-        let Ok(after) = self.core.status().await else {
+        let Ok(after) = self.core_status().await else {
             return false;
         };
         same_core_status(&before, &after) && matches!(self.active_runtime_receipt().await, Ok(None))

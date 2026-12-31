@@ -231,7 +231,7 @@ impl CoreLifecycleWorkflow {
         operations
             .run(
                 &uncertain,
-                || self.core.outcome_uncertain(),
+                || self.outcome_uncertain(),
                 || host.invalidate_ports(),
                 "checked runtime reconcile",
                 async move {
@@ -411,7 +411,7 @@ impl CoreLifecycleWorkflow {
         ) {
             let on_service = match self.refresh_status().await? {
                 Some(status) => status.host == ExecutionHost::Service,
-                None => self.core.status().await?.run_type == super::status::RunType::Service,
+                None => self.core_status().await?.run_type == super::status::RunType::Service,
             };
             anyhow::ensure!(
                 !on_service,
@@ -629,7 +629,52 @@ impl CoreLifecycleWorkflow {
     }
 
     pub fn outcome_uncertain(&self) -> bool {
-        self.core.outcome_uncertain()
+        let (Some(shared), Some((_, uncertain)), Some(host)) = (
+            &self.shared_core,
+            self.core.local_operations(),
+            &self.runtime_host,
+        ) else {
+            return self.core.outcome_uncertain();
+        };
+        uncertain.load(Ordering::Acquire)
+            || shared
+                .try_lock()
+                .map_or(true, |core| core.pending_action().is_some())
+            || host.outcome_uncertain()
+    }
+
+    /// Observe the selected endpoint through the same actor that executes
+    /// the next command. A missing or transitional state cannot prove Stop.
+    pub(in crate::client) async fn core_status(
+        &self,
+    ) -> anyhow::Result<super::status::CoreStatusSnapshot> {
+        use crate::actor_v2::host_operations::project_service_status;
+        use chimera_ipc::api::status::CoreStateDetail;
+        let Some(status) = self.refresh_status().await? else {
+            #[cfg(any(test, feature = "test-support"))]
+            return self.core.status().await;
+            #[cfg(not(any(test, feature = "test-support")))]
+            anyhow::bail!("Core router is unavailable");
+        };
+        let run_type = match status.host {
+            ExecutionHost::Local => super::status::RunType::Normal,
+            ExecutionHost::Service => super::status::RunType::Service,
+        };
+        let snapshot = status
+            .snapshot
+            .ok_or_else(|| anyhow::anyhow!("Core has not published a status"))?;
+        if !matches!(
+            snapshot.state,
+            Some(CoreStateDetail::Running { .. } | CoreStateDetail::Stopped { .. })
+        ) {
+            return Err(
+                crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
+                    "Core status has not settled",
+                )
+                .into(),
+            );
+        }
+        Ok(project_service_status(snapshot, run_type))
     }
 
     pub fn pending_runtime_product_target(&self) -> Option<String> {
@@ -663,7 +708,7 @@ impl CoreLifecycleWorkflow {
             return;
         }
         #[cfg(any(test, feature = "test-support"))]
-        if let Ok(status) = self.core.status().await {
+        if let Ok(status) = self.core_status().await {
             self.follow_host(if status.run_type == super::status::RunType::Service {
                 ExecutionHost::Service
             } else {
@@ -672,7 +717,7 @@ impl CoreLifecycleWorkflow {
         }
     }
 
-    fn recovery_incomplete(&self) -> bool {
+    pub(super) fn recovery_incomplete(&self) -> bool {
         use crate::actor_v2::EndpointConnectivity;
         self.router.as_ref().is_some_and(|core| {
             matches!(
@@ -775,6 +820,47 @@ impl CoreLifecycleWorkflow {
 
     pub async fn startup_service_command_settled(&self) -> bool {
         self.settle_service_recovery_action().await && self.service.command_settled().await
+    }
+
+    pub(in crate::client) async fn select_local_after_confirmed_service_release(
+        &self,
+        stopped_service: Option<u64>,
+    ) -> anyhow::Result<()> {
+        let (Some(runtime), Some(router), Some((operations, uncertain))) = (
+            self.runtime_host.clone(),
+            self.router.clone(),
+            self.core.local_operations(),
+        ) else {
+            #[cfg(any(test, feature = "test-support"))]
+            return self
+                .core
+                .select_local_after_confirmed_service_release()
+                .await;
+            #[cfg(not(any(test, feature = "test-support")))]
+            anyhow::bail!("Core host missing after Service release");
+        };
+        operations
+            .run(
+                &uncertain,
+                || self.outcome_uncertain(),
+                || {
+                    if let Some(ports) = &self.ports {
+                        ports.invalidate();
+                    }
+                },
+                "confirmed Service release to Local selection",
+                async move {
+                    let target = Arc::new(runtime.local_endpoint());
+                    runtime.begin_execution_transition(ExecutionHost::Local);
+                    router
+                        .change_host_observed(target, true, stopped_service)
+                        .await?;
+                    runtime.select_execution_host(ExecutionHost::Local)
+                },
+            )
+            .await?;
+        self.follow_host(ExecutionHost::Local);
+        Ok(())
     }
 
     pub async fn adopt_ready_service(&self) -> anyhow::Result<()> {

@@ -29,7 +29,7 @@ impl CoreLifecycleWorkflow {
         // The worker must never use a legacy adapter to sidestep a
         // lower-Core uncertain operation. A different command's legacy
         // trigger still keeps its existing compatibility recovery path.
-        if self.core.as_ref().outcome_uncertain() {
+        if self.outcome_uncertain() {
             return Ok(CommittedRound::Settled(Err(
                 crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
                     "the Core submit outcome is unknown; recover its owner before another Apply",
@@ -57,7 +57,7 @@ impl CoreLifecycleWorkflow {
         // At most one stop/replan is allowed in this CoreLifecycle command.
         let mut stopped_for_replacement = false;
         for _ in 0..2 {
-            let observed = match self.core.as_ref().status().await {
+            let observed = match self.core_status().await {
                 Ok(observed) => observed,
                 Err(_) if !canonical_session && !stopped_for_replacement => {
                     return Ok(CommittedRound::LegacyRecovery);
@@ -126,9 +126,9 @@ impl CoreLifecycleWorkflow {
             // Both selected Core and Service ownership must form one coherent
             // S2/S3 Facts frame. Async probes can cross a daemon restart even if
             // they return two individually valid Ready snapshots.
-            let resampled_core = self.core.as_ref().status().await.ok();
+            let resampled_core = self.core_status().await.ok();
             let (resampled_service, resampled_generation) = self.service_evidence().await;
-            let final_core = self.core.as_ref().status().await.ok();
+            let final_core = self.core_status().await.ok();
             let coherent = resampled_core.as_ref().is_some_and(|current| {
                 stable_owner_facts(
                     &observed,
@@ -239,7 +239,7 @@ impl CoreLifecycleWorkflow {
                     if self.startup_target_identity().await? != target {
                         return Err(CommittedTargetAdvanced.into());
                     }
-                    if self.core.as_ref().outcome_uncertain() {
+                    if self.outcome_uncertain() {
                         return Ok(CommittedRound::Settled(Err(
                         crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
                             "the Core result became uncertain after S4 admission",
@@ -256,7 +256,7 @@ impl CoreLifecycleWorkflow {
                     if self.startup_target_identity().await? != target {
                         return Err(CommittedTargetAdvanced.into());
                     }
-                    if self.core.as_ref().outcome_uncertain() {
+                    if self.outcome_uncertain() {
                         return Ok(CommittedRound::Settled(Err(
                         crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
                             "the Core outcome became uncertain after convergence planning",
@@ -307,7 +307,7 @@ impl CoreLifecycleWorkflow {
                         )
                         .await;
                     if let Err(error) = stopped {
-                        if startup_service.is_some() && !self.core.as_ref().outcome_uncertain() {
+                        if startup_service.is_some() && !self.outcome_uncertain() {
                             return Err(crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
                             format!("Service S3 did not establish a stable terminal: {error:#}"),
                         ).into());

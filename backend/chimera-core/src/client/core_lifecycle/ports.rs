@@ -638,6 +638,7 @@ pub trait CoreLifecyclePort: Send + Sync {
     /// released may select Local with `source_released=true`. This must not
     /// submit any runtime bytes; the subsequent PreparedRuntime submission
     /// remains a separate single-owner Core operation.
+    #[cfg(any(test, feature = "test-support"))]
     async fn select_local_after_confirmed_service_release(&self) -> anyhow::Result<()> {
         anyhow::bail!(
             "this lifecycle adapter cannot select Local after a confirmed Service release"

@@ -34,7 +34,7 @@ impl CoreLifecycleWorkflow {
         &self,
         current: &CoreStatusSnapshot,
     ) -> Result<(), StartupOwnerFailure> {
-        let before_stop = self.core.status().await.map_err(|error| {
+        let before_stop = self.core_status().await.map_err(|error| {
             StartupOwnerFailure::WaitingDependency(format!(
                 "could not refresh the Local Core owner: {error:#}"
             ))
@@ -47,16 +47,16 @@ impl CoreLifecycleWorkflow {
             ));
         }
         let stop_result = self.retire_unreceipted().await;
-        if self.core.outcome_uncertain() {
+        if self.outcome_uncertain() {
             return Err(StartupOwnerFailure::RecoveryRequired(
                 "the Local Core stop outcome is uncertain".into(),
             ));
         }
-        let stopped = match self.core.status().await {
+        let stopped = match self.core_status().await {
             Ok(stopped) => stopped,
             Err(error) => {
                 return Err(match stop_result {
-                    Err(stop_error) => stop_rejected(stop_error, self.core.outcome_uncertain()),
+                    Err(stop_error) => stop_rejected(stop_error, self.outcome_uncertain()),
                     Ok(()) => StartupOwnerFailure::WaitingDependency(format!(
                         "could not confirm the Local Core stop: {error:#}"
                     )),
@@ -70,11 +70,11 @@ impl CoreLifecycleWorkflow {
             if let Err(error) = stop_result
                 && !startup_stop_error_is_idempotent(&error)
             {
-                return Err(stop_rejected(error, self.core.outcome_uncertain()));
+                return Err(stop_rejected(error, self.outcome_uncertain()));
             }
         } else {
             if let Err(error) = stop_result {
-                return Err(stop_rejected(error, self.core.outcome_uncertain()));
+                return Err(stop_rejected(error, self.outcome_uncertain()));
             }
             return Err(StartupOwnerFailure::WaitingDependency(format!(
                 "the Local Core did not publish a confirmed stopped state: {stopped:?}"
@@ -110,8 +110,7 @@ impl CoreLifecycleWorkflow {
             ));
         }
         let confirmed = self
-            .core
-            .status()
+            .core_status()
             .await
             .map_err(|error| format!("could not recheck the stopped Local Core: {error:#}"))?;
         if !same_core_status(stopped, &confirmed)
@@ -140,7 +139,7 @@ impl CoreLifecycleWorkflow {
         self.core
             .recover_service_quarantine()
             .await
-            .map_err(|error| stop_rejected(error, self.core.outcome_uncertain()))?;
+            .map_err(|error| stop_rejected(error, self.outcome_uncertain()))?;
 
         let (service, fresh_generation) = self.service_evidence().await;
         if fresh_generation != previous_generation || !service.proves_runtime_owner() {
@@ -180,7 +179,7 @@ impl CoreLifecycleWorkflow {
             ))
         })?;
         let stop_result = self.core.retire_service_core(expected_owner).await;
-        if self.core.outcome_uncertain() {
+        if self.outcome_uncertain() {
             return Err(StartupOwnerFailure::RecoveryRequired(
                 "the Service Core stop outcome is uncertain".into(),
             ));
@@ -202,20 +201,20 @@ impl CoreLifecycleWorkflow {
             if let Err(error) = stop_result
                 && !startup_stop_error_is_idempotent(&error)
             {
-                return Err(stop_rejected(error, self.core.outcome_uncertain()));
+                return Err(stop_rejected(error, self.outcome_uncertain()));
             }
             return Ok(after_stop);
         }
         if matches!(&after_stop, ServiceEvidence::Unreadable { .. }) {
             if let Err(error) = stop_result {
-                return Err(stop_rejected(error, self.core.outcome_uncertain()));
+                return Err(stop_rejected(error, self.outcome_uncertain()));
             }
             return Err(StartupOwnerFailure::WaitingDependency(format!(
                 "the Service Core stop could not be confirmed by a fresh probe: {after_stop:?}"
             )));
         }
         if let Err(error) = stop_result {
-            return Err(stop_rejected(error, self.core.outcome_uncertain()));
+            return Err(stop_rejected(error, self.outcome_uncertain()));
         }
         Err(StartupOwnerFailure::WaitingDependency(format!(
             "the Service Core stop was accepted but a fresh probe did not confirm release: {after_stop:?}"
@@ -241,7 +240,7 @@ impl CoreLifecycleWorkflow {
         if self.startup_target_identity().await? != target {
             return Err(CommittedTargetAdvanced.into());
         }
-        let before = self.core.status().await?;
+        let before = self.core_status().await?;
         if !same_core_status(observed, &before) || !matches!(before.state, CoreState::Running) {
             return Err(OwnershipTransitionPending::waiting(
                 "the selected Core changed before its S3 stop could begin",
@@ -264,7 +263,7 @@ impl CoreLifecycleWorkflow {
             )
             .into());
         }
-        if self.core.outcome_uncertain() {
+        if self.outcome_uncertain() {
             return Err(OwnershipTransitionPending::waiting(
                 "the Core outcome became uncertain before S3 Stop",
             )
@@ -274,9 +273,9 @@ impl CoreLifecycleWorkflow {
             let (fresh, fresh_generation) = self.service_evidence().await;
             if &fresh != expected
                 || fresh_generation != generation
-                || !same_core_status(&before, &self.core.status().await?)
+                || !same_core_status(&before, &self.core_status().await?)
                 || self.startup_target_identity().await? != target
-                || self.core.outcome_uncertain()
+                || self.outcome_uncertain()
             {
                 return Err(OwnershipTransitionPending::waiting(
                     "the Service owner changed before its conditional S3 retirement",
@@ -310,10 +309,10 @@ impl CoreLifecycleWorkflow {
         } else {
             self.retire_unreceipted().await
         };
-        if self.core.outcome_uncertain() {
+        if self.outcome_uncertain() {
             anyhow::bail!("S3 Core stop outcome is uncertain; do not apply a second runtime");
         }
-        let stopped = self.core.status().await?;
+        let stopped = self.core_status().await?;
         if !confirmed_planned_stop(&before, &stopped) {
             // A failed Stop RPC retains its actual error; a successful reply
             // without a stopped observation is a dependency wait.
@@ -332,7 +331,7 @@ impl CoreLifecycleWorkflow {
         {
             return Err(error);
         }
-        let confirmed = self.core.status().await?;
+        let confirmed = self.core_status().await?;
         if !same_core_status(&stopped, &confirmed) {
             return Err(OwnershipTransitionPending::waiting(
                 "the selected Core changed while confirming its S3 stop",
@@ -361,7 +360,7 @@ impl CoreLifecycleWorkflow {
                     .retire_service_core(expected_owner)
                     .await
                     .map_err(|error| format!("conditional Service Core stop failed: {error:#}"))?;
-                if self.core.outcome_uncertain() {
+                if self.outcome_uncertain() {
                     return Err("the Service Core stop outcome is uncertain".into());
                 }
                 let (after_stop, _) = self.service_evidence().await;

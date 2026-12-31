@@ -20,7 +20,7 @@ impl CoreLifecycleWorkflow {
         trigger: Trigger,
     ) -> anyhow::Result<RunType> {
         if self.canonical_convergence_session() && uses_committed_convergence(trigger, true) {
-            let observed = self.core.as_ref().status().await.map_err(|error| {
+            let observed = self.core_status().await.map_err(|error| {
                 OwnershipTransitionPending::waiting(format!(
                     "cannot observe selected owner: {error:#}"
                 ))
@@ -253,7 +253,7 @@ impl CoreLifecycleWorkflow {
             // Deferred retries never revive an intentionally stopped owner.
             // The mailbox has already admitted Running intent; re-observe the
             // actual host here before planning a retry.
-            let status = self.core.as_ref().status().await?;
+            let status = self.core_status().await?;
             if !matches!(status.state, chimera_ipc::api::status::CoreState::Running) {
                 return Err(OwnershipTransitionPending::waiting(
                     "deferred Profile retry awaits a running Core",
@@ -315,8 +315,7 @@ impl CoreLifecycleWorkflow {
         // Service submission. Unknown and Waiting outcomes cannot prove
         // the Service owner stopped safely and must retain the original
         // reason for the single Actor to retry or recover.
-        if !super::attempt::permits_local_fallback(&refusal, self.core.as_ref().outcome_uncertain())
-        {
+        if !super::attempt::permits_local_fallback(&refusal, self.outcome_uncertain()) {
             return Err(refusal);
         }
         if !self.startup_service_refusal_stopped().await {

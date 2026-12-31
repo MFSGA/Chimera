@@ -96,7 +96,7 @@ impl CoreLifecycleWorkflow {
             let (target, inputs) = self
                 .capture_target(self.application.snapshot().state, clash)
                 .await?;
-            if !same_core_status(observed, &self.core.as_ref().status().await?) {
+            if !same_core_status(observed, &self.core_status().await?) {
                 return Err(
                     crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
                         "the S2-proven owner changed before startup convergence",
@@ -205,7 +205,7 @@ impl CoreLifecycleWorkflow {
             && self.ports.is_some()
         {
             anyhow::ensure!(
-                !self.core.outcome_uncertain(),
+                !self.outcome_uncertain(),
                 "Service-to-Local handback cannot begin while the Core outcome is uncertain"
             );
             // A newer committed source may have reversed the preferred host
@@ -222,8 +222,7 @@ impl CoreLifecycleWorkflow {
             // that the rejected Service Core was released. Preserve this
             // evidence when selecting Local; do not submit via the router's
             // old combined host-handoff + inline-build path.
-            self.core
-                .select_local_after_confirmed_service_release()
+            self.select_local_after_confirmed_service_release(None)
                 .await?;
             self.progress
                 .lock()

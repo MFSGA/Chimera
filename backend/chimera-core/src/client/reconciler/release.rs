@@ -341,7 +341,7 @@ pub async fn service_release_observation(
     if state.application.snapshot().state.enable_service_mode {
         return ReleaseObservation::Cleared;
     }
-    let Ok(core) = state.core.status().await else {
+    let Ok(core) = state.core_status().await else {
         return ReleaseObservation::Unproven;
     };
     let verified_local =

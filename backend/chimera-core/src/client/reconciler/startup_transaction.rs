@@ -34,7 +34,7 @@ impl WorkflowProgress {
             &mut self.deferred,
             || lifecycle.startup_target_identity(),
             || lifecycle.unresolved_startup_target_identity(),
-            || lifecycle.core.outcome_uncertain(),
+            || lifecycle.outcome_uncertain(),
             report,
             automatic,
             cause,
@@ -195,7 +195,7 @@ impl WorkflowProgress {
         let error = result
             .as_ref()
             .expect_err("failed reconciliation has an error");
-        let outcome = if lifecycle.core.outcome_uncertain() {
+        let outcome = if lifecycle.outcome_uncertain() {
             StartupOutcome::RecoveryRequired {
                 reason: format!("runtime target reconciliation is uncertain: {error:#}"),
             }

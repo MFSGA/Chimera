@@ -1143,3 +1143,15 @@ status observations must not invalidate newly published bindings.
 No daemon install or host changes during verification. Four focused core tests
 passed for budget, generation, preparation and handoff. Static review found no
 blockers. Revert this commit to restore the desktop handoff route.
+
+### Confirmed Service release and Core status (L2)
+
+Map ref 14b32ed5 client/core_lifecycle and actor_v2 to the same Core paths.
+Use the shared router for lifecycle status, including rollback. Reject uncertain
+status. Retain a generation fence on confirmed daemon shutdown because the
+desktop Service command can finish before the router receives disconnection.
+Retire that binding without a second stop. Re-adopt after degraded restart.
+Remove this extra proof when daemon and router acknowledgements are atomic.
+No IPC or host changes. The confirmed_daemon_stop core test and eight isolated
+desktop lifecycle tests passed. Static review cleared both handoff findings.
+Revert this batch together to restore the previous status path.
