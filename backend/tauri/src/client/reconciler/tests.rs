@@ -13693,7 +13693,9 @@ async fn core_binary_workflow_copies_through_upstream_os_installer_without_eleva
     assert_eq!(std::fs::read(destination).unwrap(), b"new-mihomo-binary");
     assert_eq!(
         events.lock().unwrap().as_slice(),
-        ["restarting", "rebuild", "finished"]
+        // The selected core was stopped. A pending start can now converge,
+        // but the installer did not interrupt a running instance.
+        ["rebuild", "finished"]
     );
 }
 
