@@ -489,6 +489,31 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
             .await
     }
 
+    async fn cache_unsettled_report(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+        reason: String,
+        timeout: Option<Duration>,
+    ) -> anyhow::Result<StartupReport> {
+        // The worker records the failure and returns it as the inner result.
+        // Transport failures still propagate without claiming a cached report.
+        let result = self
+            .request(
+                chimera_core_manager::OperationId::generate(),
+                Command::CacheStartupUnsettled {
+                    operation_id,
+                    reason,
+                },
+                timeout,
+            )
+            .await?;
+        self.cached_startup_report().await?.ok_or_else(|| {
+            result
+                .err()
+                .unwrap_or_else(|| anyhow::anyhow!("startup failure report was not cached"))
+        })
+    }
+
     pub(super) async fn startup_as(
         &self,
         id: chimera_core_manager::OperationId,
@@ -502,20 +527,10 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
             Ok(transition) => transition,
             Err(error) => {
                 let reason = format!("could not acquire the Service transition lease: {error:#}");
-                self.call_with_timeout(
-                    chimera_core_manager::OperationId::generate(),
-                    Command::CacheStartupUnsettled {
-                        operation_id,
-                        reason,
-                    },
-                    timeout,
-                )
-                .await?;
                 return self
-                    .cached_startup_report()
-                    .await?
-                    .map(completed_from_startup_report)
-                    .ok_or_else(|| anyhow::anyhow!("startup failure report was not cached"));
+                    .cache_unsettled_report(operation_id, reason, timeout)
+                    .await
+                    .map(completed_from_startup_report);
             }
         };
         if let Some(report) = self.cached_startup_report().await? {
@@ -539,18 +554,8 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
                     .err()
                     .map(ToString::to_string)
                     .unwrap_or_else(|| "startup lifecycle completed without a report".into());
-                self.call_with_timeout(
-                    chimera_core_manager::OperationId::generate(),
-                    Command::CacheStartupUnsettled {
-                        operation_id,
-                        reason,
-                    },
-                    Some(CALL_WAIT),
-                )
-                .await?;
-                self.cached_startup_report()
+                self.cache_unsettled_report(operation_id, reason, Some(CALL_WAIT))
                     .await?
-                    .ok_or_else(|| anyhow::anyhow!("startup failure report was not cached"))?
             }
         };
         Ok(CompletedLifecycleOperation { result, report })

@@ -1794,3 +1794,8 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - 隔离用例 `startup_holds_service_transition_before_entering_lifecycle_actor` 在启动探测期间排队启动服务，放行探测后收到 `startup lifecycle completed without a report`。原查询只从可用的 workflow 读取，后续任务取走 workflow 后会返回空值。
 - 在 Actor 接受完成消息时保留同一份不可变报告，保持首次启动的操作 ID。运行 `cargo test --offline --locked -p chimera --lib -- startup_holds_service startup_reconcile service_update service_uninstall checked_apply startup_recovery binary_replacement`，16 项通过。夹具验证并发顺序和报告，未操作真实服务。
+
+### 2026-12-31 · Service 租约失败也要取回启动报告
+
+- 隔离测试 `startup_lease_failure_caches_an_unsettled_report_and_is_idempotent` 首次调用提前返回租约错误。缓存命令记录 Unsettled 后返回业务失败，调用方展开了两层结果，跳过读取报告。
+- 两个缓存入口都先检查邮箱通信结果，再取回原报告。报告缺失时保留业务错误。原测试复跑通过，验证两次调用共享操作 ID、失败状态和一次租约申请。未操作系统服务。
