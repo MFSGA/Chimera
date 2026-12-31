@@ -112,13 +112,13 @@ impl CoreLifecycleWorkflow {
                 .expect("checked gate admitted this commit");
             gate.committed_with_receipt(
                 chimera_contracts::mutation::ConfigDomain::Application,
-                crate::state::Version::new(committed_version),
+                committed_version,
                 checked_request.expect("admitted checked Application has a receipt"),
             );
             // Do not run the legacy inline reconcile on this same version.
             return Ok(ApplicationPatchCommit::Settled(ApplicationPatchResult {
                 degradations: Vec::new(),
-                notified_version: Some(committed_version),
+                notified_version: Some(*committed_version),
             }));
         }
 
@@ -131,11 +131,11 @@ impl CoreLifecycleWorkflow {
                 .expect("canonical session has CandidateCheck")
                 .committed_for_reconcile(
                     chimera_contracts::mutation::ConfigDomain::Application,
-                    crate::state::Version::new(committed_version),
+                    committed_version,
                 );
             return Ok(ApplicationPatchCommit::Settled(ApplicationPatchResult {
                 degradations: Vec::new(),
-                notified_version: Some(committed_version),
+                notified_version: Some(*committed_version),
             }));
         }
 
@@ -152,7 +152,7 @@ impl CoreLifecycleWorkflow {
             }));
         }
         Ok(ApplicationPatchCommit::LegacyFixture {
-            committed_version,
+            committed_version: *committed_version,
             expected_sources: expected_sources.expect("legacy fixture source fence was captured"),
             candidate,
         })

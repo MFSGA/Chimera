@@ -86,7 +86,7 @@ impl State {
             CommitReceipt {
                 operation_id: snapshot.operation_id.map(|id| id.to_string()),
                 domain: "application".into(),
-                source_version: snapshot.version,
+                source_version: *snapshot.version,
                 runtime: RuntimeCommitStatus::Unchanged,
             },
             None,

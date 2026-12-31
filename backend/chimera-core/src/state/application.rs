@@ -19,8 +19,9 @@ use super::{
 #[derive(Debug, Clone)]
 pub struct ApplicationSnapshot {
     pub state: ChimeraAppConfig,
-    pub version: u64,
-    /// Whether the committed document changes inputs consumed by the runtime.
+    /// The engine version published before this owner answered.
+    pub version: chimera_state_engine::Version,
+    /// Whether this commit changed an input consumed by the runtime.
     pub reaches_runtime: bool,
     pub operation_id: Option<OperationId>,
 }
@@ -30,10 +31,10 @@ impl ApplicationSnapshot {
         versioned: &chimera_state_engine::VersionedState<ChimeraAppConfig>,
     ) -> Self {
         Self {
-            state: versioned.state.clone(),
-            version: *versioned.version.as_ref(),
             reaches_runtime: false,
             operation_id: None,
+            state: versioned.state.clone(),
+            version: versioned.version,
         }
     }
 }
@@ -61,7 +62,7 @@ pub struct ApplicationActorState {
 pub enum ApplicationActorMessage {
     CommitNative {
         attribution: crate::state::mutation::ports::Attribution,
-        expected_version: u64,
+        expected_version: chimera_state_engine::Version,
         prepared: PreparedTypedReplace<ChimeraAppConfig>,
         receipt: Option<CheckedReceipt>,
         requested: Vec<crate::client::effects::plan::EffectKind>,
@@ -81,7 +82,7 @@ pub enum ApplicationActorMessage {
         reply: RpcReplyPort<anyhow::Result<PreparedTypedReplace<ChimeraAppConfig>>>,
     },
     ReplacePreparedIfVersion {
-        expected_version: u64,
+        expected_version: chimera_state_engine::Version,
         prepared: PreparedTypedReplace<ChimeraAppConfig>,
         reply: RpcReplyPort<anyhow::Result<ConditionalReplaceResult<ApplicationSnapshot>>>,
     },
@@ -184,7 +185,7 @@ impl ApplicationActor {
     async fn commit_native(
         state: &mut ApplicationActorState,
         attribution: crate::state::mutation::ports::Attribution,
-        expected_version: u64,
+        expected_version: chimera_state_engine::Version,
         prepared: PreparedTypedReplace<ChimeraAppConfig>,
         receipt: Option<CheckedReceipt>,
         requested: Vec<crate::client::effects::plan::EffectKind>,
@@ -195,10 +196,10 @@ impl ApplicationActor {
             "application owner is shutting down"
         );
         let current = state.manager.snapshot_handle().load();
-        if *current.version.as_ref() != expected_version {
+        if current.version != expected_version {
             let error = crate::state::config_error::ConfigError::VersionConflict {
                 domain: ConfigDomain::Application,
-                expected: expected_version,
+                expected: *expected_version,
                 actual: *current.version.as_ref(),
                 candidate_snapshot_id: None,
             };
@@ -224,16 +225,13 @@ impl ApplicationActor {
                 let mut snapshot = Self::snapshot(state);
                 state
                     .mutations
-                    .committed(attribution, settings, snapshot.version);
+                    .committed(attribution, settings, *snapshot.version);
                 snapshot.reaches_runtime = reaches_runtime || receipt.is_some();
                 snapshot.operation_id = snapshot.reaches_runtime.then(OperationId::generate);
                 if let Some(receipt) = receipt {
-                    receipt.committed(crate::state::Version::new(snapshot.version));
+                    receipt.committed(snapshot.version);
                 } else {
-                    gate.source_only_committed(
-                        ConfigDomain::Application,
-                        crate::state::Version::new(snapshot.version),
-                    );
+                    gate.source_only_committed(ConfigDomain::Application, snapshot.version);
                 }
                 state
                     .mutations
@@ -247,7 +245,7 @@ impl ApplicationActor {
                     Ok(ReplaceIfVersionResult::Conflict { actual_version }) => {
                         crate::state::config_error::ConfigError::VersionConflict {
                             domain: ConfigDomain::Application,
-                            expected: expected_version,
+                            expected: *expected_version,
                             actual: *actual_version.as_ref(),
                             candidate_snapshot_id: None,
                         }
@@ -265,7 +263,7 @@ impl ApplicationActor {
 
     async fn replace_prepared_if_version(
         state: &mut ApplicationActorState,
-        expected_version: u64,
+        expected_version: chimera_state_engine::Version,
         prepared: PreparedTypedReplace<ChimeraAppConfig>,
     ) -> anyhow::Result<ConditionalReplaceResult<ApplicationSnapshot>> {
         let (next, mirror) = prepared.into_parts();
@@ -275,7 +273,7 @@ impl ApplicationActor {
         drop(current);
         match state
             .manager
-            .replace_if_version(Version::new(expected_version), next)
+            .replace_if_version(expected_version, next)
             .await
             .context("failed to conditionally persist application config")?
         {
@@ -510,7 +508,7 @@ mod tests {
 
         let policy = disabled_home_policy();
         let committed = patch_network_policy(&actor, policy.clone()).await.unwrap();
-        assert!(committed.version > before.version);
+        assert!(*committed.version > *before.version);
         assert!(!committed.reaches_runtime);
         assert!(!committed.state.network_automation.enabled);
         changes.changed().await.unwrap();
@@ -604,7 +602,7 @@ mod tests {
         let conflict = actor
             .call(
                 |reply| ApplicationActorMessage::ReplacePreparedIfVersion {
-                    expected_version: original.version + 1,
+                    expected_version: original.version.next(),
                     prepared,
                     reply,
                 },
@@ -680,7 +678,7 @@ mod tests {
         };
         assert!(!ui.reaches_runtime);
         assert!(ui.operation_id.is_none());
-        assert!(ui.version > before.version);
+        assert!(*ui.version > *before.version);
 
         let mut runtime_patch = ChimeraAppConfig::new_empty_patch();
         runtime_patch.enable_builtin_enhanced = Some(!ui.state.enable_builtin_enhanced);
@@ -700,7 +698,7 @@ mod tests {
         };
         assert!(runtime.reaches_runtime);
         assert!(runtime.operation_id.is_some());
-        assert!(runtime.version > ui.version);
+        assert!(*runtime.version > *ui.version);
         let persisted: ChimeraAppConfig = serde_yaml_ng::from_slice(
             &std::fs::read(dir.path().join("config/application.yaml")).unwrap(),
         )

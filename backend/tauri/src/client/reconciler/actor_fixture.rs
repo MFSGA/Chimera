@@ -1308,9 +1308,11 @@ impl RuntimeReconcilerClient {
         request: Option<String>,
     ) {
         match self.0.as_ref() {
-            ClientInner::Actor(client) => {
-                client.checked_source_committed_inner(domain, version, request)
-            }
+            ClientInner::Actor(client) => client.checked_source_committed_inner(
+                domain,
+                chimera_state_engine::Version::new(version),
+                request,
+            ),
             #[cfg(test)]
             ClientInner::Direct { .. } => {}
         }
@@ -1323,9 +1325,11 @@ impl RuntimeReconcilerClient {
         reconcile_requested: bool,
     ) {
         match self.0.as_ref() {
-            ClientInner::Actor(client) => {
-                client.source_committed(domain, version, reconcile_requested)
-            }
+            ClientInner::Actor(client) => client.source_committed(
+                domain,
+                chimera_state_engine::Version::new(version),
+                reconcile_requested,
+            ),
             #[cfg(test)]
             ClientInner::Direct { .. } => {}
         }

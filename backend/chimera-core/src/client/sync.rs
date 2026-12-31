@@ -133,7 +133,7 @@ impl PortableStatePort for OwnerStatePort {
         let snapshot: ApplicationSnapshot = self.application.snapshot();
         Ok(CommittedDocument {
             state: snapshot.state,
-            version: Version::new(snapshot.version),
+            version: snapshot.version,
         })
     }
 
@@ -141,7 +141,7 @@ impl PortableStatePort for OwnerStatePort {
         let snapshot = self.clash.snapshot();
         Ok(CommittedDocument {
             state: snapshot.state,
-            version: Version::new(snapshot.version),
+            version: snapshot.version,
         })
     }
 
@@ -186,7 +186,7 @@ impl PortableStatePort for OwnerStatePort {
         merged: &PortableDocument,
     ) -> Result<ApplyOutcome, ApplyError> {
         let current = self.application.snapshot();
-        if current.version != *expected.as_ref() {
+        if current.version != expected {
             return Ok(ApplyOutcome::VersionConflict);
         }
         let next =
@@ -212,7 +212,7 @@ impl PortableStatePort for OwnerStatePort {
         merged: &PortableDocument,
     ) -> Result<ApplyOutcome, ApplyError> {
         let current = self.clash.snapshot();
-        if current.version != *expected.as_ref() {
+        if current.version != expected {
             return Ok(ApplyOutcome::VersionConflict);
         }
         let next = chimera_config::sync::apply_clash(&current.state, merged).map_err(|error| {

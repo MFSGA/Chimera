@@ -42,7 +42,7 @@ impl CoreLifecycleWorkflow {
         prepared: PreparedRuntime,
         core_spec: chimera_core_manager::CoreSpec,
         domain: crate::client::reconciler::committed::SourceDomain,
-        version: u64,
+        version: chimera_state_engine::Version,
         authority: Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>,
         interrupt_mode: bool,
     ) -> anyhow::Result<()> {

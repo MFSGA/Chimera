@@ -2141,7 +2141,7 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(result["commits"][0]["domain"], "clash");
         let after = client.inner.clash_config.snapshot();
-        assert!(after.version > before_mode.version);
+        assert!(*after.version > *before_mode.version);
         let mut expected = before_overrides;
         expected["mode"] = serde_json::json!(mode);
         assert_eq!(

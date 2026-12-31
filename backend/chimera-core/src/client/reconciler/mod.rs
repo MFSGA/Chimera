@@ -359,7 +359,7 @@ impl RuntimeReconcilerClient {
     pub fn source_committed(
         &self,
         domain: committed::SourceDomain,
-        version: u64,
+        version: chimera_state_engine::Version,
         reconcile_requested: bool,
     ) {
         #[cfg(not(any(test, feature = "test-support")))]
@@ -369,6 +369,8 @@ impl RuntimeReconcilerClient {
             return;
         };
 
+        #[cfg(feature = "test-support")]
+        let version = *version;
         owner.source_committed(domain, version, reconcile_requested)
     }
 

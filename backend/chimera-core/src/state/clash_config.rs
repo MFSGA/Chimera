@@ -20,8 +20,9 @@ use super::{
 #[derive(Debug, Clone)]
 pub struct ClashConfigSnapshot {
     pub state: ClashConfig,
-    pub version: u64,
-    /// Whether this durable source commit changes the runtime target.
+    /// The engine version published before this owner answered.
+    pub version: chimera_state_engine::Version,
+    /// Whether this commit changed an input consumed by the runtime.
     pub reaches_runtime: bool,
     pub operation_id: Option<OperationId>,
 }
@@ -29,10 +30,10 @@ pub struct ClashConfigSnapshot {
 impl ClashConfigSnapshot {
     pub fn from_versioned(versioned: &chimera_state_engine::VersionedState<ClashConfig>) -> Self {
         Self {
-            state: versioned.state.clone(),
-            version: *versioned.version.as_ref(),
             reaches_runtime: false,
             operation_id: None,
+            state: versioned.state.clone(),
+            version: versioned.version,
         }
     }
 }
@@ -56,7 +57,7 @@ pub struct ClashConfigActorState {
 pub enum ClashConfigActorMessage {
     CommitNative {
         attribution: crate::state::mutation::ports::Attribution,
-        expected_version: u64,
+        expected_version: chimera_state_engine::Version,
         prepared: PreparedTypedReplace<ClashConfig>,
         receipt: Option<CheckedReceipt>,
         requested: Vec<crate::client::effects::plan::EffectKind>,
@@ -76,7 +77,7 @@ pub enum ClashConfigActorMessage {
         reply: RpcReplyPort<anyhow::Result<PreparedTypedReplace<ClashConfig>>>,
     },
     ReplacePreparedIfVersion {
-        expected_version: u64,
+        expected_version: chimera_state_engine::Version,
         prepared: PreparedTypedReplace<ClashConfig>,
         reply: RpcReplyPort<anyhow::Result<ConditionalReplaceResult<ClashConfigSnapshot>>>,
     },
@@ -136,7 +137,7 @@ impl ClashConfigActor {
     async fn commit_native(
         state: &mut ClashConfigActorState,
         attribution: crate::state::mutation::ports::Attribution,
-        expected_version: u64,
+        expected_version: chimera_state_engine::Version,
         prepared: PreparedTypedReplace<ClashConfig>,
         receipt: Option<CheckedReceipt>,
         _requested: Vec<crate::client::effects::plan::EffectKind>,
@@ -147,10 +148,10 @@ impl ClashConfigActor {
             "clash_config owner is shutting down"
         );
         let current = state.manager.snapshot_handle().load();
-        if *current.version.as_ref() != expected_version {
+        if current.version != expected_version {
             let error = crate::state::config_error::ConfigError::VersionConflict {
                 domain: ConfigDomain::Clash,
-                expected: expected_version,
+                expected: *expected_version,
                 actual: *current.version.as_ref(),
                 candidate_snapshot_id: None,
             };
@@ -176,16 +177,13 @@ impl ClashConfigActor {
                 let mut snapshot = Self::snapshot(state);
                 state
                     .mutations
-                    .committed(attribution, settings, snapshot.version);
+                    .committed(attribution, settings, *snapshot.version);
                 snapshot.reaches_runtime = reaches_runtime || receipt.is_some();
                 snapshot.operation_id = snapshot.reaches_runtime.then(OperationId::generate);
                 if let Some(receipt) = receipt {
-                    receipt.committed(crate::state::Version::new(snapshot.version));
+                    receipt.committed(snapshot.version);
                 } else {
-                    gate.source_only_committed(
-                        ConfigDomain::Clash,
-                        crate::state::Version::new(snapshot.version),
-                    );
+                    gate.source_only_committed(ConfigDomain::Clash, snapshot.version);
                 }
                 state
                     .mutations
@@ -199,7 +197,7 @@ impl ClashConfigActor {
                     Ok(ReplaceIfVersionResult::Conflict { actual_version }) => {
                         crate::state::config_error::ConfigError::VersionConflict {
                             domain: ConfigDomain::Clash,
-                            expected: expected_version,
+                            expected: *expected_version,
                             actual: *actual_version.as_ref(),
                             candidate_snapshot_id: None,
                         }
@@ -217,7 +215,7 @@ impl ClashConfigActor {
 
     async fn replace_prepared_if_version(
         state: &mut ClashConfigActorState,
-        expected_version: u64,
+        expected_version: chimera_state_engine::Version,
         prepared: PreparedTypedReplace<ClashConfig>,
     ) -> anyhow::Result<ConditionalReplaceResult<ClashConfigSnapshot>> {
         let (next, mirror) = prepared.into_parts();
@@ -226,7 +224,7 @@ impl ClashConfigActor {
         drop(current);
         match state
             .manager
-            .replace_if_version(Version::new(expected_version), next)
+            .replace_if_version(expected_version, next)
             .await
             .context("failed to conditionally persist clash config")?
         {
@@ -417,7 +415,7 @@ mod tests {
         };
         assert!(!ui.reaches_runtime);
         assert!(ui.operation_id.is_none());
-        assert!(ui.version > before.version);
+        assert!(*ui.version > *before.version);
 
         let mut runtime_patch = ClashConfig::new_empty_patch();
         runtime_patch.enable_tun_mode = Some(!ui.state.enable_tun_mode);
@@ -437,7 +435,7 @@ mod tests {
         };
         assert!(runtime.reaches_runtime);
         assert!(runtime.operation_id.is_some());
-        assert!(runtime.version > ui.version);
+        assert!(*runtime.version > *ui.version);
         let persisted: ClashConfig = serde_yaml_ng::from_slice(
             &std::fs::read(dir.path().join("clash-config.yaml")).unwrap(),
         )

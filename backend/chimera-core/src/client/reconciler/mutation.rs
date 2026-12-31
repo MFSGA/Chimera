@@ -1,7 +1,8 @@
 //! Application outcomes and recent reconcile rounds.
 use std::sync::Arc;
 
-use chimera_contracts::runtime_error::RuntimeError;
+use chimera_core_manager::OperationId;
+use chimera_runtime_values::runtime_error::RuntimeError;
 
 use crate::client::runtime::RuntimeSnapshot;
 
@@ -28,27 +29,21 @@ pub enum ApplyOutcome {
 /// A completed round, independent of source commit identities.
 #[derive(Debug, Clone)]
 pub struct RoundRecord {
-    pub operation_id: chimera_core_manager::OperationId,
+    pub operation_id: OperationId,
     pub trigger: String,
     pub conclusion: String,
     pub cause: Option<Arc<RuntimeError>>,
 }
 
 impl RoundRecord {
-    pub fn new(
-        operation_id: chimera_core_manager::OperationId,
-        trigger: &str,
-        conclusion: &super::plan::Conclusion,
-    ) -> Self {
+    pub fn new(operation_id: OperationId, trigger: &str, conclusion: &super::Conclusion) -> Self {
         let (label, cause) = match conclusion {
-            super::plan::Conclusion::Converged => ("Converged", None),
-            super::plan::Conclusion::Inactive => ("Inactive", None),
-            super::plan::Conclusion::NotInEffect { cause } => ("NotInEffect", Some(cause.clone())),
-            super::plan::Conclusion::Waiting { cause } => ("Waiting", Some(cause.clone())),
-            super::plan::Conclusion::Unknown { cause } => ("Unknown", Some(cause.clone())),
-            super::plan::Conclusion::Closed => {
-                ("Closed", Some(Arc::new(RuntimeError::ShuttingDown)))
-            }
+            super::Conclusion::Converged => ("Converged", None),
+            super::Conclusion::Inactive => ("Inactive", None),
+            super::Conclusion::NotInEffect { cause } => ("NotInEffect", Some(cause.clone())),
+            super::Conclusion::Waiting { cause } => ("Waiting", Some(cause.clone())),
+            super::Conclusion::Unknown { cause } => ("Unknown", Some(cause.clone())),
+            super::Conclusion::Closed => ("Closed", Some(Arc::new(RuntimeError::ShuttingDown))),
         };
         Self {
             operation_id,

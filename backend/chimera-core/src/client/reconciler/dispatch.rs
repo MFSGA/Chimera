@@ -335,7 +335,7 @@ impl<P> Mailbox<Command<P>> {
         &mut self,
         checked: super::checked::CheckedRuntimeCandidate,
         domain: SourceDomain,
-        version: u64,
+        version: chimera_state_engine::Version,
         authority: Arc<dyn super::authority::RuntimeSourceAuthority>,
         reply: Option<ractor::RpcReplyPort<anyhow::Result<()>>>,
     ) {

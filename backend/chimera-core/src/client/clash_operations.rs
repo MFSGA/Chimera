@@ -75,7 +75,7 @@ impl ClashConfigClient {
             });
         }
         Ok(ClashCommitReport {
-            checked_version: Some(snapshot.version),
+            checked_version: Some(*snapshot.version),
             reaches_runtime: snapshot.reaches_runtime,
             snapshot,
             degradations,
@@ -171,8 +171,8 @@ impl ClashConfigClient {
             // remains deferred for the existing lifecycle owner to reconcile.
             if let Some(degradation) = super::reconciler::committed::apply_committed(
                 "clash",
-                snapshot.version,
-                || async { self.get_snapshot().await.map(|latest| latest.version) },
+                *snapshot.version,
+                || async { self.get_snapshot().await.map(|latest| *latest.version) },
                 apply,
             )
             .await
@@ -977,7 +977,7 @@ mod tests {
             .unwrap();
 
         assert!(!report.reaches_runtime);
-        assert_eq!(report.snapshot.version, before.version + 1);
+        assert_eq!(report.snapshot.version, before.version.next());
         assert_eq!(report.snapshot.state.dns_control, before.state.dns_control);
         assert_eq!(
             report.snapshot.state.hosts_control,
@@ -1097,7 +1097,7 @@ mod tests {
             .await
             .unwrap();
         assert!(report.reaches_runtime);
-        assert_eq!(report.snapshot.version, before.version + 1);
+        assert_eq!(report.snapshot.version, before.version.next());
         let persisted: ClashConfig =
             serde_yaml::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(persisted.dns_control, ControlSource::Chimera);
@@ -1470,7 +1470,7 @@ mod tests {
                 && d.message.contains("source advanced")
         }));
         let current = client.get_snapshot().await.unwrap();
-        assert!(current.version > report.snapshot.version);
+        assert!(*current.version > *report.snapshot.version);
         assert_eq!(current.state.web_ui_list, vec!["https://newer.example"]);
     }
 
@@ -1824,7 +1824,7 @@ pub fn clash_commit_receipt(
     CommitReceipt {
         operation_id: snapshot.operation_id.map(|id| id.to_string()),
         domain: "clash".into(),
-        source_version: snapshot.version,
+        source_version: *snapshot.version,
         runtime: if degradations
             .iter()
             .any(|item| item.code == "clash_runtime_deferred")

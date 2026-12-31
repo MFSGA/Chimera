@@ -106,14 +106,14 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         &mut self,
         myself: &ActorRef<Message<W, P>>,
         domain: SourceDomain,
-        version: u64,
+        version: chimera_state_engine::Version,
         dispatch: SourceDispatch,
     ) {
         if dispatch.observe_source_only {
             self.reconciler.send_modify(|status| {
-                status.observe_source_only(domain, version);
+                status.observe_source_only(domain, *version);
                 if self.runtime.run_intent == super::plan::RunIntent::Stopped {
-                    status.record_inactive_source(domain, version);
+                    status.record_inactive_source(domain, *version);
                 }
             });
         }

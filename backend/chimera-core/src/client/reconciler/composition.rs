@@ -188,17 +188,6 @@ pub fn candidate_gate_with_ports(
     })
 }
 
-fn source_domain(
-    domain: chimera_contracts::mutation::ConfigDomain,
-) -> super::committed::SourceDomain {
-    use super::committed::SourceDomain;
-    match domain {
-        chimera_contracts::mutation::ConfigDomain::Application => SourceDomain::Application,
-        chimera_contracts::mutation::ConfigDomain::Clash => SourceDomain::Clash,
-        chimera_contracts::mutation::ConfigDomain::Profiles => SourceDomain::Profiles,
-    }
-}
-
 #[async_trait::async_trait]
 impl<W: Send + 'static, P: Send + 'static> CheckedCandidatePort
     for super::client::ActorClient<W, P>
@@ -209,7 +198,6 @@ impl<W: Send + 'static, P: Send + 'static> CheckedCandidatePort
         prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
         core_spec: chimera_core_manager::CoreSpec,
     ) -> Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>> {
-        let domain = source_domain(domain);
         self.checked_candidate_inner(domain, prepared, core_spec, None, false)
             .await
     }
@@ -219,7 +207,7 @@ impl<W: Send + 'static, P: Send + 'static> CheckedCandidatePort
         domain: chimera_contracts::mutation::ConfigDomain,
         version: crate::state::Version,
     ) {
-        self.source_committed(source_domain(domain), *version, false);
+        self.source_committed(domain, version, false);
     }
 
     fn source_committed(
@@ -227,7 +215,7 @@ impl<W: Send + 'static, P: Send + 'static> CheckedCandidatePort
         domain: chimera_contracts::mutation::ConfigDomain,
         version: crate::state::Version,
     ) {
-        self.checked_source_committed_inner(source_domain(domain), *version, None);
+        self.checked_source_committed_inner(domain, version, None);
     }
 
     fn source_requires_reconcile(
@@ -235,11 +223,11 @@ impl<W: Send + 'static, P: Send + 'static> CheckedCandidatePort
         domain: chimera_contracts::mutation::ConfigDomain,
         version: crate::state::Version,
     ) {
-        self.source_committed(source_domain(domain), *version, true);
+        self.source_committed(domain, version, true);
     }
 
     fn abort_uncommitted(&self, domain: chimera_contracts::mutation::ConfigDomain) {
-        self.abort_checked_inner(source_domain(domain), None);
+        self.abort_checked_inner(domain, None);
     }
 
     async fn checked_for_request(
@@ -250,14 +238,8 @@ impl<W: Send + 'static, P: Send + 'static> CheckedCandidatePort
         request: String,
         interrupt_mode: bool,
     ) -> Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>> {
-        self.checked_candidate_inner(
-            source_domain(domain),
-            prepared,
-            core_spec,
-            Some(request),
-            interrupt_mode,
-        )
-        .await
+        self.checked_candidate_inner(domain, prepared, core_spec, Some(request), interrupt_mode)
+            .await
     }
 
     fn source_committed_for_request(
@@ -266,7 +248,7 @@ impl<W: Send + 'static, P: Send + 'static> CheckedCandidatePort
         version: crate::state::Version,
         request: String,
     ) {
-        self.checked_source_committed_inner(source_domain(domain), *version, Some(request));
+        self.checked_source_committed_inner(domain, version, Some(request));
     }
 
     fn abort_uncommitted_for_request(
@@ -274,7 +256,7 @@ impl<W: Send + 'static, P: Send + 'static> CheckedCandidatePort
         domain: chimera_contracts::mutation::ConfigDomain,
         request: String,
     ) {
-        self.abort_checked_inner(source_domain(domain), Some(request));
+        self.abort_checked_inner(domain, Some(request));
     }
 }
 

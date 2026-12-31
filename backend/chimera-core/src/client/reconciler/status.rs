@@ -13,13 +13,28 @@ use super::{attempt::LegacyApplyVerdict, mutation::RoundRecord};
 #[cfg(any(test, feature = "test-support"))]
 use super::attempt::observed_apply_verdict;
 use super::committed::{SourceDomain, SourceVersions};
-use chimera_contracts::runtime::{
-    Degradation, DegradationPhase, DegradationReason, MutationOutcome, RuntimeCommitStatus,
-};
+use chimera_contracts::runtime::{Degradation, DegradationPhase, DegradationReason};
 
-/// Source-engine versions sampled by the real mailbox, with absent values
-/// distinguished from version zero.
-pub type EngineVersions = SourceVersions;
+use chimera_runtime_values::mutation::ConfigDomain;
+use chimera_state_engine::Version;
+
+/// Source-engine versions read together with one round's committed inputs.
+#[derive(Clone, Debug, Default)]
+pub struct EngineVersions {
+    pub application: Version,
+    pub clash: Version,
+    pub profiles: Version,
+    pub script_storage: u64,
+}
+impl EngineVersions {
+    pub(crate) fn of(&self, domain: ConfigDomain) -> Version {
+        match domain {
+            ConfigDomain::Application => self.application,
+            ConfigDomain::Clash => self.clash,
+            ConfigDomain::Profiles => self.profiles,
+        }
+    }
+}
 
 const HISTORY_LEN: usize = 32;
 
@@ -36,7 +51,7 @@ struct RuntimeSettlement {
 pub struct ReconcilerStatus {
     pub seq: u64,
     pub active: Option<chimera_core_manager::OperationId>,
-    pub seen: EngineVersions,
+    pub seen: SourceVersions,
     runtime_settlement: Option<RuntimeSettlement>,
     pub conclusion: Conclusion,
     pub degradations: Vec<Degradation>,
@@ -437,9 +452,12 @@ impl ReconcilerStatus {
 }
 
 pub fn outcome(
-    mut receipt: chimera_contracts::runtime::CommitReceipt,
+    mut receipt: chimera_runtime_values::runtime::CommitReceipt,
     settled: Option<ReconcilerStatus>,
-) -> MutationOutcome<()> {
+) -> chimera_runtime_values::runtime::MutationOutcome<()> {
+    use chimera_runtime_values::runtime::{
+        Degradation, DegradationPhase, DegradationReason, MutationOutcome, RuntimeCommitStatus,
+    };
     let mut degradations = Vec::new();
     let runtime = match settled {
         None => RuntimeCommitStatus::Unchanged,
@@ -462,7 +480,7 @@ pub fn outcome(
                 let cause = match conclusion {
                     Conclusion::Unknown { cause } => cause,
                     Conclusion::Closed => {
-                        Arc::new(chimera_contracts::runtime_error::RuntimeError::ShuttingDown)
+                        Arc::new(chimera_runtime_values::runtime_error::RuntimeError::ShuttingDown)
                     }
                     _ => unreachable!("only unknown and closed conclusions remain"),
                 };
@@ -862,14 +880,14 @@ mod ref_outcome_tests {
 
     #[test]
     fn upstream_engine_versions_are_separate_for_each_source() {
-        let mut versions = EngineVersions::default();
+        let mut versions = SourceVersions::default();
         versions.observe(SourceDomain::Application, 7);
         versions.observe(SourceDomain::Clash, 3);
         versions.observe(SourceDomain::Profiles, 12);
         assert_eq!(versions.version(SourceDomain::Application), Some(7));
         assert_eq!(versions.version(SourceDomain::Clash), Some(3));
         assert_eq!(versions.version(SourceDomain::Profiles), Some(12));
-        let mut empty = EngineVersions::default();
+        let mut empty = SourceVersions::default();
         assert_eq!(empty.version(SourceDomain::Application), None);
         empty.observe(SourceDomain::Application, 0);
         assert_eq!(empty.version(SourceDomain::Application), Some(0));

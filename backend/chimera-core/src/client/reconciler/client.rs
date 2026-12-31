@@ -75,7 +75,7 @@ pub enum Message<W, P> {
     /// already-applied legacy domains may only record their source version.
     SourceCommitted {
         domain: SourceDomain,
-        version: u64,
+        version: chimera_state_engine::Version,
         reconcile_requested: bool,
         /// The caller already observed a ref Service generation / owner that
         /// requires Startup recovery. Retain the durable runtime intent while
@@ -87,7 +87,7 @@ pub enum Message<W, P> {
     /// legacy build for a candidate it successfully consumes.
     CheckedSourceCommitted {
         domain: SourceDomain,
-        version: u64,
+        version: chimera_state_engine::Version,
         request: Option<String>,
     },
     RuntimeDirty,
@@ -98,7 +98,7 @@ pub enum Message<W, P> {
     /// is also integrated.
     ApplyCheckedCommitted {
         domain: SourceDomain,
-        version: u64,
+        version: chimera_state_engine::Version,
         target: String,
         authority: Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>,
         reply: RpcReplyPort<anyhow::Result<()>>,
@@ -667,7 +667,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
     pub fn checked_source_committed_inner(
         &self,
         domain: SourceDomain,
-        version: u64,
+        version: chimera_state_engine::Version,
         request: Option<String>,
     ) {
         let Self { actor_ref, .. } = self;
@@ -682,7 +682,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         {
             tracing::warn!(
                 ?domain,
-                version,
+                %version,
                 "checked source notice could not reach Core owner"
             );
         }
@@ -733,7 +733,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
             .call(
                 |reply| Message::ApplyCheckedCommitted {
                     domain,
-                    version,
+                    version: chimera_state_engine::Version::new(version),
                     target,
                     authority,
                     reply,
@@ -774,7 +774,12 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
 
     /// Preserve the Service-generation fence before notifying durable source
     /// commits. Source publication does not prove an established Core owner.
-    pub fn source_committed(&self, domain: SourceDomain, version: u64, reconcile_requested: bool) {
+    pub fn source_committed(
+        &self,
+        domain: SourceDomain,
+        version: chimera_state_engine::Version,
+        reconcile_requested: bool,
+    ) {
         let recover_startup = reconcile_requested && self.startup_recovery_needed();
         if recover_startup {
             self.request_startup_recovery();
@@ -791,7 +796,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         {
             tracing::warn!(
                 ?domain,
-                version,
+                %version,
                 "failed to notify lifecycle of source commit"
             );
         }

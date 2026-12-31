@@ -22,7 +22,7 @@ pub enum AdmissionCommand {
     Automatic,
     Checked {
         domain: SourceDomain,
-        version: u64,
+        version: chimera_state_engine::Version,
         has_target: bool,
     },
     Other,
@@ -85,7 +85,7 @@ pub enum CheckedSourceNoticeKind {
 }
 
 pub struct CheckedSourceNotice {
-    pub previous: Option<u64>,
+    pub previous: Option<chimera_state_engine::Version>,
     pub mode_requested: bool,
     pub kind: CheckedSourceNoticeKind,
 }
@@ -134,7 +134,7 @@ impl RuntimeReconcilerState {
             version,
             has_target,
         } = command
-            && (self.seen_sources.version(domain) != Some(version) || !has_target)
+            && (self.seen_sources.observed(domain) != Some(version) || !has_target)
         {
             return RuntimeAdmission::RejectStaleChecked;
         }
@@ -147,26 +147,26 @@ impl RuntimeReconcilerState {
     pub fn observe_checked_source(
         &mut self,
         domain: SourceDomain,
-        version: u64,
+        version: chimera_state_engine::Version,
         request: Option<&str>,
     ) -> CheckedSourceNotice {
-        let previous = self.seen_sources.version(domain);
+        let previous = self.seen_sources.observed(domain);
         let mode_requested =
             request.is_some_and(|receipt| self.checked.requests_mode_interruption(domain, receipt));
-        self.seen_sources.observe(domain, version);
+        self.seen_sources.observe_version(domain, version);
         let kind = if previous == Some(version) {
             if let Some(request) = request {
                 self.checked.discard_request(domain, request);
             }
             CheckedSourceNoticeKind::Duplicate
-        } else if previous.is_some_and(|seen| seen > version) {
+        } else if previous.is_some_and(|seen| *seen > *version) {
             if let Some(request) = request {
                 self.checked.discard_request(domain, request);
             } else {
                 self.checked.discard_domain(domain);
             }
             CheckedSourceNoticeKind::Stale
-        } else if self.seen_sources.version(domain) != Some(version) {
+        } else if self.seen_sources.observed(domain) != Some(version) {
             CheckedSourceNoticeKind::Superseded
         } else {
             CheckedSourceNoticeKind::Current
@@ -228,16 +228,18 @@ pub fn committed_target_advanced(result: &anyhow::Result<()>) -> bool {
 /// dispatch can create outstanding effect debt. Duplicate/out-of-order notices
 /// do not create a second effect or overwrite the first operation's status.
 pub fn checked_mode_effect_deferred(
-    previous: Option<u64>,
-    version: u64,
+    previous: Option<chimera_state_engine::Version>,
+    version: chimera_state_engine::Version,
     mode_requested: bool,
     checked_dispatched: bool,
     running: bool,
 ) -> bool {
-    mode_requested && !checked_dispatched && running && previous.is_none_or(|seen| version > seen)
+    mode_requested && !checked_dispatched && running && previous.is_none_or(|seen| *version > *seen)
 }
 
-pub fn deferred_mode_effect_degradation(version: u64) -> chimera_contracts::runtime::Degradation {
+pub fn deferred_mode_effect_degradation(
+    version: chimera_state_engine::Version,
+) -> chimera_contracts::runtime::Degradation {
     use chimera_contracts::runtime::{
         Degradation, DegradationPhase, DegradationReason, InterruptFailure,
     };
@@ -445,19 +447,31 @@ mod tests {
         let mut state = RuntimeReconcilerState::default();
         assert_eq!(
             state
-                .observe_checked_source(SourceDomain::Clash, 5, None)
+                .observe_checked_source(
+                    SourceDomain::Clash,
+                    chimera_state_engine::Version::new(5),
+                    None
+                )
                 .kind,
             CheckedSourceNoticeKind::Current
         );
         assert_eq!(
             state
-                .observe_checked_source(SourceDomain::Clash, 5, None)
+                .observe_checked_source(
+                    SourceDomain::Clash,
+                    chimera_state_engine::Version::new(5),
+                    None
+                )
                 .kind,
             CheckedSourceNoticeKind::Duplicate
         );
         assert_eq!(
             state
-                .observe_checked_source(SourceDomain::Clash, 4, None)
+                .observe_checked_source(
+                    SourceDomain::Clash,
+                    chimera_state_engine::Version::new(4),
+                    None
+                )
                 .kind,
             CheckedSourceNoticeKind::Stale
         );

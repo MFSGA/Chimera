@@ -6,6 +6,7 @@
 //! already waiting for the CoreLifecycle mailbox to finish its apply.
 use std::{collections::BTreeMap, sync::Arc};
 
+use super::status::EngineVersions;
 use async_trait::async_trait;
 use chimera_config::runtime::executor::ProfileContentSource;
 
@@ -109,12 +110,12 @@ impl LiveSourceAuthority {
     /// A moving snapshot is a refusal, not a candidate for blind retries.
     async fn read_committed_target(&self) -> anyhow::Result<SourceTarget> {
         let script_storage_revision = self.profiles.script_storage_revision.read();
-        let app = self.application.snapshot();
+        let app = self.application.load();
         let app_version = app.version;
-        let app = app.state;
-        let clash = self.clash.snapshot();
+        let app = app.state.clone();
+        let clash = self.clash.load();
         let clash_version = clash.version;
-        let clash = clash.state;
+        let clash = clash.state.clone();
         let content = self.content.clone();
         let (profiles_version, profiles, frozen) = self
             .profiles
@@ -124,7 +125,7 @@ impl LiveSourceAuthority {
                     content.as_ref(),
                     BTreeMap::new(),
                 );
-                (*snapshot.version, Arc::new(snapshot.state.clone()), frozen)
+                (snapshot.version, Arc::new(snapshot.state.clone()), frozen)
             })
             .await?;
         // Treat inaccessible managed content as a missing prerequisite, never
@@ -132,15 +133,15 @@ impl LiveSourceAuthority {
         if let Some((path, Err(error))) = frozen.0.iter().find(|(_, text)| text.is_err()) {
             anyhow::bail!("authoritative managed Profile file {path} is unavailable: {error}");
         }
-        let after_app = self.application.snapshot();
+        let after_app = self.application.load();
         let after_app_version = after_app.version;
-        let after_app = after_app.state;
-        let after_clash = self.clash.snapshot();
+        let after_app = after_app.state.clone();
+        let after_clash = self.clash.load();
         let after_clash_version = after_clash.version;
-        let after_clash = after_clash.state;
+        let after_clash = after_clash.state.clone();
         let after_profiles_version = self
             .profiles
-            .committed(|snapshot| async move { *snapshot.version })
+            .committed(|snapshot| async move { snapshot.version })
             .await?;
         anyhow::ensure!(
             app_version == after_app_version
@@ -182,15 +183,17 @@ impl LiveSourceAuthority {
             content: frozen,
         };
         let selection = Selection::of(&inputs);
-        let interrupt_on_mode = inputs.clash.break_connection.on_mode_change;
-        let interrupt_on_profile = inputs.clash.break_connection.on_profile_change;
         let target = inputs.checked_target_key()?;
         Ok(SourceTarget {
-            versions: [app_version, clash_version, profiles_version],
+            versions: EngineVersions {
+                application: app_version,
+                clash: clash_version,
+                profiles: profiles_version,
+                script_storage: script_storage_revision,
+            },
             target,
             selection,
-            interrupt_on_mode,
-            interrupt_on_profile,
+            clash: inputs.clash,
         })
     }
 
@@ -205,10 +208,10 @@ impl LiveSourceAuthority {
         // typed identity-advanced cause so the sole lifecycle owner schedules
         // a fresh latest-target reconcile rather than recording a refusal.
         use super::attempt::CommittedTargetAdvanced;
-        if current.version(domain) != version {
+        if *current.versions.of(domain) != version {
             return Err(anyhow::Error::new(CommittedTargetAdvanced).context(format!(
                 "committed {domain:?} version changed: expected {version}, observed {}",
-                current.version(domain)
+                *current.versions.of(domain)
             )));
         }
         if current.target != checked_target {
@@ -221,21 +224,10 @@ impl LiveSourceAuthority {
 }
 
 struct SourceTarget {
-    versions: [u64; 3],
+    versions: EngineVersions,
     target: String,
     selection: Selection,
-    interrupt_on_mode: bool,
-    interrupt_on_profile: bool,
-}
-
-impl SourceTarget {
-    fn version(&self, domain: SourceDomain) -> u64 {
-        match domain {
-            SourceDomain::Application => self.versions[0],
-            SourceDomain::Clash => self.versions[1],
-            SourceDomain::Profiles => self.versions[2],
-        }
-    }
+    clash: chimera_config::clash::config::ClashConfig,
 }
 
 #[async_trait]
@@ -272,11 +264,7 @@ impl RuntimeSourceAuthority for LiveSourceAuthority {
         previous: Option<&Selection>,
     ) -> anyhow::Result<Option<SelectionChange>> {
         let current = self.verify_target(domain, version, checked_target).await?;
-        Ok(current.selection.interruption_with_policy(
-            previous,
-            current.interrupt_on_mode,
-            current.interrupt_on_profile,
-        ))
+        Ok(current.selection.interruption(previous, &current.clash))
     }
 
     async fn selection_for_applied_target(
@@ -297,11 +285,7 @@ impl RuntimeSourceAuthority for LiveSourceAuthority {
             return Err(anyhow::Error::new(super::attempt::CommittedTargetAdvanced)
                 .context("source changed before the prepared committed runtime could be applied"));
         }
-        let interruption = current.selection.interruption_with_policy(
-            previous,
-            current.interrupt_on_mode,
-            current.interrupt_on_profile,
-        );
+        let interruption = current.selection.interruption(previous, &current.clash);
         Ok(Some((current.selection, interruption)))
     }
 }
@@ -390,7 +374,7 @@ mod tests {
             content.clone(),
         );
         let initial = authority.read_committed_target().await.unwrap();
-        assert_eq!(initial.version(SourceDomain::Profiles), 0);
+        assert_eq!(*initial.versions.of(SourceDomain::Profiles), 0);
         assert_eq!(
             authority
                 .selection_for_applied_target(&initial.target)

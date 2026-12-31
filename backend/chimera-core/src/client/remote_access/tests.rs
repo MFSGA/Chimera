@@ -112,7 +112,7 @@ async fn local_socket_commit_precedes_listener_and_reports_unchanged_runtime() {
         panic!("expected commit")
     };
     assert_eq!(commits.len(), 1);
-    assert_eq!(commits[0].source_version, app.snapshot().version);
+    assert_eq!(commits[0].source_version, *app.snapshot().version);
     assert_eq!(commits[0].runtime, RuntimeCommitStatus::Unchanged);
     assert_eq!(owner.config(), enabled());
     assert_eq!(

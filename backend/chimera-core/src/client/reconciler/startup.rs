@@ -117,6 +117,12 @@ impl super::workflow::RuntimeReconciler {
             Ok((version, inputs)) => (*version, inputs.script_storage_revision),
             Err(_) => preparation.source_versions(),
         };
+        let seen = super::status::EngineVersions {
+            application: application.version,
+            clash: clash.version,
+            profiles,
+            script_storage,
+        };
         if lifecycle.closing.is_cancelled() {
             anyhow::bail!("runtime reconciliation is closing");
         }
@@ -140,9 +146,9 @@ impl super::workflow::RuntimeReconciler {
                 .await
                 .map_err(OwnershipTransitionPending::waiting)?;
         }
-        if lifecycle.application.load().version != application.version
-            || lifecycle.clash.load().version != clash.version
-            || preparation.source_versions() != (profiles, script_storage)
+        if lifecycle.application.load().version != seen.application
+            || lifecycle.clash.load().version != seen.clash
+            || preparation.source_versions() != (seen.profiles, seen.script_storage)
         {
             return Err(CommittedTargetAdvanced.into());
         }

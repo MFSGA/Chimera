@@ -9727,7 +9727,7 @@ async fn deferred_startup_source_commits_resume_once_or_cancel_on_stop() {
             actor_ref
                 .cast(Message::SourceCommitted {
                     domain: SourceDomain::Profiles,
-                    version,
+                    version: chimera_state_engine::Version::new(version),
                     reconcile_requested: true,
                     startup_recovery_required: true,
                 })
@@ -10796,21 +10796,51 @@ fn checked_mode_effects_and_clash_notifications_require_actor_completion_evidenc
         .unwrap_err();
     assert!(error.contains("Core refused"));
 
-    assert!(checked_mode_effect_deferred(None, 1, true, false, true));
-    assert!(checked_mode_effect_deferred(Some(1), 2, true, false, true));
-    assert!(!checked_mode_effect_deferred(Some(1), 1, true, false, true));
-    assert!(!checked_mode_effect_deferred(Some(3), 2, true, false, true));
-    assert!(!checked_mode_effect_deferred(Some(1), 2, true, true, true));
+    assert!(checked_mode_effect_deferred(
+        None,
+        chimera_state_engine::Version::new(1),
+        true,
+        false,
+        true
+    ));
+    assert!(checked_mode_effect_deferred(
+        Some(chimera_state_engine::Version::new(1)),
+        chimera_state_engine::Version::new(2),
+        true,
+        false,
+        true
+    ));
     assert!(!checked_mode_effect_deferred(
-        Some(1),
-        2,
+        Some(chimera_state_engine::Version::new(1)),
+        chimera_state_engine::Version::new(1),
+        true,
+        false,
+        true
+    ));
+    assert!(!checked_mode_effect_deferred(
+        Some(chimera_state_engine::Version::new(3)),
+        chimera_state_engine::Version::new(2),
+        true,
+        false,
+        true
+    ));
+    assert!(!checked_mode_effect_deferred(
+        Some(chimera_state_engine::Version::new(1)),
+        chimera_state_engine::Version::new(2),
+        true,
+        true,
+        true
+    ));
+    assert!(!checked_mode_effect_deferred(
+        Some(chimera_state_engine::Version::new(1)),
+        chimera_state_engine::Version::new(2),
         false,
         false,
         true
     ));
     assert!(!checked_mode_effect_deferred(
-        Some(1),
-        2,
+        Some(chimera_state_engine::Version::new(1)),
+        chimera_state_engine::Version::new(2),
         true,
         false,
         false
@@ -12371,7 +12401,7 @@ async fn explicit_clash_mode_effect_prepares_old_instance_without_applied_select
                 prepared: checked_runtime_fixture("mode-global"),
                 core_spec: checked_mihomo_spec(),
                 domain: SourceDomain::Clash,
-                version: 12,
+                version: chimera_state_engine::Version::new(12),
                 authority: authority.clone(),
                 interrupt_mode: true,
             },
@@ -12412,7 +12442,7 @@ async fn explicit_clash_mode_effect_prepares_old_instance_without_applied_select
                 prepared: checked_runtime_fixture("ordinary-update"),
                 core_spec: checked_mihomo_spec(),
                 domain: SourceDomain::Clash,
-                version: 13,
+                version: chimera_state_engine::Version::new(13),
                 authority: ordinary,
                 interrupt_mode: false,
             },
@@ -12433,7 +12463,7 @@ async fn explicit_clash_mode_effect_prepares_old_instance_without_applied_select
                     prepared: checked_runtime_fixture("obsolete-mode"),
                     core_spec: checked_mihomo_spec(),
                     domain: SourceDomain::Clash,
-                    version: 14,
+                    version: chimera_state_engine::Version::new(14),
                     authority: stale,
                     interrupt_mode: true,
                 },
@@ -12478,7 +12508,7 @@ async fn checked_profile_selection_interrupts_only_after_confirmed_core_apply() 
                 prepared: checked_runtime_fixture("selected-profile"),
                 core_spec: checked_mihomo_spec(),
                 domain: SourceDomain::Profiles,
-                version: 19,
+                version: chimera_state_engine::Version::new(19),
                 authority: authority.clone(),
                 interrupt_mode: false,
             },
@@ -12597,7 +12627,7 @@ async fn checked_runtime_refuses_latest_source_convergence_after_core_succeeded_
                     prepared,
                     core_spec: spec,
                     domain: SourceDomain::Profiles,
-                    version: 7,
+                    version: chimera_state_engine::Version::new(7),
                     authority,
                     interrupt_mode: false,
                 },
@@ -12673,7 +12703,7 @@ async fn checked_apply_records_only_authoritatively_confirmed_selection() {
                 prepared: checked_runtime_fixture("checked-selected"),
                 core_spec: checked_mihomo_spec(),
                 domain: SourceDomain::Clash,
-                version: 3,
+                version: chimera_state_engine::Version::new(3),
                 authority: selected.clone(),
                 interrupt_mode: false,
             },
@@ -12695,7 +12725,7 @@ async fn checked_apply_records_only_authoritatively_confirmed_selection() {
                     prepared: checked_runtime_fixture("obsolete-target"),
                     core_spec: checked_mihomo_spec(),
                     domain: SourceDomain::Clash,
-                    version: 4,
+                    version: chimera_state_engine::Version::new(4),
                     authority: stale,
                     interrupt_mode: false,
                 },
@@ -12817,7 +12847,7 @@ async fn checked_runtime_can_converge_only_after_matching_pre_and_post_core_sour
                     prepared: checked_runtime_fixture("stable-target"),
                     core_spec: checked_mihomo_spec(),
                     domain: SourceDomain::Profiles,
-                    version: 9,
+                    version: chimera_state_engine::Version::new(9),
                     authority,
                     interrupt_mode: false,
                 },
@@ -13330,7 +13360,11 @@ async fn installed_production_authority_verifies_real_source_before_core_submit(
         )
         .await
         .unwrap();
-    client.source_committed(SourceDomain::Profiles, 0, false);
+    client.source_committed(
+        SourceDomain::Profiles,
+        chimera_state_engine::Version::new(0),
+        false,
+    );
     client
         .apply_checked_committed(SourceDomain::Profiles, 0, target.clone())
         .await

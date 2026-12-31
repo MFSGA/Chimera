@@ -94,12 +94,12 @@ impl RuntimeReconcilerState {
     pub fn dispatch_source_committed(
         &mut self,
         domain: SourceDomain,
-        version: u64,
+        version: chimera_state_engine::Version,
         reconcile_requested: bool,
         startup_recovery_required: bool,
         facts: SourceDispatchFacts,
     ) -> SourceDispatch {
-        self.seen_sources.observe(domain, version);
+        self.seen_sources.observe_version(domain, version);
         let action = if reconcile_requested && self.running_and_available(facts) {
             self.request_latest_source(facts, startup_recovery_required, false)
         } else {
@@ -117,18 +117,18 @@ impl RuntimeReconcilerState {
     pub fn dispatch_checked_source(
         &mut self,
         domain: SourceDomain,
-        version: u64,
+        version: chimera_state_engine::Version,
         request: Option<&str>,
         facts: SourceDispatchFacts,
     ) -> SourceDispatch {
         let notice = self.observe_checked_source(domain, version, request);
         let action = match notice.kind {
             CheckedSourceNoticeKind::Duplicate => {
-                tracing::debug!(?domain, version, "duplicate checked commit ignored");
+                tracing::debug!(?domain, %version, "duplicate checked commit ignored");
                 SourceAction::None
             }
             CheckedSourceNoticeKind::Stale => {
-                tracing::debug!(?domain, version, previous = ?notice.previous, "stale checked receipt requires latest source recovery");
+                tracing::debug!(?domain, %version, previous = ?notice.previous, "stale checked receipt requires latest source recovery");
                 if self.running_and_available(facts) {
                     self.request_latest_source(facts, false, true)
                 } else {
@@ -138,7 +138,7 @@ impl RuntimeReconcilerState {
             CheckedSourceNoticeKind::Superseded => {
                 tracing::debug!(
                     ?domain,
-                    version,
+                    %version,
                     "ignoring superseded checked source notice"
                 );
                 SourceAction::None
@@ -146,7 +146,7 @@ impl RuntimeReconcilerState {
             CheckedSourceNoticeKind::Current if !self.running_and_available(facts) => {
                 tracing::debug!(
                     ?domain,
-                    version,
+                    %version,
                     "checked commit observed while runtime stopped or unavailable"
                 );
                 SourceAction::None
@@ -199,7 +199,7 @@ impl RuntimeReconcilerState {
     pub fn take_explicit_checked(
         &mut self,
         domain: SourceDomain,
-        version: u64,
+        version: chimera_state_engine::Version,
         target: &str,
         facts: SourceDispatchFacts,
     ) -> Option<CheckedRuntimeCandidate> {
@@ -207,7 +207,7 @@ impl RuntimeReconcilerState {
             || facts.startup_owner_unproven
             || facts.owner_transition_pending
             || facts.queue_full
-            || self.seen_sources.version(domain) != Some(version)
+            || self.seen_sources.observed(domain) != Some(version)
             || self.checked.matching_count(domain, Some(target)) != 1
         {
             return None;
@@ -229,13 +229,24 @@ mod tests {
             startup_owner_unproven: true,
             ..Default::default()
         };
-        let result = state.dispatch_source_committed(domain, 7, true, false, facts);
+        let result = state.dispatch_source_committed(
+            domain,
+            chimera_state_engine::Version::new(7),
+            true,
+            false,
+            facts,
+        );
         assert!(matches!(result.action, SourceAction::RecoverStartup));
         assert!(state.source_after_handoff);
         assert!(!state.source_dirty);
         assert_eq!(state.seen_sources.version(domain), Some(7));
-        let result =
-            state.dispatch_source_committed(domain, 8, true, true, SourceDispatchFacts::default());
+        let result = state.dispatch_source_committed(
+            domain,
+            chimera_state_engine::Version::new(8),
+            true,
+            true,
+            SourceDispatchFacts::default(),
+        );
         assert!(matches!(result.action, SourceAction::ReplanAfterHandoff));
         assert_eq!(state.seen_sources.version(domain), Some(8));
     }
@@ -245,15 +256,19 @@ mod tests {
         state.run_intent = RunIntent::Stopped;
         let result = state.dispatch_source_committed(
             SourceDomain::Profiles,
-            3,
+            chimera_state_engine::Version::new(3),
             true,
             false,
             Default::default(),
         );
         assert!(result.observe_source_only);
         assert!(matches!(result.action, SourceAction::None));
-        let result =
-            state.dispatch_checked_source(SourceDomain::Profiles, 4, None, Default::default());
+        let result = state.dispatch_checked_source(
+            SourceDomain::Profiles,
+            chimera_state_engine::Version::new(4),
+            None,
+            Default::default(),
+        );
         assert!(matches!(result.action, SourceAction::None));
         assert_eq!(state.seen_sources.version(SourceDomain::Profiles), Some(4));
         assert!(!state.source_dirty);
@@ -269,10 +284,20 @@ mod tests {
             },
         ] {
             let mut state = RuntimeReconcilerState::default();
-            let result = state.dispatch_checked_source(SourceDomain::Clash, 1, None, facts);
+            let result = state.dispatch_checked_source(
+                SourceDomain::Clash,
+                chimera_state_engine::Version::new(1),
+                None,
+                facts,
+            );
             assert!(matches!(result.action, SourceAction::MarkDirty));
             assert!(state.source_dirty);
-            let result = state.dispatch_checked_source(SourceDomain::Clash, 1, None, facts);
+            let result = state.dispatch_checked_source(
+                SourceDomain::Clash,
+                chimera_state_engine::Version::new(1),
+                None,
+                facts,
+            );
             assert!(matches!(result.action, SourceAction::None));
         }
     }

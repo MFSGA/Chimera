@@ -241,7 +241,7 @@ impl ApplicationClient {
         let snapshot = self.snapshot();
         std::sync::Arc::new(chimera_state_engine::VersionedState {
             state: snapshot.state,
-            version: chimera_state_engine::Version::new(snapshot.version),
+            version: snapshot.version,
         })
     }
 
@@ -260,7 +260,7 @@ impl ApplicationClient {
                 let source = state.read();
                 ApplicationSnapshot {
                     state: source.0.clone(),
-                    version: source.1,
+                    version: chimera_state_engine::Version::new(source.1),
                     reaches_runtime: false,
                     operation_id: None,
                 }
@@ -297,7 +297,7 @@ impl ApplicationClient {
             source.1 = next_version;
             let snapshot = ApplicationSnapshot {
                 state: candidate,
-                version: source.1,
+                version: chimera_state_engine::Version::new(source.1),
                 reaches_runtime,
                 operation_id: reaches_runtime.then(chimera_core_manager::OperationId::generate),
             };
@@ -319,15 +319,14 @@ impl ApplicationClient {
         expected: crate::state::Version,
         by: crate::state::mutation::ports::Attribution,
     ) -> anyhow::Result<ApplicationSnapshot> {
-        let version = *expected.as_ref();
         let result = crate::state::mutation::ports::ATTRIBUTION
             .scope(
                 by,
-                self.commit_native(version, next, false, false, Vec::new()),
+                self.commit_native(expected, next, false, false, Vec::new()),
             )
             .await;
         match result {
-            Err(error) if self.snapshot().version != version => {
+            Err(error) if self.snapshot().version != expected => {
                 Err(error.context(super::sync::VersionConflict))
             }
             other => other,
@@ -336,7 +335,7 @@ impl ApplicationClient {
 
     pub async fn commit_native(
         &self,
-        expected_version: u64,
+        expected_version: chimera_state_engine::Version,
         candidate: ChimeraAppConfig,
         force_check: bool,
         interrupt_mode: bool,
@@ -348,8 +347,8 @@ impl ApplicationClient {
         if before.version != expected_version {
             return Err(crate::state::config_error::ConfigError::VersionConflict {
                 domain: chimera_contracts::mutation::ConfigDomain::Application,
-                expected: expected_version,
-                actual: before.version,
+                expected: *expected_version,
+                actual: *before.version,
                 candidate_snapshot_id: None,
             }
             .into());
@@ -407,7 +406,7 @@ impl ApplicationClient {
         }
         .await;
         if let Err(error) = &result {
-            self.mutations.refused(expected_version, error);
+            self.mutations.refused(*expected_version, error);
         }
         result
     }
@@ -445,7 +444,7 @@ impl ApplicationClient {
 
     pub async fn replace_prepared_if_version(
         &self,
-        expected_version: u64,
+        expected_version: chimera_state_engine::Version,
         prepared: PreparedTypedReplace<ChimeraAppConfig>,
     ) -> anyhow::Result<ConditionalReplaceResult<ApplicationSnapshot>> {
         #[cfg(not(any(test, feature = "test-support")))]
@@ -458,7 +457,7 @@ impl ApplicationClient {
                 settings_changes,
             } => {
                 let mut source = state.write();
-                if source.1 != expected_version {
+                if source.1 != *expected_version {
                     return Ok(ConditionalReplaceResult::Conflict {
                         actual_version: source.1,
                     });
@@ -479,7 +478,7 @@ impl ApplicationClient {
                 settings_changes.send_replace(next.clone());
                 return Ok(ConditionalReplaceResult::Replaced(ApplicationSnapshot {
                     state: next,
-                    version,
+                    version: chimera_state_engine::Version::new(version),
                     reaches_runtime,
                     operation_id: reaches_runtime.then(chimera_core_manager::OperationId::generate),
                 }));

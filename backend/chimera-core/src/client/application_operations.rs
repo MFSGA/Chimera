@@ -110,7 +110,7 @@ impl ChimeraClient {
             let snapshot = self
                 .commit_native_application_candidate(before.version, candidate, route, &patch)
                 .await?;
-            (Vec::new(), Some(snapshot.version), snapshot)
+            (Vec::new(), Some(*snapshot.version), snapshot)
         } else if route.requires_reconcile {
             let report = reconciler.patch_application_config(patch).await?;
             (
@@ -150,7 +150,7 @@ impl ChimeraClient {
     /// The existing source actor owns CAS, check admission and committed notices.
     pub async fn commit_native_application_candidate(
         &self,
-        expected_version: u64,
+        expected_version: chimera_state_engine::Version,
         candidate: ChimeraAppConfig,
         route: ApplicationPatchRoute,
         patch: &ChimeraAppConfigPatch,
@@ -575,13 +575,13 @@ pub fn application_commit_receipt(
 ) -> super::mutation_outcome::CommitReceipt {
     use super::mutation_outcome::{CommitReceipt, RuntimeCommitStatus};
     CommitReceipt {
-        operation_id: if notified_version.is_none_or(|version| version == snapshot.version) {
+        operation_id: if notified_version.is_none_or(|version| version == *snapshot.version) {
             snapshot.operation_id.map(|id| id.to_string())
         } else {
             None
         },
         domain: "application".into(),
-        source_version: notified_version.unwrap_or(snapshot.version),
+        source_version: notified_version.unwrap_or(*snapshot.version),
         runtime: if degradations
             .iter()
             .any(|item| item.code == "application_runtime_deferred")

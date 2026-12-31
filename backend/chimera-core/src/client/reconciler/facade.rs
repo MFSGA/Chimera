@@ -109,7 +109,12 @@ impl<W: Send + 'static> RuntimeReconciler for ActorClient<W, ProxyHandle> {
     }
 
     fn source_committed(&self, domain: SourceDomain, version: u64, reconcile_requested: bool) {
-        ActorClient::source_committed(self, domain, version, reconcile_requested)
+        ActorClient::source_committed(
+            self,
+            domain,
+            chimera_state_engine::Version::new(version),
+            reconcile_requested,
+        )
     }
 
     fn request_runtime_rebuild(&self) {

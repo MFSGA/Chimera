@@ -1207,3 +1207,17 @@ and cargo test --offline --locked -p chimera --lib -- ref_service_actor_generati
 startup_service_evidence_keeps ref_service_actor_does_not_publish
 service_handoff_lease_failure stop_service_hands_core_back (5 passed).
 No live Service test. Revert the batch to undo the ownership changes.
+
+### Versioned recovery inputs and mutation results (L2, same ref)
+
+Copy the reconciler mutation module, EngineVersions, selection and outcome
+logic from ref. Pass the state engine Version through application and Clash
+snapshots, CAS, source admission and checked commands. Remove the duplicate
+domain conversion. Keep partial mailbox observations separate from the full
+round, since an unobserved source cannot acknowledge even version zero.
+Use numeric versions at existing receipt, diagnostic and fixture boundaries.
+The legacy multi-domain transaction retains its atomic rollback checks.
+No wire or persistent changes. Seven focused core tests passed for checked
+notices, version zero, source authority, settlement, history and selection.
+cargo check --offline --locked -p chimera-core -p chimera --tests --all-features
+passed. Independent review found no blockers. Revert together with consumers.

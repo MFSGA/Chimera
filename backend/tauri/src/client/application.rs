@@ -332,7 +332,7 @@ pub(super) use chimera_core::client::application_operations::resolved_effect_por
 
 enum PreparedLegacyDomain {
     Application {
-        expected_version: u64,
+        expected_version: chimera_state_engine::Version,
         forward: PreparedTypedReplace<ChimeraAppConfig>,
         rollback: PreparedTypedReplace<ChimeraAppConfig>,
     },
@@ -342,7 +342,7 @@ enum PreparedLegacyDomain {
         rollback: PreparedTypedReplace<PersistentState>,
     },
     Clash {
-        expected_version: u64,
+        expected_version: chimera_state_engine::Version,
         forward: PreparedTypedReplace<ClashConfig>,
         rollback: PreparedTypedReplace<ClashConfig>,
     },
@@ -350,7 +350,7 @@ enum PreparedLegacyDomain {
 
 enum CommittedLegacyDomain {
     Application {
-        committed_version: u64,
+        committed_version: chimera_state_engine::Version,
         rollback: PreparedTypedReplace<ChimeraAppConfig>,
     },
     Session {
@@ -358,7 +358,7 @@ enum CommittedLegacyDomain {
         rollback: PreparedTypedReplace<PersistentState>,
     },
     Clash {
-        committed_version: u64,
+        committed_version: chimera_state_engine::Version,
         rollback: PreparedTypedReplace<ClashConfig>,
     },
 }

@@ -632,7 +632,7 @@ pub async fn apply_checked(
     prepared: PreparedRuntime,
     core_spec: chimera_core_manager::CoreSpec,
     domain: super::committed::SourceDomain,
-    version: u64,
+    version: chimera_state_engine::Version,
     authority: &dyn RuntimeSourceAuthority,
     interrupt_mode: bool,
     previous: Option<&Selection>,
@@ -654,11 +654,11 @@ pub async fn apply_checked(
             // durable transition changes mode and requests interruption.
             // Do not depend on a possibly absent startup selection:
             // the one-shot intent belongs to this exact Checked receipt.
-            authority.verify(domain, version, &checked_target).await?;
+            authority.verify(domain, *version, &checked_target).await?;
             Some(SelectionChange::Mode)
         } else {
             authority
-                .verify_interruption(domain, version, &checked_target, previous)
+                .verify_interruption(domain, *version, &checked_target, previous)
                 .await?
         };
         // Capture only the pre-apply instance-bound controller. A failed
@@ -672,7 +672,7 @@ pub async fn apply_checked(
                 },
             )
             .await;
-        authority.verify(domain, version, &checked_target).await?;
+        authority.verify(domain, *version, &checked_target).await?;
         if lifecycle.outcome_uncertain() {
             return Err(OwnershipTransitionPending::waiting(
                 "the Core outcome became uncertain before checked S4 submission",
@@ -686,7 +686,7 @@ pub async fn apply_checked(
         // No stale source may be promoted into applied_selection, and
         // an obsolete Core result cannot settle current runtime effects.
         let selection = authority
-            .verify_selection(domain, version, &checked_target)
+            .verify_selection(domain, *version, &checked_target)
             .await?;
         Ok::<_, anyhow::Error>((selection, interruption, context, applied.replaced))
     }

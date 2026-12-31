@@ -1,22 +1,17 @@
 //! Selection policy and connection interruption for the committed runtime.
-use chimera_config::{
-    clash::config::{ClashConfig, overrides::Mode},
-    profile::{ProfileId, Profiles},
-};
+use chimera_config::{clash::config::overrides::Mode, profile::ProfileId};
 
+use super::inputs::RuntimeInputs;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selection {
     mode: Mode,
     current: Option<ProfileId>,
 }
 impl Selection {
-    pub fn of(inputs: &super::inputs::RuntimeInputs) -> Self {
-        Self::from_sources(&inputs.clash, &inputs.profiles)
-    }
-    pub fn from_sources(clash: &ClashConfig, profiles: &Profiles) -> Self {
+    pub fn of(inputs: &RuntimeInputs) -> Self {
         Self {
-            mode: clash.overrides.mode(),
-            current: profiles.current.clone(),
+            mode: inputs.clash.overrides.mode(),
+            current: inputs.profiles.current.clone(),
         }
     }
 }
@@ -33,23 +28,10 @@ impl Selection {
         previous: Option<&Self>,
         clash: &chimera_config::clash::config::ClashConfig,
     ) -> Option<SelectionChange> {
-        self.interruption_with_policy(
-            previous,
-            clash.break_connection.on_mode_change,
-            clash.break_connection.on_profile_change,
-        )
-    }
-
-    pub fn interruption_with_policy(
-        &self,
-        previous: Option<&Self>,
-        on_mode_change: bool,
-        on_profile_change: bool,
-    ) -> Option<SelectionChange> {
         let previous = previous?;
-        if previous.mode != self.mode && on_mode_change {
+        if previous.mode != self.mode && clash.break_connection.on_mode_change {
             Some(SelectionChange::Mode)
-        } else if previous.current != self.current && on_profile_change {
+        } else if previous.current != self.current && clash.break_connection.on_profile_change {
             Some(SelectionChange::Profile)
         } else {
             None
@@ -66,9 +48,9 @@ pub use chimera_contracts::mutation::ConfigDomain as SourceDomain;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SourceVersions {
     pub script_storage: u64,
-    application: Option<u64>,
-    clash: Option<u64>,
-    profiles: Option<u64>,
+    application: Option<chimera_state_engine::Version>,
+    clash: Option<chimera_state_engine::Version>,
+    profiles: Option<chimera_state_engine::Version>,
 }
 
 impl SourceVersions {
@@ -81,8 +63,8 @@ impl SourceVersions {
         profiles_version: Option<u64>,
     ) -> Self {
         let mut versions = Self::default();
-        versions.observe(SourceDomain::Application, application.snapshot().version);
-        versions.observe(SourceDomain::Clash, clash.snapshot().version);
+        versions.observe_version(SourceDomain::Application, application.load().version);
+        versions.observe_version(SourceDomain::Clash, clash.load().version);
         if let Some(version) = profiles_version {
             versions.observe(SourceDomain::Profiles, version);
         }
@@ -90,12 +72,20 @@ impl SourceVersions {
     }
 
     pub fn observe(&mut self, domain: SourceDomain, version: u64) {
+        self.observe_version(domain, chimera_state_engine::Version::new(version));
+    }
+
+    pub(super) fn observe_version(
+        &mut self,
+        domain: SourceDomain,
+        version: chimera_state_engine::Version,
+    ) {
         let seen = match domain {
             SourceDomain::Application => &mut self.application,
             SourceDomain::Clash => &mut self.clash,
             SourceDomain::Profiles => &mut self.profiles,
         };
-        if seen.is_none_or(|previous| version > previous) {
+        if seen.is_none_or(|previous| *version > *previous) {
             *seen = Some(version);
         }
     }
@@ -111,13 +101,17 @@ impl SourceVersions {
             SourceDomain::Clash,
             SourceDomain::Profiles,
         ] {
-            if let Some(version) = other.version(domain) {
-                self.observe(domain, version);
+            if let Some(version) = other.observed(domain) {
+                self.observe_version(domain, version);
             }
         }
     }
 
     pub fn version(&self, domain: SourceDomain) -> Option<u64> {
+        self.observed(domain).as_deref().copied()
+    }
+
+    pub(super) fn observed(&self, domain: SourceDomain) -> Option<chimera_state_engine::Version> {
         match domain {
             SourceDomain::Application => self.application,
             SourceDomain::Clash => self.clash,
