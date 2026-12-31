@@ -360,12 +360,7 @@ impl ChimeraClient {
         {
             use crate::state::mutation::RuntimeGate as _;
 
-            let profiles = self
-                .inner
-                .shared
-                .typed_profiles()
-                .as_ref()
-                .expect("checked above");
+            let profiles = self.inner.shared.typed_profiles().expect("checked above");
             let checker = super::reconciler::legacy_check::CandidateCheck::new(
                 self.inner.shared.core().clone(),
                 self.inner.shared.application().clone(),

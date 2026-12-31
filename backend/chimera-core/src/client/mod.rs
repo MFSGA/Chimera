@@ -237,6 +237,9 @@ pub struct ClientParts {
     pub streams: crate::clash::ws::StreamsClient,
     pub streams_shutdown: tokio_util::sync::CancellationToken,
     pub proxies: crate::proxies::ProxiesClient,
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub profiles: profiles::ProfilesClient,
+    #[cfg(any(test, feature = "test-support"))]
     pub typed_profiles: Option<profiles::ProfilesClient>,
     pub system_dns: Arc<dyn SystemDnsCache>,
     pub clash_config: ClashConfigClient,
@@ -314,6 +317,9 @@ struct ChimeraClientInner {
     streams: crate::clash::ws::StreamsClient,
     streams_shutdown: tokio_util::sync::CancellationToken,
     proxies: crate::proxies::ProxiesClient,
+    #[cfg(not(any(test, feature = "test-support")))]
+    profiles: profiles::ProfilesClient,
+    #[cfg(any(test, feature = "test-support"))]
     typed_profiles: Option<profiles::ProfilesClient>,
     system_dns: Arc<dyn SystemDnsCache>,
     traffic: Option<TrafficClient>,
@@ -678,6 +684,9 @@ impl ChimeraClient {
                 streams: observers.streams,
                 streams_shutdown: observers.streams_shutdown,
                 proxies: owners.proxies,
+                #[cfg(not(any(test, feature = "test-support")))]
+                profiles: typed_profiles,
+                #[cfg(any(test, feature = "test-support"))]
                 typed_profiles: Some(typed_profiles),
                 system_dns,
                 direct_egress,
@@ -881,6 +890,9 @@ impl ChimeraClient {
                 streams: parts.streams,
                 streams_shutdown: parts.streams_shutdown,
                 proxies: parts.proxies,
+                #[cfg(not(any(test, feature = "test-support")))]
+                profiles: parts.profiles,
+                #[cfg(any(test, feature = "test-support"))]
                 typed_profiles: parts.typed_profiles,
                 system_dns: parts.system_dns,
                 clash_config: parts.clash_config,
@@ -1170,8 +1182,11 @@ impl ChimeraClient {
     pub fn proxies(&self) -> &crate::proxies::ProxiesClient {
         &self.inner.proxies
     }
-    pub fn typed_profiles(&self) -> &Option<profiles::ProfilesClient> {
-        &self.inner.typed_profiles
+    pub fn typed_profiles(&self) -> Option<&profiles::ProfilesClient> {
+        #[cfg(not(any(test, feature = "test-support")))]
+        return Some(&self.inner.profiles);
+        #[cfg(any(test, feature = "test-support"))]
+        self.inner.typed_profiles.as_ref()
     }
     #[cfg(feature = "test-support")]
     pub async fn test_shutdown_app_logs(&self) -> chimera_logging::LogResult<()> {
@@ -1495,20 +1510,21 @@ impl ChimeraClient {
     }
 
     pub fn profiles_client(&self) -> anyhow::Result<&profiles::ProfilesClient> {
-        self.inner
-            .typed_profiles
-            .as_ref()
+        self.typed_profiles()
             .ok_or_else(|| anyhow!("typed ProfilesClient is not configured"))
     }
 
     pub fn get_profiles(&self) -> anyhow::Result<Arc<Profiles>> {
+        #[cfg(not(any(test, feature = "test-support")))]
+        return Ok(self.inner.profiles.snapshot());
+        #[cfg(any(test, feature = "test-support"))]
         Ok(self.profiles_client()?.snapshot())
     }
 
     /// How the proxy groups of the running profile are arranged, if the user
     /// arranged them.
     pub fn current_proxy_group_layout(&self) -> Option<ProxyGroupLayout> {
-        let profiles = self.inner.typed_profiles.as_ref()?.snapshot();
+        let profiles = self.typed_profiles()?.snapshot();
         profiles
             .current
             .as_ref()

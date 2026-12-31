@@ -331,7 +331,7 @@ impl super::ChimeraClient {
                 .effects
                 .as_ref()
                 .map(|effects| effects.subscribe()),
-            self.typed_profiles().as_ref()?.subscribe_sources(),
+            self.typed_profiles()?.subscribe_sources(),
             self.subscribe_refused_changes(),
             self.subscribe_candidate_evictions(),
         ))

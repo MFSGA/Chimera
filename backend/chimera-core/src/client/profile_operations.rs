@@ -18,13 +18,6 @@ use std::sync::Arc;
 use struct_patch::Patch as _;
 
 impl ChimeraClient {
-    fn refresh_profiles(&self) {
-        self.inner.proxies.invalidate();
-        self.inner
-            .ui_sink
-            .state_changed(StateChanged::Profiles { files: Vec::new() });
-    }
-
     async fn collect_post_commit_degradations(&self, report: &CommitReport) -> Vec<Degradation> {
         let mut degradations: Vec<Degradation> = report
             .degradations
@@ -45,8 +38,36 @@ impl ChimeraClient {
     }
 
     async fn after_commit(&self, report: &CommitReport) -> MutationOutcome<()> {
-        MutationOutcome::from_parts((), self.collect_post_commit_degradations(report).await)
-            .with_commit(report.receipt.clone())
+        self.profile_outcome((), report).await
+    }
+
+    async fn profile_outcome<T>(&self, value: T, report: &CommitReport) -> MutationOutcome<T> {
+        self.inner.proxies.invalidate();
+        self.record_profile_outcome(value, report).await
+    }
+
+    async fn record_profile_outcome<T>(
+        &self,
+        value: T,
+        report: &CommitReport,
+    ) -> MutationOutcome<T> {
+        let mut receipt = report.receipt.clone();
+        if report.reaches_runtime {
+            receipt.runtime = chimera_contracts::runtime::RuntimeCommitStatus::Pending;
+        }
+        let runtime = self
+            .configuration_outcome(
+                super::reconciler::committed::SourceDomain::Profiles,
+                receipt,
+                report.reaches_runtime,
+                Vec::new(),
+            )
+            .await;
+        self.inner
+            .ui_sink
+            .state_changed(StateChanged::Profiles { files: Vec::new() });
+        MutationOutcome::from_parts(value, self.collect_post_commit_degradations(report).await)
+            .append_commit_result(runtime)
     }
 
     /// A failed second commit cannot erase the successfully created profile ID.
@@ -57,10 +78,7 @@ impl ChimeraClient {
     ) -> MutationOutcome<()> {
         match profiles.set_current_if_none(uid.clone()).await {
             Ok(None) => MutationOutcome::from_parts((), Vec::new()),
-            Ok(Some(report)) => {
-                self.refresh_profiles();
-                self.after_commit(&report).await
-            }
+            Ok(Some(report)) => self.after_commit(&report).await,
             Err(error) => MutationOutcome::from_parts(
                 (),
                 vec![auto_activation_failure_degradation(uid, &error)],
@@ -86,12 +104,7 @@ impl ChimeraClient {
             .created
             .clone()
             .ok_or_else(|| anyhow!("profile add committed without a created uid"))?;
-        self.refresh_profiles();
-        Ok(MutationOutcome::from_parts(
-            created,
-            self.collect_post_commit_degradations(&report).await,
-        )
-        .with_commit(report.receipt.clone()))
+        Ok(self.profile_outcome(created, &report).await)
     }
 
     pub async fn probe_profile_url(
@@ -108,7 +121,6 @@ impl ChimeraClient {
 
     pub async fn delete_profile(&self, uid: ProfileId) -> anyhow::Result<MutationOutcome<()>> {
         let report = self.profiles_client()?.delete(uid).await?;
-        self.refresh_profiles();
         Ok(self.after_commit(&report).await)
     }
 
@@ -121,7 +133,6 @@ impl ChimeraClient {
             .profiles_client()?
             .reorder(ReorderOp::Move { active, over })
             .await?;
-        self.refresh_profiles();
         Ok(self.after_commit(&report).await)
     }
 
@@ -133,7 +144,6 @@ impl ChimeraClient {
             .profiles_client()?
             .reorder(ReorderOp::ByList(list))
             .await?;
-        self.refresh_profiles();
         Ok(self.after_commit(&report).await)
     }
 
@@ -142,7 +152,6 @@ impl ChimeraClient {
         layout: ProfileLayout,
     ) -> anyhow::Result<MutationOutcome<()>> {
         let report = self.profiles_client()?.set_layout(layout).await?;
-        self.refresh_profiles();
         Ok(self.after_commit(&report).await)
     }
 
@@ -152,12 +161,7 @@ impl ChimeraClient {
         members: Vec<ProfileId>,
     ) -> anyhow::Result<MutationOutcome<FolderId>> {
         let (report, folder) = self.profiles_client()?.create_folder(name, members).await?;
-        self.refresh_profiles();
-        Ok(MutationOutcome::from_parts(
-            folder,
-            self.collect_post_commit_degradations(&report).await,
-        )
-        .with_commit(report.receipt.clone()))
+        Ok(self.profile_outcome(folder, &report).await)
     }
 
     pub async fn set_proxy_group_layout(
@@ -169,8 +173,8 @@ impl ChimeraClient {
             .profiles_client()?
             .set_proxy_group_layout(profile, layout)
             .await?;
-        self.refresh_profiles();
-        Ok(self.after_commit(&report).await)
+        self.inner.proxies.notify_rearranged();
+        Ok(self.record_profile_outcome((), &report).await)
     }
 
     pub async fn create_proxy_group_folder(
@@ -183,12 +187,8 @@ impl ChimeraClient {
             .profiles_client()?
             .create_proxy_group_folder(profile, name, members)
             .await?;
-        self.refresh_profiles();
-        Ok(MutationOutcome::from_parts(
-            folder,
-            self.collect_post_commit_degradations(&report).await,
-        )
-        .with_commit(report.receipt.clone()))
+        self.inner.proxies.notify_rearranged();
+        Ok(self.record_profile_outcome(folder, &report).await)
     }
 
     pub async fn refresh_profile(
@@ -197,7 +197,6 @@ impl ChimeraClient {
         patch: Option<RemoteProfileOptionsPatch>,
     ) -> anyhow::Result<MutationOutcome<()>> {
         let report = self.profiles_client()?.refresh(uid, patch).await?;
-        self.refresh_profiles();
         Ok(self.after_commit(&report).await)
     }
 
@@ -207,7 +206,6 @@ impl ChimeraClient {
         patch: ProfileMetadataPatch,
     ) -> anyhow::Result<MutationOutcome<()>> {
         let report = self.profiles_client()?.patch_metadata(uid, patch).await?;
-        self.refresh_profiles();
         Ok(self.after_commit(&report).await)
     }
 
@@ -220,7 +218,6 @@ impl ChimeraClient {
             .profiles_client()?
             .patch_remote_options(uid, patch)
             .await?;
-        self.refresh_profiles();
         Ok(self.after_commit(&report).await)
     }
 
@@ -242,7 +239,6 @@ impl ChimeraClient {
                 return Err(error.into());
             }
         };
-        self.refresh_profiles();
         Ok(self.after_commit(&report).await)
     }
 
@@ -251,7 +247,6 @@ impl ChimeraClient {
         uid: Option<ProfileId>,
     ) -> anyhow::Result<MutationOutcome<()>> {
         let report = self.profiles_client()?.set_current(uid).await?;
-        self.refresh_profiles();
         Ok(self.after_commit(&report).await)
     }
 
@@ -268,7 +263,6 @@ impl ChimeraClient {
                 return Err(error.into());
             }
         };
-        self.refresh_profiles();
         Ok(self.after_commit(&report).await)
     }
 
@@ -277,7 +271,6 @@ impl ChimeraClient {
         fields: Vec<String>,
     ) -> anyhow::Result<MutationOutcome<()>> {
         let report = self.profiles_client()?.set_valid_fields(fields).await?;
-        self.refresh_profiles();
         Ok(self.after_commit(&report).await)
     }
 
@@ -295,7 +288,6 @@ impl ChimeraClient {
                 return Err(error.into());
             }
         };
-        self.refresh_profiles();
         Ok(self.after_commit(&report).await)
     }
 
@@ -354,12 +346,7 @@ impl ChimeraClient {
             .created
             .clone()
             .ok_or_else(|| anyhow!("profile import committed without a created uid"))?;
-        self.refresh_profiles();
-        let outcome = MutationOutcome::from_parts(
-            created.clone(),
-            self.collect_post_commit_degradations(&report).await,
-        )
-        .with_commit(report.receipt.clone());
+        let outcome = self.profile_outcome(created.clone(), &report).await;
         if transform.is_some() {
             return Ok(outcome);
         }

@@ -21,7 +21,6 @@ impl ChimeraClient {
             .inner
             .shared
             .typed_profiles()
-            .as_ref()
             .map(|profiles| profiles.sources())
             .unwrap_or_default();
         let source_versions = SourceVersions {
@@ -32,7 +31,6 @@ impl ChimeraClient {
                 .inner
                 .shared
                 .typed_profiles()
-                .as_ref()
                 .map(|profiles| profiles.snapshot().revision())
                 .unwrap_or_default(),
         };

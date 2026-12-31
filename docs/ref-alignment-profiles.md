@@ -1221,3 +1221,17 @@ No wire or persistent changes. Seven focused core tests passed for checked
 notices, version zero, source authority, settlement, history and selection.
 cargo check --offline --locked -p chimera-core -p chimera --tests --all-features
 passed. Independent review found no blockers. Revert together with consumers.
+
+### Profiles settlement (L2, same ref)
+
+Map upstream client/mod.rs profile operations and state/profiles/actor.rs
+to client/profile_operations.rs and the corresponding actor. Require the
+Profiles owner outside test fixtures. The source publication decision now
+travels with both kinds of report. Use receipt.source_version directly
+instead of storing a duplicate revision. Share configuration_outcome for
+the bounded wait. Source-only changes skip it, missing evidence stays Pending.
+Retain layout notifications and existing main/legacy UI refresh events.
+No new permissions or persisted data. Revert this commit as a unit.
+Independent review checked both paths after correcting the initial assumption
+that a persisted source already proved settlement. Native and all-feature
+desktop checks passed. Fixture checks cover layout and activation only.

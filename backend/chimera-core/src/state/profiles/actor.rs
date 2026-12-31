@@ -353,6 +353,7 @@ pub struct MaterializationRecoveryFailure {
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct CommitReport {
+    pub reaches_runtime: bool,
     pub deferred_candidate: Option<chimera_runtime_values::candidate::CandidateSnapshotId>,
     pub snapshot: Arc<Profiles>,
     /// Dependency-closure judgement per the T04 affects_current rule table.
@@ -1002,6 +1003,7 @@ impl ProfilesActor {
     ) -> Result<
         (
             Arc<Profiles>,
+            bool,
             (
                 crate::client::mutation_outcome::CommitReceipt,
                 Vec<chimera_contracts::runtime::Degradation>,
@@ -1070,7 +1072,7 @@ impl ProfilesActor {
                         reaches_runtime.then(OperationId::generate),
                         Self::changed_files(before, &next, None),
                     );
-                    Ok((Arc::new(next), (receipt, Vec::new())))
+                    Ok((Arc::new(next), reaches_runtime, (receipt, Vec::new())))
                 }
                 Ok(ReplaceIfVersionResult::Conflict { actual_version }) => Err(
                     Self::version_conflict(expected_version, actual_version, Vec::new()),
@@ -1429,12 +1431,13 @@ impl ProfilesActor {
         let affects = mutate(&mut next)?;
         let candidate = Self::prepare_candidate(&before, next, state.allow_external_profiles)?;
         let hints = Self::mutation_hints(&affects, &candidate);
-        let (snapshot, (receipt, runtime_degradations)) =
+        let (snapshot, reaches_runtime, (receipt, runtime_degradations)) =
             Self::persist_candidate(state, expected_version, &before, candidate, hints).await?;
         Self::reconcile_committed(myself, state, &snapshot).await;
         #[cfg(feature = "e2e")]
         tracing::warn!(target: "chimera::e2e_profile", stage = "state_write_reconcile_finished", "Profile source transaction stage");
         Ok(CommitReport {
+            reaches_runtime,
             deferred_candidate: None,
             affects_current: Self::evaluate_affects(&affects, &before, &snapshot),
             snapshot,
@@ -1949,6 +1952,7 @@ impl ProfilesActor {
                 degradations.extend(Self::finish_cleanup(state, cleanup, &snapshot).await);
             }
             Ok(CommitReport {
+                reaches_runtime: !source_only,
                 deferred_candidate: None,
                 affects_current: Self::evaluate_affects(&affects, &before, &snapshot),
                 snapshot,

@@ -1763,7 +1763,6 @@ impl super::ChimeraClient {
             self.application(),
             self.clash_config_owner(),
             self.typed_profiles()
-                .as_ref()
                 .map(|p| *p.snapshot_handle().load().version),
         )
     }
