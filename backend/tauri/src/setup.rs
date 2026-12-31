@@ -501,6 +501,7 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
     let os_proxy: Arc<dyn OsProxyPort> = Arc::new(SysproxyOsProxy);
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let (effects, widget_controller, system_proxy) = build_application_effects(
+        activity.reporter(chimera_core::client::activity::Producer::Guard),
         &app_handle,
         main_thread,
         os_proxy,
@@ -995,6 +996,7 @@ async fn hotkey_action_pump(
 /// transaction facade still reads the same proxy actor directly.
 #[allow(clippy::too_many_arguments)]
 fn build_application_effects(
+    activity: chimera_core::client::activity::ActivityReporter,
     app_handle: &tauri::AppHandle,
     main_thread: Arc<dyn MainThreadExecutor>,
     os_proxy: Arc<dyn OsProxyPort>,
@@ -1040,6 +1042,7 @@ fn build_application_effects(
             auto_launch: Arc::new(auto_launch),
             pac: Arc::new(pac),
             schedule_guard_ticks: true,
+            activity: Some(activity),
             shutdown: shutdown.child_token(),
         },
         tasks,

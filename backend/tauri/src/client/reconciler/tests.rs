@@ -1928,6 +1928,7 @@ async fn spawn_lifecycle_system_proxy(
             auto_launch: Arc::new(LifecycleTestAutoLaunch),
             pac: Arc::new(LifecycleTestPac),
             schedule_guard_ticks: false,
+            activity: None,
             shutdown: shutdown.child_token(),
         },
         &tasks,

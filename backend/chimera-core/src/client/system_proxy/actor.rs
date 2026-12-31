@@ -71,6 +71,7 @@ pub struct Args {
     /// Production builds a real interval timer. Tests pass `false` and deliver
     /// `GuardTick` themselves, so a guard assertion never waits on a clock.
     pub schedule_guard_ticks: bool,
+    pub activity: Option<crate::client::activity::ActivityReporter>,
     /// Once cancelled, nothing writes the OS settings but the restore in
     /// `post_stop`. It also reaches work already running on the mailbox, such
     /// as a PAC download, so the restore behind it is not held back.
@@ -83,6 +84,7 @@ pub(super) struct State {
     pac: Arc<dyn PacPort>,
     shutdown: CancellationToken,
     schedule_guard_ticks: bool,
+    activity: Option<crate::client::activity::ActivityReporter>,
     /// Highest revision acted on, per capability. The facade's gate orders
     /// revisions; this is what protects the reconcile entry points that do not
     /// pass through the gate at all (startup reconcile, shutdown restore).
@@ -156,6 +158,7 @@ impl Actor for SystemProxyActor {
             pac: args.pac,
             shutdown: args.shutdown,
             schedule_guard_ticks: args.schedule_guard_ticks,
+            activity: args.activity,
             applied: AppliedRevisions::default(),
             health: EffectHealth::Healthy,
             original: None,
@@ -888,6 +891,11 @@ impl State {
         // job instead of letting a last tick land.
         self.stop_guard();
         self.guard_running = interval;
+        if interval.is_none()
+            && let Some(activity) = &self.activity
+        {
+            activity.guard_disabled()
+        }
         if let Some(interval) = interval
             && self.schedule_guard_ticks
         {
@@ -927,8 +935,13 @@ impl State {
         if self.current.as_ref() != Some(&config) {
             return;
         }
-        if let Err(error) = self.write_os_proxy(config).await {
+        let result = self.write_os_proxy(config).await;
+        if let Some(activity) = &self.activity {
+            activity.guard_write(result.is_ok())
+        }
+        if let Err(error) = result {
             tracing::warn!(
+                activity_source="effect",notice_key="proxy_guard_write",
                 error = %failure_text(&error),
                 "the proxy guard could not re-apply the system proxy"
             );

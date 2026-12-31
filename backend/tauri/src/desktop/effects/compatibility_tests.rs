@@ -135,6 +135,7 @@ async fn new_executor(
             auto_launch: Arc::new(auto_launch),
             pac: Arc::new(pac),
             schedule_guard_ticks: false,
+            activity: None,
             shutdown: shutdown.child_token(),
         },
         tasks,
