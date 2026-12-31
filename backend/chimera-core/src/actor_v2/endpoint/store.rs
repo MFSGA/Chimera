@@ -1,9 +1,11 @@
 //! IPC admission of a new archive and proof of the current program on every execution.
 use super::{ServiceEndpoint, map_client_error};
 use chimera_contracts::core_compat::BinarySha256;
+use chimera_contracts::core_compat::CoreProvenance;
 use chimera_core_manager::{CoreError, CoreErrorKind, CoreSpec};
 use chimera_core_metadata::Sha256Hex;
 use chimera_ipc::api::core::ingest::{FinishReq, IngestHeader, IngestSource, Ticket};
+use chimera_updater::PreparedCoreBinary;
 
 use chimera_utils::core::CoreType;
 
@@ -19,6 +21,18 @@ pub(super) fn unavailable() -> CoreError {
     )
 }
 
+fn needs_ingest(error: &CoreError) -> bool {
+    matches!(
+        error.kind,
+        Some(
+            CoreErrorKind::CoreNotIngested
+                | CoreErrorKind::BinaryHashMismatch
+                | CoreErrorKind::UnknownBuild
+                | CoreErrorKind::TooOld
+                | CoreErrorKind::TooNew
+        )
+    )
+}
 impl ServiceEndpoint {
     // A missing declaration identifies the pre-store v1.13 protocol.
     pub(super) async fn require_store(&self) -> Result<bool, CoreError> {
@@ -31,6 +45,43 @@ impl ServiceEndpoint {
         }
         Ok(true)
     }
+    pub(super) async fn current_digest(
+        &self,
+        core: &CoreType,
+        spec: &CoreSpec,
+    ) -> Result<Sha256Hex, CoreError> {
+        self.check_digest(core, spec, false).await
+    }
+
+    pub(super) async fn check_digest(
+        &self,
+        core: &CoreType,
+        spec: &CoreSpec,
+        candidate: bool,
+    ) -> Result<Sha256Hex, CoreError> {
+        if !self.require_store().await? {
+            return Err(unavailable());
+        }
+        let spec = spec.clone();
+        let digest = tokio::task::spawn_blocking(move || {
+            let _guard = spec
+                .execution_guard
+                .as_ref()
+                .ok_or_else(unavailable)?
+                .acquire(&spec.binary_path)
+                .map_err(|_| unavailable())?;
+            let file = std::fs::File::open(&spec.binary_path).map_err(|_| unavailable())?;
+            BinarySha256::read(file).map_err(|_| unavailable())
+        })
+        .await
+        .map_err(chimera_owner_support::blocking::resume_panic)
+        .map_err(|_| unavailable())??;
+        if candidate {
+            return digest.to_string().parse().map_err(|_| unavailable());
+        }
+        self.match_current(core, digest).await
+    }
+
     pub(super) async fn match_current(
         &self,
         core: &CoreType,
@@ -57,8 +108,22 @@ impl ServiceEndpoint {
         core: CoreType,
         spec: &CoreSpec,
         path: std::path::PathBuf,
+        transaction: Option<uuid::Uuid>,
     ) -> Result<(), CoreError> {
         use std::borrow::Cow;
+        if transaction.is_some() {
+            let binary_sha256 = Some(self.check_digest(&core, spec, true).await?);
+            return self
+                .client
+                .check_config(&chimera_ipc::api::core::check::CoreCheckReq {
+                    binary_sha256,
+                    transaction,
+                    core_type: Cow::Borrowed(&core),
+                    config_file: Cow::Owned(path),
+                })
+                .await
+                .map_err(map_client_error);
+        }
         let local = spec
             .execution_guard
             .as_ref()
@@ -67,14 +132,9 @@ impl ServiceEndpoint {
         if let Some(hash) = local
             && self.require_store().await?
         {
-            match self.match_current(&core, hash.0.into()).await {
+            match self.current_digest(&core, spec).await {
                 Ok(_) => {}
-                Err(error)
-                    if matches!(
-                        error.kind,
-                        Some(CoreErrorKind::CoreNotIngested | CoreErrorKind::BinaryHashMismatch)
-                    ) =>
-                {
+                Err(error) if needs_ingest(&error) => {
                     ticket = Some(self.ingest_bundle(core.clone(), hash.0.into()).await?);
                 }
                 Err(error) => return Err(error),
@@ -123,6 +183,68 @@ impl ServiceEndpoint {
             .await
             .map_err(map_client_error)?;
         self.validate_ticket(ticket, &header, digest).await
+    }
+
+    pub(super) async fn stage_archive(
+        &self,
+        artifact: &PreparedCoreBinary,
+    ) -> Result<Option<FinishReq>, CoreError> {
+        if !self.require_store().await? {
+            return Err(unavailable());
+        }
+        let core_type: CoreType = (&artifact.target).into();
+        let digest = artifact.record.identity.binary_sha256();
+        match self.match_current(&core_type, digest).await {
+            Ok(_) => return Ok(None),
+            Err(error) if needs_ingest(&error) => {}
+            Err(error) => return Err(error),
+        }
+        if !matches!(
+            artifact.record.provenance,
+            CoreProvenance::Manifest { anchored: true, .. }
+        ) {
+            return Err(rejected(
+                "only authoritative archives can be enrolled automatically",
+            ));
+        }
+        let pair = artifact
+            .evidence
+            .as_ref()
+            .ok_or_else(|| rejected("missing signed archive evidence"))?;
+        let file = tokio::fs::File::open(artifact.staging.path().join("archive"))
+            .await
+            .map_err(|_| rejected("missing staged archive"))?;
+        let payload_len = file
+            .metadata()
+            .await
+            .map_err(|_| rejected("cannot read staged archive metadata"))?
+            .len();
+        let header = IngestHeader {
+            format: 1,
+            core_type,
+            source: IngestSource::SignedManifest,
+            payload_len,
+            manifest_len: u32::try_from(pair.manifest.len())
+                .map_err(|_| rejected("oversized manifest"))?,
+            signature_len: u32::try_from(pair.signature.len())
+                .map_err(|_| rejected("oversized signature"))?,
+        };
+        if !header.valid() {
+            return Err(rejected("invalid archive or manifest length"));
+        }
+        let ticket = self
+            .client
+            .ingest_core(
+                &header,
+                pair.manifest.as_bytes(),
+                pair.signature.as_bytes(),
+                file,
+            )
+            .await
+            .map_err(map_client_error)?;
+        self.validate_ticket(ticket, &header, digest)
+            .await
+            .map(Some)
     }
 
     async fn validate_ticket(

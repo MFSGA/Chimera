@@ -1655,19 +1655,39 @@ pub async fn stop_core(client: State<'_, ChimeraClient>) -> Result {
 #[tauri::command]
 #[specta::specta]
 pub async fn fetch_latest_core_versions(
+    client: State<'_, ChimeraClient>,
     updater: State<'_, tokio::sync::RwLock<updater::UpdaterManager>>,
 ) -> Result<ManifestVersionLatest> {
     let mut updater = updater.write().await;
-    updater.fetch_latest().await?;
-    Ok(updater.get_latest_versions())
+    use futures_util::FutureExt as _;
+    let (legacy, signed) = tokio::join!(
+        updater.fetch_latest().boxed(),
+        client.refresh_core_catalog()
+    );
+    if let (Err(_), Err(error)) = (&legacy, &signed) {
+        return Err(anyhow!("refreshing core channels failed: {error}").into());
+    }
+    if let Err(error) = legacy {
+        tracing::warn!(%error,"product channel refresh failed");
+    }
+    if let Err(error) = signed {
+        tracing::warn!(%error,"signed catalog refresh failed");
+    }
+    let http = updater.catalog_http();
+    let slots = client.inspect_core_catalog(&http).boxed().await?;
+    Ok(updater.get_latest_versions(slots))
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn inspect_updater(
+    client: State<'_, ChimeraClient>,
     updater: State<'_, tokio::sync::RwLock<updater::UpdaterManager>>,
     updater_id: usize,
 ) -> Result<updater::UpdaterSummary> {
+    if updater_id < (1usize << 31) {
+        return Ok(client.inspect_updater(updater_id).await?);
+    }
     let updater = updater
         .read()
         .await

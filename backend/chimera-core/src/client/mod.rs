@@ -193,6 +193,7 @@ pub struct ClientSetupArgs<N, F> {
 }
 
 pub struct ClientParts {
+    pub updater: Option<chimera_updater::UpdaterClient>,
     pub geo_index: Option<GeoIndexClient>,
     pub node_probe: Option<node_probe::NodeProbeClient>,
     pub paths: chimera_paths::PathResolver,
@@ -248,6 +249,7 @@ impl WeakChimeraClient {
 }
 
 struct ChimeraClientInner {
+    updater: Option<chimera_updater::UpdaterClient>,
     sync: crate::sync::client::SyncClient,
     sync_status: Arc<sync::SyncStatusHub>,
     paths: chimera_paths::PathResolver,
@@ -299,6 +301,31 @@ struct ChimeraClientInner {
 impl Drop for ChimeraClientInner {
     fn drop(&mut self) {
         self.streams_shutdown.cancel();
+    }
+}
+
+struct CoreInstaller {
+    versions: Arc<dyn chimera_contracts::core_version::CoreVersionReader>,
+    runtime: Arc<dyn reconciler::facade::RuntimeReconciler>,
+    installer: Arc<dyn chimera_contracts::core_install::managed::BinaryInstaller>,
+}
+#[async_trait::async_trait]
+impl chimera_updater::CoreUpdateInstaller for CoreInstaller {
+    async fn install(&self, artifact: chimera_updater::PreparedCoreBinary) -> anyhow::Result<()> {
+        self.runtime
+            .replace_core_binary(core_lifecycle::ports::PreparedCoreBinary {
+                target: artifact.target,
+                source: artifact.source.clone(),
+                destination: Default::default(),
+                staging: artifact.staging.clone(),
+                progress: artifact.progress.clone(),
+                managed: Some(Box::new(core_lifecycle::ports::ManagedInstall {
+                    candidate: artifact,
+                    installer: self.installer.clone(),
+                    versions: self.versions.clone(),
+                })),
+            })
+            .await
     }
 }
 
@@ -487,8 +514,27 @@ impl ChimeraClient {
         }
         .spawn(&tasks)
         .await?;
+        let updater = chimera_updater::UpdaterClient::spawn(
+            Some(Arc::new(
+                activity.reporter(activity::Producer::CoreDownload),
+            )),
+            Arc::new(chimera_updater::HttpUpdaterBackend::new(
+                paths.clone(),
+                self_proxy_port.clone(),
+                bundle_metadata,
+            )),
+            Arc::new(CoreInstaller {
+                runtime: reconciler.clone(),
+                installer: host_adapters.managed_installer,
+                versions: host_adapters.core_versions.clone(),
+            }),
+            shutdown.child_token(),
+            &tasks,
+        )
+        .await?;
         let client = Self::with_owners(
             ClientParts {
+                updater: Some(updater),
                 geo_index: Some(geo_index),
                 node_probe: Some(node_probe),
                 paths: paths.clone(),
@@ -640,6 +686,7 @@ impl ChimeraClient {
 
                 core: parts.core,
                 activity: parts.activity,
+                updater: parts.updater,
                 shutdown: parts.shutdown,
                 tasks: parts.tasks,
                 app_logs: parts.app_logs,
@@ -787,6 +834,42 @@ impl ChimeraClient {
     pub async fn retry_configuration_runtime(&self) -> Result<()> {
         anyhow::ensure!(!self.shutdown().is_cancelled(), "client is shutting down");
         self.runtime_reconciler()?.reconcile().await
+    }
+    fn updater(&self) -> Result<&chimera_updater::UpdaterClient> {
+        self.inner
+            .updater
+            .as_ref()
+            .context("core updater unavailable")
+    }
+    pub async fn download_core_update(
+        &self,
+        core: chimera_config::application::ClashCore,
+    ) -> Result<usize> {
+        anyhow::ensure!(
+            core.has_compatibility_policy(),
+            "slot requires the product release channel"
+        );
+        self.updater()?
+            .update(
+                core,
+                chimera_updater::CoreSelection {
+                    installed: self
+                        .inner
+                        .core_versions
+                        .resolve(core)
+                        .await
+                        .ok()
+                        .map(|program| program.identity),
+                    ..Default::default()
+                },
+            )
+            .await
+    }
+    pub async fn inspect_updater(&self, id: usize) -> Result<chimera_updater::UpdaterSummary> {
+        self.updater()?.inspect(id).await
+    }
+    pub async fn refresh_core_catalog(&self) -> Result<()> {
+        self.updater()?.refresh().await
     }
     pub async fn replace_core_binary(
         &self,
@@ -1618,6 +1701,7 @@ mod tests {
         .unwrap();
         service.drain_on_shutdown(&tasks, shutdown.child_token());
         let client = ChimeraClient::with_parts(ClientParts {
+            updater: None,
             geo_index: None,
             node_probe: None,
             paths: paths.clone(),

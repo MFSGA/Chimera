@@ -214,8 +214,35 @@ impl UpdaterManager {
         Self::default()
     }
 
-    pub fn get_latest_versions(&self) -> ManifestVersionLatest {
-        self.manifest_version.latest.clone()
+    pub fn catalog_http(&self) -> reqwest::Client {
+        self.client.clone()
+    }
+    pub fn get_latest_versions(
+        &self,
+        slots: Vec<chimera_core::client::core_catalog::CatalogSlot>,
+    ) -> ManifestVersionLatest {
+        let mut latest = self.manifest_version.latest.clone();
+        latest.mihomo.clear();
+        latest.mihomo_alpha.clear();
+        latest.clash_rs.clear();
+        latest.clash_rs_alpha.clear();
+        for slot in slots {
+            let summary = slot.summary;
+            if summary.blocked.is_some() {
+                continue;
+            }
+            let Some(version) = summary.version else {
+                continue;
+            };
+            match summary.core {
+                ClashCore::Mihomo => latest.mihomo = version,
+                ClashCore::MihomoAlpha => latest.mihomo_alpha = version,
+                ClashCore::ClashRs => latest.clash_rs = version,
+                ClashCore::ClashRsAlpha => latest.clash_rs_alpha = version,
+                _ => {}
+            }
+        }
+        latest
     }
 
     pub fn get_mirror(&self) -> Option<String> {
@@ -280,6 +307,9 @@ impl UpdaterManager {
         runtime_client: &ChimeraClient,
         core_type: &ClashCore,
     ) -> Result<usize> {
+        if core_type.has_compatibility_policy() {
+            return runtime_client.download_core_update(*core_type).await;
+        }
         if self.manifest_version.manifest_version == 0 {
             self.fetch_latest().await?;
         } else {

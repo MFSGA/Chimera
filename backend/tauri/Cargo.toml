@@ -24,6 +24,7 @@ rustc_version = "0.4"
 toml = "1"
 
 [dependencies]
+chimera-updater = { path = "../chimera-updater" }
 chimera-sync-opendal = { path = "../chimera-sync-opendal", default-features = false, features = ["fs", "s3", "webdav"] }
 boa_engine = { workspace = true, optional = true }
 boa_utils = { path = "../boa_utils", optional = true }

@@ -752,6 +752,7 @@ impl ChimeraClient {
                 Arc::new(DesktopConfigurationMutations::new(weak.clone()));
             let shared = chimera_core::client::ChimeraClient::with_parts(
                 chimera_core::client::ClientParts {
+                    updater: None,
                     geo_index: None,
                     node_probe: None,
                     paths: resolved_paths.clone(),

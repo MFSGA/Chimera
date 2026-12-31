@@ -4961,6 +4961,7 @@ async fn pending_queue_rejects_overflow_and_finishes_rejected_binary_update() {
     let staging = Arc::new(tempfile::tempdir().unwrap());
     let error = client
         .replace_core_binary(PreparedCoreBinary {
+            managed: None,
             target: ClashCore::Mihomo,
             source: staging.path().join("staged-core"),
             destination: staging.path().join("installed-core"),
@@ -10384,6 +10385,7 @@ async fn workflow_panic_latches_uncertain_and_blocks_follow_up_mutations() {
     let staging = Arc::new(tempfile::tempdir().unwrap());
     let error = client
         .replace_core_binary(PreparedCoreBinary {
+            managed: None,
             target: ClashCore::Mihomo,
             source: staging.path().join("source"),
             destination: staging.path().join("destination"),
@@ -13630,6 +13632,7 @@ async fn run_binary_update(
     let staging = Arc::new(tempfile::tempdir().unwrap());
     client
         .replace_core_binary(PreparedCoreBinary {
+            managed: None,
             target,
             source: staging.path().join("staged-core"),
             destination: staging.path().join("installed-core"),
@@ -13674,6 +13677,7 @@ async fn core_binary_workflow_copies_through_upstream_os_installer_without_eleva
 
     client
         .replace_core_binary(PreparedCoreBinary {
+            managed: None,
             target: ClashCore::Mihomo,
             source,
             destination: destination.clone(),
@@ -13728,6 +13732,7 @@ async fn refused_os_core_copy_keeps_target_and_does_not_restart() {
 
     let error = client
         .replace_core_binary(PreparedCoreBinary {
+            managed: None,
             target: ClashCore::Mihomo,
             source: source.clone(),
             destination: destination.clone(),
@@ -13847,6 +13852,7 @@ async fn binary_replacement_of_a_stopped_selected_core_installs_then_restarts() 
     .unwrap();
     let staging = Arc::new(tempfile::tempdir().unwrap());
     let artifact = PreparedCoreBinary {
+        managed: None,
         target,
         source: staging.path().join("staged-core"),
         destination: staging.path().join("installed-core"),
@@ -13902,6 +13908,7 @@ async fn binary_install_failure_does_not_stop_or_restart_a_stopped_core() {
     .unwrap();
     let staging = Arc::new(tempfile::tempdir().unwrap());
     let artifact = PreparedCoreBinary {
+        managed: None,
         target,
         source: staging.path().join("staged-core"),
         destination: staging.path().join("installed-core"),

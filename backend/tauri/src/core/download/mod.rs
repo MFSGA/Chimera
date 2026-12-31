@@ -17,31 +17,12 @@ use bolt_load::{
     task::{Task, instance::TaskEvent},
 };
 use parking_lot::RwLock;
-use serde::Serialize;
+
 use smol_cancellation_token::CancellationToken;
 use tokio::sync::Mutex;
 use url::Url;
 
-/// The high-level state of a download session.
-#[derive(Debug, Clone, Serialize, Default, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum DownloaderState {
-    #[default]
-    Idle,
-    Downloading,
-    Failed(String),
-    Finished,
-}
-
-/// A snapshot of a download session's progress, polled by IPC.
-#[derive(Debug, Clone, Serialize, specta::Type)]
-pub struct DownloadStatus {
-    pub state: DownloaderState,
-    pub downloaded: u64,
-    pub total: u64,
-    pub speed: f64,
-}
-
+pub use chimera_updater::{DownloadStatus, DownloaderState};
 #[derive(Debug, Default, Clone, Copy)]
 struct ProgressSnapshot {
     downloaded: u64,

@@ -38,6 +38,7 @@ impl super::ports::RuntimeValidatorPort for CoreCheckValidator {
         let support = self
             .endpoint
             .check_config(CheckSubmission {
+                transaction: None,
                 core_spec: request.core_spec,
                 core_type: request.intent.core_type.clone(),
                 config_bytes: request.intent.config_text.as_bytes().to_vec(),

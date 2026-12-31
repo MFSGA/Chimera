@@ -45,6 +45,138 @@ pub async fn replace_binary(
         desired_core == artifact.target,
     );
 
+    if let Some(managed) = &artifact.managed {
+        let super::ports::ManagedInstall {
+            candidate,
+            installer,
+            versions,
+        } = managed.as_ref();
+        use crate::actor_v2::endpoint::{CheckSubmission, CheckSupport, ExecutionHost};
+        use chimera_contracts::core_compat::BlockReason;
+        use chimera_contracts::core_install::managed::{
+            CoreBinaryCompanionPaths, CoreBinaryInstallRequest, InstallCoreBinaryError,
+        };
+        anyhow::ensure!(
+            candidate.target == artifact.target && candidate.target.has_compatibility_policy(),
+            "unexpected managed slot"
+        );
+        let request = CoreBinaryInstallRequest {
+            target: candidate.target,
+            source: candidate.source.clone(),
+            record: candidate.record.clone(),
+            staging: candidate.staging.clone(),
+            companion: candidate
+                .companion
+                .as_ref()
+                .map(|files| CoreBinaryCompanionPaths {
+                    staged: files.staged(),
+                    staging: files.staging.clone(),
+                }),
+        };
+        installer.check_space(&request).await?;
+        let core_spec = crate::actor_v2::local_host::admitted_spec(
+            candidate.target,
+            candidate.source.clone(),
+            &candidate.record.identity,
+        )?;
+        let endpoint = host
+            .core()
+            .install_endpoint(host.application_config().enable_service_mode)
+            .await?;
+        let intent = host.replacement_intent(candidate.target).await?;
+        let config_bytes = intent.config_text.as_bytes().to_vec();
+        let digest = intent.digest.clone();
+        let mut staged_config = None;
+        let ticket = if endpoint.host() == ExecutionHost::Service {
+            let path = candidate.staging.path().join("check.yaml");
+            tokio::fs::write(&path, &config_bytes).await?;
+            staged_config = Some(
+                camino::Utf8PathBuf::from_path_buf(path)
+                    .map_err(|_| anyhow::anyhow!("invalid config path"))?,
+            );
+            endpoint.stage_core(candidate).await?
+        } else {
+            None
+        };
+        let checked = endpoint
+            .check_config(CheckSubmission {
+                core_spec,
+                core_type: (&candidate.target).into(),
+                config_bytes,
+                digest,
+                staged_config,
+                transaction: ticket.as_ref().map(|ticket| ticket.transaction),
+            })
+            .await;
+        let installed: anyhow::Result<()> = async {
+            let current = versions.resolve(candidate.target).await;
+            match checked {
+                CheckSupport::Ran(Ok(())) => {}
+                CheckSupport::Ran(Err(error))
+                    if endpoint.host() == ExecutionHost::Local
+                        && error.kind == Some(CoreErrorKind::ConfigCheckFailed)
+                        && matches!(
+                            current,
+                            Err(BlockReason::Missing | BlockReason::InvalidRecord)
+                        ) => {}
+                CheckSupport::Ran(Err(error)) => return Err(error.into()),
+                CheckSupport::Unsupported { reason } => anyhow::bail!(reason),
+            }
+            if !candidate.target.is_alpha()
+                && let Ok(installed) = current
+                && !installed
+                    .identity
+                    .allows_replacement(candidate.target, candidate.record.identity.version())
+            {
+                anyhow::bail!("installed core changed during download; refusing downgrade");
+            }
+            commit_binary(host, needs_stop).await?;
+            installer.install(&request).await?;
+            Ok(())
+        }
+        .await;
+        if let Some(mut ticket) = ticket {
+            ticket.commit = installed.is_ok();
+            if let Err(error) = endpoint.finish_core(&ticket).await {
+                if ticket.commit {
+                    return Err(InstallCoreBinaryError::Service {
+                        core: candidate.target,
+                        committed: true,
+                        source: anyhow::anyhow!(error.to_string()),
+                    }
+                    .into());
+                }
+                tracing::warn!(%error,"failed to discard staged service core");
+            }
+        }
+        installed?;
+    } else {
+        commit_binary(host, needs_stop).await?;
+        let request = chimera_contracts::core_install::CoreBinaryInstallRequest {
+            target: artifact.target,
+            source: artifact.source.clone(),
+            destination: artifact.destination.clone(),
+            staging: artifact.staging.clone(),
+            // Chimera's currently distributed core archives contain no companion
+            // directory. Keep the upstream optional contract without inventing
+            // Meow-specific or unsupported release contents.
+            companion: None,
+        };
+        host.installer().install(&request).await?;
+    }
+    if restart == RestartIntent::Owed {
+        host.progress().lock().binary_restart = true;
+        artifact.progress.restarting();
+        host.reconcile_with_trigger(operation_id, Trigger::BinaryReplaced { restart: true })
+            .await?;
+    }
+    Ok(())
+}
+
+async fn commit_binary(
+    host: &(impl LifecycleHost + ?Sized),
+    needs_stop: bool,
+) -> anyhow::Result<()> {
     if needs_stop {
         match host.core().stop().await {
             Ok(()) => {}
@@ -65,22 +197,5 @@ pub async fn replace_binary(
         "Core quarantine recovery is uncertain; refusing binary replacement"
     );
 
-    let request = chimera_contracts::core_install::CoreBinaryInstallRequest {
-        target: artifact.target,
-        source: artifact.source.clone(),
-        destination: artifact.destination.clone(),
-        staging: artifact.staging.clone(),
-        // Chimera's currently distributed core archives contain no companion
-        // directory. Keep the upstream optional contract without inventing
-        // Meow-specific or unsupported release contents.
-        companion: None,
-    };
-    host.installer().install(&request).await?;
-    if restart == RestartIntent::Owed {
-        host.progress().lock().binary_restart = true;
-        artifact.progress.restarting();
-        host.reconcile_with_trigger(operation_id, Trigger::BinaryReplaced { restart: true })
-            .await?;
-    }
     Ok(())
 }

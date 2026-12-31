@@ -122,7 +122,7 @@ pub fn resolver(
     })
 }
 
-fn admitted_spec(
+pub(crate) fn admitted_spec(
     core: ClashCore,
     path: std::path::PathBuf,
     identity: &chimera_contracts::core_compat::CoreIdentity,

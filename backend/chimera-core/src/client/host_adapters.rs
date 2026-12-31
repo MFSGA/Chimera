@@ -26,6 +26,7 @@ pub type ChangelogHttpFactory =
 /// Host-built capabilities and factories consumed during facade assembly.
 /// The shared runtime build service is injected through ClientSetupArgs.
 pub struct ClientHostAdapters {
+    pub managed_installer: Arc<dyn chimera_contracts::core_install::managed::BinaryInstaller>,
     pub allow_external_profiles: bool,
     pub rule_provider_files: Arc<dyn chimera_contracts::rule_providers::RuleProviderFilePort>,
     pub icon_fetcher: Arc<dyn IconFetcher>,

@@ -89,6 +89,7 @@ pub struct CoreSubmission {
 /// reconcile will submit.
 #[derive(Debug, Clone)]
 pub struct CheckSubmission {
+    pub transaction: Option<uuid::Uuid>,
     pub core_spec: chimera_core_manager::CoreSpec,
     pub core_type: chimera_utils::core::CoreType,
     pub config_bytes: Vec<u8>,
@@ -114,6 +115,28 @@ pub enum CheckSupport {
 /// read and deliberately not routed through the actor mailbox.
 #[async_trait::async_trait]
 pub trait ControlEndpoint: Send + Sync {
+    async fn verify_enrollment(
+        &self,
+        _identity: &chimera_contracts::core_compat::CoreIdentity,
+    ) -> Result<(), CoreError> {
+        Err(store::unavailable())
+    }
+
+    /// A service may reuse a matching private record without a new transaction.
+    async fn stage_core(
+        &self,
+        _artifact: &chimera_updater::PreparedCoreBinary,
+    ) -> Result<Option<chimera_ipc::api::core::ingest::FinishReq>, CoreError> {
+        Err(store::unavailable())
+    }
+
+    async fn finish_core(
+        &self,
+        _request: &chimera_ipc::api::core::ingest::FinishReq,
+    ) -> Result<(), CoreError> {
+        Err(store::unavailable())
+    }
+
     async fn reconcile_transparent_proxy(
         &self,
         _request: &chimera_ipc::api::network::transparent_proxy::NetworkTransparentProxyRequest,
@@ -540,6 +563,47 @@ fn legacy_disabled_transparent_proxy_response(
 
 #[async_trait::async_trait]
 impl ControlEndpoint for ServiceEndpoint {
+    async fn verify_enrollment(
+        &self,
+        identity: &chimera_contracts::core_compat::CoreIdentity,
+    ) -> Result<(), CoreError> {
+        if !self.require_store().await? {
+            return Err(store::unavailable());
+        }
+        self.match_current(&(&identity.slot()).into(), identity.binary_sha256())
+            .await
+            .map(|_| ())
+    }
+    async fn stage_core(
+        &self,
+        artifact: &chimera_updater::PreparedCoreBinary,
+    ) -> Result<Option<chimera_ipc::api::core::ingest::FinishReq>, CoreError> {
+        self.stage_archive(artifact).await
+    }
+
+    async fn finish_core(
+        &self,
+        request: &chimera_ipc::api::core::ingest::FinishReq,
+    ) -> Result<(), CoreError> {
+        let result = self
+            .client
+            .finish_core(request)
+            .await
+            .map_err(map_client_error);
+        if result.is_err()
+            && request.commit
+            && matches!(self.require_store().await, Ok(true))
+            && self
+                .match_current(&request.core_type, request.binary_sha256.0.into())
+                .await
+                .is_ok()
+        {
+            // The daemon may have committed before losing its reply.
+            return Ok(());
+        }
+        result
+    }
+
     async fn reconcile_transparent_proxy(
         &self,
         request: &chimera_ipc::api::network::transparent_proxy::NetworkTransparentProxyRequest,
@@ -621,6 +685,7 @@ impl ControlEndpoint for ServiceEndpoint {
                 submission.core_type,
                 &submission.core_spec,
                 path.into_std_path_buf(),
+                submission.transaction,
             )
             .await,
         )

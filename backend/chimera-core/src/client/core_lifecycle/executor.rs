@@ -26,6 +26,10 @@ pub trait LifecycleHost: Send + Sync {
     // Only the host's extension can own fixture-specific state. Production
     // execution must not require the test-only StartupRetryTarget.
     type ExtensionState: Send;
+    async fn replacement_intent(
+        &self,
+        target: chimera_config::application::ClashCore,
+    ) -> anyhow::Result<Arc<crate::actor_v2::intent::RuntimeIntent>>;
     fn application_config(&self) -> ChimeraAppConfig;
     fn core(&self) -> &dyn CoreLifecyclePort;
     fn mode_interruption_enabled(&self) -> anyhow::Result<bool>;

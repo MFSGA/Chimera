@@ -755,6 +755,12 @@ impl chimera_core::client::core_lifecycle::executor::LifecycleHost for CoreLifec
     type ExtensionState = Option<StartupRetryTarget>;
     #[cfg(not(test))]
     type ExtensionState = ();
+    async fn replacement_intent(
+        &self,
+        target: chimera_config::application::ClashCore,
+    ) -> anyhow::Result<Arc<chimera_core::actor_v2::intent::RuntimeIntent>> {
+        self.shared.replacement_intent(target).await
+    }
     fn application_config(&self) -> ChimeraAppConfig {
         self.application.get_typed()
     }

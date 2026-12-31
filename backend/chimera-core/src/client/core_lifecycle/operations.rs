@@ -989,6 +989,18 @@ impl crate::client::core_lifecycle::executor::LifecycleHost for CoreLifecycleSta
     #[cfg(any(target_os = "android", target_os = "ios"))]
     type SystemProxy = ();
     type ExtensionState = ();
+    async fn replacement_intent(
+        &self,
+        target: chimera_config::application::ClashCore,
+    ) -> anyhow::Result<Arc<crate::actor_v2::intent::RuntimeIntent>> {
+        let mut candidate = self.application.get_typed();
+        candidate.core = target;
+        self.checked_gate
+            .get()
+            .ok_or_else(|| anyhow::anyhow!("runtime preparation unavailable"))?
+            .replacement_intent(candidate, self.clash.get()?)
+            .await
+    }
     fn application_config(&self) -> ChimeraAppConfig {
         self.application.get_typed()
     }

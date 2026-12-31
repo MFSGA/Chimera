@@ -216,8 +216,15 @@ pub trait ServiceTransitionLease: Send {
     async fn confirm_stopped(&mut self) -> anyhow::Result<()>;
 }
 
+pub struct ManagedInstall {
+    pub candidate: chimera_updater::PreparedCoreBinary,
+    pub installer: Arc<dyn chimera_contracts::core_install::managed::BinaryInstaller>,
+    pub versions: Arc<dyn chimera_contracts::core_version::CoreVersionReader>,
+}
+
 /// Owns the staged core binary until installation and any restart have finished.
 pub struct PreparedCoreBinary {
+    pub managed: Option<Box<ManagedInstall>>,
     pub target: ClashCore,
     pub source: PathBuf,
     pub destination: PathBuf,
@@ -225,10 +232,7 @@ pub struct PreparedCoreBinary {
     pub progress: Arc<dyn BinaryInstallProgress>,
 }
 
-pub trait BinaryInstallProgress: Send + Sync + 'static {
-    fn restarting(&self);
-    fn finished(&self, error: Option<&str>);
-}
+pub use chimera_updater::BinaryInstallProgress;
 
 // Upstream core_install owns the port; the legacy UI keeps its progress wrapper.
 pub use chimera_contracts::core_install::BinaryInstaller;
@@ -311,6 +315,12 @@ pub struct RuntimeTransformDiagnostics {
 
 #[async_trait]
 pub trait CoreLifecyclePort: Send + Sync {
+    async fn install_endpoint(
+        &self,
+        _service_requested: bool,
+    ) -> anyhow::Result<crate::actor_v2::endpoint::EndpointHandle> {
+        anyhow::bail!("core installation requires an execution endpoint")
+    }
     /// The canonical prepared-runtime session, only present when this port
     /// delegates to the active LocalRuntimeHost. A compatibility port without
     /// that owner cannot safely start a new independent revision/port pool.

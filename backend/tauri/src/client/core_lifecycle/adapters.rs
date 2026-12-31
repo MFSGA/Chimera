@@ -444,6 +444,12 @@ impl CoreLifecyclePort for LegacyCoreBridge {
         self.facade().stop().await
     }
 
+    async fn install_endpoint(
+        &self,
+        service_requested: bool,
+    ) -> anyhow::Result<chimera_core::actor_v2::endpoint::EndpointHandle> {
+        self.facade().install_endpoint(service_requested).await
+    }
     async fn recover_before_binary_install(&self) -> anyhow::Result<()> {
         self.facade().recover_before_binary_install().await
     }

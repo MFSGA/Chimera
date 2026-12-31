@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use chimera_config::application::ClashCore;
 use chimera_contracts::core_compat::{BlockReason, CorePolicy, CoreProvenance, POLICY_BYTES};
 
+use chimera_updater::catalog::{CoreCatalog, CoreVariantInfo};
 use serde::Serialize;
 use specta::Type;
 use strum::VariantArray;
@@ -35,6 +36,21 @@ pub struct CoreSlotSummary {
 pub struct CoreSlot {
     pub summary: CoreSlotSummary,
     pub installed_tags: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+pub struct CatalogSlotSummary {
+    pub core: ClashCore,
+    pub version: Option<String>,
+    pub blocked: Option<BlockReason>,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+pub struct CatalogSlot {
+    pub updated_at: String,
+    pub summary: CatalogSlotSummary,
+    pub selected_tags: BTreeSet<String>,
+    pub variants: Vec<CoreVariantInfo>,
 }
 
 impl ChimeraClient {
@@ -115,5 +131,83 @@ impl ChimeraClient {
             });
         }
         Ok(out)
+    }
+    async fn cached_catalog(&self) -> Result<Option<CoreCatalog>> {
+        let cache = self.inner.paths.cache_dir().join("manifest/catalog.json");
+        Ok(
+            tokio::task::spawn_blocking(move || CoreCatalog::inspect_current(cache.as_std_path()))
+                .await
+                .map_err(chimera_owner_support::blocking::resume_panic)
+                .map_err(anyhow::Error::from)??,
+        )
+    }
+
+    pub async fn inspect_core_catalog(&self, http: &reqwest::Client) -> Result<Vec<CatalogSlot>> {
+        let Some(catalog) = self.cached_catalog().await? else {
+            return Ok(Vec::new());
+        };
+        let current: CorePolicy = serde_json::from_slice(POLICY_BYTES)?;
+        let target: Option<CorePolicy> = None;
+
+        let mut slots = Vec::with_capacity(ClashCore::VARIANTS.len());
+        for &core in ClashCore::VARIANTS {
+            if !core.has_compatibility_policy() {
+                continue;
+            }
+            let installed = self.inner.core_versions.resolve(core).await.ok();
+            let selected_tags = catalog.default_tags(core);
+            let variants = catalog
+                .variants(core)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|variant| {
+                    catalog.describe_variant(
+                        core,
+                        variant,
+                        &current,
+                        target.as_ref(),
+                        installed.as_ref().map(|program| &program.identity),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let chosen = variants.iter().find(|variant| {
+                variant.tags.len() == selected_tags.len()
+                    && variant
+                        .tags
+                        .iter()
+                        .all(|tag| selected_tags.contains(&tag.id))
+            });
+            let mut summary = CatalogSlotSummary {
+                core,
+                version: chosen.and_then(|v| v.version.clone()),
+                blocked: chosen.map_or(Some(BlockReason::UnsupportedSlot), |v| v.blocked),
+            };
+            // The legacy version-only interface cannot represent a deferred build.
+            if summary.version.is_none() && summary.blocked.is_none() && core.is_alpha() {
+                match catalog
+                    .plan_core(
+                        http,
+                        core,
+                        Some(&selected_tags),
+                        &current,
+                        target.as_ref(),
+                        installed.as_ref().map(|p| &p.identity),
+                    )
+                    .await
+                {
+                    Ok(plan) => summary.version = Some(plan.version().to_owned()),
+                    Err(error) => {
+                        tracing::warn!(%core,%error,"could not resolve signed rolling build")
+                    }
+                }
+            }
+            slots.push(CatalogSlot {
+                updated_at: catalog.updated_at().to_rfc3339(),
+                summary,
+                selected_tags,
+                variants,
+            });
+        }
+        Ok(slots)
     }
 }

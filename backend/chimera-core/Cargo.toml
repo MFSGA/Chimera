@@ -10,6 +10,8 @@ e2e = []
 test-support = ["dep:mockall", "chimera-observers/test-support"]
 
 [dependencies]
+reqwest.workspace = true
+chimera-updater = { path = "../chimera-updater" }
 chimera-core-metadata = { package = 'chimera-service-core-metadata', path = '../chimera-runtime/crates/chimera-core-metadata' }
 enumflags2 = "0.7"
 chimera-panics = { path = "../chimera-panics" }

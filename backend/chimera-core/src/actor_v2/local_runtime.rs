@@ -747,6 +747,7 @@ impl LocalRuntimeHost {
         };
         let check = endpoint
             .check_config(CheckSubmission {
+                transaction: None,
                 core_spec: core_spec.clone(),
                 core_type: (&target_core).into(),
                 config_bytes,
@@ -844,6 +845,7 @@ impl LocalRuntimeHost {
         };
         let check = endpoint
             .check_config(CheckSubmission {
+                transaction: None,
                 core_spec: core_spec.clone(),
                 core_type: (&target_core).into(),
                 config_bytes: config_bytes.clone(),
@@ -1125,6 +1127,7 @@ impl LocalRuntimeHost {
         };
         match endpoint
             .check_config(CheckSubmission {
+                transaction: None,
                 core_spec: receipt.core_spec.clone(),
                 core_type: (&receipt.target_core).into(),
                 config_bytes: config_bytes.clone(),

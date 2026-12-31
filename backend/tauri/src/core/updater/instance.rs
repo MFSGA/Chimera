@@ -8,30 +8,17 @@ use crate::{
         core_lifecycle::{BinaryInstallProgress, PreparedCoreBinary},
     },
     config::chimera::ClashCore,
-    core::download::{DownloadSession, DownloadStatus},
+    core::download::DownloadSession,
 };
 use anyhow::anyhow;
-use serde::Serialize;
-use specta::Type;
+
 use std::io::{Read, Write};
 #[cfg(target_family = "unix")]
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-#[derive(Debug, Clone, Serialize, Default, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum UpdaterState {
-    #[default]
-    Idle,
-    Downloading,
-    Decompressing,
-    Replacing,
-    Restarting,
-    Done,
-    Failed(String),
-}
-
+pub use chimera_updater::{UpdaterState, UpdaterSummary};
 pub(super) struct Updater {
     id: usize,
     temp_dir: Arc<TempDir>,
@@ -61,13 +48,6 @@ impl BinaryInstallProgress for UpdaterProgress {
             None => UpdaterState::Done,
         };
     }
-}
-
-#[derive(Debug, Serialize, Type)]
-pub struct UpdaterSummary {
-    pub id: usize,
-    pub state: UpdaterState,
-    pub downloader: DownloadStatus,
 }
 
 pub(super) struct UpdaterBuilder {
@@ -150,7 +130,7 @@ impl UpdaterBuilder {
         tracing::debug!("downloader save path: {:?}", save_path);
         let downloader = Arc::new(DownloadSession::new(client, download_url, save_path).await?);
         Ok(Updater {
-            id: rand::random::<u32>() as usize,
+            id: (rand::random::<u32>() | (1 << 31)) as usize,
             temp_dir,
             core_type,
             inner,
@@ -251,6 +231,7 @@ impl Updater {
 
         self.runtime_client
             .replace_core_binary(PreparedCoreBinary {
+                managed: None,
                 target: self.core_type.clone(),
                 source,
                 destination,

@@ -504,6 +504,9 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         system_proxy_source.clone(),
     ));
     let host_adapters = chimera_core::client::host_adapters::ClientHostAdapters {
+        managed_installer: Arc::new(chimera_os::core_install::managed::FsBinaryInstaller::new(
+            paths.clone(),
+        )),
         allow_external_profiles: true,
         rule_provider_files: Arc::new(
             chimera_profile_io::rule_provider_fs::FsRuleProviderFileReader::new(paths.clone()),

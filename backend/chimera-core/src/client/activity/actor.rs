@@ -23,7 +23,7 @@ pub(super) enum Message {
         source: Producer,
         instance: String,
         sequence: u64,
-        facts: Vec<Fact>,
+        observation: Observation,
     },
     Snapshot(Reply<ActivitySnapshot>),
     Summary(Reply<ActivitySummary>),
@@ -107,7 +107,7 @@ impl Actor for ActivityActor {
                 source,
                 instance,
                 sequence,
-                facts,
+                observation: Observation::Facts(facts),
             } => {
                 if log.accept(source, &instance, sequence) {
                     for fact in facts {
@@ -172,4 +172,8 @@ impl Actor for ActivityActor {
         state.cancel_expiry();
         Ok(())
     }
+}
+
+pub(super) enum Observation {
+    Facts(Vec<Fact>),
 }

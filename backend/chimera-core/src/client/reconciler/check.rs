@@ -457,6 +457,18 @@ impl CandidateCheck {
         ))
     }
 
+    pub(crate) async fn replacement_intent(
+        &self,
+        app: ChimeraAppConfig,
+        clash: ClashConfig,
+    ) -> anyhow::Result<Arc<crate::actor_v2::intent::RuntimeIntent>> {
+        let (_, candidate) = self.preparation.capture_committed_inputs(app, clash).await;
+        Ok(self
+            .preparation
+            .prepare_candidate_inputs(candidate)
+            .await?
+            .intent)
+    }
     /// Backward-compatible fixture API. Production consumes the full
     /// PreparedCandidate, rather than losing its selection/effect policy.
     #[cfg(any(test, feature = "test-support"))]
@@ -1045,6 +1057,27 @@ mod tests {
             inbox.committed.lock().unwrap().is_empty(),
             "TCC cannot publish a source before its decision"
         );
+    }
+
+    #[tokio::test]
+    async fn replacement_builds_for_the_requested_slot_without_an_installed_program() {
+        let (gate, builder, _, inbox) = gate(RuntimeCheckOutcome::Passed, false).await;
+        builder.reject_core_spec.store(true, Ordering::Relaxed);
+        let mut app = ChimeraAppConfig::default();
+        app.core = ClashCore::ClashRs;
+        let intent = gate
+            .replacement_intent(app, ClashConfig::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            intent.core_type,
+            chimera_utils::core::CoreType::from(&ClashCore::ClashRs)
+        );
+        assert_eq!(
+            intent.digest,
+            chimera_core_manager::payload_digest(intent.config_text.as_bytes())
+        );
+        assert!(inbox.committed.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

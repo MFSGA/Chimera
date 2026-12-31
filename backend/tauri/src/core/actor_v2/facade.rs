@@ -1503,6 +1503,28 @@ impl CoreFacade {
     /// Ref replace_binary runs a Recover command even when the status says
     /// Stopped. The selected router endpoint owns admission and the terminal
     /// ticket, so this never sends a second request to the other host.
+    pub(crate) async fn install_endpoint(
+        &self,
+        service_requested: bool,
+    ) -> anyhow::Result<chimera_core::actor_v2::endpoint::EndpointHandle> {
+        let router = self
+            .core_router
+            .as_ref()
+            .context("installation requires the selected Core router")?;
+        if service_requested
+            || router.refresh_status().await?.host
+                == chimera_core::actor_v2::endpoint::ExecutionHost::Service
+        {
+            Ok(Arc::new(self.service_endpoint.clone()))
+        } else {
+            Ok(Arc::new(
+                self.local_runtime
+                    .as_ref()
+                    .context("local runtime unavailable")?
+                    .local_endpoint(),
+            ))
+        }
+    }
     pub(crate) async fn recover_before_binary_install(&self) -> anyhow::Result<()> {
         let Some(router) = self.core_router.clone() else {
             #[cfg(test)]
