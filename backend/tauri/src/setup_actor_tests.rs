@@ -202,7 +202,7 @@ fn synchronous_tauri_setup_registers_service_drain_on_the_runtime() {
 
 #[tokio::test]
 async fn lifecycle_service_probe_and_settlement_use_ref_actor_not_facade() {
-    use crate::client::core_lifecycle::{ServiceSource, ports::ServiceLifecyclePort};
+    use crate::client::core_lifecycle::ports::ServiceLifecyclePort;
 
     let daemon = Arc::new(OfflineService::default());
     let service = chimera_core::actor_v2::service_actor::ServiceClient::spawn(
@@ -217,7 +217,7 @@ async fn lifecycle_service_probe_and_settlement_use_ref_actor_not_facade() {
     // A test-only Facade has no production OS process executor or Service
     // ownership. Any successful probe here must have come from ServiceActor.
     let mut adapter = crate::core::actor_v2::facade::CoreFacade::new_local();
-    adapter.source = ServiceSource::Actor(service.clone());
+    adapter.service = Some(service.clone());
 
     let mut status_updates = ServiceLifecyclePort::actor_status_updates(&adapter)
         .expect("production Service bridge must subscribe to ref ServiceActor");
@@ -276,7 +276,7 @@ async fn lifecycle_service_probe_and_settlement_use_ref_actor_not_facade() {
 
 #[tokio::test]
 async fn service_endpoint_recovery_uses_ref_actor_restart_budget_not_facade_counter() {
-    use crate::client::core_lifecycle::{ServiceSource, ports::ServiceLifecyclePort};
+    use crate::client::core_lifecycle::ports::ServiceLifecyclePort;
     use chimera_core::actor_v2::service_router::ServicePhase as RefServicePhase;
 
     let daemon = Arc::new(PersistentlyStoppedService::default());
@@ -290,7 +290,7 @@ async fn service_endpoint_recovery_uses_ref_actor_restart_budget_not_facade_coun
     .await
     .expect("spawn ref ServiceActor");
     let mut facade = crate::core::actor_v2::facade::CoreFacade::new_local();
-    facade.source = ServiceSource::Actor(service.clone());
+    facade.service = Some(service.clone());
 
     assert_eq!(service.status().phase, RefServicePhase::DaemonStopped);
     // An unreadable probe is Unknown: it cannot authorize a restart.

@@ -1,13 +1,10 @@
-//! Serialized Service process commands and fail-closed daemon ownership proofs.
-//!
-//! This is the command-tracking part of ref actor_v2/service_actor.rs. The
-//! application workflow still owns host handoff and the ServiceHostStatus watch;
-//! those responsibilities must move into the complete ServiceActor separately.
-
+//! Actorless fixture for Service process commands and ownership proofs.
+#[cfg(test)]
+use super::service_policy::ServiceHealthRounds;
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -321,50 +318,6 @@ impl ServiceCommandActor {
         // the resulting daemon state before switching the runtime host.
         let _ = self.probe_inner().await;
         Ok(())
-    }
-}
-
-/// A generation token for the host Service health loop, following upstream
-/// ServiceActor's SetHealthCheck/HealthCheck { round } contract. The complete
-/// ServiceActor mailbox is still pending: this prevents a returned stale
-/// probe from publishing a new observation after stop or monitor replacement.
-#[derive(Debug, Default)]
-pub struct ServiceHealthRounds {
-    revision: AtomicU64,
-}
-
-impl ServiceHealthRounds {
-    pub const fn new() -> Self {
-        Self {
-            revision: AtomicU64::new(0),
-        }
-    }
-
-    /// Idempotently enable/disable monitoring. Odd generations are enabled;
-    /// each transition invalidates all tokens from earlier generations.
-    pub fn set_enabled(&self, enabled: bool) -> Option<u64> {
-        loop {
-            let current = self.revision.load(Ordering::Acquire);
-            let was_enabled = current & 1 == 1;
-            if was_enabled == enabled {
-                return enabled.then_some(current);
-            }
-            let next = current
-                .checked_add(1)
-                .expect("Service health generation must not wrap");
-            if self
-                .revision
-                .compare_exchange(current, next, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-            {
-                return enabled.then_some(next);
-            }
-        }
-    }
-
-    /// A delayed probe or queued tick can only publish in its original round.
-    pub fn is_current(&self, round: u64) -> bool {
-        round & 1 == 1 && self.revision.load(Ordering::Acquire) == round
     }
 }
 

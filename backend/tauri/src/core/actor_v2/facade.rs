@@ -71,14 +71,23 @@ use chimera_core::actor_v2::service_policy::{
 #[cfg(test)]
 use std::sync::atomic::AtomicU8;
 
+type SharedCore = Arc<tokio::sync::Mutex<chimera_core::actor_v2::facade::CoreFacade>>;
+use chimera_core::actor_v2::service_actor::ServiceClient;
+
 pub(crate) struct CoreFacade {
-    service_recovery: Option<Arc<tokio::sync::Mutex<chimera_core::actor_v2::facade::CoreFacade>>>,
+    #[cfg(not(test))]
+    service_recovery: SharedCore,
+    #[cfg(test)]
+    service_recovery: Option<SharedCore>,
 
     manager: Arc<CoreManager>,
     local_runtime: Option<Arc<super::local_runtime::LocalRuntimeHost>>,
     core_router: Option<CoreClient>,
     service_endpoint: chimera_core::actor_v2::endpoint::ServiceEndpoint,
-    pub(crate) source: crate::client::core_lifecycle::ServiceSource,
+    #[cfg(not(test))]
+    pub(crate) service: ServiceClient,
+    #[cfg(test)]
+    pub(crate) service: Option<ServiceClient>,
     outcome_uncertain: Arc<AtomicBool>,
     local_operations: Arc<LocalOperationRegistry>,
     #[cfg(test)]
@@ -1065,11 +1074,16 @@ impl CoreLifecyclePort for CoreFacade {
     }
 
     fn service_endpoint_recovery_supported(&self) -> bool {
-        self.service_recovery.is_some()
+        #[cfg(test)]
+        return self.service_recovery.is_some();
+        #[cfg(not(test))]
+        true
     }
 
     async fn settle_service_recovery_action(&self) -> Option<Result<(), String>> {
-        let service_recovery = self.service_recovery.as_ref()?;
+        let service_recovery = &self.service_recovery;
+        #[cfg(test)]
+        let service_recovery = service_recovery.as_ref()?;
         Some(service_recovery.lock().await.consume_settled_action().await)
     }
 
@@ -1077,7 +1091,9 @@ impl CoreLifecyclePort for CoreFacade {
         &self,
         closing: &tokio_util::sync::CancellationToken,
     ) -> Option<Result<(), chimera_core_manager::CoreError>> {
-        let service_recovery = self.service_recovery.as_ref()?;
+        let service_recovery = &self.service_recovery;
+        #[cfg(test)]
+        let service_recovery = service_recovery.as_ref()?;
         Some(
             service_recovery
                 .lock()
@@ -1154,7 +1170,7 @@ impl CoreFacade {
             core_router: None,
             service_recovery: None,
             service_endpoint: super::service_endpoint_factory::default_service_endpoint(),
-            source: crate::client::core_lifecycle::ServiceSource::ManagerFixture,
+            service: None,
             outcome_uncertain: Arc::new(AtomicBool::new(false)),
             local_operations: Arc::new(LocalOperationRegistry::new()),
             #[cfg(test)]
@@ -1185,6 +1201,11 @@ impl CoreFacade {
         shutdown: CancellationToken,
         tasks: &TaskTracker,
     ) -> Self {
+        let service_recovery = Arc::new(tokio::sync::Mutex::new(
+            chimera_core::actor_v2::facade::CoreFacade::new(core_router.clone(), service.clone()),
+        ));
+        #[cfg(test)]
+        let service_recovery = Some(service_recovery);
         Self {
             manager: Arc::new(CoreManager::new()),
             local_runtime: Some(Arc::new(
@@ -1196,15 +1217,13 @@ impl CoreFacade {
                     super::local_runtime::host_inputs(runtime_build),
                 ),
             )),
-            service_recovery: Some(Arc::new(tokio::sync::Mutex::new(
-                chimera_core::actor_v2::facade::CoreFacade::new(
-                    core_router.clone(),
-                    service.clone(),
-                ),
-            ))),
+            service_recovery,
             core_router: Some(core_router),
             service_endpoint: super::service_endpoint_factory::default_service_endpoint(),
-            source: crate::client::core_lifecycle::ServiceSource::Actor(service.clone()),
+            #[cfg(test)]
+            service: Some(service.clone()),
+            #[cfg(not(test))]
+            service,
             outcome_uncertain: Arc::new(AtomicBool::new(false)),
             local_operations: Arc::new(LocalOperationRegistry::new()),
             #[cfg(test)]
@@ -1494,45 +1513,26 @@ impl CoreFacade {
             return Ok(());
         };
 
-        let core_router = self.core_router.clone();
-        let service_endpoint = self.service_endpoint.clone();
         let shared = self.service_recovery.clone();
+        #[cfg(test)]
+        let shared = shared.context("missing fixture lifecycle owner")?;
         self.run_local_mutation("startup execution host selection", async move {
-            if let Some(shared) = shared {
-                let mut core = shared.lock().await;
-                core.consume_settled_action()
-                    .await
-                    .map_err(anyhow::Error::msg)?;
-                let began = local_runtime.begin_execution_transition(host);
-                let result = if host == chimera_core::actor_v2::endpoint::ExecutionHost::Service
-                    && !converge
-                {
+            let mut core = shared.lock().await;
+            core.consume_settled_action()
+                .await
+                .map_err(anyhow::Error::msg)?;
+            let began = local_runtime.begin_execution_transition(host);
+            let result =
+                if host == chimera_core::actor_v2::endpoint::ExecutionHost::Service && !converge {
                     core.adopt_service_host().await
                 } else {
                     core.change_execution_host(host).await
                 };
-                if let Err(failure) = result {
-                    if began && !failure.handoff_started {
-                        local_runtime.cancel_execution_transition();
-                    }
-                    return Err(failure.error.into());
+            if let Err(failure) = result {
+                if began && !failure.handoff_started {
+                    local_runtime.cancel_execution_transition();
                 }
-                return local_runtime.select_execution_host(host);
-            }
-            if let Some(router) = core_router {
-                let target: Arc<dyn ControlEndpoint> = match host {
-                    chimera_core::actor_v2::endpoint::ExecutionHost::Local => {
-                        Arc::new(local_runtime.local_endpoint())
-                    }
-                    chimera_core::actor_v2::endpoint::ExecutionHost::Service => {
-                        Arc::new(service_endpoint)
-                    }
-                };
-                // The ref router proves the old host stopped and fences its
-                // generation before LocalRuntimeHost adopts the new host.
-                // Never infer that a previous Service retirement succeeded;
-                // let the router's stop proof handle an already-stopped host.
-                return select_routed_host(&local_runtime, &router, target, false).await;
+                return Err(failure.error.into());
             }
             local_runtime.select_execution_host(host)
         })
@@ -1636,26 +1636,24 @@ impl CoreFacade {
     }
 
     fn service_unsettled(&self) -> bool {
-        if let Some(core) = &self.service_recovery {
-            return match core.try_lock() {
-                Ok(core) => core.pending_action().is_some(),
-                Err(_) => true,
-            };
-        }
+        let core = &self.service_recovery;
         #[cfg(test)]
-        return self.service_commands.has_unsettled_outcome();
-        #[cfg(not(test))]
-        true
+        let Some(core) = core else {
+            return self.service_commands.has_unsettled_outcome();
+        };
+        match core.try_lock() {
+            Ok(core) => core.pending_action().is_some(),
+            Err(_) => true,
+        }
     }
 
     pub(crate) async fn service_transition(
         &self,
         nonblocking: bool,
     ) -> anyhow::Result<Box<dyn crate::client::core_lifecycle::ServiceTransitionLease>> {
-        let core = self
-            .service_recovery
-            .as_ref()
-            .context("missing Service lifecycle owner")?;
+        let core = &self.service_recovery;
+        #[cfg(test)]
+        let core = core.as_ref().context("missing Service lifecycle owner")?;
         let lock = &crate::core::service::HOST_TRANSITION_LOCK;
         let guard = if nonblocking {
             lock.try_lock()

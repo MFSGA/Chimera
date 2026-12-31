@@ -1,11 +1,48 @@
-//! Pure service lifecycle phase and restart policy extracted from
-//! ref/backend/nyanpasu-core/src/actor_v2/service_actor.rs.
-//! The ractor mailbox and elevated OS process control remain host adapters
-//! until Chimera's service contracts are fully migrated.
+//! ServiceActor readiness, restart policy and desktop health monitoring.
+use std::sync::atomic::{AtomicU64, Ordering};
 
-// ServiceActor is the sole definition of the daemon phase. Keep the legacy
-// module path as an alias for callers not yet moved to its typed status watch.
 pub use super::service_actor::ServicePhase;
+
+/// The desktop IPC monitor must discard probes from retired rounds.
+#[derive(Debug, Default)]
+pub struct ServiceHealthRounds {
+    revision: AtomicU64,
+}
+
+impl ServiceHealthRounds {
+    pub const fn new() -> Self {
+        Self {
+            revision: AtomicU64::new(0),
+        }
+    }
+
+    /// Idempotently enable/disable monitoring. Odd generations are enabled;
+    /// each transition invalidates all tokens from earlier generations.
+    pub fn set_enabled(&self, enabled: bool) -> Option<u64> {
+        loop {
+            let current = self.revision.load(Ordering::Acquire);
+            let was_enabled = current & 1 == 1;
+            if was_enabled == enabled {
+                return enabled.then_some(current);
+            }
+            let next = current
+                .checked_add(1)
+                .expect("Service health generation must not wrap");
+            if self
+                .revision
+                .compare_exchange(current, next, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                return enabled.then_some(next);
+            }
+        }
+    }
+
+    /// A delayed probe or queued tick can only publish in its original round.
+    pub fn is_current(&self, round: u64) -> bool {
+        round & 1 == 1 && self.revision.load(Ordering::Acquire) == round
+    }
+}
 
 /// A probe is Ready only when the daemon is compatible AND the service
 /// actually owns the runtime (a Chimera-specific authority proof).

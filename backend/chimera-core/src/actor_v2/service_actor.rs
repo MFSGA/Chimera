@@ -53,6 +53,7 @@ pub enum ServiceCommandKind {
     StartDaemon,
     StopDaemon,
     /// Chimera service CLI exposes a single native restart command.
+    #[cfg(any(test, feature = "test-support"))]
     RestartDaemon,
     RecoverEndpoint,
 }
@@ -82,6 +83,7 @@ pub enum ServiceActorMessage {
         reply: RpcReplyPort<Result<(), CoreError>>,
     },
     /// Chimera extension: one elevated restart, not a separate stop + start.
+    #[cfg(any(test, feature = "test-support"))]
     RestartDaemon {
         reply: RpcReplyPort<Result<(), CoreError>>,
     },
@@ -678,8 +680,8 @@ impl Actor for ServiceActor {
         let mut state = ServiceActorState {
             process_control: args.process_control,
             endpoint_factory: args.endpoint_factory,
-            status_tx: args.status_tx,
             observer: args.observer,
+            status_tx: args.status_tx,
             restart_budget: args.restart_budget,
             restart_attempts: 0,
             exhausted: false,
@@ -818,8 +820,7 @@ impl Actor for ServiceActor {
                     let _ = reply.send(Err(refusal));
                     return Ok(());
                 }
-                let result = state.update().await;
-                let _ = reply.send(result);
+                let _ = reply.send(state.update().await);
             }
             ServiceActorMessage::Uninstall { reply } => {
                 if let Some(refusal) = state.refuse_mutation("uninstall", ServiceCommand::Uninstall)
@@ -973,6 +974,7 @@ impl Actor for ServiceActor {
                 let _ = state.probe_and_publish().await;
                 let _ = reply.send(result);
             }
+            #[cfg(any(test, feature = "test-support"))]
             ServiceActorMessage::RestartDaemon { reply } => {
                 if let Some(refusal) = state.refuse_mutation("restart", ServiceCommand::Restart) {
                     let _ = reply.send(Err(refusal));
@@ -1363,8 +1365,8 @@ impl ServiceClient {
         .await?
     }
 
-    /// Chimera's native restart is a single bound Service Actor mailbox
-    /// command and an unconditional status probe, never a stop/start pair.
+    /// Isolated legacy command fixtures exercise a one-shot daemon restart.
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn restart_daemon(&self) -> Result<(), CoreError> {
         self.call(
             |reply| ServiceActorMessage::RestartDaemon { reply },
