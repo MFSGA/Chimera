@@ -1052,8 +1052,8 @@ mod tests {
 
     use chimera_config::{
         application::{
-            ClashCore, I18nLanguage, LoggingLevel, NetworkStatisticWidgetConfig,
-            ProxiesSelectorMode, ReleaseChannel, StatisticWidgetVariant, ThemeMode,
+            ClashCore, I18nLanguage, LoggingLevel, NetworkStatisticWidgetConfig, NoticeAcceptance,
+            NoticeRevision, ProxiesSelectorMode, ReleaseChannel, StatisticWidgetVariant, ThemeMode,
             TrayLeftClickAction, TrayMenuMode, TrayNormalIconTone, WindowCloseBehavior,
             WindowCloseSettings,
         },
@@ -1444,6 +1444,19 @@ mod tests {
                         global: WindowCloseBehavior::Hide,
                         ..WindowCloseSettings::default()
                     }
+                },
+                impact: false,
+                owners: &[],
+            },
+            AppCase {
+                field: "first_run",
+                mutate: |app| {
+                    app.first_run.notice = Some(NoticeAcceptance {
+                        revision: NoticeRevision(1),
+                        accepted_at: jiff::Timestamp::UNIX_EPOCH,
+                        language: I18nLanguage::SimplifiedChinese,
+                        app_version: semver::Version::new(2, 0, 0),
+                    });
                 },
                 impact: false,
                 owners: &[],
