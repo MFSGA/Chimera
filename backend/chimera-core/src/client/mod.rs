@@ -844,6 +844,10 @@ impl ChimeraClient {
 
     /// Real actor handle supplied by the composition root. Only isolated
     /// read-only facade fixtures may omit it.
+    pub fn runtime_reconciler(&self) -> &reconciler::RuntimeReconcilerClient {
+        &self.inner.reconciler
+    }
+
     pub fn reconciler(&self) -> Option<&Arc<dyn reconciler::facade::RuntimeReconciler>> {
         self.inner.reconciler.lifecycle()
     }

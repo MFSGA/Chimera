@@ -63,9 +63,10 @@ pub enum RequestAdmission<P> {
     Reject(Request<Command<P>>, AdmissionFailure),
 }
 
-impl<P> Mailbox<Command<P>> {
-    pub fn receive_request(
+impl RuntimeReconcilerState {
+    pub fn request<P>(
         &mut self,
+        mailbox: &mut Mailbox<Command<P>>,
         mut request: Request<Command<P>>,
         service_connected: bool,
     ) -> RequestAdmission<P> {
@@ -77,9 +78,9 @@ impl<P> Mailbox<Command<P>> {
             *patch_service_connected = service_connected;
         }
         if matches!(&request.command, Command::Shutdown) {
-            match self.shutdown_admission() {
+            match mailbox.shutdown_admission() {
                 ShutdownAdmission::Replay(error) => {
-                    self.settle(request.response, replay_shutdown(&error));
+                    mailbox.settle(request.response, replay_shutdown(&error));
                 }
                 ShutdownAdmission::Full => {
                     return RequestAdmission::Reject(
@@ -88,18 +89,30 @@ impl<P> Mailbox<Command<P>> {
                     );
                 }
                 ShutdownAdmission::Wait { first } => {
-                    self.enqueue_shutdown_waiter(request.response);
+                    mailbox.enqueue_shutdown_waiter(request.response);
                     if first {
                         return RequestAdmission::Close;
                     }
                 }
             }
-        } else if let Err(reason) = self.admit_request(request_kind(&request.command)) {
+        } else if let Err(reason) = mailbox.admit_request(request_kind(&request.command)) {
             return RequestAdmission::Reject(request, reason);
         } else {
-            self.pending.push_back(request);
+            if let Command::ScriptStorageCommitted { revision } = &request.command {
+                self.seen_sources.observe_script_storage(*revision);
+            }
+            mailbox.pending.push_back(request);
         }
         RequestAdmission::Accepted
+    }
+
+    fn start(
+        &self,
+        id: chimera_core_manager::OperationId,
+        reconciler: &tokio::sync::watch::Sender<super::status::ReconcilerStatus>,
+    ) -> super::committed::SourceVersions {
+        reconciler.send_modify(|status| status.begin(id));
+        self.seen_sources.clone()
     }
 }
 
@@ -158,8 +171,7 @@ impl<P> Mailbox<Command<P>> {
         W: WorkerWorkflow<Command<P>>,
         M: ractor::Message,
     {
-        let observed_sources = runtime.seen_sources.clone();
-        reconciler.send_modify(|status| status.begin(request.response.id));
+        let observed_sources = runtime.start(request.response.id, reconciler);
         let RoundDispatch {
             plan,
             trigger,
@@ -668,17 +680,29 @@ mod tests {
     fn received_request_and_shutdown_use_same_admission_and_terminal_history() {
         let mut mailbox = mailbox();
         assert!(matches!(
-            mailbox.receive_request(request(Command::Reconcile), false),
+            RuntimeReconcilerState::default().request(
+                &mut mailbox,
+                request(Command::Reconcile),
+                false
+            ),
             RequestAdmission::Accepted
         ));
         assert_eq!(mailbox.pending.len(), 1);
         assert!(matches!(
-            mailbox.receive_request(request(Command::Shutdown), false),
+            RuntimeReconcilerState::default().request(
+                &mut mailbox,
+                request(Command::Shutdown),
+                false
+            ),
             RequestAdmission::Close
         ));
         assert_eq!(mailbox.close().len(), 1);
         assert!(matches!(
-            mailbox.receive_request(request(Command::Reconcile), false),
+            RuntimeReconcilerState::default().request(
+                &mut mailbox,
+                request(Command::Reconcile),
+                false
+            ),
             RequestAdmission::Reject(_, AdmissionFailure::Closing)
         ));
         let next = mailbox.take_next(|| Command::Shutdown).unwrap();
@@ -688,7 +712,11 @@ mod tests {
             Err(anyhow::anyhow!("unconfirmed shutdown")),
         );
         assert!(matches!(
-            mailbox.receive_request(request(Command::Shutdown), false),
+            RuntimeReconcilerState::default().request(
+                &mut mailbox,
+                request(Command::Shutdown),
+                false
+            ),
             RequestAdmission::Accepted
         ));
         let status = mailbox.status.lock();
@@ -706,7 +734,11 @@ mod tests {
         let mut mailbox = mailbox();
         let mut runtime = RuntimeReconcilerState::default();
         assert!(matches!(
-            mailbox.receive_request(request(Command::Reconcile), false),
+            RuntimeReconcilerState::default().request(
+                &mut mailbox,
+                request(Command::Reconcile),
+                false
+            ),
             RequestAdmission::Accepted
         ));
         runtime.run_intent = RunIntent::Stopped;

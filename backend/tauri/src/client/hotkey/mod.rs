@@ -58,7 +58,7 @@ impl ChimeraClient {
                 ..Default::default()
             })
             .await?;
-        self.inner.reconciler().source_committed(
+        self.inner.shared.runtime_reconciler().source_committed(
             crate::client::reconciler::committed::SourceDomain::Application,
             snapshot.version,
             false,

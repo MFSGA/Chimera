@@ -126,18 +126,21 @@ impl ChimeraClient {
     }
 
     pub(crate) fn observe_service_status(&self, info: chimera_ipc::types::StatusInfo<'static>) {
-        self.inner.reconciler().observe_service_status(info);
+        self.inner
+            .shared
+            .runtime_reconciler()
+            .observe_service_status(info);
     }
 
     pub(crate) fn observe_service_probe_failure(&self) {
-        self.inner.reconciler().observe_service_probe_failure();
+        self.inner
+            .shared
+            .runtime_reconciler()
+            .observe_service_probe_failure();
     }
 
     pub(crate) async fn request_service_endpoint_down(&self) {
-        self.inner
-            .reconciler()
-            .request_service_endpoint_down()
-            .await;
+        self.request_service_endpoint_down_if(|| true).await;
     }
 
     pub(crate) async fn request_service_endpoint_down_if<F>(&self, still_current: F)
@@ -145,8 +148,9 @@ impl ChimeraClient {
         F: Fn() -> bool + Send + 'static,
     {
         self.inner
-            .reconciler()
-            .request_service_endpoint_down_if(Box::new(still_current))
+            .shared
+            .runtime_reconciler()
+            .request_service_endpoint_down_if(still_current)
             .await;
     }
 
@@ -155,7 +159,10 @@ impl ChimeraClient {
     }
 
     pub(crate) fn request_runtime_rebuild(&self) {
-        self.inner.reconciler().request_runtime_rebuild();
+        self.inner
+            .shared
+            .runtime_reconciler()
+            .request_runtime_rebuild();
     }
 
     pub(crate) fn runtime_transform_diagnostics(

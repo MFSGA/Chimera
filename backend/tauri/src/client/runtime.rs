@@ -75,7 +75,7 @@ impl ChimeraClient {
 
     // A compatibility settings refresh is not an explicit start command.
     pub(super) async fn reconcile_after_config_change(&self) -> anyhow::Result<()> {
-        self.finish_core_reconciliation(self.inner.reconciler().reconcile().await)
+        self.finish_core_reconciliation(self.inner.shared.retry_configuration_runtime().await)
     }
 
     fn finish_core_reconciliation(&self, result: anyhow::Result<()>) -> anyhow::Result<()> {

@@ -769,3 +769,16 @@ after a confirmed Service release retains its explicit release proof. Automatic
 startup does not use the converging Service path. No real daemon was contacted.
 Check host handoff, startup and pending-action fixtures. Revert this batch
 for rollback.
+
+### Request admission and dispatch (L2)
+
+Map 14b32ed5 client/reconciler/mod.rs to the typed client, dispatch.rs
+RuntimeReconcilerState::request and the existing worker. All service commands,
+start, stop, retry, binary install and connection interruption enter call.
+Keep caller-provided readiness timeouts, shutdown, and storage acknowledgement.
+The existing queue still handles exact request IDs, checked admissions and
+the legacy shutdown waiters. Replacing it with ref's inline await would block
+those messages and lose the current recovery evidence. Revisit after the
+desktop command ports migrate. Desktop source notifications and retries use
+the shared client. No wire changes or live networking. Nine request, Service
+and replacement fixtures passed. Revert the dispatch batch for rollback.

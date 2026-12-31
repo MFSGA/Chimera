@@ -268,7 +268,7 @@ impl ChimeraClient {
         if report.checked_version.is_none() {
             // Checked typed builder flags publish their exact CAS version
             // through the source owner. No legacy notice may replay Core.
-            self.inner.reconciler().source_committed(
+            self.inner.shared.runtime_reconciler().source_committed(
                 super::reconciler::committed::SourceDomain::Clash,
                 snapshot.version,
                 degradations
@@ -779,7 +779,7 @@ async fn patch_legacy_uncoordinated(client: &ChimeraClient, patch: IVerge) -> Re
             CommittedLegacyDomain::Application {
                 committed_version, ..
             } => {
-                client.inner.reconciler().source_committed(
+                client.inner.shared.runtime_reconciler().source_committed(
                     super::reconciler::committed::SourceDomain::Application,
                     *committed_version,
                     false,
@@ -788,7 +788,7 @@ async fn patch_legacy_uncoordinated(client: &ChimeraClient, patch: IVerge) -> Re
             CommittedLegacyDomain::Clash {
                 committed_version, ..
             } => {
-                client.inner.reconciler().source_committed(
+                client.inner.shared.runtime_reconciler().source_committed(
                     super::reconciler::committed::SourceDomain::Clash,
                     *committed_version,
                     false,

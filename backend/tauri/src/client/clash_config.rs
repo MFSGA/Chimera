@@ -296,7 +296,7 @@ impl ClashConfigClient {
         // Raw, override and running-override mutations share one source
         // notification; deferred retries are admitted by CoreLifecycle's
         // existing coalesced mailbox, not by a second runtime writer.
-        owner.inner.reconciler().source_committed(
+        owner.inner.shared.runtime_reconciler().source_committed(
             super::reconciler::committed::SourceDomain::Clash,
             report.snapshot.version,
             report

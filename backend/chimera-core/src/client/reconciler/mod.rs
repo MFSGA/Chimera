@@ -93,6 +93,35 @@ use chimera_runtime_values::core_status::ServiceHostStatus;
 use std::sync::Arc;
 use tokio::sync::watch;
 
+enum Command {
+    Startup,
+    Start,
+    Retry,
+    StopCore,
+    ReplaceCoreBinary(super::core_lifecycle::ports::PreparedCoreBinary),
+    InstallService,
+    StartService(std::time::Duration),
+    StopService,
+    RestartService(std::time::Duration),
+    UpdateService,
+    UninstallService,
+    InterruptConnections,
+    Shutdown,
+    ScriptStorageCommitted(u64),
+}
+
+enum Output {
+    Unit,
+    Startup(Box<super::app_lifecycle::CompletedLifecycleOperation>),
+    Interruption(Option<chimera_contracts::runtime::Degradation>),
+}
+
+fn refuse(command: Command, error: &anyhow::Error) {
+    if let Command::ReplaceCoreBinary(artifact) = command {
+        worker::finish_binary_progress(artifact.progress.as_ref(), Some(&error.to_string()));
+    }
+}
+
 /// The actor's own watch is the only source for shared service reads.
 /// Existing lifecycle commands still cross the desktop transition port.
 pub struct RuntimeReconcilerClient(Arc<ClientInner>);
@@ -177,6 +206,35 @@ impl RuntimeReconcilerClient {
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("runtime reconciler is not connected"))
     }
+    pub fn observe_service_status(&self, info: chimera_ipc::types::StatusInfo<'static>) {
+        if let Some(owner) = self.lifecycle() {
+            owner.observe_service_status(info);
+        }
+    }
+
+    pub fn observe_service_probe_failure(&self) {
+        if let Some(owner) = self.lifecycle() {
+            owner.observe_service_probe_failure();
+        }
+    }
+
+    pub async fn request_service_endpoint_down_if(
+        &self,
+        still_current: impl Fn() -> bool + Send + 'static,
+    ) {
+        if let Some(owner) = self.lifecycle() {
+            owner
+                .request_service_endpoint_down_if(Box::new(still_current))
+                .await;
+        }
+    }
+
+    pub fn request_runtime_rebuild(&self) {
+        if let Some(owner) = self.lifecycle() {
+            owner.request_runtime_rebuild();
+        }
+    }
+
     pub fn status(&self) -> anyhow::Result<mailbox::CoreLifecycleStatus> {
         Ok(self.commands()?.status())
     }
@@ -193,7 +251,7 @@ impl RuntimeReconcilerClient {
             .unwrap_or_default()
     }
 
-    pub(super) fn subscribe_reconciler(&self) -> Option<watch::Receiver<ReconcilerStatus>> {
+    pub fn subscribe_reconciler(&self) -> Option<watch::Receiver<ReconcilerStatus>> {
         self.0.lifecycle.as_ref()?.subscribe_reconciler()
     }
 
@@ -202,14 +260,15 @@ impl RuntimeReconcilerClient {
     }
 
     pub async fn startup_reconcile(&self) -> startup_policy::StartupReport {
-        super::app_lifecycle::startup_report(match self.commands() {
-            Ok(owner) => owner.startup_reconcile().await,
+        super::app_lifecycle::startup_report(match self.call(Command::Startup).await {
+            Ok(Output::Startup(completed)) => Ok(*completed),
+            Ok(_) => unreachable!(),
             Err(error) => Err(error),
         })
     }
 
     pub(super) async fn script_storage_committed(&self, revision: u64) -> anyhow::Result<()> {
-        self.commands()?.script_storage_committed(revision).await
+        self.unit(Command::ScriptStorageCommitted(revision)).await
     }
 
     pub(super) async fn script_storage_settled(&self, revision: u64) -> Option<ReconcilerStatus> {
@@ -220,7 +279,7 @@ impl RuntimeReconcilerClient {
             .await
     }
 
-    pub(super) fn source_committed(
+    pub fn source_committed(
         &self,
         domain: committed::SourceDomain,
         version: u64,
@@ -239,32 +298,35 @@ impl RuntimeReconcilerClient {
     }
 
     pub async fn reconcile_core(&self) -> anyhow::Result<()> {
-        self.commands()?.start_core().await
+        self.unit(Command::Start).await
     }
 
     pub async fn stop_core(&self) -> anyhow::Result<()> {
-        self.commands()?.stop_core().await
+        self.unit(Command::StopCore).await
     }
 
     pub async fn shutdown(&self) -> anyhow::Result<()> {
-        self.commands()?.shutdown().await
+        self.unit(Command::Shutdown).await
     }
 
     pub async fn retry_runtime(&self) -> anyhow::Result<()> {
-        self.commands()?.reconcile().await
+        self.unit(Command::Retry).await
     }
 
     pub(super) async fn interrupt_connections(
         &self,
     ) -> anyhow::Result<Option<chimera_contracts::runtime::Degradation>> {
-        self.commands()?.interrupt_connections().await
+        match self.call(Command::InterruptConnections).await? {
+            Output::Interruption(failure) => Ok(failure),
+            _ => unreachable!(),
+        }
     }
 
     pub async fn replace_binary(
         &self,
         artifact: super::core_lifecycle::ports::PreparedCoreBinary,
     ) -> anyhow::Result<()> {
-        self.commands()?.replace_core_binary(artifact).await
+        self.unit(Command::ReplaceCoreBinary(artifact)).await
     }
 
     /// A disconnected projection can still carry the last instance's kind.
@@ -275,28 +337,64 @@ impl RuntimeReconcilerClient {
     }
 
     pub async fn install_service(&self) -> anyhow::Result<()> {
-        self.commands()?.unit(ServiceOperation::Install).await
+        self.unit(Command::InstallService).await
     }
     pub async fn start_service(&self, ready_timeout: std::time::Duration) -> anyhow::Result<()> {
-        self.commands()?
-            .unit(ServiceOperation::Start(ready_timeout))
-            .await
+        self.unit(Command::StartService(ready_timeout)).await
     }
     pub async fn stop_service(&self) -> anyhow::Result<()> {
-        self.commands()?.unit(ServiceOperation::Stop).await
+        self.unit(Command::StopService).await
     }
     pub async fn restart_service(&self, ready_timeout: std::time::Duration) -> anyhow::Result<()> {
-        self.commands()?
-            .unit(ServiceOperation::Restart(ready_timeout))
-            .await
+        self.unit(Command::RestartService(ready_timeout)).await
     }
     pub async fn update_service(&self) -> anyhow::Result<()> {
-        self.commands()?.unit(ServiceOperation::Update).await
+        self.unit(Command::UpdateService).await
     }
     pub async fn uninstall_service(&self) -> anyhow::Result<()> {
-        self.commands()?.unit(ServiceOperation::Uninstall).await
+        self.unit(Command::UninstallService).await
+    }
+    async fn unit(&self, command: Command) -> anyhow::Result<()> {
+        match self.call(command).await? {
+            Output::Unit => Ok(()),
+            _ => unreachable!(),
+        }
+    }
+
+    async fn call(&self, command: Command) -> anyhow::Result<Output> {
+        let owner = match self.commands() {
+            Ok(owner) => owner,
+            Err(error) => {
+                refuse(command, &error);
+                return Err(error);
+            }
+        };
+        match command {
+            Command::Startup => {
+                return Ok(Output::Startup(Box::new(owner.startup_reconcile().await?)));
+            }
+            Command::Start => owner.start_core().await?,
+            Command::StopCore => owner.stop_core().await?,
+            Command::Retry => owner.reconcile().await?,
+            Command::Shutdown => owner.shutdown().await?,
+            Command::ScriptStorageCommitted(revision) => {
+                owner.script_storage_committed(revision).await?
+            }
+            Command::InterruptConnections => {
+                return Ok(Output::Interruption(owner.interrupt_connections().await?));
+            }
+            Command::ReplaceCoreBinary(artifact) => owner.replace_core_binary(artifact).await?,
+            Command::InstallService => owner.unit(ServiceOperation::Install).await?,
+            Command::StartService(timeout) => owner.unit(ServiceOperation::Start(timeout)).await?,
+            Command::StopService => owner.unit(ServiceOperation::Stop).await?,
+            Command::RestartService(timeout) => {
+                owner.unit(ServiceOperation::Restart(timeout)).await?
+            }
+            Command::UpdateService => owner.unit(ServiceOperation::Update).await?,
+            Command::UninstallService => owner.unit(ServiceOperation::Uninstall).await?,
+        }
+        Ok(Output::Unit)
     }
 }
-
 pub use plan::Conclusion;
 pub use status::ReconcilerStatus;
