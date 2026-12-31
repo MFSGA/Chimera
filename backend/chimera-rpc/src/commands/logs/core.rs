@@ -1,6 +1,6 @@
 //! Shared declarations from the pinned ref logs.core.
+use crate::error::Result;
 use crate::registry::RpcState;
-use anyhow::Result;
 use chimera_contracts::logs::{CoreLogCursor, CoreLogStatus, CoreLogStatusSummary};
 use chimera_core::client::ChimeraClient;
 use chimera_core::logs::query::{
@@ -9,11 +9,13 @@ use chimera_core::logs::query::{
 };
 
 #[chimera_rpc::rpc(result, expose = [http])]
+#[specta::specta]
 pub async fn clear_core_logs(client: RpcState<'_, ChimeraClient>) -> CoreLogResult<()> {
     client.clear_core_logs().await
 }
 
 #[chimera_rpc::rpc(result, query, expose = [http], sensitive)]
+#[specta::specta]
 pub async fn get_core_log(
     client: RpcState<'_, ChimeraClient>,
     cursor: CoreLogCursor,
@@ -22,6 +24,7 @@ pub async fn get_core_log(
 }
 
 #[chimera_rpc::rpc(result, query, expose = [http], sensitive)]
+#[specta::specta]
 pub async fn get_core_log_status(
     client: RpcState<'_, ChimeraClient>,
 ) -> CoreLogResult<CoreLogStatus> {
@@ -29,6 +32,7 @@ pub async fn get_core_log_status(
 }
 
 #[chimera_rpc::rpc(query, expose = [http])]
+#[specta::specta]
 pub async fn get_core_log_status_summary(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<CoreLogStatusSummary> {
@@ -36,6 +40,7 @@ pub async fn get_core_log_status_summary(
 }
 
 #[chimera_rpc::rpc(expose = [http, local], result, query, sensitive)]
+#[specta::specta]
 pub async fn query_core_logs(
     client: RpcState<'_, ChimeraClient>,
     query: CoreLogQuery,
@@ -44,6 +49,7 @@ pub async fn query_core_logs(
 }
 
 #[chimera_rpc::rpc(query, expose = [http])]
+#[specta::specta]
 pub async fn query_core_logs_summary(
     client: RpcState<'_, ChimeraClient>,
     query: CoreLogSummaryQuery,

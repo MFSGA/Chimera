@@ -1,6 +1,5 @@
 //! Shared declarations from the pinned ref profile.store.
-use crate::registry::RpcState;
-use anyhow::Result;
+use crate::{error::Result, registry::RpcState};
 use chimera_config::profile::{
     FolderId, NewProfileRequest, ProfileDefinition, ProfileId, ProfileMetadataPatch,
     ProfilesListing, RemoteProfileOptionsPatch, TransformKind,
@@ -12,6 +11,7 @@ use chimera_rpc_protocol::types::{RpcProfileMutationOutcome, RpcUnitMutationOutc
     privacy,
     optional_capabilities(elevation, os_integration, presentation)
 )]
+#[specta::specta]
 pub async fn activate_profile(
     client: RpcState<'_, ChimeraClient>,
     uid: Option<ProfileId>,
@@ -20,6 +20,7 @@ pub async fn activate_profile(
 }
 
 #[chimera_rpc::rpc(expose = [http, local], privacy, operation = chimera_rpc_protocol::operations::CreateProfile, optional_capabilities(elevation, os_integration, presentation))]
+#[specta::specta]
 pub async fn create_profile(
     client: RpcState<'_, ChimeraClient>,
     request: NewProfileRequest,
@@ -30,6 +31,7 @@ pub async fn create_profile(
 }
 
 #[chimera_rpc::rpc(expose = [http, local], privacy, operation = chimera_rpc_protocol::operations::DeleteProfile, optional_capabilities(elevation, os_integration, presentation))]
+#[specta::specta]
 pub async fn delete_profile(
     client: RpcState<'_, ChimeraClient>,
     uid: ProfileId,
@@ -38,20 +40,23 @@ pub async fn delete_profile(
 }
 
 #[chimera_rpc::rpc(optional_capabilities(elevation, os_integration, presentation), expose = [http])]
+#[specta::specta]
 pub async fn enhance_profiles(client: RpcState<'_, ChimeraClient>) -> Result<()> {
     client.retry_configuration_runtime().await?;
     Ok(())
 }
 
 #[chimera_rpc::rpc(expose = [http, local], query)]
+#[specta::specta]
 pub fn get_profiles_listing(client: RpcState<'_, ChimeraClient>) -> Result<ProfilesListing> {
-    client.get_profiles_listing()
+    Ok(client.get_profiles_listing()?)
 }
 
 #[chimera_rpc::rpc(expose = [http, local],
     privacy,
     optional_capabilities(elevation, os_integration, presentation)
 )]
+#[specta::specta]
 pub async fn import_profile(
     client: RpcState<'_, ChimeraClient>,
     url: String,
@@ -71,6 +76,7 @@ pub async fn import_profile(
 }
 
 #[chimera_rpc::rpc(privacy, optional_capabilities(presentation), expose = [http])]
+#[specta::specta]
 pub async fn patch_profile_metadata(
     client: RpcState<'_, ChimeraClient>,
     uid: ProfileId,
@@ -80,6 +86,7 @@ pub async fn patch_profile_metadata(
 }
 
 #[chimera_rpc::rpc(privacy, optional_capabilities(elevation, os_integration, presentation), expose = [http])]
+#[specta::specta]
 pub async fn patch_remote_profile_options(
     client: RpcState<'_, ChimeraClient>,
     uid: ProfileId,
@@ -92,6 +99,7 @@ pub async fn patch_remote_profile_options(
 }
 
 #[chimera_rpc::rpc(privacy, optional_capabilities(presentation), expose = [http])]
+#[specta::specta]
 pub async fn reorder_profile(
     client: RpcState<'_, ChimeraClient>,
     active_id: ProfileId,
@@ -101,6 +109,7 @@ pub async fn reorder_profile(
 }
 
 #[chimera_rpc::rpc(privacy, optional_capabilities(presentation), expose = [http])]
+#[specta::specta]
 pub async fn reorder_profiles_by_list(
     client: RpcState<'_, ChimeraClient>,
     list: Vec<ProfileId>,
@@ -109,6 +118,7 @@ pub async fn reorder_profiles_by_list(
 }
 
 #[chimera_rpc::rpc(privacy, optional_capabilities(elevation, os_integration, presentation), expose = [http])]
+#[specta::specta]
 pub async fn replace_profile_definition(
     client: RpcState<'_, ChimeraClient>,
     uid: ProfileId,
@@ -121,6 +131,7 @@ pub async fn replace_profile_definition(
 }
 
 #[chimera_rpc::rpc(privacy, optional_capabilities(elevation, os_integration, presentation), expose = [http])]
+#[specta::specta]
 pub async fn set_global_transforms(
     client: RpcState<'_, ChimeraClient>,
     ids: Vec<ProfileId>,
@@ -129,6 +140,7 @@ pub async fn set_global_transforms(
 }
 
 #[chimera_rpc::rpc(privacy, optional_capabilities(elevation, os_integration, presentation), expose = [http])]
+#[specta::specta]
 pub async fn set_profile_valid_fields(
     client: RpcState<'_, ChimeraClient>,
     fields: Vec<String>,
@@ -140,6 +152,7 @@ pub async fn set_profile_valid_fields(
     privacy,
     optional_capabilities(elevation, os_integration, presentation)
 )]
+#[specta::specta]
 pub async fn update_profile(
     client: RpcState<'_, ChimeraClient>,
     uid: ProfileId,
@@ -149,6 +162,7 @@ pub async fn update_profile(
 }
 
 #[chimera_rpc::rpc(operation = chimera_rpc_protocol::operations::GetProfiles, query, sensitive, expose = [http, local])]
+#[specta::specta]
 pub async fn get_profiles(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<chimera_config::profile::Profiles> {

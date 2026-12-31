@@ -3,10 +3,10 @@
 use chimera_contracts::auth::{BrowserSessionSummary, SessionId};
 use chimera_core::client::ChimeraClient;
 
-use crate::registry::RpcState;
-use anyhow::Result;
+use crate::{error::Result, registry::RpcState};
 
 #[chimera_rpc::rpc(query)]
+#[specta::specta]
 pub async fn list_remote_browser_sessions(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<Vec<BrowserSessionSummary>> {
@@ -14,6 +14,7 @@ pub async fn list_remote_browser_sessions(
 }
 
 #[chimera_rpc::rpc]
+#[specta::specta]
 pub async fn revoke_remote_browser_session(
     client: RpcState<'_, ChimeraClient>,
     id: SessionId,
@@ -25,6 +26,7 @@ pub async fn revoke_remote_browser_session(
 /// desktop-only mutation: a query would keep it in a client cache, and no remote transport may
 /// return it.
 #[chimera_rpc::rpc(capabilities(http_server), expose = [])]
+#[specta::specta]
 pub async fn create_http_launch_url(client: RpcState<'_, ChimeraClient>) -> Result<Option<String>> {
     Ok(client.http_launch_url().await?)
 }

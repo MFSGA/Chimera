@@ -1,10 +1,10 @@
 //! Shared declarations from the pinned ref settings.clash.
-use crate::registry::RpcState;
-use anyhow::Result;
+use crate::{error::Result, registry::RpcState};
 use chimera_config::clash::config::ClashSettings;
 use chimera_core::client::ChimeraClient;
 
 #[chimera_rpc::rpc(query, expose = [http])]
+#[specta::specta]
 pub async fn clash_api_get_settings(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<chimera_core::clash::api::ClashApiSettings> {
@@ -12,6 +12,7 @@ pub async fn clash_api_get_settings(
 }
 
 #[chimera_rpc::rpc(query, expose = [http], sensitive)]
+#[specta::specta]
 pub async fn clash_api_get_configs(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<chimera_core::clash::api::ClashApiConfig> {
@@ -19,6 +20,7 @@ pub async fn clash_api_get_configs(
 }
 
 #[chimera_rpc::rpc(query, expose = [http], sensitive)]
+#[specta::specta]
 pub async fn get_clash_config(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<chimera_config::clash::config::ClashConfig> {
@@ -26,6 +28,7 @@ pub async fn get_clash_config(
 }
 
 #[chimera_rpc::rpc(query, expose = [http], sensitive)]
+#[specta::specta]
 pub fn get_clash_info(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<chimera_core::client::clash_info::ClashInfo> {
@@ -33,6 +36,7 @@ pub fn get_clash_info(
 }
 
 #[chimera_rpc::rpc(query, expose = [http, local])]
+#[specta::specta]
 pub async fn get_clash_settings(client: RpcState<'_, ChimeraClient>) -> Result<ClashSettings> {
     Ok(client.get_clash_settings().await?)
 }
@@ -41,6 +45,7 @@ use chimera_config::clash::config::ClashSettingsPatch;
 use chimera_rpc_protocol::types::RpcUnitMutationOutcome;
 
 #[chimera_rpc::rpc(privacy, optional_capabilities(elevation, os_integration, presentation), expose = [http])]
+#[specta::specta]
 pub async fn patch_clash_config(
     client: RpcState<'_, ChimeraClient>,
     patch: ClashSettingsPatch,
@@ -52,6 +57,7 @@ use chimera_config::clash::config::overrides::ClashOverridesSettingsPatch;
 
 /// Patch the ordinary overrides, keeping managed/unmanaged fields intact.
 #[chimera_rpc::rpc(privacy, optional_capabilities(elevation, os_integration, presentation), expose = [http])]
+#[specta::specta]
 pub async fn patch_runtime_overrides(
     client: RpcState<'_, ChimeraClient>,
     patch: ClashOverridesSettingsPatch,

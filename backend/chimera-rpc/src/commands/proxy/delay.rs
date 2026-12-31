@@ -1,10 +1,10 @@
 //! Shared declarations from the pinned ref proxy.delay.
-use crate::registry::RpcState;
-use anyhow::Result;
+use crate::{error::Result, registry::RpcState};
 use chimera_core::client::ChimeraClient;
 use indexmap::IndexMap;
 
 #[chimera_rpc::rpc(expose = [http, local], optional_capabilities(presentation), query, access = write)]
+#[specta::specta]
 pub async fn clash_api_get_group_delay(
     client: RpcState<'_, ChimeraClient>,
     group: String,

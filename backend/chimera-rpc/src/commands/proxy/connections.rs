@@ -1,9 +1,9 @@
 //! Shared declarations from the pinned ref proxy.connections.
-use crate::registry::RpcState;
-use anyhow::Result;
+use crate::{error::Result, registry::RpcState};
 use chimera_core::client::ChimeraClient;
 
 #[chimera_rpc::rpc(expose = [http, local])]
+#[specta::specta]
 pub async fn clash_api_delete_connections(
     client: RpcState<'_, ChimeraClient>,
     id: Option<String>,

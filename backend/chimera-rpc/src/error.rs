@@ -46,11 +46,66 @@ fn project_effects_error(error: &EffectsError) -> PublicEffectsError {
         EffectsError::EffectsStopped => PublicEffectsError::EffectsStopped,
     }
 }
+/// The shared handler keeps the source until the registry knows the caller's
+/// visibility. Only the projected RpcError appears on the wire.
+#[derive(Debug)]
+pub struct IpcError(anyhow::Error);
+
+impl std::fmt::Display for IpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl std::error::Error for IpcError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
+
+impl specta::Type for IpcError {
+    fn definition(types: &mut specta::Types) -> specta::datatype::DataType {
+        RpcError::definition(types)
+    }
+}
+
+macro_rules! command_errors {
+    ($($error:ty),* $(,)?) => {$(
+        impl From<$error> for IpcError {
+            fn from(error: $error) -> Self {
+                Self(error.into())
+            }
+        }
+    )*};
+}
+command_errors!(
+    anyhow::Error,
+    ClashReadError,
+    ConfigError,
+    chimera_core::storage::StorageOperationError,
+    chimera_core::client::ProfileSyncReadError,
+    chimera_core::client::CoreLogReadError,
+    RuntimeError,
+    chimera_core::client::http_server::HttpServerControlError,
+    url::ParseError,
+    chimera_core::client::sync::Error,
+    chimera_core::client::remote_access::RemoteAuthError,
+    chimera_core::sync::SyncFailure,
+    chimera_core::client::remote_access::SetRemoteAccessError,
+    chimera_core::client::local_socket::LocalSocketControlError,
+);
+
+pub type Result<T = ()> = std::result::Result<T, IpcError>;
+
 pub fn application_error_for(
     visibility: ResponseVisibility,
     error: impl Into<anyhow::Error>,
 ) -> RpcError {
-    let error = error.into();
+    let error = error
+        .into()
+        .downcast::<IpcError>()
+        .map(|error| error.0)
+        .unwrap_or_else(|error| error);
     let mut result = RpcError::new(
         "application_error",
         match visibility {
@@ -266,6 +321,14 @@ mod tests {
         let expected = chimera_rpc_protocol::types::PublicFailure::Config(
             super::PublicConfigError::VersionConflict,
         );
+        for (visibility, expected_payload) in [
+            (ResponseVisibility::Public, &public),
+            (ResponseVisibility::Full, &full),
+        ] {
+            let wrapped = super::IpcError::from(conflict());
+            let projected = application_error_for(visibility, wrapped);
+            assert_eq!(&projected.domain_error.unwrap().0, expected_payload);
+        }
         assert_eq!(public, serde_json::to_value(expected).unwrap());
     }
     #[test]

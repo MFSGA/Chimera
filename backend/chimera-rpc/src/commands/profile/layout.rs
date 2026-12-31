@@ -1,11 +1,11 @@
 //! Shared declarations from the pinned ref profile.layout.
-use crate::registry::RpcState;
-use anyhow::Result;
+use crate::{error::Result, registry::RpcState};
 use chimera_config::profile::{ProfileId, ProfileLayout, ProxyGroupLayout};
 use chimera_core::client::ChimeraClient;
 use chimera_rpc_protocol::types::{RpcFolderMutationOutcome, RpcUnitMutationOutcome};
 
 #[chimera_rpc::rpc(expose = [http], privacy, optional_capabilities(presentation))]
+#[specta::specta]
 pub async fn create_profile_folder(
     client: RpcState<'_, ChimeraClient>,
     name: String,
@@ -15,6 +15,7 @@ pub async fn create_profile_folder(
 }
 
 #[chimera_rpc::rpc(expose = [http], privacy, optional_capabilities(presentation))]
+#[specta::specta]
 pub async fn create_proxy_group_folder(
     client: RpcState<'_, ChimeraClient>,
     profile: ProfileId,
@@ -28,6 +29,7 @@ pub async fn create_proxy_group_folder(
 }
 
 #[chimera_rpc::rpc(expose = [http], privacy, optional_capabilities(presentation))]
+#[specta::specta]
 pub async fn set_profile_layout(
     client: RpcState<'_, ChimeraClient>,
     layout: ProfileLayout,
@@ -36,6 +38,7 @@ pub async fn set_profile_layout(
 }
 
 #[chimera_rpc::rpc(expose = [http], privacy, optional_capabilities(presentation))]
+#[specta::specta]
 pub async fn set_proxy_group_layout(
     client: RpcState<'_, ChimeraClient>,
     profile: ProfileId,

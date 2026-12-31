@@ -1,9 +1,9 @@
 //! Shared declarations from the pinned ref traffic.usage.
-use crate::registry::RpcState;
-use anyhow::Result;
+use crate::{error::Result, registry::RpcState};
 use chimera_core::client::ChimeraClient;
 
 #[chimera_rpc::rpc(expose = [http, local], query)]
+#[specta::specta]
 pub async fn get_traffic_summary(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<chimera_traffic::TrafficSummary> {
@@ -11,6 +11,7 @@ pub async fn get_traffic_summary(
 }
 
 #[chimera_rpc::rpc(query, expose = [http])]
+#[specta::specta]
 pub async fn query_traffic_report(
     client: RpcState<'_, ChimeraClient>,
     request: chimera_traffic::ReportRequest,
@@ -19,6 +20,7 @@ pub async fn query_traffic_report(
 }
 
 #[chimera_rpc::rpc(query, expose = [http])]
+#[specta::specta]
 pub async fn query_traffic_usage(
     client: RpcState<'_, ChimeraClient>,
     query: chimera_traffic::TrafficQuery,
@@ -33,6 +35,7 @@ pub async fn query_traffic_usage(
 }
 
 #[chimera_rpc::rpc(query, expose = [http])]
+#[specta::specta]
 pub async fn query_traffic_usage_by_keys(
     client: RpcState<'_, ChimeraClient>,
     query: chimera_traffic::TrafficQuery,

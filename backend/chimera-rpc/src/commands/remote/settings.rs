@@ -5,13 +5,13 @@ use chimera_contracts::auth::RemoteAccessCertificates;
 use chimera_core::client::ChimeraClient;
 use chimera_rpc_protocol::types::RpcUnitMutationOutcome;
 
-use crate::registry::RpcState;
-use anyhow::Result;
+use crate::{error::Result, registry::RpcState};
 
 /// Remote access widens who can reach the application, so it has its own command, reachable from
 /// the desktop and the same-user local socket but never over HTTP; `patch_app_config` rejects the
 /// section.
 #[chimera_rpc::rpc(privacy, capabilities(http_server))]
+#[specta::specta]
 pub async fn set_remote_access(
     client: RpcState<'_, ChimeraClient>,
     config: RemoteAccessConfig,
@@ -23,6 +23,7 @@ pub async fn set_remote_access(
 /// the old fingerprint refuse the server until they pin the new one, so it is a remote
 /// administration command, never reachable over HTTP.
 #[chimera_rpc::rpc(privacy, capabilities(http_server))]
+#[specta::specta]
 pub async fn reset_remote_access_tls(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<RpcUnitMutationOutcome> {
@@ -33,6 +34,7 @@ pub async fn reset_remote_access_tls(
 /// or `None` before HTTPS was first turned on. They are read without making either, so the
 /// settings page shows them while nothing listens. Only the desktop settings page asks for them.
 #[chimera_rpc::rpc(query, expose = [])]
+#[specta::specta]
 pub async fn get_remote_access_certificate(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<Option<RemoteAccessCertificates>> {
@@ -42,6 +44,7 @@ pub async fn get_remote_access_certificate(
 /// The local socket's state. Its endpoint is a filesystem path, so only a remote administrator
 /// reads it, and it is never offered over HTTP.
 #[chimera_rpc::rpc(query)]
+#[specta::specta]
 pub async fn get_local_socket_status(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<chimera_core::client::local_socket::LocalSocketStatus> {
@@ -50,8 +53,9 @@ pub async fn get_local_socket_status(
 
 /// The host's IPv4 networks for the LAN allowlist; desktop only.
 #[chimera_rpc::rpc(query, expose = [])]
+#[specta::specta]
 pub async fn list_local_networks(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<Vec<chimera_config::application::LocalNetwork>> {
-    client.local_networks().await
+    Ok(client.local_networks().await?)
 }

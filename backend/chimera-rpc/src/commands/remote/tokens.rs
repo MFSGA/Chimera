@@ -7,8 +7,7 @@ use chimera_contracts::auth::{
 use chimera_core::client::ChimeraClient;
 use serde::{Deserialize, Serialize};
 
-use crate::registry::RpcState;
-use anyhow::Result;
+use crate::{error::Result, registry::RpcState};
 
 /// Request payload for minting a named remote-access bearer token.
 #[derive(Debug, Clone, Deserialize, Serialize, specta::Type)]
@@ -31,6 +30,7 @@ pub struct CreatedRemoteAccessToken {
 }
 
 #[chimera_rpc::rpc(query)]
+#[specta::specta]
 pub async fn list_remote_access_tokens(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<Vec<AccessTokenSummary>> {
@@ -38,6 +38,7 @@ pub async fn list_remote_access_tokens(
 }
 
 #[chimera_rpc::rpc]
+#[specta::specta]
 pub async fn create_remote_access_token(
     client: RpcState<'_, ChimeraClient>,
     request: CreateRemoteAccessTokenRequest,
@@ -57,6 +58,7 @@ pub async fn create_remote_access_token(
 }
 
 #[chimera_rpc::rpc]
+#[specta::specta]
 pub async fn revoke_remote_access_token(
     client: RpcState<'_, ChimeraClient>,
     id: TokenId,

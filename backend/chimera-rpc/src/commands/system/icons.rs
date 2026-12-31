@@ -1,6 +1,6 @@
 //! Tray and widget icons.
 
-use anyhow::Result;
+use crate::error::Result;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use chimera_core::client::ChimeraClient;
 use chimera_paths::PathResolver;
@@ -11,6 +11,7 @@ use crate::{ports::HostIconFiles, registry::RpcState};
 chimera_rpc::resource!(route "icon_fetch", targets = [http]);
 
 #[chimera_rpc::rpc(query, expose = [http])]
+#[specta::specta]
 pub async fn is_tray_icon_set(
     icons: RpcState<'_, dyn HostIconFiles>,
     paths: RpcState<'_, PathResolver>,
@@ -20,6 +21,7 @@ pub async fn is_tray_icon_set(
 }
 
 #[chimera_rpc::rpc(query, expose = [http])]
+#[specta::specta]
 pub async fn is_widget_icon_set(
     icons: RpcState<'_, dyn HostIconFiles>,
     paths: RpcState<'_, PathResolver>,
@@ -29,13 +31,14 @@ pub async fn is_widget_icon_set(
 }
 
 #[chimera_rpc::rpc(capabilities(presentation), expose = [http])]
+#[specta::specta]
 pub async fn set_tray_icon_from_bytes(
     client: RpcState<'_, ChimeraClient>,
     icons: RpcState<'_, dyn HostIconFiles>,
     paths: RpcState<'_, PathResolver>,
     mode: TrayIcon,
     bytes_base64: String,
-) -> Result<()> {
+) -> Result {
     let bytes = decode_icon_upload(&bytes_base64, "Tray")?;
     icons.set_tray_icon_from_bytes(paths, mode, &bytes)?;
     client.request_tray_refresh()?;
@@ -43,13 +46,14 @@ pub async fn set_tray_icon_from_bytes(
 }
 
 #[chimera_rpc::rpc(capabilities(presentation), expose = [http])]
+#[specta::specta]
 pub async fn set_widget_icon_from_bytes(
     client: RpcState<'_, ChimeraClient>,
     icons: RpcState<'_, dyn HostIconFiles>,
     paths: RpcState<'_, PathResolver>,
     mode: TrayIcon,
     bytes_base64: String,
-) -> Result<()> {
+) -> Result {
     let bytes = decode_icon_upload(&bytes_base64, "Widget")?;
     icons.set_widget_icon_from_bytes(paths, mode, &bytes)?;
     client.request_widget_logo_refresh()?;
@@ -58,7 +62,7 @@ pub async fn set_widget_icon_from_bytes(
 
 /// Decodes an uploaded icon of at most 1 MiB. `kind` names the icon in the
 /// error.
-fn decode_icon_upload(bytes_base64: &str, kind: &str) -> Result<Vec<u8>> {
+fn decode_icon_upload(bytes_base64: &str, kind: &str) -> anyhow::Result<Vec<u8>> {
     const MAX_ICON_BYTES: usize = 1024 * 1024;
     let too_large = || Err(anyhow::anyhow!("{kind} icon image exceeds the 1 MiB limit"));
     if bytes_base64.len() > MAX_ICON_BYTES.div_ceil(3) * 4 {

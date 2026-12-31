@@ -2,12 +2,13 @@
 
 use chimera_core::client::ChimeraClient;
 
+use crate::error::Result;
 use crate::registry::{RpcCaller, RpcState};
-use anyhow::Result;
 
 chimera_rpc::resource!(route "logs_archive", targets = [http], sensitive);
 
 #[chimera_rpc::rpc(expose = [http, local], result, owner, operation = chimera_rpc_protocol::operations::CloseLogSession, access = read)]
+#[specta::specta]
 pub async fn close_log_session(
     window: RpcCaller,
     client: RpcState<'_, ChimeraClient>,
@@ -20,6 +21,7 @@ pub async fn close_log_session(
 }
 
 #[chimera_rpc::rpc(expose = [http, local], result, operation = chimera_rpc_protocol::operations::ListLogFiles, query)]
+#[specta::specta]
 pub async fn list_log_files(
     client: RpcState<'_, ChimeraClient>,
     source: chimera_contracts::logs::LogSource,
@@ -28,6 +30,7 @@ pub async fn list_log_files(
 }
 
 #[chimera_rpc::rpc(expose = [http, local], result, owner, operation = chimera_rpc_protocol::operations::OpenLogSession, access = read)]
+#[specta::specta]
 pub async fn open_log_session(
     window: RpcCaller,
     client: RpcState<'_, ChimeraClient>,
@@ -40,6 +43,7 @@ pub async fn open_log_session(
 }
 
 #[chimera_rpc::rpc(expose = [http, local], result, owner, operation = chimera_rpc_protocol::operations::QueryLogs, access = read, sensitive)]
+#[specta::specta]
 pub async fn query_logs(
     window: RpcCaller,
     client: RpcState<'_, ChimeraClient>,
@@ -53,6 +57,7 @@ pub async fn query_logs(
 
 /// Public app and service log page summary without message text, raw lines, target strings, or text filters.
 #[chimera_rpc::rpc(result, owner, access = read, expose = [http])]
+#[specta::specta]
 pub async fn query_logs_summary(
     window: RpcCaller,
     client: RpcState<'_, ChimeraClient>,
@@ -65,11 +70,12 @@ pub async fn query_logs_summary(
 }
 
 #[chimera_rpc::rpc(owner, expose = [http])]
+#[specta::specta]
 pub fn report_frontend_events(
     window: RpcCaller,
     client: RpcState<'_, ChimeraClient>,
     batch: chimera_core::client::frontend_events::FrontendEventBatch,
-) -> Result<()> {
+) -> Result {
     client.report_frontend_events(window.label(), batch);
     Ok(())
 }

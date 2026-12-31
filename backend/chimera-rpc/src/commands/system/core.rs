@@ -1,6 +1,6 @@
 //! The core: its status, version, lifecycle, updates and directory.
-use crate::registry::RpcState;
-use chimera_config::application::ClashCore;
+use crate::{error::Result, registry::RpcState};
+use chimera_config::{application::ClashCore, clash::features::ConfigFeatures};
 use chimera_core::client::{
     ChimeraClient,
     agent_skills::{CoreAgentSkill, CoreAgentSkillSummary},
@@ -8,16 +8,16 @@ use chimera_core::client::{
 use chimera_runtime_values::{core_status::CoreStatusInfo, observation::CoreStatusSummary};
 
 #[chimera_rpc::rpc(query, expose = [http])]
-pub async fn get_config_features(
-    client: RpcState<'_, ChimeraClient>,
-) -> anyhow::Result<chimera_config::clash::features::ConfigFeatures> {
+#[specta::specta]
+pub async fn get_config_features(client: RpcState<'_, ChimeraClient>) -> Result<ConfigFeatures> {
     Ok(client.config_features())
 }
 
 #[chimera_rpc::rpc(query, expose = [http, local])]
+#[specta::specta]
 pub async fn get_core_status_summary(
     client: RpcState<'_, ChimeraClient>,
-) -> anyhow::Result<CoreStatusSummary> {
+) -> Result<CoreStatusSummary> {
     let status = client
         .routed_core_status()
         .ok_or_else(|| anyhow::anyhow!("CoreActor is not connected"))?;
@@ -25,16 +25,18 @@ pub async fn get_core_status_summary(
 }
 
 #[chimera_rpc::rpc(expose = [http, local], query)]
+#[specta::specta]
 pub async fn clash_api_get_version(
     client: RpcState<'_, ChimeraClient>,
-) -> anyhow::Result<chimera_core::clash::api::ClashVersion> {
+) -> Result<chimera_core::clash::api::ClashVersion> {
     Ok(client.clash_version().await?)
 }
 
 #[chimera_rpc::rpc(operation = chimera_rpc_protocol::operations::GetCoreStatus, query, sensitive, expose = [http, local])]
+#[specta::specta]
 pub async fn get_core_status(
     client: RpcState<'_, ChimeraClient>,
-) -> anyhow::Result<chimera_runtime_values::core_status::CoreStatusInfo> {
+) -> Result<chimera_runtime_values::core_status::CoreStatusInfo> {
     Ok(client
         .routed_core_status()
         .ok_or_else(|| anyhow::anyhow!("CoreActor is not connected"))?
@@ -44,33 +46,37 @@ pub async fn get_core_status(
 /// The agent skills a core ships. Their folders are on the host that runs
 /// Chimera, which is also where an agent driving the core has to run.
 #[chimera_rpc::rpc(query, expose = [http], sensitive)]
+#[specta::specta]
 pub async fn get_core_agent_skills(
     client: RpcState<'_, ChimeraClient>,
     core_type: ClashCore,
-) -> anyhow::Result<Vec<CoreAgentSkill>> {
+) -> Result<Vec<CoreAgentSkill>> {
     Ok(client.core_agent_skills(core_type).await)
 }
 
 /// Safe agent skill names and availability without local filesystem directories.
 /// The full skills (including `dir`) are returned by [`get_core_agent_skills`].
 #[chimera_rpc::rpc(query, expose = [http])]
+#[specta::specta]
 pub async fn get_core_agent_skills_summary(
     client: RpcState<'_, ChimeraClient>,
     core_type: ClashCore,
-) -> anyhow::Result<Vec<CoreAgentSkillSummary>> {
+) -> Result<Vec<CoreAgentSkillSummary>> {
     Ok(client.core_agent_skills_summary(core_type).await)
 }
 
 #[chimera_rpc::rpc(query, expose = [http], sensitive)]
+#[specta::specta]
 pub fn get_core_dir(
     resolver: RpcState<'_, dyn crate::ports::CoreDirectoryResolver>,
-) -> anyhow::Result<String> {
-    resolver.core_directory()
+) -> Result<String> {
+    Ok(resolver.core_directory()?)
 }
 
 /// restart the sidecar
 #[chimera_rpc::rpc(optional_capabilities(elevation, os_integration, presentation))]
-pub async fn restart_sidecar(client: RpcState<'_, ChimeraClient>) -> anyhow::Result<()> {
+#[specta::specta]
+pub async fn restart_sidecar(client: RpcState<'_, ChimeraClient>) -> Result {
     client.reconcile_core().await?;
     Ok(())
 }
@@ -78,7 +84,8 @@ pub async fn restart_sidecar(client: RpcState<'_, ChimeraClient>) -> anyhow::Res
 /// Explicitly stops the proxy core and persists the stopped intent across restarts.
 /// Local administration only; never exposed over HTTP.
 #[chimera_rpc::rpc(expose = [local])]
-pub async fn stop_core(client: RpcState<'_, ChimeraClient>) -> anyhow::Result<()> {
+#[specta::specta]
+pub async fn stop_core(client: RpcState<'_, ChimeraClient>) -> Result {
     client.stop_core().await?;
     Ok(())
 }

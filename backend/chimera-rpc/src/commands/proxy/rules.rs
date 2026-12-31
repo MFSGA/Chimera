@@ -1,9 +1,9 @@
 //! Shared declarations from the pinned ref proxy.rules.
-use crate::registry::RpcState;
-use anyhow::Result;
+use crate::{error::Result, registry::RpcState};
 use chimera_core::client::ChimeraClient;
 
 #[chimera_rpc::rpc(expose = [http], query)]
+#[specta::specta]
 pub async fn clash_api_get_providers_rules(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<chimera_core::clash::api::ProvidersRulesRes> {
@@ -11,6 +11,7 @@ pub async fn clash_api_get_providers_rules(
 }
 
 #[chimera_rpc::rpc(query, sensitive)]
+#[specta::specta]
 pub async fn clash_api_get_rule_provider_content(
     client: RpcState<'_, ChimeraClient>,
     query: chimera_core::clash::api::RuleProviderContentQuery,
@@ -19,6 +20,7 @@ pub async fn clash_api_get_rule_provider_content(
 }
 
 #[chimera_rpc::rpc(expose = [http], query)]
+#[specta::specta]
 pub async fn clash_api_get_rules(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<chimera_core::clash::api::RulesRes> {

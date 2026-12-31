@@ -18,20 +18,21 @@ use chimera_runtime_values::sync::{
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::registry::RpcState;
-use anyhow::Result;
+use crate::{error::Result, registry::RpcState};
 
 // The sync status carries blocked item paths, which are local names.
 chimera_rpc::resource!(event "sync-status-changed-event", targets = [desktop], sensitive);
 
 /// The sync status, without the credentials a provider may hold.
 #[chimera_rpc::rpc(expose = [], query)]
+#[specta::specta]
 pub async fn get_sync_status(client: RpcState<'_, ChimeraClient>) -> Result<SyncStatus> {
     Ok(client.sync_status().await?)
 }
 
 /// Settings, whether credentials exist, and the provider kinds this build has.
 #[chimera_rpc::rpc(expose = [], query, sensitive)]
+#[specta::specta]
 pub async fn get_sync_settings(client: RpcState<'_, ChimeraClient>) -> Result<SyncSettingsView> {
     let reply: SettingsReply = client.sync_settings().await?;
     Ok(SyncSettingsView::from(reply))
@@ -39,6 +40,7 @@ pub async fn get_sync_settings(client: RpcState<'_, ChimeraClient>) -> Result<Sy
 
 /// Provider kinds compiled into this build.
 #[chimera_rpc::rpc(expose = [], query)]
+#[specta::specta]
 pub async fn get_sync_provider_kinds(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<Vec<ProviderKind>> {
@@ -48,12 +50,14 @@ pub async fn get_sync_provider_kinds(
 
 /// Open conflicts with both values.
 #[chimera_rpc::rpc(expose = [], query, sensitive)]
+#[specta::specta]
 pub async fn list_sync_conflicts(client: RpcState<'_, ChimeraClient>) -> Result<Vec<SyncConflict>> {
     Ok(client.list_sync_conflicts().await?)
 }
 
 /// Pre-image snapshots this device took.
 #[chimera_rpc::rpc(expose = [], query)]
+#[specta::specta]
 pub async fn list_sync_snapshots(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<Vec<SnapshotSummary>> {
@@ -62,12 +66,14 @@ pub async fn list_sync_snapshots(
 
 /// Devices that committed to the vault, newest first; names are user-chosen.
 #[chimera_rpc::rpc(expose = [], query, sensitive)]
+#[specta::specta]
 pub async fn list_sync_devices(client: RpcState<'_, ChimeraClient>) -> Result<Vec<SyncDevice>> {
     Ok(client.list_sync_devices().await?)
 }
 
 /// Saves the provider, its secrets and the sync options.
 #[chimera_rpc::rpc(expose = [])]
+#[specta::specta]
 pub async fn configure_sync(
     client: RpcState<'_, ChimeraClient>,
     settings: SyncSettings,
@@ -81,6 +87,7 @@ pub async fn configure_sync(
 /// Checks reachability and credentials without saving anything, and reports
 /// the vault the endpoint already holds.
 #[chimera_rpc::rpc(expose = [])]
+#[specta::specta]
 pub async fn test_sync_connection(
     client: RpcState<'_, ChimeraClient>,
     settings: SyncSettings,
@@ -93,18 +100,21 @@ pub async fn test_sync_connection(
 
 /// Runs the first cycle and keeps syncing.
 #[chimera_rpc::rpc(expose = [])]
+#[specta::specta]
 pub async fn enable_sync(client: RpcState<'_, ChimeraClient>) -> Result<SyncRunView> {
     Ok(client.enable_sync().await?.into())
 }
 
 /// Stops syncing; local data and the remote vault stay.
 #[chimera_rpc::rpc(expose = [])]
+#[specta::specta]
 pub async fn disable_sync(client: RpcState<'_, ChimeraClient>) -> Result<()> {
     Ok(client.disable_sync().await?)
 }
 
 /// Runs one cycle now.
 #[chimera_rpc::rpc(expose = [])]
+#[specta::specta]
 pub async fn sync_now(client: RpcState<'_, ChimeraClient>) -> Result<SyncRunView> {
     Ok(client.sync_now().await?.into())
 }
@@ -112,6 +122,7 @@ pub async fn sync_now(client: RpcState<'_, ChimeraClient>) -> Result<SyncRunView
 /// Records several conflict resolutions and runs one cycle; an unknown
 /// conflict id records none of them.
 #[chimera_rpc::rpc(expose = [])]
+#[specta::specta]
 pub async fn resolve_sync_conflicts(
     client: RpcState<'_, ChimeraClient>,
     resolutions: Vec<SyncResolution>,
@@ -121,6 +132,7 @@ pub async fn resolve_sync_conflicts(
 
 /// Re-applies a snapshot's pre-images; the next cycle pushes them.
 #[chimera_rpc::rpc(expose = [])]
+#[specta::specta]
 pub async fn restore_sync_snapshot(
     client: RpcState<'_, ChimeraClient>,
     snapshot_id: String,

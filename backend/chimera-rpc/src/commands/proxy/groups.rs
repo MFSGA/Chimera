@@ -1,9 +1,10 @@
 //! Shared declarations from the pinned ref proxy.groups.
-use crate::registry::RpcState;
-use anyhow::Result;
+use crate::{error::Result, registry::RpcState};
 use chimera_core::client::ChimeraClient;
+use indexmap::IndexMap;
 
 #[chimera_rpc::rpc(expose = [http, local], optional_capabilities(presentation), query)]
+#[specta::specta]
 pub async fn get_proxies(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<chimera_core::clash::proxies::Proxies> {
@@ -11,6 +12,7 @@ pub async fn get_proxies(
 }
 
 #[chimera_rpc::rpc(optional_capabilities(presentation), expose = [http])]
+#[specta::specta]
 pub async fn mutate_proxies(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<chimera_core::clash::proxies::Proxies> {
@@ -18,6 +20,7 @@ pub async fn mutate_proxies(
 }
 
 #[chimera_rpc::rpc(expose = [http, local], optional_capabilities(presentation), privacy)]
+#[specta::specta]
 pub async fn select_proxy(
     client: RpcState<'_, ChimeraClient>,
     group: String,
@@ -27,6 +30,7 @@ pub async fn select_proxy(
 }
 
 #[chimera_rpc::rpc(optional_capabilities(presentation), privacy, expose = [http])]
+#[specta::specta]
 pub async fn clear_proxy_fixed(
     client: RpcState<'_, ChimeraClient>,
     group: String,
@@ -35,8 +39,9 @@ pub async fn clear_proxy_fixed(
 }
 
 #[chimera_rpc::rpc(optional_capabilities(presentation), query, expose = [http], sensitive)]
+#[specta::specta]
 pub async fn get_proxy_group_icons(
     client: RpcState<'_, ChimeraClient>,
-) -> Result<indexmap::IndexMap<clash_api::ProxyName, String>> {
+) -> Result<IndexMap<clash_api::ProxyName, String>> {
     Ok(client.proxy_group_icons().await?)
 }

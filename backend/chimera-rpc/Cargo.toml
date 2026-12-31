@@ -38,7 +38,7 @@ chimera-diagnose = { path = '../chimera-diagnose' }
 tokio-util = { workspace = true, optional = true }
 uuid = { version = '1', features = ['v4'], optional = true }
 chimera-logging = { path = "../chimera-runtime/crates/chimera-logging", features = ["specta"] }
-chimera-traffic = { path = "../chimera-traffic" }
+chimera-traffic = { path = "../chimera-traffic", features = ["specta"] }
 chimera-jobs = { path = "../chimera-jobs" }
 chimera-profile-transform = { path = "../chimera-profile-transform" }
 clash-api = { workspace = true }
@@ -61,6 +61,7 @@ serde = { version = '1', features = ['derive', 'rc'] }
 serde_json = { version = '1', features = ['preserve_order'] }
 snafu = { workspace = true }
 specta = { version = '^2.0.0-rc.25', features = ['function'] }
+specta-typescript = { version = "0.0.12", features = ["serde"] }
 tokio = { workspace = true }
 tracing = { workspace = true }
 

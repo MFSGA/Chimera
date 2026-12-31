@@ -484,3 +484,36 @@ confirmed the native permission and audit path. The four focused tests
 passed with `cargo test --offline --locked -p chimera --lib --` followed by
 these filters. These inspect registration, not live webview calls.
 Roll back the two window commits together.
+
+### Shared RPC command schemas (L2)
+
+Map ref beddab47874580f81b70664d37dd92d0a626d428
+`nyanpasu-rpc/src/commands` to `chimera-rpc/src/commands`. Keep
+`meta.rs` for the existing one-command module. Match each production
+handler name and attach the corresponding Specta declaration. Use the
+existing locked TypeScript library for the upstream runtime JSON wrapper
+and enable the traffic crate's Specta feature. No command was added to an
+HTTP, local or native allowlist.
+
+Compared to 378239e3, all 141 shared handler declarations gained schemas.
+129 now use the shared command Result alias, replacing anyhow at the
+handler boundary. The other 12 retain direct or log-specific results.
+After brand substitution, 103 signatures with bodies match the reference
+text excluding attributes (89 previously); 27 signatures or bodies changed
+textually, including seven body edits. The remaining changes are primarily
+type resolution and generated schema support. Do not count these as new
+business implementations.
+
+The local registry applies visibility after execution. The error wrapper
+keeps its original cause until that point and the schema describes the
+existing RpcError envelope. Copying the entire upstream domain enum would
+require porting client errors and generated consumers together. Preserve
+the restricted network automation command, legacy storage migration, local
+targets and existing generated UI bindings until those customers migrate.
+The schema collection check is separate from desktop TypeScript generation.
+
+From backend, `cargo test --locked --offline -p chimera-rpc --lib -- shared_command_schemas_match_the_registry error::tests:: registry::tests::`
+passed eight tests, including both directions of the schema/inventory
+comparison and full versus public wrapped error projection. No live requests,
+network settings or credentials. Revert this batch including its Cargo changes
+to restore the old Rust handler signatures.

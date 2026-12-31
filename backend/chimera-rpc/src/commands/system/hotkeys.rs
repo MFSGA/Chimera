@@ -1,8 +1,9 @@
 //! Global hotkeys.
-use crate::registry::RpcState;
+use crate::{error::Result, registry::RpcState};
 use chimera_core::client::ChimeraClient;
 
 #[chimera_rpc::rpc(query, expose = [http])]
+#[specta::specta]
 pub fn get_hotkey_functions() -> Vec<&'static str> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
@@ -18,6 +19,7 @@ pub fn get_hotkey_functions() -> Vec<&'static str> {
 }
 
 #[chimera_rpc::rpc(query, expose = [http])]
-pub async fn get_hotkeys(client: RpcState<'_, ChimeraClient>) -> anyhow::Result<Vec<String>> {
+#[specta::specta]
+pub async fn get_hotkeys(client: RpcState<'_, ChimeraClient>) -> Result<Vec<String>> {
     Ok(client.get_app_config()?.hotkeys)
 }
