@@ -11,65 +11,18 @@ use super::{
         startup_owner_outcome, startup_service_fallback_refused,
     },
 };
-use crate::{
-    actor_v2::endpoint::ExecutionHost,
-    client::{
-        convergence::ConvergenceHealth,
-        core_lifecycle::{
-            effective_host, ownership, ports::CoreLifecyclePort, status::CoreStatusSnapshot,
-        },
-    },
+use crate::client::{
+    convergence::ConvergenceHealth,
+    core_lifecycle::{effective_host, ownership, ports::CoreLifecyclePort},
 };
-use chimera_config::application::ChimeraAppConfig;
 use chimera_ipc::api::status::CoreState;
 
-#[async_trait::async_trait]
-pub trait StartupHost: Send + Sync {
-    type Core: CoreLifecyclePort + ?Sized;
-    fn core(&self) -> &Self::Core;
-    fn startup_application_config(&self) -> ChimeraAppConfig;
-    fn startup_failed_generation(&self) -> u64;
-    fn set_startup_failed_generation(&self, generation: u64);
-    fn canonical_convergence_session(&self) -> bool;
-    fn progress(&self) -> &parking_lot::Mutex<super::state::RuntimeProgress>;
-    async fn fallback_after_service_refusal(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        target: &str,
-        refusal: anyhow::Error,
-    ) -> anyhow::Result<()>;
-
-    async fn startup_service_command_settled(&self) -> bool;
-    async fn service_evidence(&self) -> (ServiceEvidence, u64);
-    async fn startup_select_execution_host(&self, host: ExecutionHost) -> anyhow::Result<()>;
-    async fn startup_target_identity(&self) -> anyhow::Result<String>;
-    async fn recover_committed_startup(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        observed: &CoreStatusSnapshot,
-    ) -> Option<anyhow::Result<()>>;
-    async fn startup_reconcile_application(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        app: ChimeraAppConfig,
-        service_connected: bool,
-    ) -> anyhow::Result<()>;
-    async fn release_service_owner(&self) -> Result<ServiceEvidence, String>;
-    async fn startup_reconcile_application_after_service_release(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        app: ChimeraAppConfig,
-        expected_target: Option<&str>,
-    ) -> anyhow::Result<()>;
-    fn service_recovery_blocks_handoff(&self) -> bool;
-}
-
-pub struct StartupExecutor<'a, H: StartupHost + ?Sized> {
-    host: &'a H,
+pub struct StartupExecutor<'a> {
+    host: &'a CoreLifecycleWorkflow,
     startup: &'a StartupWorkflowState,
 }
-impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
-    pub fn new(host: &'a H, startup: &'a StartupWorkflowState) -> Self {
+impl<'a> StartupExecutor<'a> {
+    pub fn new(host: &'a CoreLifecycleWorkflow, startup: &'a StartupWorkflowState) -> Self {
         Self { host, startup }
     }
     pub async fn run(
@@ -80,7 +33,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
         use crate::actor_v2::endpoint::ExecutionHost;
 
         let lifecycle = self.host;
-        let core = lifecycle.core();
+        let core = lifecycle.core.as_ref();
         self.startup.mark_owner_unproven();
         let app = lifecycle.startup_application_config();
         let current = match core.status().await {
@@ -99,7 +52,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
         let initial_owner = host_for_run_type(current.run_type);
         let runtime = Some(runtime_evidence(&current));
 
-        if lifecycle.core().outcome_uncertain() {
+        if lifecycle.core.as_ref().outcome_uncertain() {
             return StartupReport {
                 operation_id,
                 observation: Some(StartupObservation {
@@ -564,7 +517,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
         // A stopped intent still needs the normal Service/Local ownership
         // checks and retirement. Neither receipt reuse nor a fresh apply may
         // select the running target on this boot.
-        let stopped = lifecycle.progress().lock().stopped(&app);
+        let stopped = lifecycle.convergence_progress().lock().stopped(&app);
         let allow_receipt_reuse = allow_receipt_reuse && !stopped;
         // Recovery uses the shared S3/S4 executor after S2 has proved
         // either selected owner. The existing Service handback branch below
@@ -586,7 +539,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
         };
 
         let mut result = if let Some(result) = canonical_recovery {
-            if !lifecycle.core().outcome_uncertain()
+            if !lifecycle.core.as_ref().outcome_uncertain()
                 && !result
                     .as_ref()
                     .err()
@@ -722,7 +675,10 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
         };
 
         if desired == ExecutionHost::Service
-            && startup_service_fallback_refused(&result, lifecycle.core().outcome_uncertain())
+            && startup_service_fallback_refused(
+                &result,
+                lifecycle.core.as_ref().outcome_uncertain(),
+            )
         {
             let failed_owner = core
                 .status()
@@ -822,7 +778,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
         let lifecycle = self.host;
         let outcome = match result {
             Ok(()) => StartupOutcome::Ready,
-            Err(error) if lifecycle.core().outcome_uncertain() => {
+            Err(error) if lifecycle.core.as_ref().outcome_uncertain() => {
                 self.startup.mark_owner_unproven();
                 StartupOutcome::RecoveryRequired {
                     reason: format!(
@@ -868,7 +824,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
     ) -> StartupReport {
         self.startup.mark_owner_unproven();
         let lifecycle = self.host;
-        let outcome = if lifecycle.core().outcome_uncertain() {
+        let outcome = if lifecycle.core.as_ref().outcome_uncertain() {
             StartupOutcome::RecoveryRequired {
                 reason: format!("startup owner transition has an uncertain outcome: {error:#}"),
             }
@@ -911,7 +867,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
 
     pub async fn service_host_change_due(&self) -> bool {
         let lifecycle = self.host;
-        let core = lifecycle.core();
+        let core = lifecycle.core.as_ref();
         if core.outcome_uncertain() {
             return false;
         }
@@ -959,3 +915,5 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
         owner_followup_required(desired, owner, &service, recovering)
     }
 }
+
+use crate::client::core_lifecycle::CoreLifecycleWorkflow;

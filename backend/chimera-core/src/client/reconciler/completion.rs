@@ -87,10 +87,10 @@ pub struct CompletedRound {
 /// current Core before reporting a terminal. Host adapters supply only the
 /// existing staged receipt and effect ports, not a second runtime owner.
 #[allow(clippy::too_many_arguments)]
-pub async fn observe_completed<P, H, F>(
+pub async fn observe_completed<P, F>(
     mailbox: &mut super::mailbox::Mailbox<P>,
     runtime: &RuntimeReconcilerState,
-    host: &H,
+    host: &CoreLifecycleWorkflow,
     id: chimera_core_manager::OperationId,
     result: anyhow::Result<()>,
     workflow_panicked: bool,
@@ -102,7 +102,6 @@ pub async fn observe_completed<P, H, F>(
     effect_port_binding: impl FnOnce() -> F,
 ) -> Option<CompletedRound>
 where
-    H: super::apply_executor::ApplyHost + ?Sized,
     F: std::future::Future<
             Output = Option<chimera_config::runtime::executor::ResolvedPortBindings>,
         >,
@@ -129,7 +128,7 @@ where
         connection_effect,
     } = terminal;
     if source_advanced && active.checked_apply {
-        host.progress().lock().invalidate_selection();
+        host.convergence_progress().lock().invalidate_selection();
     }
     let runtime_binding =
         if refresh_effect_ports(reconciled, service_observed, shutdown, source_advanced) {
@@ -143,9 +142,9 @@ where
     #[cfg(feature = "e2e")]
     tracing::warn!(target: "chimera::e2e_core_mailbox", stage = "completed_worker_joined", "CoreLifecycle completion stage");
     let round = Round::observe(
-        host.core(),
+        host.core.as_ref(),
         || host.startup_target_identity(),
-        host.progress(),
+        host.convergence_progress(),
         host.convergence_authority(),
         || connection_effect,
         &result,
@@ -501,3 +500,5 @@ mod tests {
         assert!(state.source_dirty);
     }
 }
+
+use crate::client::core_lifecycle::CoreLifecycleWorkflow;

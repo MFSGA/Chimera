@@ -161,7 +161,7 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
             }
             progress.finish_lifecycle_attempt(
                 preserve_unresolved_attempt,
-                lifecycle.core().outcome_uncertain(),
+                lifecycle.as_ref().core.as_ref().outcome_uncertain(),
                 &result,
             );
             let recovered = service_endpoint_recovery

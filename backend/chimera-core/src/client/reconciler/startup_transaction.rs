@@ -1,7 +1,6 @@
 //! Startup/reestablishment transaction orchestration within the shared owner.
 use super::{
     reestablish::{AttemptStage, DeferredTarget, ReestablishCause, TargetOrigin},
-    startup_executor::StartupHost,
     startup_policy::{
         StartupOutcome, StartupReport, startup_failure_is_retryable,
         startup_failure_waits_for_dependency,
@@ -11,7 +10,9 @@ use super::{
 use crate::client::{convergence::ConvergenceHealth, core_lifecycle::ports::CoreLifecyclePort};
 
 #[async_trait::async_trait]
-pub trait StartupTransactionHost: StartupHost {
+pub trait StartupTransactionHost:
+    AsRef<crate::client::core_lifecycle::CoreLifecycleWorkflow> + Send + Sync
+{
     async fn unresolved_startup_target_identity(&self) -> Option<String>;
 }
 
@@ -29,7 +30,7 @@ impl WorkflowProgress {
         operation_id: chimera_core_manager::OperationId,
         allow_receipt_reuse: bool,
     ) -> StartupReport {
-        super::startup_executor::StartupExecutor::new(lifecycle, &self.startup)
+        super::startup_executor::StartupExecutor::new(lifecycle.as_ref(), &self.startup)
             .run(operation_id, allow_receipt_reuse)
             .await
     }
@@ -48,9 +49,9 @@ impl WorkflowProgress {
         let report = super::reestablish::update_reestablish_attempt(
             &mut self.live,
             &mut self.deferred,
-            || lifecycle.startup_target_identity(),
+            || lifecycle.as_ref().startup_target_identity(),
             || lifecycle.unresolved_startup_target_identity(),
-            || lifecycle.core().outcome_uncertain(),
+            || lifecycle.as_ref().core.as_ref().outcome_uncertain(),
             report,
             automatic,
             cause,
@@ -163,7 +164,7 @@ impl WorkflowProgress {
         }) {
             return false;
         }
-        super::startup_executor::StartupExecutor::new(lifecycle, &self.startup)
+        super::startup_executor::StartupExecutor::new(lifecycle.as_ref(), &self.startup)
             .service_host_change_due()
             .await
     }
@@ -219,7 +220,7 @@ impl WorkflowProgress {
         let error = result
             .as_ref()
             .expect_err("failed reconciliation has an error");
-        let outcome = if lifecycle.core().outcome_uncertain() {
+        let outcome = if lifecycle.as_ref().core.as_ref().outcome_uncertain() {
             StartupOutcome::RecoveryRequired {
                 reason: format!("runtime target reconciliation is uncertain: {error:#}"),
             }
@@ -255,7 +256,7 @@ impl WorkflowProgress {
     ) {
         super::reestablish::reschedule_after_source_commit(
             &mut self.deferred,
-            || lifecycle.startup_target_identity(),
+            || lifecycle.as_ref().startup_target_identity(),
             || lifecycle.unresolved_startup_target_identity(),
         )
         .await;
@@ -270,7 +271,7 @@ async fn update_reestablish_target(
     deferred: &mut Option<DeferredTarget>,
 ) -> StartupReport {
     super::reestablish::update_reestablish_target(
-        || lifecycle.startup_target_identity(),
+        || lifecycle.as_ref().startup_target_identity(),
         || lifecycle.unresolved_startup_target_identity(),
         report,
         automatic,

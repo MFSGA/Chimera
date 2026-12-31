@@ -8,7 +8,6 @@ use super::{
     plan::{AttemptOutcome, Conclusion, Step, Trigger},
     service_evidence::ServiceEvidence as ObservedServiceEvidence,
     startup::CommittedRound,
-    startup_executor::StartupHost,
 };
 use crate::client::core_lifecycle::ports::CoreLifecyclePort;
 use chimera_contracts::execution_host::ExecutionHost;
@@ -20,8 +19,8 @@ use chimera_ipc::api::status::CoreState;
 /// An unreadable observation is Waiting in a canonical session, not
 /// permission for the compatibility recovery to submit Core.
 /// Ownership moves remain with the one startup handoff actor.
-pub async fn planned_committed_round<H: StartupHost + ?Sized>(
-    lifecycle: &H,
+pub async fn planned_committed_round(
+    lifecycle: &CoreLifecycleWorkflow,
     operation_id: chimera_core_manager::OperationId,
     target: &str,
     host: ExecutionHost,
@@ -30,7 +29,7 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
     // The worker must never use a legacy adapter to sidestep a
     // lower-Core uncertain operation. A different command's legacy
     // trigger still keeps its existing compatibility recovery path.
-    if lifecycle.core().outcome_uncertain() {
+    if lifecycle.core.as_ref().outcome_uncertain() {
         return Ok(CommittedRound::Settled(Err(
             crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
                 "the Core submit outcome is unknown; recover its owner before another Apply",
@@ -55,7 +54,7 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
     // At most one stop/replan is allowed in this CoreLifecycle command.
     let mut stopped_for_replacement = false;
     for _ in 0..2 {
-        let observed = match lifecycle.core().status().await {
+        let observed = match lifecycle.core.as_ref().status().await {
             Ok(observed) => observed,
             Err(_) if !canonical_session && !stopped_for_replacement => {
                 return Ok(CommittedRound::LegacyRecovery);
@@ -69,7 +68,7 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
                 )));
             }
         };
-        let receipt = match lifecycle.core().active_runtime_receipt().await {
+        let receipt = match lifecycle.core.as_ref().active_runtime_receipt().await {
             Ok(receipt) => receipt,
             Err(_) if !canonical_session && !stopped_for_replacement => {
                 return Ok(CommittedRound::LegacyRecovery);
@@ -113,7 +112,7 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
         } else if receipt.is_some() && matches!(observed.state, CoreState::Running) {
             // Preserve the old semantics only for pre-canonical ports.
             super::proof::verified_applied_runtime(
-                lifecycle.core(),
+                lifecycle.core.as_ref(),
                 || lifecycle.startup_target_identity(),
                 &observed,
             )
@@ -121,7 +120,7 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
         } else {
             false
         };
-        let previous = lifecycle.progress().lock().attempt();
+        let previous = lifecycle.convergence_progress().lock().attempt();
         // Read the same ServiceActor-owned evidence as StartupWorkflow. Its
         // epoch/readiness and the selected Core state form ONE ref Facts round
         // instead of permitting S3 to bypass a pending S2 owner transition.
@@ -129,9 +128,9 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
         // Both selected Core and Service ownership must form one coherent
         // S2/S3 Facts frame. Async probes can cross a daemon restart even if
         // they return two individually valid Ready snapshots.
-        let resampled_core = lifecycle.core().status().await.ok();
+        let resampled_core = lifecycle.core.as_ref().status().await.ok();
         let (resampled_service, resampled_generation) = lifecycle.service_evidence().await;
-        let final_core = lifecycle.core().status().await.ok();
+        let final_core = lifecycle.core.as_ref().status().await.ok();
         let coherent = resampled_core.as_ref().is_some_and(|current| {
             stable_owner_facts(
                 &observed,
@@ -154,7 +153,7 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
         }
         // The accepted receipt (or its absence) is part of the same
         // S2/S3 Facts sample, including before the first S3 Stop.
-        match lifecycle.core().active_runtime_receipt().await {
+        match lifecycle.core.as_ref().active_runtime_receipt().await {
             Ok(current)
                 if crate::client::reconciler::decision::same_active_receipt(
                     receipt.as_ref(),
@@ -242,7 +241,7 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
                 if lifecycle.startup_target_identity().await? != target {
                     return Err(CommittedTargetAdvanced.into());
                 }
-                if lifecycle.core().outcome_uncertain() {
+                if lifecycle.core.as_ref().outcome_uncertain() {
                     return Ok(CommittedRound::Settled(Err(
                         crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
                             "the Core result became uncertain after S4 admission",
@@ -259,7 +258,7 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
                 if lifecycle.startup_target_identity().await? != target {
                     return Err(CommittedTargetAdvanced.into());
                 }
-                if lifecycle.core().outcome_uncertain() {
+                if lifecycle.core.as_ref().outcome_uncertain() {
                     return Ok(CommittedRound::Settled(Err(
                         crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
                             "the Core outcome became uncertain after convergence planning",
@@ -302,10 +301,15 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
                     .then_some((&service, service_generation));
                 let stopped =
                     crate::client::core_lifecycle::ownership::stop_planned_unverified_core(
-                        lifecycle.core(),
+                        lifecycle.core.as_ref(),
                         || lifecycle.startup_target_identity(),
                         || lifecycle.service_evidence(),
-                        || lifecycle.progress().lock().invalidate_selection(),
+                        || {
+                            lifecycle
+                                .convergence_progress()
+                                .lock()
+                                .invalidate_selection()
+                        },
                         target,
                         &observed,
                         receipt.as_ref(),
@@ -313,7 +317,7 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
                     )
                     .await;
                 if let Err(error) = stopped {
-                    if startup_service.is_some() && !lifecycle.core().outcome_uncertain() {
+                    if startup_service.is_some() && !lifecycle.core.as_ref().outcome_uncertain() {
                         return Err(crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
                             format!("Service S3 did not establish a stable terminal: {error:#}"),
                         ).into());
@@ -426,3 +430,5 @@ mod tests {
         }
     }
 }
+
+use crate::client::core_lifecycle::CoreLifecycleWorkflow;

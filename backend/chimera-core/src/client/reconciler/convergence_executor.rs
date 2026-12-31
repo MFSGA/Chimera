@@ -3,69 +3,23 @@
 //! no independent owner, queue, or configuration publication is introduced.
 use super::{
     attempt::{CommittedTargetAdvanced, OwnershipTransitionPending, ServiceFallbackDeferred},
-    inputs::RuntimeInputs,
     plan::Trigger,
     proof::host_for,
     startup::{CommittedRound, uses_committed_convergence},
-    startup_executor::StartupHost,
     workflow::{ProfilesSourceAdvanced, desired_host},
 };
-use crate::client::core_lifecycle::{
-    ports::{CoreLifecyclePort, ServiceTransitionLease},
-    status::RunType,
-};
-use chimera_config::{application::ChimeraAppConfig, clash::config::ClashConfig};
+use crate::client::core_lifecycle::{ports::CoreLifecyclePort, status::RunType};
 use chimera_contracts::execution_host::ExecutionHost;
-
-#[async_trait::async_trait]
-pub trait ConvergenceHost: StartupHost {
-    fn convergence_clash(&self) -> anyhow::Result<ClashConfig>;
-    fn convergence_profiles_version(&self) -> Option<u64>;
-    fn legacy_service_connected(&self) -> bool;
-    async fn capture_committed_profile_inputs_for(
-        &self,
-        app: ChimeraAppConfig,
-        clash: ClashConfig,
-    ) -> anyhow::Result<RuntimeInputs>;
-    async fn try_reconcile_prepared_local(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        target: &str,
-        inputs: &RuntimeInputs,
-        run_type: RunType,
-    ) -> Option<anyhow::Result<()>>;
-    async fn try_reconcile_prepared_service(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        target: &str,
-        inputs: &RuntimeInputs,
-    ) -> Option<anyhow::Result<()>>;
-    async fn try_reconcile_deferred_prepared(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        target: &str,
-        inputs: &RuntimeInputs,
-        run_type: RunType,
-    ) -> Option<anyhow::Result<()>>;
-    async fn legacy_retry_deferred_profiles(
-        &self,
-        inputs: RuntimeInputs,
-        expected_digest: &str,
-    ) -> anyhow::Result<()>;
-    async fn try_begin_service_transition(&self)
-    -> anyhow::Result<Box<dyn ServiceTransitionLease>>;
-    async fn refresh_service_recovery_host(&self);
-}
 
 /// Treat Service failure for one readiness generation as a Local
 /// preference only after the previous Service Core was safely released.
 pub async fn committed_run_type(
-    host: &(impl ConvergenceHost + ?Sized),
+    host: &CoreLifecycleWorkflow,
     application: &chimera_config::application::ChimeraAppConfig,
     trigger: Trigger,
 ) -> anyhow::Result<RunType> {
     if host.canonical_convergence_session() && uses_committed_convergence(trigger, true) {
-        let observed = host.core().status().await.map_err(|error| {
+        let observed = host.core.as_ref().status().await.map_err(|error| {
             OwnershipTransitionPending::waiting(format!("cannot observe selected owner: {error:#}"))
         })?;
         let (service, generation) = host.service_evidence().await;
@@ -85,7 +39,7 @@ pub async fn committed_run_type(
 
     let preferred = RunType::classify(
         application.enable_service_mode,
-        host.legacy_service_connected(),
+        (host.legacy_service_connected)(),
     );
     if preferred != RunType::Service {
         return Ok(preferred);
@@ -103,14 +57,14 @@ pub async fn committed_run_type(
 }
 
 pub async fn reconcile_with_trigger(
-    host: &(impl ConvergenceHost + ?Sized),
+    host: &CoreLifecycleWorkflow,
     operation_id: chimera_core_manager::OperationId,
     trigger: Trigger,
 ) -> anyhow::Result<()> {
     // Ref maintain(Retry) lives with S4 apply outcome maintenance.
     // Only repair the accepted receipt's derived file, and never replay
     // old Core bytes or publish a product after its source has advanced.
-    if crate::client::reconciler::apply::retry_pending_product(host.core(), trigger, || {
+    if crate::client::reconciler::apply::retry_pending_product(host.core.as_ref(), trigger, || {
         host.startup_target_identity()
     })
     .await?
@@ -152,20 +106,22 @@ pub async fn reconcile_with_trigger(
         let applied = match planned {
             CommittedRound::Settled(result) => {
                 if result.is_err() {
-                    host.progress().lock().invalidate_selection();
+                    host.convergence_progress().lock().invalidate_selection();
                 }
                 result
             }
             CommittedRound::Apply | CommittedRound::LegacyRecovery => {
-                let admitted = host
-                    .progress()
-                    .lock()
-                    .allow(&target, execution_host, trigger);
+                let admitted =
+                    host.convergence_progress()
+                        .lock()
+                        .allow(&target, execution_host, trigger);
                 match admitted {
                     Ok(()) => {
                         // The actual Core attempt is staged, never recorded
                         // as Applied/Refused before Completed's final fence.
-                        host.progress().lock().stage(target.clone(), execution_host);
+                        host.convergence_progress()
+                            .lock()
+                            .stage(target.clone(), execution_host);
                         let prepared = match run_type {
                             RunType::Normal => {
                                 host.try_reconcile_prepared_local(
@@ -190,9 +146,10 @@ pub async fn reconcile_with_trigger(
                             CommittedPreparedDispatch::LegacyRecovery => {
                                 // Only a missing/unproven legacy S3/S4
                                 // plan may use inline Core reconciliation.
-                                host.progress().lock().invalidate_selection();
+                                host.convergence_progress().lock().invalidate_selection();
                                 let (app, clash, current, content) = inputs.into_parts()?;
-                                host.core()
+                                host.core
+                                    .as_ref()
                                     .reconcile_profiles(
                                         clash,
                                         app.core,
@@ -250,19 +207,24 @@ pub async fn reconcile_with_trigger(
         let handled_by_plan = matches!(&planned, CommittedRound::Settled(_));
         let result = match planned {
             CommittedRound::Settled(result) => {
-                host.progress().lock().invalidate_selection();
+                host.convergence_progress().lock().invalidate_selection();
                 result
             }
             CommittedRound::Apply | CommittedRound::LegacyRecovery => {
-                let admitted = host
-                    .progress()
-                    .lock()
-                    .allow(&target, execution_host, trigger);
+                let admitted =
+                    host.convergence_progress()
+                        .lock()
+                        .allow(&target, execution_host, trigger);
                 match admitted {
                     Ok(()) => {
-                        host.progress().lock().invalidate_selection();
-                        host.progress().lock().stage(target.clone(), execution_host);
-                        host.core().reconcile(clash, target_core, run_type).await
+                        host.convergence_progress().lock().invalidate_selection();
+                        host.convergence_progress()
+                            .lock()
+                            .stage(target.clone(), execution_host);
+                        host.core
+                            .as_ref()
+                            .reconcile(clash, target_core, run_type)
+                            .await
                     }
                     Err(previous_refusal) => Err(previous_refusal.into()),
                 }
@@ -282,7 +244,7 @@ pub async fn reconcile_with_trigger(
     }
 }
 pub async fn retry_deferred_profiles(
-    host: &(impl ConvergenceHost + ?Sized),
+    host: &CoreLifecycleWorkflow,
     operation_id: chimera_core_manager::OperationId,
     expected_digest: &str,
 ) -> anyhow::Result<()> {
@@ -299,7 +261,7 @@ pub async fn retry_deferred_profiles(
         // Deferred retries never revive an intentionally stopped owner.
         // The mailbox has already admitted Running intent; re-observe the
         // actual host here before planning a retry.
-        let status = host.core().status().await?;
+        let status = host.core.as_ref().status().await?;
         if !matches!(status.state, chimera_ipc::api::status::CoreState::Running) {
             return Err(OwnershipTransitionPending::waiting(
                 "deferred Profile retry awaits a running Core",
@@ -318,10 +280,12 @@ pub async fn retry_deferred_profiles(
         {
             CommittedRound::Settled(result) => result,
             CommittedRound::Apply => {
-                host.progress()
-                    .lock()
-                    .allow(expected_digest, execution_host, Trigger::Retry)?;
-                host.progress()
+                host.convergence_progress().lock().allow(
+                    expected_digest,
+                    execution_host,
+                    Trigger::Retry,
+                )?;
+                host.convergence_progress()
                     .lock()
                     .stage(expected_digest.to_owned(), execution_host);
                 host.try_reconcile_deferred_prepared(
@@ -350,7 +314,7 @@ pub async fn retry_deferred_profiles(
 }
 
 pub async fn fallback_after_service_refusal(
-    host: &(impl ConvergenceHost + ?Sized),
+    host: &CoreLifecycleWorkflow,
     operation_id: chimera_core_manager::OperationId,
     target: &str,
     refusal: anyhow::Error,
@@ -359,10 +323,10 @@ pub async fn fallback_after_service_refusal(
     // Service submission. Unknown and Waiting outcomes cannot prove
     // the Service owner stopped safely and must retain the original
     // reason for the single Actor to retry or recover.
-    if !super::attempt::permits_local_fallback(&refusal, host.core().outcome_uncertain()) {
+    if !super::attempt::permits_local_fallback(&refusal, host.core.as_ref().outcome_uncertain()) {
         return Err(refusal);
     }
-    if !super::proof::startup_service_refusal_stopped(host.core()).await {
+    if !super::proof::startup_service_refusal_stopped(host.core.as_ref()).await {
         return Err(refusal);
     }
 
@@ -379,7 +343,7 @@ pub async fn fallback_after_service_refusal(
     if host.startup_target_identity().await? != target {
         return Err(CommittedTargetAdvanced.into());
     }
-    if !super::proof::startup_service_refusal_stopped(host.core()).await {
+    if !super::proof::startup_service_refusal_stopped(host.core.as_ref()).await {
         return Err(ServiceFallbackDeferred {
                 reason: format!("{refusal}; Service stopped-owner proof changed while acquiring the transition lease"),
             }.into());
@@ -431,3 +395,5 @@ pub async fn fallback_after_service_refusal(
     }
     local
 }
+
+use crate::client::core_lifecycle::CoreLifecycleWorkflow;

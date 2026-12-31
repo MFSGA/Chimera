@@ -20,24 +20,22 @@ use std::sync::{
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-#[derive(Clone)]
 pub struct CoreLifecycleWorkflow {
     pub application: crate::client::application::ApplicationClient,
     pub clash: crate::client::clash_config::ClashConfigClient,
     pub profiles: Option<crate::state::StateSnapshot<chimera_config::profile::Profiles>>,
     pub content_reader: Option<crate::state::mutation::ProfileContentReader>,
     /// Installed once by the production Client after the canonical Core
-    /// session and Profiles gate have been assembled. Shared by clones of
-    /// the sole lifecycle workflow, not an independent runtime owner.
-    pub checked_gate:
-        Arc<std::sync::OnceLock<Arc<crate::client::reconciler::check::CandidateCheck>>>,
+    /// session and Profiles gate have been assembled. Owned by the workflow,
+    /// shared through its single handle.
+    pub checked_gate: std::sync::OnceLock<Arc<crate::client::reconciler::check::CandidateCheck>>,
     /// Ref's applied selection and last target/host attempt share a single
     /// runtime-progress owner. Only the current Core worker may record them,
     /// and the Actor retains final Conclusion/source-version authority.
-    pub progress: Arc<parking_lot::Mutex<RuntimeProgress>>,
+    pub progress: parking_lot::Mutex<RuntimeProgress>,
     /// Worker-local evidence, taken together before transferring the terminal
     /// back to the sole Actor. No separate result/effect read at completion.
-    terminal: Arc<parking_lot::Mutex<WorkerTerminal>>,
+    terminal: parking_lot::Mutex<WorkerTerminal>,
     /// The exact read-only source authority already used by Checked Apply.
     /// Ordinary startup/reconcile may adopt selection only when an active
     /// Core receipt and this authority agree on the full committed target.
@@ -49,15 +47,15 @@ pub struct CoreLifecycleWorkflow {
     startup_owner_unproven: Arc<AtomicBool>,
     pub service_failed: Arc<AtomicU64>,
     pub service_status: Option<watch::Receiver<ServiceHostStatus>>,
-    pub recovery: Arc<parking_lot::Mutex<ServiceRecovery>>,
-    pub service_recovery_reconnected: Arc<AtomicBool>,
+    pub recovery: parking_lot::Mutex<ServiceRecovery>,
+    pub service_recovery_reconnected: AtomicBool,
     pub closing: CancellationToken,
     pub(super) profiles_dir: Arc<dyn Fn() -> anyhow::Result<std::path::PathBuf> + Send + Sync>,
-    pub(super) legacy_service_connected: fn() -> bool,
+    pub(in crate::client) legacy_service_connected: fn() -> bool,
     pub(super) allow_legacy_fixture: bool,
 }
 
-use super::{ServiceOperation, executor::LifecycleHost};
+use super::ServiceOperation;
 
 use crate::client::runtime::{
     CandidateFile, RuntimeApplyReceipt, RuntimeSnapshot, RuntimeSnapshotStore, promote_candidate,
@@ -202,9 +200,9 @@ impl CoreLifecycleWorkflow {
     }
 
     pub(super) async fn refresh_status(
-        host: &(impl LifecycleHost + ?Sized),
+        &self,
     ) -> anyhow::Result<Option<crate::actor_v2::CoreStatusProjection>> {
-        Ok(host.core().refresh_status().await.map_err(|error| {
+        Ok(self.core.refresh_status().await.map_err(|error| {
             Arc::new(
                 chimera_contracts::runtime_error::RuntimeError::RefreshStatus {
                     failure: crate::client::runtime_error::core_failure(error),
@@ -216,7 +214,7 @@ impl CoreLifecycleWorkflow {
     // The desktop lease serializes daemon operations with the existing
     // service manager. Keep it alive through readiness and host confirmation.
     pub(super) async fn execute(
-        host: &(impl LifecycleHost + ?Sized),
+        &self,
         operation_id: chimera_core_manager::OperationId,
         command: ServiceOperation,
         transition: &mut dyn ServiceTransitionLease,
@@ -225,9 +223,9 @@ impl CoreLifecycleWorkflow {
             command,
             ServiceOperation::Update | ServiceOperation::Uninstall
         ) {
-            let on_service = match Self::refresh_status(host).await? {
+            let on_service = match self.refresh_status().await? {
                 Some(status) => status.host == ExecutionHost::Service,
-                None => host.core().status().await?.run_type == super::status::RunType::Service,
+                None => self.core.status().await?.run_type == super::status::RunType::Service,
             };
             anyhow::ensure!(
                 !on_service,
@@ -238,7 +236,7 @@ impl CoreLifecycleWorkflow {
             ServiceOperation::Install => transition.install_daemon().await,
             ServiceOperation::Start(timeout) | ServiceOperation::Restart(timeout) => {
                 super::service::start_service(
-                    host,
+                    self,
                     operation_id,
                     transition,
                     matches!(command, ServiceOperation::Restart(_)),
@@ -247,15 +245,15 @@ impl CoreLifecycleWorkflow {
                 .await
             }
             ServiceOperation::Stop => {
-                super::service::stop_service(host, operation_id, transition).await
+                super::service::stop_service(self, operation_id, transition).await
             }
             ServiceOperation::Update => {
                 transition.update_daemon().await?;
-                host.service_recovery().lock().rearm();
+                self.recovery.lock().rearm();
                 Ok(())
             }
             ServiceOperation::Uninstall => {
-                super::service::uninstall_service(host, operation_id, transition).await
+                super::service::uninstall_service(self, operation_id, transition).await
             }
         }
     }
@@ -275,9 +273,9 @@ impl CoreLifecycleWorkflow {
             clash,
             profiles,
             content_reader: None,
-            checked_gate: Arc::new(std::sync::OnceLock::new()),
-            progress: Arc::new(parking_lot::Mutex::new(RuntimeProgress::default())),
-            terminal: Arc::new(parking_lot::Mutex::new(WorkerTerminal::default())),
+            checked_gate: std::sync::OnceLock::new(),
+            progress: parking_lot::Mutex::new(RuntimeProgress::default()),
+            terminal: parking_lot::Mutex::new(WorkerTerminal::default()),
             source_authority: None,
             core,
             installer,
@@ -285,8 +283,8 @@ impl CoreLifecycleWorkflow {
             startup_owner_unproven: Arc::new(AtomicBool::new(false)),
             service_failed: Arc::new(AtomicU64::new(0)),
             service_status: None,
-            recovery: Arc::new(parking_lot::Mutex::new(ServiceRecovery::default())),
-            service_recovery_reconnected: Arc::new(AtomicBool::new(false)),
+            recovery: parking_lot::Mutex::new(ServiceRecovery::default()),
+            service_recovery_reconnected: AtomicBool::new(false),
             closing: CancellationToken::new(),
             profiles_dir: Arc::new(|| anyhow::bail!("managed profile directory is not installed")),
             legacy_service_connected: || false,
@@ -423,7 +421,7 @@ impl CoreLifecycleWorkflow {
     }
 
     pub fn convergence_progress(&self) -> &parking_lot::Mutex<RuntimeProgress> {
-        self.progress.as_ref()
+        &self.progress
     }
 
     pub fn canonical_convergence_session(&self) -> bool {

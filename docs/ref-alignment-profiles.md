@@ -940,3 +940,17 @@ the immutable report at actor completion so the next Service command taking
 the workflow cannot hide it. No IPC changes. The concurrent startup/Service
 fixture failed before the change and passed with nine other desktop checks.
 Revert the actor, progress and startup transaction changes together.
+
+### One lifecycle workflow per reconciler (L2, same ref)
+
+Map core_lifecycle/workflow.rs execute and replace_binary and the
+reconciler startup, apply and completion paths to the concrete shared
+CoreLifecycleWorkflow. Remove StartupHost, ApplyHost and ConvergenceHost
+and the per-operation LifecycleHost forwarding methods. The fixture only
+selects its extension command handler and lends the same concrete workflow.
+Progress, terminal evidence, retry budget, reconnect signal and candidate
+gate live on that workflow, which is no longer independently cloneable.
+Retain locks while the worker moves out of the mailbox and typed fixture
+startup commands until they use ordinary startup. No wire changes.
+All-feature desktop test compilation and 16 isolated desktop tests passed.
+Revert the workflow, executors and fixtures together.

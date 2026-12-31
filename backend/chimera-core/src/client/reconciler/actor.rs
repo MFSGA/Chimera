@@ -11,7 +11,6 @@ use super::{
     },
     mailbox::{CoreLifecycleStatus, DirtyTick, Mailbox, MailboxTimers},
     plan::{RunIntent, Trigger},
-    startup_executor::StartupHost,
     status::ReconcilerStatus,
     worker::{WorkerCompletion, spawn_service_recovery_lease, spawn_startup_retry_lease},
     workflow::RuntimeReconcilerState,
@@ -105,7 +104,11 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
         myself: ActorRef<Self::Msg>,
         args: Self::Arguments,
     ) -> Result<Self::State, ActorProcessingErr> {
-        let initial_app = args.workflow.lifecycle().startup_application_config();
+        let initial_app = args
+            .workflow
+            .lifecycle()
+            .as_ref()
+            .startup_application_config();
         let initial_run = match initial_app.core_run_intent {
             chimera_config::application::CoreRunIntent::Running => RunIntent::Running,
             chimera_config::application::CoreRunIntent::Stopped => RunIntent::Stopped,
@@ -237,7 +240,11 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     // session. Only an explicit Start changes the stored choice.
                     if let Some(active) = state.mailbox.active.as_mut()
                         && matches!(active.trigger, Trigger::BinaryReplaced { .. })
-                        && lifecycle.progress().lock().binary_restart
+                        && lifecycle
+                            .as_ref()
+                            .convergence_progress()
+                            .lock()
+                            .binary_restart
                     {
                         state.runtime.run_intent = RunIntent::Running;
                         active.trigger = Trigger::BinaryReplaced { restart: true };
@@ -251,7 +258,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     } = super::completion::observe_completed(
                         &mut state.mailbox,
                         &state.runtime,
-                        lifecycle,
+                        lifecycle.as_ref(),
                         id,
                         result,
                         workflow_panicked,
@@ -277,7 +284,10 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     };
                     let verified_running = round.verified_running;
                     state.runtime.service_release_debt.observe_preference(
-                        lifecycle.startup_application_config().enable_service_mode,
+                        lifecycle
+                            .as_ref()
+                            .startup_application_config()
+                            .enable_service_mode,
                     );
                     state.runtime.observe_round_connection(&round);
                     // Legacy SetConfig UI messages describe the outcome of
@@ -291,7 +301,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     // This belongs to the existing LocalRuntimeHost. The
                     // status projection only records outstanding publication
                     // debt and cannot mutate or duplicate the runtime product.
-                    let core = workflow.lifecycle().core();
+                    let core = workflow.lifecycle().as_ref().core.as_ref();
                     let context = core.candidate_context();
                     let (pending_product, candidate) = match context.as_ref() {
                         Some(context) => context.pending_publication().await,
@@ -354,7 +364,8 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                             .as_ref()
                             .expect("completed workflow was restored")
                             .lifecycle()
-                            .progress(),
+                            .as_ref()
+                            .convergence_progress(),
                         &state.reconciler,
                         round,
                         active.response,
@@ -372,7 +383,8 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                             .as_ref()
                             .expect("completed workflow was restored")
                             .lifecycle()
-                            .progress()
+                            .as_ref()
+                            .convergence_progress()
                             .lock()
                             .attempt();
                         context.hold_reportable(&conclusion, attempt).await;
@@ -680,11 +692,17 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                 // Take the same lifecycle Arc before borrowing its progress
                 // mutably. The worker owns it whenever workflow is absent.
                 let lifecycle = state.workflow.as_ref().map(W::lifecycle_handle);
-                let workflow = state
-                    .workflow
-                    .as_mut()
-                    .zip(lifecycle.as_ref())
-                    .map(|(workflow, lifecycle)| (workflow.progress_mut(), lifecycle.core()));
+                let workflow =
+                    state
+                        .workflow
+                        .as_mut()
+                        .zip(lifecycle.as_ref())
+                        .map(|(workflow, lifecycle)| {
+                            (
+                                workflow.progress_mut(),
+                                lifecycle.as_ref().as_ref().core.as_ref(),
+                            )
+                        });
                 if let Some(next_attempt) =
                     super::dispatch::dispatch_deferred_retry(&mut state.mailbox, workflow, &digest)
                         .await

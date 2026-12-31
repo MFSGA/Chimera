@@ -10,30 +10,30 @@ pub async fn settle_service_recovery_action(core: &(impl CoreLifecyclePort + ?Si
     }
 }
 
-use super::{executor::LifecycleHost, ports::ServiceTransitionLease, status::RunType};
+use super::{CoreLifecycleWorkflow, ports::ServiceTransitionLease, status::RunType};
 use crate::client::reconciler::plan::Trigger;
 use chimera_ipc::api::status::CoreState;
 
 pub async fn uninstall_service(
-    host: &(impl LifecycleHost + ?Sized),
+    host: &CoreLifecycleWorkflow,
     operation_id: chimera_core_manager::OperationId,
     transition: &mut dyn ServiceTransitionLease,
 ) -> anyhow::Result<()> {
-    host.service_recovery().lock().suppress();
+    host.recovery.lock().suppress();
     transition.uninstall_daemon().await?;
     transition.confirm_stopped().await?;
-    let app = host.application_config();
-    if !app.enable_service_mode || host.progress().lock().stopped(&app) {
+    let app = host.application.get_typed();
+    if !app.enable_service_mode || host.progress.lock().stopped(&app) {
         return Ok(());
     }
 
-    let before = host.core().status().await?;
+    let before = host.core.status().await?;
     if !matches!(before.state, CoreState::Running) || before.run_type == RunType::Service {
         host.reconcile_with_trigger(operation_id, Trigger::ServiceOperation)
             .await?;
     }
 
-    let after = host.core().status().await?;
+    let after = host.core.status().await?;
     anyhow::ensure!(
         matches!(after.state, CoreState::Running) && after.run_type != RunType::Service,
         "core did not recover to the local host after Service uninstall"
@@ -42,7 +42,7 @@ pub async fn uninstall_service(
 }
 
 pub async fn start_service(
-    host: &(impl LifecycleHost + ?Sized),
+    host: &CoreLifecycleWorkflow,
     operation_id: chimera_core_manager::OperationId,
     transition: &mut dyn ServiceTransitionLease,
     restart: bool,
@@ -53,17 +53,17 @@ pub async fn start_service(
     } else {
         transition.start_daemon().await?;
     }
-    host.service_recovery().lock().rearm();
-    let app = host.application_config();
+    host.recovery.lock().rearm();
+    let app = host.application.get_typed();
     if !app.enable_service_mode {
         return Ok(());
     }
 
     transition.confirm_ready(ready_timeout).await?;
-    if host.progress().lock().stopped(&app) {
+    if host.progress.lock().stopped(&app) {
         return Ok(());
     }
-    let before = host.core().status().await?;
+    let before = host.core.status().await?;
     if !matches!(before.state, CoreState::Running) || before.run_type != RunType::Service {
         host.reconcile_with_trigger(operation_id, Trigger::ServiceOperation)
             .await?;
@@ -72,7 +72,7 @@ pub async fn start_service(
     transition
         .confirm_ready(std::time::Duration::from_secs(5))
         .await?;
-    let after = host.core().status().await?;
+    let after = host.core.status().await?;
     anyhow::ensure!(
         matches!(after.state, CoreState::Running) && after.run_type == RunType::Service,
         "core did not reach the Chimera Service host"
@@ -81,25 +81,25 @@ pub async fn start_service(
 }
 
 pub async fn stop_service(
-    host: &(impl LifecycleHost + ?Sized),
+    host: &CoreLifecycleWorkflow,
     operation_id: chimera_core_manager::OperationId,
     transition: &mut dyn ServiceTransitionLease,
 ) -> anyhow::Result<()> {
-    host.service_recovery().lock().suppress();
+    host.recovery.lock().suppress();
     transition.stop_daemon().await?;
     transition.confirm_stopped().await?;
-    let app = host.application_config();
-    if !app.enable_service_mode || host.progress().lock().stopped(&app) {
+    let app = host.application.get_typed();
+    if !app.enable_service_mode || host.progress.lock().stopped(&app) {
         return Ok(());
     }
 
-    let before = host.core().status().await?;
+    let before = host.core.status().await?;
     if !matches!(before.state, CoreState::Running) || before.run_type == RunType::Service {
         host.reconcile_with_trigger(operation_id, Trigger::ServiceOperation)
             .await?;
     }
 
-    let after = host.core().status().await?;
+    let after = host.core.status().await?;
     anyhow::ensure!(
         matches!(after.state, CoreState::Running) && after.run_type != RunType::Service,
         "core did not recover to the local host after Service stop"

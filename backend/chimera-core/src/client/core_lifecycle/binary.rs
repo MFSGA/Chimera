@@ -1,6 +1,5 @@
 //! Core binary replacement, retaining the ref stop/recover/install/restart order.
 use super::{
-    executor::LifecycleHost,
     ports::PreparedCoreBinary,
     workflow::{RestartIntent, binary_replacement},
 };
@@ -10,7 +9,7 @@ use chimera_ipc::api::status::CoreState;
 
 impl super::CoreLifecycleWorkflow {
     async fn direct_binary_status(
-        host: &(impl LifecycleHost + ?Sized),
+        &self,
     ) -> anyhow::Result<(bool, Option<chimera_core_manager::CoreKind>)> {
         // The direct endpoint cannot provide a router snapshot.
         // The selected core is desired state, not proof of what is currently
@@ -18,7 +17,7 @@ impl super::CoreLifecycleWorkflow {
         // even when an older host omits its applied-kind field. If the host is
         // running but cannot provide that proof, stop conservatively before
         // replacing a binary that may be in use.
-        let active_receipt = match host.core().active_runtime_receipt().await {
+        let active_receipt = match self.core.active_runtime_receipt().await {
             Ok(receipt) => receipt,
             Err(error) => {
                 tracing::warn!(
@@ -28,7 +27,7 @@ impl super::CoreLifecycleWorkflow {
                 None
             }
         };
-        let status = host.core().status().await?;
+        let status = self.core.status().await?;
         // Service status failures are projected to Stopped with timestamp 0;
         // that compatibility value is unknown, not proof that the process exited.
         let not_proven_stopped = active_receipt.is_some()
@@ -41,22 +40,20 @@ impl super::CoreLifecycleWorkflow {
     }
 
     pub async fn replace_binary(
-        host: &(impl LifecycleHost + ?Sized),
+        &self,
         artifact: &PreparedCoreBinary,
     ) -> anyhow::Result<RestartIntent> {
-        let (not_proven_stopped, active_kind) = if let Some(status) =
-            Self::refresh_status(host).await?
-        {
+        let (not_proven_stopped, active_kind) = if let Some(status) = self.refresh_status().await? {
             let observed = crate::client::runtime_recovery::ObservedRuntime::from_status(&status);
             let applied_kind =
-                observed.confirmed_applied_kind(|| host.core().last_confirmed_runtime_receipt());
+                observed.confirmed_applied_kind(|| self.core.last_confirmed_runtime_receipt());
             let not_proven_stopped = !matches!(
                 observed.state,
                 Some(chimera_ipc::api::status::CoreStateDetail::Stopped { .. })
             );
             (not_proven_stopped, applied_kind)
         } else {
-            Self::direct_binary_status(host).await?
+            self.direct_binary_status().await?
         };
         let target_kind = core_kind(artifact.target);
         let (needs_stop, restart) =
@@ -97,11 +94,11 @@ impl super::CoreLifecycleWorkflow {
                 candidate.source.clone(),
                 &candidate.record.identity,
             )?;
-            let endpoint = host
-                .core()
-                .install_endpoint(host.application_config().enable_service_mode)
+            let endpoint = self
+                .core
+                .install_endpoint(self.application.get_typed().enable_service_mode)
                 .await?;
-            let intent = host.replacement_intent(candidate.target).await?;
+            let intent = self.replacement_intent(candidate.target).await?;
             let config_bytes = intent.config_text.as_bytes().to_vec();
             let digest = intent.digest.clone();
             let ticket = if endpoint.host() == ExecutionHost::Service {
@@ -141,7 +138,7 @@ impl super::CoreLifecycleWorkflow {
                 {
                     anyhow::bail!("installed core changed during download; refusing downgrade");
                 }
-                Self::commit_binary(host, needs_stop).await?;
+                self.commit_binary(needs_stop).await?;
                 installer.install(&request).await?;
                 Ok(())
             }
@@ -162,7 +159,7 @@ impl super::CoreLifecycleWorkflow {
             }
             installed?;
         } else {
-            Self::commit_binary(host, needs_stop).await?;
+            self.commit_binary(needs_stop).await?;
             let request = chimera_contracts::core_install::CoreBinaryInstallRequest {
                 target: artifact.target,
                 source: artifact.source.clone(),
@@ -173,7 +170,7 @@ impl super::CoreLifecycleWorkflow {
                 // Meow-specific or unsupported release contents.
                 companion: None,
             };
-            host.installer().install(&request).await.map_err(|source| {
+            self.installer.install(&request).await.map_err(|source| {
                 std::sync::Arc::new(
                     chimera_contracts::runtime_error::RuntimeError::InstallCoreBinary { source },
                 )
@@ -182,15 +179,12 @@ impl super::CoreLifecycleWorkflow {
         Ok(restart)
     }
 
-    async fn commit_binary(
-        host: &(impl LifecycleHost + ?Sized),
-        needs_stop: bool,
-    ) -> anyhow::Result<()> {
+    async fn commit_binary(&self, needs_stop: bool) -> anyhow::Result<()> {
         if needs_stop {
-            match host.core().stop().await {
+            match self.core.stop().await {
                 Ok(()) => {}
                 Err(error)
-                    if !host.core().outcome_uncertain()
+                    if !self.core.outcome_uncertain()
                         && error
                             .downcast_ref::<CoreError>()
                             .is_some_and(|error| error.kind == Some(CoreErrorKind::NotStarted)) => {
@@ -201,9 +195,9 @@ impl super::CoreLifecycleWorkflow {
         // Ref: even a confirmed Stopped result does not prove quarantined
         // epochs are gone. Recover the selected endpoint before touching the
         // binary. A lost terminal must not authorize the install.
-        host.core().recover_before_binary_install().await?;
+        self.core.recover_before_binary_install().await?;
         anyhow::ensure!(
-            !host.core().outcome_uncertain(),
+            !self.core.outcome_uncertain(),
             "Core quarantine recovery is uncertain; refusing binary replacement"
         );
 

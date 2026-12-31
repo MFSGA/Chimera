@@ -1,12 +1,8 @@
-use super::{ApplicationPatchResult, CheckedConnectionEffect, Command};
+use super::{CheckedConnectionEffect, Command};
 #[cfg(test)]
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicU64, Ordering},
-};
+use std::sync::{Arc, atomic::AtomicBool};
 
-use chimera_config::application::{ChimeraAppConfig, ChimeraAppConfigPatch};
-use chimera_core::client::core_lifecycle::workflow::ServiceRecovery;
+use chimera_config::application::ChimeraAppConfig;
 use chimera_core::{
     actor_v2::service_status::ServiceHostStatus, client::reconciler::plan::Trigger,
 };
@@ -28,7 +24,6 @@ use crate::client::reconciler::committed::Selection;
 use crate::client::reconciler::committed::SelectionChange;
 #[cfg(test)]
 use crate::client::reconciler::decision::service_prepared_owner_proven;
-use crate::client::reconciler::state::RuntimeProgress;
 #[cfg(test)]
 use crate::client::reconciler::state::proven_selection_from_receipt;
 use tokio_util::sync::CancellationToken;
@@ -45,7 +40,7 @@ use crate::client::{
 
 #[derive(Clone)]
 pub(in crate::client) struct CoreLifecycleWorkflow {
-    shared: chimera_core::client::core_lifecycle::CoreLifecycleWorkflow,
+    shared: Arc<chimera_core::client::core_lifecycle::CoreLifecycleWorkflow>,
     #[cfg(test)]
     startup_report: Arc<parking_lot::Mutex<Option<StartupReport>>>,
 }
@@ -59,7 +54,7 @@ impl std::ops::Deref for CoreLifecycleWorkflow {
 
 impl std::ops::DerefMut for CoreLifecycleWorkflow {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.shared
+        Arc::get_mut(&mut self.shared).expect("configure the fixture before sharing its owner")
     }
 }
 
@@ -83,19 +78,21 @@ impl CoreLifecycleWorkflow {
         // A library fixture has no desktop bootstrap or E2E host roots.
         let profiles_dir = tempfile::tempdir().expect("isolated lifecycle profiles");
         Self {
-            shared: chimera_core::client::core_lifecycle::CoreLifecycleWorkflow::new(
-                application,
-                (*clash).clone(),
-                profiles,
-                core,
-                installer,
-                service,
-            )
-            .with_host_inputs(
-                move || Ok(profiles_dir.path().to_owned()),
-                || crate::core::service::ipc::get_ipc_state().is_connected(),
-            )
-            .with_legacy_fixture(),
+            shared: Arc::new(
+                chimera_core::client::core_lifecycle::CoreLifecycleWorkflow::new(
+                    application,
+                    (*clash).clone(),
+                    profiles,
+                    core,
+                    installer,
+                    service,
+                )
+                .with_host_inputs(
+                    move || Ok(profiles_dir.path().to_owned()),
+                    || crate::core::service::ipc::get_ipc_state().is_connected(),
+                )
+                .with_legacy_fixture(),
+            ),
             #[cfg(test)]
             startup_report: Arc::new(parking_lot::Mutex::new(None)),
         }
@@ -755,111 +752,8 @@ impl chimera_core::client::core_lifecycle::executor::LifecycleHost for CoreLifec
     type ExtensionState = Option<StartupRetryTarget>;
     #[cfg(not(test))]
     type ExtensionState = ();
-    async fn replacement_intent(
-        &self,
-        target: chimera_config::application::ClashCore,
-    ) -> anyhow::Result<Arc<chimera_core::actor_v2::intent::RuntimeIntent>> {
-        self.shared.replacement_intent(target).await
-    }
-    fn application_config(&self) -> ChimeraAppConfig {
-        self.application.get_typed()
-    }
-    fn mode_interruption_enabled(&self) -> anyhow::Result<bool> {
-        Ok(self.clash.get()?.break_connection.on_mode_change)
-    }
-    fn core(&self) -> &dyn CoreLifecyclePort {
-        self.core.as_ref()
-    }
-    fn installer(&self) -> &dyn BinaryInstaller {
-        self.installer.as_ref()
-    }
-    fn service_recovery(&self) -> &parking_lot::Mutex<ServiceRecovery> {
-        &self.recovery
-    }
-    fn progress(&self) -> &parking_lot::Mutex<RuntimeProgress> {
-        &self.progress
-    }
-    fn clear_round_effects(&self) {
-        self.shared.clear_round_effects();
-    }
-    fn canonical_convergence_session(&self) -> bool {
-        self.canonical_convergence_session()
-    }
-    async fn reconcile_with_trigger(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        trigger: Trigger,
-    ) -> anyhow::Result<()> {
-        self.shared_state()
-            .reconcile_with_trigger(operation_id, trigger)
-            .await
-    }
-    async fn apply_checked_runtime(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        prepared: crate::client::core_lifecycle::ports::PreparedRuntime,
-        core_spec: chimera_core_manager::CoreSpec,
-        domain: crate::client::reconciler::committed::SourceDomain,
-        version: u64,
-        authority: Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>,
-        interrupt_mode: bool,
-    ) -> anyhow::Result<()> {
-        self.shared_state()
-            .apply_checked_runtime(
-                operation_id,
-                prepared,
-                core_spec,
-                domain,
-                version,
-                authority,
-                interrupt_mode,
-            )
-            .await
-    }
-    async fn retry_deferred_profiles(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        digest: &str,
-    ) -> anyhow::Result<()> {
-        self.shared_state()
-            .retry_deferred_profiles(operation_id, digest)
-            .await
-    }
-    async fn reconcile_profiles(
-        &self,
-        profiles: Arc<chimera_config::profile::Profiles>,
-        staged_content: std::collections::BTreeMap<String, String>,
-    ) -> anyhow::Result<()> {
-        self.shared_state()
-            .reconcile_profiles(profiles, staged_content)
-            .await
-    }
-    async fn patch_application_config_with_result(
-        &self,
-        patch: ChimeraAppConfigPatch,
-        service_connected: bool,
-    ) -> anyhow::Result<ApplicationPatchResult> {
-        self.shared_state()
-            .patch_application_config_with_result(patch, service_connected)
-            .await
-    }
-    async fn maintain_service_release(&self) -> anyhow::Result<()> {
-        self.shared_state().maintain_service_release().await
-    }
-    async fn report_service_endpoint_down(
-        &self,
-        transition: &mut dyn ServiceTransitionLease,
-    ) -> anyhow::Result<bool> {
-        self.shared_state()
-            .report_service_endpoint_down(transition)
-            .await
-    }
-    fn record_service_reconnected(&self) {
-        self.service_recovery_reconnected
-            .store(true, Ordering::Release);
-    }
-    async fn refresh_service_recovery_host(&self) {
-        self.shared_state().refresh_service_recovery_host().await
+    fn lifecycle(&self) -> &chimera_core::client::core_lifecycle::CoreLifecycleWorkflow {
+        &self.shared
     }
     async fn execute_extension(
         &self,

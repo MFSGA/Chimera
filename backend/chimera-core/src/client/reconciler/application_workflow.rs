@@ -182,9 +182,12 @@ impl<L: ApplicationLifecycleHost> ApplicationWorkflow<L> {
     }
 
     pub fn service_recovery_blocks_handoff(&self) -> bool {
-        self.lifecycle
-            .as_ref()
-            .is_some_and(|lifecycle| lifecycle.service_recovery_blocks_handoff())
+        self.lifecycle.as_ref().is_some_and(|lifecycle| {
+            lifecycle
+                .as_ref()
+                .as_ref()
+                .service_recovery_blocks_handoff()
+        })
     }
 
     pub fn take_service_recovery_reconnected(&self) -> bool {

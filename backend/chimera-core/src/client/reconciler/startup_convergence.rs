@@ -1,8 +1,7 @@
 //! Committed startup S3/S4 convergence through the existing selected owner.
 //! No new actor, lease, or runtime product writer is created.
 use super::{
-    apply_executor::ApplyHost, attempt::CommittedTargetAdvanced,
-    convergence_executor::ConvergenceHost, decision::same_core_status, inputs::RuntimeInputs,
+    attempt::CommittedTargetAdvanced, decision::same_core_status, inputs::RuntimeInputs,
     plan::Trigger, startup::CommittedRound,
 };
 use crate::client::core_lifecycle::{
@@ -17,7 +16,7 @@ use chimera_contracts::execution_host::ExecutionHost;
 /// errors), as ref does when beginning a reconcile round. Only the legacy
 /// inline-build boundary needs to convert these inputs into staged strings.
 pub async fn capture_target(
-    host: &(impl ConvergenceHost + ?Sized),
+    host: &CoreLifecycleWorkflow,
     app: ChimeraAppConfig,
     clash: ClashConfig,
 ) -> anyhow::Result<(String, RuntimeInputs)> {
@@ -33,7 +32,7 @@ pub async fn capture_target(
 /// instead of the old inline YAML construction whenever the sole Core
 /// owner and authoritative source reader are available.
 pub async fn try_startup_prepared_selected(
-    host: &(impl ConvergenceHost + ApplyHost + ?Sized),
+    host: &CoreLifecycleWorkflow,
     operation_id: chimera_core_manager::OperationId,
     app: &ChimeraAppConfig,
     run_type: RunType,
@@ -66,7 +65,7 @@ pub async fn try_startup_prepared_selected(
 /// committed S3/S4 planner, without a new lease or host selection.
 /// None is reserved for the pre-canonical compatibility path.
 pub async fn recover_committed_startup(
-    host: &(impl ConvergenceHost + ApplyHost + ?Sized),
+    host: &CoreLifecycleWorkflow,
     operation_id: chimera_core_manager::OperationId,
     observed: &CoreStatusSnapshot,
 ) -> Option<anyhow::Result<()>> {
@@ -82,7 +81,7 @@ pub async fn recover_committed_startup(
         let clash = host.convergence_clash()?;
         let (target, inputs) =
             capture_target(host, host.startup_application_config(), clash).await?;
-        if !same_core_status(observed, &host.core().status().await?) {
+        if !same_core_status(observed, &host.core.as_ref().status().await?) {
             return Err(
                 crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
                     "the S2-proven owner changed before startup convergence",
@@ -101,10 +100,14 @@ pub async fn recover_committed_startup(
         {
             CommittedRound::Settled(result) => result,
             CommittedRound::Apply => {
-                host.progress()
+                host.convergence_progress().lock().allow(
+                    &target,
+                    selected_host,
+                    Trigger::Startup,
+                )?;
+                host.convergence_progress()
                     .lock()
-                    .allow(&target, selected_host, Trigger::Startup)?;
-                host.progress().lock().stage(target.clone(), selected_host);
+                    .stage(target.clone(), selected_host);
                 super::apply_executor::reconcile_prepared_selected_with_policy(
                     host,
                     operation_id,
@@ -137,7 +140,7 @@ pub async fn recover_committed_startup(
     }
     .await;
     if result.is_err() {
-        host.progress().lock().invalidate_selection();
+        host.convergence_progress().lock().invalidate_selection();
     }
     host.refresh_service_recovery_host().await;
     Some(result)
@@ -147,7 +150,7 @@ pub async fn recover_committed_startup(
 pub async fn reconcile_application_after_service_release(
     state: &CoreLifecycleWorkflow,
     operation_id: chimera_core_manager::OperationId,
-    host: &(impl ConvergenceHost + ApplyHost + ?Sized),
+    host: &CoreLifecycleWorkflow,
     allow_legacy_fixture: bool,
     app: ChimeraAppConfig,
     expected_target: Option<&str>,

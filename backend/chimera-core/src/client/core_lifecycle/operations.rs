@@ -3,22 +3,29 @@
 use super::command::ApplicationPatchResult;
 use super::{
     CoreLifecycleWorkflow,
-    ports::{BinaryInstaller, CoreLifecyclePort, PreparedRuntime, ServiceTransitionLease},
+    ports::{CoreLifecyclePort, PreparedRuntime},
     status::{CoreStatusSnapshot, RunType},
-    workflow::ServiceRecovery,
 };
 use crate::client::reconciler::{
-    apply::CheckedConnectionEffect, inputs::RuntimeInputs, mutation::ApplyOutcome, plan::Trigger,
-    release::ReleaseObservation, service_evidence::ServiceEvidence, startup::CommittedRound,
-    state::RuntimeProgress,
+    inputs::RuntimeInputs, plan::Trigger, release::ReleaseObservation, startup::CommittedRound,
 };
 use chimera_config::application::{ChimeraAppConfig, ChimeraAppConfigPatch};
 use chimera_contracts::execution_host::ExecutionHost;
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::Arc;
 impl CoreLifecycleWorkflow {
-    pub fn shared_state(&self) -> &Self {
-        self
+    pub(super) async fn replacement_intent(
+        &self,
+        target: chimera_config::application::ClashCore,
+    ) -> anyhow::Result<Arc<crate::actor_v2::intent::RuntimeIntent>> {
+        let mut candidate = self.application.get_typed();
+        candidate.core = target;
+        self.checked_gate
+            .get()
+            .ok_or_else(|| anyhow::anyhow!("runtime preparation unavailable"))?
+            .replacement_intent(candidate, self.clash.get()?)
+            .await
     }
+
     pub fn convergence_clash(&self) -> anyhow::Result<chimera_config::clash::config::ClashConfig> {
         self.clash.get()
     }
@@ -648,185 +655,19 @@ impl CoreLifecycleWorkflow {
     }
 }
 
-#[async_trait::async_trait]
-impl crate::client::reconciler::convergence_executor::ConvergenceHost for CoreLifecycleWorkflow {
-    fn convergence_clash(&self) -> anyhow::Result<chimera_config::clash::config::ClashConfig> {
-        self.convergence_clash()
-    }
-    fn convergence_profiles_version(&self) -> Option<u64> {
-        self.convergence_profiles_version()
-    }
-    fn legacy_service_connected(&self) -> bool {
-        (self.legacy_service_connected)()
-    }
-    async fn capture_committed_profile_inputs_for(
-        &self,
-        app: chimera_config::application::ChimeraAppConfig,
-        clash: chimera_config::clash::config::ClashConfig,
-    ) -> anyhow::Result<RuntimeInputs> {
-        self.capture_committed_profile_inputs_for(app, clash).await
-    }
-    async fn try_reconcile_prepared_local(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        target: &str,
-        inputs: &RuntimeInputs,
-        run_type: RunType,
-    ) -> Option<anyhow::Result<()>> {
-        self.try_reconcile_prepared_local(operation_id, target, inputs, run_type)
-            .await
-    }
-    async fn try_reconcile_prepared_service(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        target: &str,
-        inputs: &RuntimeInputs,
-    ) -> Option<anyhow::Result<()>> {
-        self.try_reconcile_prepared_service(operation_id, target, inputs)
-            .await
-    }
-    async fn try_reconcile_deferred_prepared(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        target: &str,
-        inputs: &RuntimeInputs,
-        run_type: RunType,
-    ) -> Option<anyhow::Result<()>> {
-        self.try_reconcile_deferred_prepared(operation_id, target, inputs, run_type)
-            .await
-    }
-    async fn legacy_retry_deferred_profiles(
-        &self,
-        inputs: RuntimeInputs,
-        expected_digest: &str,
-    ) -> anyhow::Result<()> {
-        self.legacy_retry_deferred_profiles(inputs, expected_digest)
-            .await
-    }
-    async fn try_begin_service_transition(
-        &self,
-    ) -> anyhow::Result<Box<dyn crate::client::core_lifecycle::ports::ServiceTransitionLease>> {
-        self.try_begin_service_transition().await
-    }
-    async fn refresh_service_recovery_host(&self) {
-        self.refresh_service_recovery_host().await
-    }
-}
-
-#[async_trait::async_trait]
-impl crate::client::reconciler::startup_executor::StartupHost for CoreLifecycleWorkflow {
-    type Core = dyn crate::client::core_lifecycle::ports::CoreLifecyclePort;
-    fn core(&self) -> &Self::Core {
-        self.core.as_ref()
-    }
-    fn startup_application_config(&self) -> chimera_config::application::ChimeraAppConfig {
-        self.application.get_typed()
-    }
-    fn startup_failed_generation(&self) -> u64 {
-        self.startup_failed_generation()
-    }
-    fn set_startup_failed_generation(&self, generation: u64) {
-        self.set_startup_failed_generation(generation);
-    }
-    fn canonical_convergence_session(&self) -> bool {
-        CoreLifecycleWorkflow::canonical_convergence_session(self)
-    }
-    fn progress(&self) -> &parking_lot::Mutex<crate::client::reconciler::state::RuntimeProgress> {
-        self.convergence_progress()
-    }
-    async fn fallback_after_service_refusal(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        target: &str,
-        refusal: anyhow::Error,
-    ) -> anyhow::Result<()> {
-        CoreLifecycleWorkflow::fallback_after_service_refusal(self, operation_id, target, refusal)
-            .await
-    }
-    async fn startup_service_command_settled(&self) -> bool {
-        self.startup_service_command_settled().await
-    }
-    async fn service_evidence(&self) -> (ServiceEvidence, u64) {
-        CoreLifecycleWorkflow::service_evidence(self).await
-    }
-    async fn startup_select_execution_host(
-        &self,
-        host: crate::actor_v2::endpoint::ExecutionHost,
-    ) -> anyhow::Result<()> {
-        self.startup_select_execution_host(host).await
-    }
-    async fn startup_target_identity(&self) -> anyhow::Result<String> {
-        CoreLifecycleWorkflow::startup_target_identity(self).await
-    }
-    async fn recover_committed_startup(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        observed: &CoreStatusSnapshot,
-    ) -> Option<anyhow::Result<()>> {
-        CoreLifecycleWorkflow::recover_committed_startup(self, operation_id, observed).await
-    }
-    async fn startup_reconcile_application(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        app: chimera_config::application::ChimeraAppConfig,
-        service_connected: bool,
-    ) -> anyhow::Result<()> {
-        CoreLifecycleWorkflow::startup_reconcile_application(
-            self,
-            operation_id,
-            app,
-            service_connected,
-        )
-        .await
-    }
-    async fn release_service_owner(&self) -> Result<ServiceEvidence, String> {
-        CoreLifecycleWorkflow::release_service_owner(self).await
-    }
-    async fn startup_reconcile_application_after_service_release(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        app: chimera_config::application::ChimeraAppConfig,
-        expected_target: Option<&str>,
-    ) -> anyhow::Result<()> {
-        CoreLifecycleWorkflow::startup_reconcile_application_after_service_release(
-            self,
-            operation_id,
-            app,
-            expected_target,
-        )
-        .await
-    }
-    fn service_recovery_blocks_handoff(&self) -> bool {
-        CoreLifecycleWorkflow::service_recovery_blocks_handoff(self)
-    }
-}
-
-impl crate::client::reconciler::apply_executor::ApplyHost for CoreLifecycleWorkflow {
-    fn convergence_authority(
-        &self,
-    ) -> Option<&dyn crate::client::reconciler::authority::RuntimeSourceAuthority> {
-        CoreLifecycleWorkflow::convergence_authority(self)
-    }
-    fn convergence_candidate_check(
-        &self,
-    ) -> Option<&crate::client::reconciler::check::CandidateCheck> {
-        CoreLifecycleWorkflow::convergence_candidate_check(self)
-    }
-    fn stage_prepared_outcome(&self, outcome: Option<ApplyOutcome>) {
-        CoreLifecycleWorkflow::stage_prepared_outcome(self, outcome);
-    }
-    fn stage_connection_effect(&self, effect: CheckedConnectionEffect) {
-        CoreLifecycleWorkflow::stage_connection_effect(self, effect);
+impl AsRef<CoreLifecycleWorkflow> for CoreLifecycleWorkflow {
+    fn as_ref(&self) -> &CoreLifecycleWorkflow {
+        self
     }
 }
 
 impl CoreLifecycleWorkflow {
     pub async fn service_release_observation(&self) -> ReleaseObservation {
-        crate::client::reconciler::release::service_release_observation(self, self).await
+        crate::client::reconciler::release::service_release_observation(self).await
     }
 
     pub async fn maintain_service_release(&self) -> anyhow::Result<()> {
-        crate::client::reconciler::release::maintain_release_for_host(self, self).await
+        crate::client::reconciler::release::maintain_release_for_host(self).await
     }
 }
 
@@ -989,107 +830,8 @@ impl crate::client::core_lifecycle::executor::LifecycleHost for CoreLifecycleWor
     #[cfg(any(target_os = "android", target_os = "ios"))]
     type SystemProxy = ();
     type ExtensionState = ();
-    async fn replacement_intent(
-        &self,
-        target: chimera_config::application::ClashCore,
-    ) -> anyhow::Result<Arc<crate::actor_v2::intent::RuntimeIntent>> {
-        let mut candidate = self.application.get_typed();
-        candidate.core = target;
-        self.checked_gate
-            .get()
-            .ok_or_else(|| anyhow::anyhow!("runtime preparation unavailable"))?
-            .replacement_intent(candidate, self.clash.get()?)
-            .await
-    }
-    fn application_config(&self) -> ChimeraAppConfig {
-        self.application.get_typed()
-    }
-    fn mode_interruption_enabled(&self) -> anyhow::Result<bool> {
-        Ok(self.clash.get()?.break_connection.on_mode_change)
-    }
-    fn core(&self) -> &dyn CoreLifecyclePort {
-        self.core.as_ref()
-    }
-    fn installer(&self) -> &dyn BinaryInstaller {
-        self.installer.as_ref()
-    }
-    fn service_recovery(&self) -> &parking_lot::Mutex<ServiceRecovery> {
-        &self.recovery
-    }
-    fn progress(&self) -> &parking_lot::Mutex<RuntimeProgress> {
-        &self.progress
-    }
-    fn clear_round_effects(&self) {
-        CoreLifecycleWorkflow::clear_round_effects(self);
-    }
-    fn canonical_convergence_session(&self) -> bool {
-        self.canonical_convergence_session()
-    }
-    async fn reconcile_with_trigger(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        trigger: Trigger,
-    ) -> anyhow::Result<()> {
-        self.reconcile_with_trigger(operation_id, trigger).await
-    }
-    async fn apply_checked_runtime(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        prepared: PreparedRuntime,
-        core_spec: chimera_core_manager::CoreSpec,
-        domain: crate::client::reconciler::committed::SourceDomain,
-        version: u64,
-        authority: Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>,
-        interrupt_mode: bool,
-    ) -> anyhow::Result<()> {
-        self.apply_checked_runtime(
-            operation_id,
-            prepared,
-            core_spec,
-            domain,
-            version,
-            authority,
-            interrupt_mode,
-        )
-        .await
-    }
-    async fn retry_deferred_profiles(
-        &self,
-        operation_id: chimera_core_manager::OperationId,
-        digest: &str,
-    ) -> anyhow::Result<()> {
-        self.retry_deferred_profiles(operation_id, digest).await
-    }
-    async fn reconcile_profiles(
-        &self,
-        profiles: Arc<chimera_config::profile::Profiles>,
-        staged_content: std::collections::BTreeMap<String, String>,
-    ) -> anyhow::Result<()> {
-        self.reconcile_profiles(profiles, staged_content).await
-    }
-    async fn patch_application_config_with_result(
-        &self,
-        patch: ChimeraAppConfigPatch,
-        service_connected: bool,
-    ) -> anyhow::Result<ApplicationPatchResult> {
-        self.patch_application_config_with_result(patch, service_connected)
-            .await
-    }
-    async fn maintain_service_release(&self) -> anyhow::Result<()> {
-        self.maintain_service_release().await
-    }
-    async fn report_service_endpoint_down(
-        &self,
-        transition: &mut dyn ServiceTransitionLease,
-    ) -> anyhow::Result<bool> {
-        CoreLifecycleWorkflow::report_service_endpoint_down(self, transition).await
-    }
-    fn record_service_reconnected(&self) {
-        self.service_recovery_reconnected
-            .store(true, Ordering::Release);
-    }
-    async fn refresh_service_recovery_host(&self) {
-        CoreLifecycleWorkflow::refresh_service_recovery_host(self).await
+    fn lifecycle(&self) -> &CoreLifecycleWorkflow {
+        self
     }
     async fn execute_extension(
         &self,

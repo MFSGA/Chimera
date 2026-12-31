@@ -6,10 +6,8 @@ use super::{
     apply::{CheckedConnectionEffect, apply_checked, submit_prepared},
     attempt::{CommittedTargetAdvanced, OwnershipTransitionPending},
     authority::RuntimeSourceAuthority,
-    check::CandidateCheck,
     decision::{same_active_receipt, same_core_status, service_prepared_owner_proven},
     mutation::ApplyOutcome,
-    startup_executor::StartupHost,
 };
 use crate::client::core_lifecycle::{
     ports::{CoreLifecyclePort, PreparedCoreSettlement, PreparedRuntime},
@@ -19,25 +17,12 @@ use chimera_contracts::execution_host::ExecutionHost;
 use chimera_ipc::api::status::CoreState;
 use std::sync::Arc;
 
-/// S4 borrows the same owner, progress and observations as S2/S3.
-/// The host only stages terminal evidence for its existing Completed message.
-pub trait ApplyHost: StartupHost {
-    fn convergence_authority(&self) -> Option<&dyn RuntimeSourceAuthority>;
-    fn convergence_candidate_check(&self) -> Option<&CandidateCheck>;
-    fn stage_prepared_outcome(&self, outcome: Option<ApplyOutcome>);
-    fn stage_connection_effect(&self, effect: CheckedConnectionEffect);
-}
-
-/// Preserve the Core's exact terminal verdict through the sole lower-host
-/// operation registry. RolledBack is a completed refusal with the old
-/// revision still running; Unknown has a Core operation ID and must not
-/// be submitted again. Legacy ports keep their explicit Unobserved result.
-async fn submit_prepared_verdict<H: ApplyHost + ?Sized>(
-    lifecycle: &H,
+async fn submit_prepared_verdict(
+    lifecycle: &CoreLifecycleWorkflow,
     prepared: PreparedRuntime,
     spec: chimera_core_manager::CoreSpec,
 ) -> anyhow::Result<PreparedCoreSettlement> {
-    let (mapped, result) = submit_prepared(lifecycle.core(), prepared, spec).await;
+    let (mapped, result) = submit_prepared(lifecycle.core.as_ref(), prepared, spec).await;
     // Only the single existing CoreLifecycle worker mutates the runtime.
     // Keep ref's observed terminal for the Actor's final source/receipt
     // fence, including rollback and unknown-operation evidence.
@@ -49,8 +34,8 @@ async fn submit_prepared_verdict<H: ApplyHost + ?Sized>(
 /// source-instance API and Core replacement verdict through this one
 /// operation; never issue a second Core submit or interrupt a newly
 /// started instance.
-pub async fn apply_checked_runtime<H: ApplyHost + ?Sized>(
-    lifecycle: &H,
+pub async fn apply_checked_runtime(
+    lifecycle: &CoreLifecycleWorkflow,
     operation_id: chimera_core_manager::OperationId,
     prepared: PreparedRuntime,
     core_spec: chimera_core_manager::CoreSpec,
@@ -59,9 +44,9 @@ pub async fn apply_checked_runtime<H: ApplyHost + ?Sized>(
     authority: Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>,
     interrupt_mode: bool,
 ) -> anyhow::Result<()> {
-    let previous = lifecycle.progress().lock().selection();
+    let previous = lifecycle.convergence_progress().lock().selection();
     let result = apply_checked(
-        lifecycle.core(),
+        lifecycle.core.as_ref(),
         operation_id,
         prepared,
         core_spec,
@@ -75,7 +60,10 @@ pub async fn apply_checked_runtime<H: ApplyHost + ?Sized>(
     .await;
     match result {
         Ok((selection, interruption, context, replaced)) => {
-            lifecycle.progress().lock().set_selection(selection);
+            lifecycle
+                .convergence_progress()
+                .lock()
+                .set_selection(selection);
             // The worker cannot know about source notices that reached
             // the Actor after its final read. Defer the one-shot mode
             // effect to Completed; only that mailbox can settle it.
@@ -89,26 +77,29 @@ pub async fn apply_checked_runtime<H: ApplyHost + ?Sized>(
             Ok(())
         }
         Err(error) => {
-            lifecycle.progress().lock().invalidate_selection();
+            lifecycle
+                .convergence_progress()
+                .lock()
+                .invalidate_selection();
             Err(error)
         }
     }
 }
 
-pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
-    lifecycle: &H,
+pub async fn reconcile_prepared_selected_with_policy(
+    lifecycle: &CoreLifecycleWorkflow,
     operation_id: chimera_core_manager::OperationId,
     target: &str,
     inputs: &RuntimeInputs,
     run_type: RunType,
     deferred: bool,
 ) -> Option<anyhow::Result<()>> {
-    if lifecycle.core().outcome_uncertain() {
+    if lifecycle.core.as_ref().outcome_uncertain() {
         return None;
     }
     let authority = lifecycle.convergence_authority()?;
     let gate = lifecycle.convergence_candidate_check()?;
-    let before = lifecycle.core().status().await.ok()?;
+    let before = lifecycle.core.as_ref().status().await.ok()?;
     if before.run_type != run_type {
         return None;
     }
@@ -128,7 +119,12 @@ pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
     } else {
         None
     };
-    let current_receipt = lifecycle.core().active_runtime_receipt().await.ok()?;
+    let current_receipt = lifecycle
+        .core
+        .as_ref()
+        .active_runtime_receipt()
+        .await
+        .ok()?;
     let (receipt, previous) = match &before.state {
         CoreState::Running => {
             let receipt = current_receipt?;
@@ -143,7 +139,10 @@ pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
             // Upstream selection.interruption accepts an unknown prior
             // selection. It must not block a valid live apply or invent
             // a Mode/Profile change when the old selection is unknown.
-            (Some(receipt), lifecycle.progress().lock().selection())
+            (
+                Some(receipt),
+                lifecycle.convergence_progress().lock().selection(),
+            )
         }
         CoreState::Stopped(_) if current_receipt.is_none() => (None, None),
         _ => return None,
@@ -200,7 +199,7 @@ pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
                 "committed selection or interruption policy advanced during runtime build",
             ));
         }
-        let observed = lifecycle.core().status().await?;
+        let observed = lifecycle.core.as_ref().status().await?;
         if let Some((service_before, generation_before)) = service_before.as_ref() {
             let (service_after, generation_after) = lifecycle.service_evidence().await;
             if generation_after != *generation_before
@@ -215,7 +214,7 @@ pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
                 );
             }
         }
-        let latest_receipt = lifecycle.core().active_runtime_receipt().await?;
+        let latest_receipt = lifecycle.core.as_ref().active_runtime_receipt().await?;
         let still_receipted = same_active_receipt(receipt.as_ref(), latest_receipt.as_ref());
         if !same_core_status(&before, &observed) || !still_receipted {
             return Err(
@@ -225,14 +224,14 @@ pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
                 .into(),
             );
         }
-        let context = crate::client::core_lifecycle::CoreLifecycleWorkflow::prepare_apply(lifecycle.core(), operation_id,
+        let context = crate::client::core_lifecycle::CoreLifecycleWorkflow::prepare_apply(lifecycle.core.as_ref(), operation_id,
             crate::client::core_lifecycle::apply::RuntimeApplyOptions {
                 interrupt_connections: candidate.interruption.map(|_| crate::connections::ConnectionScope::All),
             },
         ).await;
-        let final_owner = lifecycle.core().status().await?;
-        let final_receipt = lifecycle.core().active_runtime_receipt().await?;
-        if lifecycle.core().outcome_uncertain()
+        let final_owner = lifecycle.core.as_ref().status().await?;
+        let final_receipt = lifecycle.core.as_ref().active_runtime_receipt().await?;
+        if lifecycle.core.as_ref().outcome_uncertain()
             || !same_core_status(&before, &final_owner)
             || !same_active_receipt(receipt.as_ref(), final_receipt.as_ref())
         {
@@ -258,7 +257,7 @@ pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
             return Err(anyhow::Error::new(CommittedTargetAdvanced)
                 .context("committed selection or policy advanced after prepared Core apply"));
         }
-        lifecycle.progress().lock().set_selection(Some(candidate.selection));
+        lifecycle.convergence_progress().lock().set_selection(Some(candidate.selection));
         if let Some(change) = candidate.interruption {
             lifecycle.stage_connection_effect(CheckedConnectionEffect {
                 change,
@@ -270,7 +269,12 @@ pub async fn reconcile_prepared_selected_with_policy<H: ApplyHost + ?Sized>(
     }
     .await;
     if result.is_err() {
-        lifecycle.progress().lock().invalidate_selection();
+        lifecycle
+            .convergence_progress()
+            .lock()
+            .invalidate_selection();
     }
     Some(result)
 }
+
+use crate::client::core_lifecycle::CoreLifecycleWorkflow;
