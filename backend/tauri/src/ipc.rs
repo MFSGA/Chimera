@@ -774,6 +774,10 @@ fn ensure_general_settings_patch_scope(
     patch: &chimera_config::application::ChimeraAppConfigPatch,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(
+        patch.first_run.is_none(),
+        "usage notice edits require the dedicated acceptance command"
+    );
+    anyhow::ensure!(
         patch.core_run_intent.is_none(),
         "core run intent requires the dedicated lifecycle command"
     );

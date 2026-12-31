@@ -5,6 +5,7 @@ use struct_patch::Patch;
 
 mod clash_core;
 mod core_logs;
+mod first_run;
 mod i18n;
 mod logging;
 mod network_automation;
@@ -17,6 +18,7 @@ mod window_close;
 
 pub use clash_core::*;
 pub use core_logs::*;
+pub use first_run::*;
 pub use i18n::*;
 pub use logging::*;
 pub use network_automation::*;
@@ -177,6 +179,9 @@ pub struct ChimeraAppConfig {
     pub app_singleton_port: u16,
     #[patch(attribute(specta(optional)))]
     pub app_log_level: LoggingLevel,
+    #[patch(attribute(specta(optional)))]
+    #[serde(default)]
+    pub first_run: FirstRunState,
     #[patch(attribute(specta(optional)))]
     pub language: I18nLanguage,
     #[patch(attribute(specta(optional)))]
@@ -344,6 +349,7 @@ impl ChimeraAppConfig {
         let mut result = self.clone();
         result.network_automation = NetworkAutomation::default();
         result.remote_access = RemoteAccessConfig::default();
+        result.first_run = FirstRunState::default();
         result
     }
 }
@@ -357,6 +363,7 @@ impl Default for ChimeraAppConfig {
         Self {
             app_singleton_port: 0,
             app_log_level: LoggingLevel::default(),
+            first_run: FirstRunState::default(),
             language: default_i18n_language(),
             theme_mode: ThemeMode::System,
             enable_local_ip_probe: false,

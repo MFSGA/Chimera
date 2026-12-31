@@ -66,6 +66,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             proxy_guard_interval,
             theme_color,
             core,
+            first_run,
             core_run_intent,
             hotkeys,
             default_latency_test,
@@ -106,6 +107,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             enable_service_mode,
             profile_file_opener,
             core,
+            first_run,
             core_run_intent,
             app_singleton_port,
             app_log_level,
@@ -232,6 +234,7 @@ mod tests {
                 json!({"type": "custom", "path": "editor"}),
             ),
             ("core", json!("mihomo")),
+            ("first_run", json!({"notice":null})),
             ("core_run_intent", json!("stopped")),
             ("language", json!("en")),
             ("theme_mode", json!("light")),
@@ -246,11 +249,12 @@ mod tests {
         fields
     }
 
-    const REFUSED: [&str; 39] = [
+    const REFUSED: [&str; 40] = [
         "hotkeys",
         "enable_service_mode",
         "profile_file_opener",
         "core",
+        "first_run",
         "core_run_intent",
         "app_singleton_port",
         "app_log_level",
@@ -397,11 +401,12 @@ mod tests {
     /// the serialized default config, so a newly added field takes part automatically.
     #[test]
     fn every_config_field_has_exactly_one_request_type() {
-        const DEDICATED: [&str; 6] = [
+        const DEDICATED: [&str; 7] = [
             "hotkeys",
             "enable_service_mode",
             "remote_access",
             "core",
+            "first_run",
             "core_run_intent",
             "profile_file_opener",
         ];

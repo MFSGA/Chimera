@@ -569,3 +569,7 @@ and keys out of public errors. From backend, cargo check --locked --offline
 --tests -p chimera-rpc -p chimera-core -p chimera passed, as did all 23
 tests selected by cargo test --locked --offline -p chimera-core --lib --
 storage::tests::. Revert with the RPC projection that consumes this enum.
+
+### Usage notice model (L2, approved)
+
+ref 14b32ed5 application/first_run and client/first_run → same Chimera modules. Accept only the current revision through the existing configuration mutation owner until the ref client API lands. Generic patches exclude acceptance. No UI activation or migration on read. Offline config/core first_run, preferences and system_settings filters passed (15). Revert with downstream gate to roll back.

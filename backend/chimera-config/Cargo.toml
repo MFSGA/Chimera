@@ -12,6 +12,8 @@ nesting = ["struct-patch/nesting"]
 snapshot-persistence = ["dep:rmp-serde", "dep:zstd"]
 
 [dependencies]
+jiff = { version = "1", features = ["serde"] }
+semver = { version = "1", features = ["serde"] }
 regex = "1"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["preserve_order"] }

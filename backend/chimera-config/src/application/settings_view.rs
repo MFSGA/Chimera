@@ -105,6 +105,7 @@ impl From<&ChimeraAppConfig> for ApplicationSettings {
             proxy_guard_interval,
             theme_color,
             core,
+            first_run: _,
             core_run_intent,
             hotkeys,
             default_latency_test,
