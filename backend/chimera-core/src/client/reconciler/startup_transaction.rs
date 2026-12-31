@@ -70,7 +70,7 @@ impl WorkflowProgress {
         operation_id: chimera_core_manager::OperationId,
         lifecycle: &impl StartupTransactionHost,
     ) -> StartupReport {
-        if let Some(report) = &self.startup_report {
+        if let Some(report) = self.startup_report.as_deref() {
             return report.clone();
         }
         self.startup.mark_owner_unproven();
@@ -84,7 +84,8 @@ impl WorkflowProgress {
         let report = self
             .update_reestablish_attempt(lifecycle, report, false, ReestablishCause::Startup)
             .await;
-        self.startup_report = Some(report.clone());
+        self.startup_report
+            .get_or_insert_with(|| std::sync::Arc::new(report.clone()));
         report
     }
 
@@ -104,9 +105,8 @@ impl WorkflowProgress {
         let report = self
             .update_reestablish_attempt(lifecycle, report, false, ReestablishCause::Recovery)
             .await;
-        if self.startup_report.is_none() {
-            self.startup_report = Some(report.clone());
-        }
+        self.startup_report
+            .get_or_insert_with(|| std::sync::Arc::new(report.clone()));
         report
     }
 
@@ -146,7 +146,10 @@ impl WorkflowProgress {
     }
 
     pub async fn service_host_change_due(&self, lifecycle: &impl StartupTransactionHost) -> bool {
-        if self.startup_report.is_none() || self.live.is_some() || self.startup.owner_unproven() {
+        if self.startup_report.as_deref().is_none()
+            || self.live.is_some()
+            || self.startup.owner_unproven()
+        {
             return false;
         }
         if self.deferred.as_ref().is_some_and(|target| {

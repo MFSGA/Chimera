@@ -38,7 +38,7 @@ pub struct RecoveryContext {
 pub struct WorkflowProgress {
     pub deferred: Option<DeferredTarget>,
     pub live: Option<LiveAttempt>,
-    pub startup_report: Option<StartupReport>,
+    pub(super) startup_report: Option<Arc<StartupReport>>,
     pub startup: StartupWorkflowState,
     pub recovery_required: Arc<Mutex<Option<RecoveryContext>>>,
 }
@@ -48,7 +48,7 @@ impl WorkflowProgress {
         Self {
             deferred: None,
             live: None,
-            startup_report: None,
+            startup_report: Default::default(),
             startup: StartupWorkflowState::default(),
             recovery_required,
         }
@@ -101,7 +101,7 @@ impl WorkflowProgress {
     }
 
     pub fn startup_report(&self) -> Option<StartupReport> {
-        self.startup_report.clone()
+        self.startup_report.as_deref().cloned()
     }
 
     pub fn startup_retry_schedule(&self) -> Option<(String, tokio::time::Instant)> {
@@ -375,11 +375,11 @@ impl WorkflowProgress {
             return false;
         }
         self.startup.mark_owner_unproven();
-        self.startup_report = Some(StartupReport {
+        self.startup_report = Some(Arc::new(StartupReport {
             operation_id,
             observation: None,
             outcome: StartupOutcome::Unsettled { reason },
-        });
+        }));
         true
     }
 

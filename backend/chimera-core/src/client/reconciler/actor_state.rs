@@ -78,6 +78,9 @@ pub struct RuntimeReconcilerMailbox<W: Send + 'static, P: Send + 'static> {
     pub host: HostHooks,
     pub timers: MailboxTimers<Message<W, P>>,
     pub reconciler: tokio::sync::watch::Sender<ReconcilerStatus>,
+    // A queued command can take the workflow before the startup caller
+    // reads its reply. Share only the immutable, completed startup report.
+    pub startup_report: Option<Arc<super::startup_policy::StartupReport>>,
     pub workflow: Option<W>,
     pub pending_mutation_connection: Option<(W, RpcReplyPort<anyhow::Result<()>>)>,
     pub pending_startup_retry_lease_failures: VecDeque<(String, String)>,

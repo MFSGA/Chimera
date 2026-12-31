@@ -931,3 +931,12 @@ A read-only settlement probe runs outside the owner mutex so it cannot block
 a concurrent submission. Five isolated actor checks passed, including a
 production lease refusal with an unknown prior submission. No real daemon was
 changed. Revert the setup, facade and transition changes together.
+
+### Startup publication (L2, same ref)
+
+Ref reconciler/mod.rs returns the startup report with its command. Chimera
+retains an idempotent startup query for desktop callers and retries. Share
+the immutable report at actor completion so the next Service command taking
+the workflow cannot hide it. No IPC changes. The concurrent startup/Service
+fixture failed before the change and passed with nine other desktop checks.
+Revert the actor, progress and startup transaction changes together.

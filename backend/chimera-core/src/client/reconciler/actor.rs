@@ -125,6 +125,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
             mailbox: Mailbox::new(args.status, args.startup_owner_unproven_shared),
             timers: MailboxTimers::new(&myself, RECOVERY_INTERVAL, || Message::ServiceRecoveryTick),
             reconciler: args.reconciler,
+            startup_report: None,
             workflow: Some(args.workflow),
             host: args.host,
             pending_mutation_connection: None,
@@ -300,6 +301,9 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                         status.observe_publication_candidate(pending_product.as_deref(), candidate)
                     });
                     state.publish_maintenance();
+                    state
+                        .startup_report
+                        .clone_from(&workflow.progress().startup_report);
                     state.workflow = Some(workflow);
                     if service_endpoint_recovery {
                         state.service_recovery_inflight = false;
@@ -459,10 +463,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                 }
             }
             Message::ReadStartupReport { reply } => {
-                let report = state
-                    .workflow
-                    .as_ref()
-                    .and_then(|workflow| workflow.progress().startup_report());
+                let report = state.startup_report.as_deref().cloned();
                 let _ = reply.send(report);
             }
             Message::ObserveService { info } => {
