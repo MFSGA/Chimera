@@ -150,6 +150,10 @@ test('standard updater builds all platform entries and valid proxied URLs', asyn
     'darwin',
     'darwin-aarch64',
   ]) {
+    const signed = updateData.platforms[target].core_compat;
+    assert.ok(signed);
+    assert.equal(JSON.parse(signed.payload).target, target);
+    assert.deepEqual(proxyData.platforms[target].core_compat, signed);
     assert.equal(updateData.platforms[target].signature, signature());
     assert.ok(
       updateData.platforms[target].url.startsWith('https://github.com/MFSGA/'),
@@ -282,4 +286,22 @@ test('release lookup errors other than 404 must not create a new release', async
     /forbidden/,
   );
   assert.equal(creates, 0);
+});
+
+test('nightly fails closed on missing or mismatched package declarations', async () => {
+  const build = (input: ReturnType<typeof paired>) =>
+    createNightlyUpdaterPayloads(
+      input,
+      '0.15.3',
+      'abcdef0',
+      true,
+      async (url) => (url.endsWith('.json') ? declaration(url) : signature()),
+    );
+  const input = paired(fixedNames);
+  await assert.rejects(
+    build(input.filter((asset) => !asset.name.endsWith('.json'))),
+    /Missing core policy/,
+  );
+  input[0].digest = 'sha256:' + 'b'.repeat(64);
+  await assert.rejects(build(input), /Core policy mismatch/);
 });
