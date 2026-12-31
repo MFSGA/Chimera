@@ -782,3 +782,16 @@ those messages and lose the current recovery evidence. Revisit after the
 desktop command ports migrate. Desktop source notifications and retries use
 the shared client. No wire changes or live networking. Nine request, Service
 and replacement fixtures passed. Revert the dispatch batch for rollback.
+
+### Inspect the accepted product and retained candidates (L2)
+
+Use ref 14b32ed5 client/runtime_inspection.rs InspectionView for the promoted
+document, effective configuration and failed candidates. Remove the separate
+desktop reader. Keep the live receipt and generation checks for direct ports.
+Both sides of the YAML diff are redacted. A replay failure returns the existing
+RuntimeSnapshotChanged contract even for an invalid in-memory graph, since
+the local invalid-delta test exercises that case. Do not log raw patch errors,
+which can carry profile keys. Revisit when the remaining direct ports and
+serialization error types converge. No DTO changes. The 25 inspection and
+candidate checks passed before moving the reader methods to the shared client.
+Revert this batch for rollback.

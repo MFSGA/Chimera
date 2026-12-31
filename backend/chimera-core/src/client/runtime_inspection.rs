@@ -1,10 +1,14 @@
 //! Read-only projections of one immutable, promoted runtime build.
 
-use super::{core_lifecycle::ports::CoreLifecyclePort, runtime::RuntimeSnapshot};
-use chimera_config::runtime::snapshot::persistence::CandidateArchive;
+use super::runtime::RuntimeSnapshot;
+use crate::actor_v2::facade::AppliedConfigBinding;
+use chimera_config::{
+    application::ClashCore,
+    profile::ProfileId,
+    runtime::snapshot::{Idx, SnapshotBuildError, persistence::CandidateArchive},
+};
 use chimera_runtime_values::{candidate::CandidateSnapshotId, runtime_error::RuntimeError};
 
-use crate::actor_v2::CoreClient;
 use chimera_config::runtime::executor::PipelineHalt;
 /// A candidate kept after a failed change, as the inspection viewer shows it.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
@@ -167,6 +171,129 @@ impl RuntimeInspectionData {
         })
     }
 
+    #[cfg(test)]
+    fn fixture_view<'a>(
+        &'a self,
+        id: &'a str,
+        effective: Option<&'a EffectiveInspection>,
+    ) -> InspectionView<'a> {
+        InspectionView {
+            inspection_id: id,
+            revision: 0,
+            target_core: &ClashCore::Mihomo,
+            graph: &self.graph,
+            final_id: self.final_node,
+            step_logs: &self.step_logs,
+            applied_binding: None,
+            effective,
+            origin: GraphOrigin::Recorded,
+        }
+    }
+    #[cfg(test)]
+    fn inspection_summary(
+        &self,
+        id: &str,
+        revision: &str,
+        target_core: &str,
+        effective: Option<&EffectiveInspection>,
+        bound_revision: Option<ConfigRevisionInfo>,
+    ) -> RuntimeInspection {
+        let mut summary = self
+            .fixture_view(id, effective)
+            .bound_summary(bound_revision);
+        summary.revision = revision.to_owned();
+        summary.target_core = target_core.to_owned();
+        summary
+    }
+    #[cfg(test)]
+    fn inspection_content(
+        &self,
+        id: &str,
+        effective: Option<&EffectiveInspection>,
+        snapshot_id: &str,
+        node_id: u32,
+    ) -> anyhow::Result<RuntimeInspectionContent> {
+        Ok(self
+            .fixture_view(id, effective)
+            .inspection_content(snapshot_id, node_id)?)
+    }
+}
+
+/// Where a viewed graph came from, which decides what a failed replay means.
+#[derive(Debug, Clone, Copy)]
+enum GraphOrigin {
+    /// Recorded by this process's executor, which checked every replay.
+    Recorded,
+    /// Decoded from a kept candidate: a node that does not replay means the
+    /// kept copy is no longer usable.
+    Archived,
+}
+
+/// The projections' borrowed input, shared by live builds and kept candidates.
+struct InspectionView<'a> {
+    inspection_id: &'a str,
+    revision: u64,
+    target_core: &'a ClashCore,
+    graph: &'a StoredConfigSnapshotsGraph,
+    final_id: Idx,
+    step_logs: &'a [StepLog],
+    applied_binding: Option<&'a AppliedConfigBinding>,
+    effective: Option<&'a EffectiveInspection>,
+    origin: GraphOrigin,
+}
+
+impl<'a> InspectionView<'a> {
+    fn candidate(id: &'a str, archive: &'a CandidateArchive) -> Self {
+        Self {
+            inspection_id: id,
+            revision: archive.revision,
+            target_core: &archive.target_core,
+            graph: &archive.graph,
+            final_id: archive.final_node,
+            step_logs: &archive.step_logs,
+            applied_binding: None,
+            effective: None,
+            origin: GraphOrigin::Archived,
+        }
+    }
+
+    fn replayed<T>(&self, result: Result<T, SnapshotBuildError>) -> Result<T, RuntimeError> {
+        match self.origin {
+            GraphOrigin::Recorded => result.map_err(|_| RuntimeError::RuntimeSnapshotChanged),
+            GraphOrigin::Archived => result.map_err(|_| {
+                tracing::debug!("a kept candidate node does not replay");
+                RuntimeError::RuntimeSnapshotChanged
+            }),
+        }
+    }
+
+    /// The node whose config is the built document, with its selected profile.
+    fn final_node(&self) -> (Idx, Option<ProfileId>) {
+        let id = self.final_id;
+        let selected_profile_id = match self.graph.nodes.get(id as usize).map(|node| &node.tag) {
+            Some(
+                OperatorTag::BuiltinStep {
+                    selected_profile_id,
+                    ..
+                }
+                | OperatorTag::BuiltinTransform {
+                    selected_profile_id,
+                    ..
+                },
+            ) => selected_profile_id.clone(),
+            _ => None,
+        };
+        (id, selected_profile_id)
+    }
+
+    /// The built document as JSON, restored from the graph rather than
+    /// re-parsed from `config_text`, so the view keeps the converter's
+    /// semantics instead of acquiring the YAML parser's limits.
+    fn config_json(&self) -> Result<serde_json::Value, SnapshotBuildError> {
+        let (final_node, _) = self.final_node();
+        self.graph.restore(final_node)
+    }
+
     fn max_log_level(&self, tag: &OperatorTag) -> Option<StepLogLevel> {
         let key = tag.node_key();
         self.step_logs
@@ -177,16 +304,10 @@ impl RuntimeInspectionData {
             .max()
     }
 
-    pub fn inspection_summary(
-        &self,
-        inspection_id: &str,
-        revision: &str,
-        target_core: &str,
-        effective: Option<&EffectiveInspection>,
-        bound_revision: Option<ConfigRevisionInfo>,
-    ) -> RuntimeInspection {
-        let mut nodes: Vec<_> = self
-            .graph
+    fn inspection_summary(&self) -> RuntimeInspection {
+        let graph = self.graph;
+        let (final_id, _) = self.final_node();
+        let mut nodes: Vec<_> = graph
             .nodes
             .iter()
             .enumerate()
@@ -205,71 +326,93 @@ impl RuntimeInspectionData {
                 }
             })
             .collect();
-        if let Some(effective) = effective {
+        // The core's view is projected as the final node's last child.
+        if let Some(effective) = self.effective {
             let id = nodes.len() as u32;
-            if let Some(final_node) = nodes.get_mut(effective.parent as usize) {
-                final_node.next.push(id);
+            if let Some(parent) = nodes.get_mut(effective.parent as usize) {
+                parent.next.push(id);
             }
+            let max_log_level = self.max_log_level(&effective.tag);
             nodes.push(RuntimeInspectionNode {
                 id,
+                has_logs: max_log_level.is_some(),
+                max_log_level,
                 tag: effective.tag.clone(),
                 next: Vec::new(),
-                has_logs: false,
-                max_log_level: None,
                 changed_fields: effective.changed_fields.clone(),
             });
         }
         RuntimeInspection {
-            snapshot_id: inspection_id.to_owned(),
-            applied: bound_revision.is_some() && effective.is_some(),
-            effective_pending: bound_revision.is_some() && effective.is_none(),
-            effective_revision: effective
+            snapshot_id: self.inspection_id.to_owned(),
+            applied: false,
+            effective_pending: self.applied_binding.is_some() && self.effective.is_none(),
+            effective_revision: self
+                .effective
+                .as_ref()
                 .map(|effective| effective.revision.clone())
-                .or(bound_revision),
-            revision: revision.to_owned(),
-            target_core: target_core.to_owned(),
-            root_id: self.graph.root_id,
-            final_id: self.final_node,
+                .or_else(|| {
+                    self.applied_binding
+                        .as_ref()
+                        .map(|binding| binding.revision.clone())
+                }),
+            revision: self.revision.to_string(),
+            target_core: self.target_core.to_string(),
+            root_id: graph.root_id,
+            final_id,
             nodes,
         }
     }
 
-    pub fn inspection_content(
+    fn bound_summary(&self, revision: Option<ConfigRevisionInfo>) -> RuntimeInspection {
+        let mut summary = self.inspection_summary();
+        summary.applied = revision.is_some() && self.effective.is_some();
+        summary.effective_pending = revision.is_some() && self.effective.is_none();
+        summary.effective_revision = self
+            .effective
+            .map(|view| view.revision.clone())
+            .or(revision);
+        summary
+    }
+
+    fn inspection_content(
         &self,
-        inspection_id: &str,
-        effective: Option<&EffectiveInspection>,
         snapshot_id: &str,
         node_id: u32,
-    ) -> anyhow::Result<RuntimeInspectionContent> {
-        anyhow::ensure!(
-            inspection_id == snapshot_id,
-            chimera_contracts::runtime_error::RuntimeError::RuntimeSnapshotChanged
-        );
-        let (tag, config, parent) = match effective {
-            Some(effective) if node_id as usize == self.graph.nodes.len() => (
+    ) -> Result<RuntimeInspectionContent, RuntimeError> {
+        if self.inspection_id != snapshot_id {
+            return Err(RuntimeError::RuntimeSnapshotChanged);
+        }
+
+        let graph = self.graph;
+        let (tag, config, parent) = match self.effective {
+            Some(effective) if node_id as usize == graph.nodes.len() => (
                 &effective.tag,
                 effective.config.clone(),
-                Some((effective.parent, self.graph.restore(effective.parent)?)),
+                Some((
+                    effective.parent,
+                    self.replayed(graph.restore(effective.parent))?,
+                )),
             ),
             _ => {
-                let node = self.graph.nodes.get(node_id as usize).ok_or(
-                    chimera_contracts::runtime_error::RuntimeError::RuntimeNodeNotFound { node_id },
-                )?;
-                let (config, parent) = self.graph.restore_with_parent(node_id)?;
+                let node = graph
+                    .nodes
+                    .get(node_id as usize)
+                    .ok_or(RuntimeError::RuntimeNodeNotFound { node_id })?;
+                let (config, parent) = self.replayed(graph.restore_with_parent(node_id))?;
                 (&node.tag, config, parent)
             }
         };
-        // Match ref: restore the selected node only when requested. Redact
-        // both sides before producing YAML and a human-readable diff.
-        let yaml = serde_yaml::to_string(&redact_config(config))?;
+        let yaml = serde_yaml::to_string(&redact_config(config))
+            .map_err(|_| RuntimeError::RuntimeSnapshotChanged)?;
         let key = tag.node_key();
         Ok(RuntimeInspectionContent {
             diff: parent
-                .map(|(parent_id, parent)| -> anyhow::Result<_> {
+                .map(|(parent_id, parent)| -> Result<_, RuntimeError> {
                     Ok(RuntimeInspectionDiff {
                         parent_id,
                         hunks: ConfigSnapshot::new_unchanged(redact_config(parent))
-                            .diff_yaml_to(&yaml)?,
+                            .diff_yaml_to(&yaml)
+                            .map_err(|_| RuntimeError::RuntimeSnapshotChanged)?,
                     })
                 })
                 .transpose()?,
@@ -484,9 +627,23 @@ mod tests {
 }
 
 impl RuntimeSnapshot {
+    fn inspection_view(&self) -> InspectionView<'_> {
+        InspectionView {
+            inspection_id: &self.inspection_id,
+            revision: self.revision.get(),
+            target_core: &self.target_core,
+            graph: &self.inspection.graph,
+            final_id: self.inspection.final_node,
+            step_logs: &self.inspection.step_logs,
+            applied_binding: self.applied_binding.as_ref(),
+            effective: self.effective.as_deref(),
+            origin: GraphOrigin::Recorded,
+        }
+    }
+
     /// Restore the graph's final node, retaining the executor's JSON semantics.
     pub fn config_json(&self) -> anyhow::Result<serde_json::Value> {
-        Ok(self.inspection.graph.restore(self.inspection.final_node)?)
+        Ok(self.inspection_view().config_json()?)
     }
 
     /// Ref stamps the effective view with the successful apply binding.
@@ -536,13 +693,7 @@ impl RuntimeSnapshot {
         &self,
         bound_revision: Option<ConfigRevisionInfo>,
     ) -> RuntimeInspection {
-        self.inspection.inspection_summary(
-            &self.inspection_id,
-            &self.revision.get().to_string(),
-            &self.target_core.to_string(),
-            self.effective.as_deref(),
-            bound_revision,
-        )
+        self.inspection_view().bound_summary(bound_revision)
     }
 
     pub fn inspection_content(
@@ -550,47 +701,12 @@ impl RuntimeSnapshot {
         snapshot_id: &str,
         node_id: u32,
     ) -> anyhow::Result<RuntimeInspectionContent> {
-        self.inspection.inspection_content(
-            &self.inspection_id,
-            self.effective.as_deref(),
-            snapshot_id,
-            node_id,
-        )
+        Ok(self
+            .inspection_view()
+            .inspection_content(snapshot_id, node_id)?)
     }
 }
 
-/// Ref's read-only client inspection workflow, using the existing CoreActor
-/// and lifecycle receipt owner. No desktop state or second snapshot store.
-pub struct RuntimeInspectionReader<'a> {
-    core: &'a dyn CoreLifecyclePort,
-    core_api: Option<&'a CoreClient>,
-    store: Option<Arc<super::runtime::RuntimeSnapshotStore>>,
-}
-
-impl<'a> RuntimeInspectionReader<'a> {
-    pub fn new(
-        core: &'a dyn CoreLifecyclePort,
-        core_api: Option<&'a CoreClient>,
-        store: Option<Arc<super::runtime::RuntimeSnapshotStore>>,
-    ) -> Self {
-        Self {
-            core,
-            core_api,
-            store,
-        }
-    }
-
-    fn promoted(&self) -> Option<Arc<RuntimeSnapshot>> {
-        match &self.store {
-            Some(store) => store.read().promoted,
-            None => self.core.promoted_runtime_snapshot(),
-        }
-    }
-}
-
-/// Ref-first effective-config evidence: two actor-serialized reads must
-/// describe the same endpoint generation, running instance and applied
-/// revision. A host that changes away and back cannot reuse an old answer.
 fn actor_effective_config_matches_receipt(
     receipt: &crate::client::runtime::RuntimeApplyReceipt,
     before: &crate::actor_v2::router::CoreStatusProjection,
@@ -615,7 +731,7 @@ fn actor_effective_config_matches_receipt(
         && effective.revision == receipt.applied_revision
 }
 
-impl RuntimeInspectionReader<'_> {
+impl super::ChimeraClient {
     /// The ref CoreActor owns effective-config reads on production clients.
     /// The legacy port is needed only by injected unit-test clients; those
     /// have no CoreActor and must never fabricate a separate routing owner.
@@ -623,8 +739,8 @@ impl RuntimeInspectionReader<'_> {
         &self,
         receipt: &crate::client::runtime::RuntimeApplyReceipt,
     ) -> anyhow::Result<Option<CoreEffectiveConfig>> {
-        let Some(core) = self.core_api else {
-            return self.core.active_effective_config().await;
+        let Some(core) = self.core_api().as_ref() else {
+            return self.core().active_effective_config().await;
         };
         let before = core.refresh_status().await?;
         if !matches!(
@@ -645,7 +761,8 @@ impl RuntimeInspectionReader<'_> {
     }
 
     pub async fn runtime_exists(&self) -> Vec<String> {
-        self.promoted()
+        self.promoted_runtime()
+            .await
             .map(|snapshot| snapshot.exists_keys.clone())
             .unwrap_or_default()
     }
@@ -656,7 +773,7 @@ impl RuntimeInspectionReader<'_> {
         &self,
         snapshot: &RuntimeSnapshot,
     ) -> (RuntimeSnapshot, Option<ConfigRevisionInfo>) {
-        let active = self.core.active_runtime_receipt().await.ok().flatten();
+        let active = self.core().active_runtime_receipt().await.ok().flatten();
         let Some(receipt) = active.filter(|receipt| {
             receipt.revision == snapshot.revision
                 && receipt.target_core == snapshot.target_core
@@ -672,11 +789,11 @@ impl RuntimeInspectionReader<'_> {
         };
         let mut bound = snapshot.without_effective_config();
         bound.applied_binding = Some(binding.clone());
-        let store = self.store.as_deref();
+        let store = self.inner.reconciler.snapshot_store();
         let effective = self.active_effective_inspection_config(&receipt).await;
         // Even a failed effective query may race another successful apply.
         // Recheck the original receipt before exposing Pending or Ready.
-        let latest = self.core.active_runtime_receipt().await.ok().flatten();
+        let latest = self.core().active_runtime_receipt().await.ok().flatten();
         if !latest
             .as_ref()
             .is_some_and(|active| Arc::ptr_eq(active, &receipt))
@@ -724,22 +841,26 @@ impl RuntimeInspectionReader<'_> {
     }
 
     pub async fn inspect_runtime(&self) -> Option<RuntimeInspection> {
-        let snapshot = self.promoted()?;
-        let (view, binding) = self.recover_effective_snapshot(&snapshot).await;
-        Some(view.inspection_summary(binding))
+        let snapshot = self.promoted_runtime().await?;
+        Some(self.inspect_snapshot(&snapshot).await)
+    }
+
+    async fn inspect_snapshot(&self, snapshot: &RuntimeSnapshot) -> RuntimeInspection {
+        let (view, binding) = self.recover_effective_snapshot(snapshot).await;
+        view.inspection_summary(binding)
     }
 
     /// Ref's applied view is the active, successfully inspected build,
     /// not the historical receipt retained only for recovery.
     pub async fn inspect_applied_runtime(&self) -> Option<RuntimeInspection> {
-        if let Some(store) = self.store.as_deref() {
+        if let Some(store) = self.inner.reconciler.snapshot_store() {
             // Observe first so a same-instance reconnection can refresh the
             // binding before an effective inspection is attempted.
-            let receipt = self.core.active_runtime_receipt().await.ok().flatten()?;
+            let receipt = self.core().active_runtime_receipt().await.ok().flatten()?;
             let snapshot = receipt.artifact.as_ref()?;
             let (view, binding) = self.recover_effective_snapshot(snapshot).await;
             let binding = binding?;
-            let current = self.core.active_runtime_receipt().await.ok().flatten()?;
+            let current = self.core().active_runtime_receipt().await.ok().flatten()?;
             let published = store.effective_inspection(&current)?;
             if view.effective.is_none() || published.inspection_id != view.inspection_id {
                 return None;
@@ -747,10 +868,9 @@ impl RuntimeInspectionReader<'_> {
             return Some(published.inspection_summary(Some(binding)));
         }
         // Injected legacy ports do not own the shared snapshot store.
-        let receipt = self.core.last_confirmed_runtime_receipt()?;
+        let receipt = self.core().last_confirmed_runtime_receipt()?;
         let snapshot = receipt.artifact.as_ref()?;
-        let (view, binding) = self.recover_effective_snapshot(snapshot).await;
-        Some(view.inspection_summary(binding))
+        Some(self.inspect_snapshot(snapshot).await)
     }
 
     pub async fn inspect_runtime_node(
@@ -758,13 +878,13 @@ impl RuntimeInspectionReader<'_> {
         snapshot_id: &str,
         node_id: u32,
     ) -> anyhow::Result<RuntimeInspectionContent> {
-        if let Some(store) = self.store.as_deref() {
+        if let Some(store) = self.inner.reconciler.snapshot_store() {
             // Raw promoted nodes need no Core request. Effective nodes are
             // selected from the published view, never rebuilt from a reply.
             let snapshot = match store.inspection_snapshot(snapshot_id, None) {
                 Some(snapshot) => Some(snapshot),
                 None => {
-                    let active = self.core.active_runtime_receipt().await.ok().flatten();
+                    let active = self.core().active_runtime_receipt().await.ok().flatten();
                     store.inspection_snapshot(snapshot_id, active.as_ref())
                 }
             }
@@ -776,8 +896,8 @@ impl RuntimeInspectionReader<'_> {
             .await?;
         }
         let snapshots = [
-            self.core.promoted_runtime_snapshot(),
-            self.core
+            self.core().promoted_runtime_snapshot(),
+            self.core()
                 .last_confirmed_runtime_receipt()
                 .and_then(|receipt| receipt.artifact.clone()),
         ];
@@ -1202,24 +1322,18 @@ mod reader_tests {
 }
 
 impl super::ChimeraClient {
-    fn inspection_reader(&self) -> RuntimeInspectionReader<'_> {
-        RuntimeInspectionReader::new(
-            self.core().as_ref(),
-            self.core_api().as_ref(),
-            self.inner.reconciler.snapshot_store(),
-        )
-    }
-
-    pub async fn promoted_runtime(&self) -> Option<std::sync::Arc<RuntimeSnapshot>> {
-        self.inspection_reader().promoted()
+    pub async fn promoted_runtime(&self) -> Option<Arc<RuntimeSnapshot>> {
+        if self.inner.reconciler.snapshot_store().is_some() {
+            return self.inner.reconciler.runtime().promoted;
+        }
+        self.core().promoted_runtime_snapshot()
     }
 
     pub async fn runtime_config(&self) -> anyhow::Result<Option<serde_json::Value>> {
-        self.promoted_runtime()
-            .await
-            .as_ref()
-            .map(|state| state.config_json())
-            .transpose()
+        let Some(state) = self.promoted_runtime().await else {
+            return Ok(None);
+        };
+        Ok(Some(state.config_json()?))
     }
 
     pub async fn runtime_yaml(&self) -> anyhow::Result<String> {
@@ -1232,36 +1346,6 @@ impl super::ChimeraClient {
         Ok(state.runtime_yaml().to_owned())
     }
 
-    pub async fn inspect_runtime(&self) -> Option<RuntimeInspection> {
-        self.inspection_reader().inspect_runtime().await
-    }
-
-    pub async fn inspect_applied_runtime(&self) -> Option<RuntimeInspection> {
-        self.inspection_reader().inspect_applied_runtime().await
-    }
-
-    pub async fn inspect_runtime_node(
-        &self,
-        snapshot_id: &str,
-        node_id: u32,
-    ) -> anyhow::Result<RuntimeInspectionContent> {
-        self.inspection_reader()
-            .inspect_runtime_node(snapshot_id, node_id)
-            .await
-    }
-}
-
-impl RuntimeInspectionData {
-    fn candidate(archive: CandidateArchive) -> Self {
-        Self {
-            graph: archive.graph,
-            final_node: archive.final_node,
-            step_logs: archive.step_logs,
-        }
-    }
-}
-
-impl super::ChimeraClient {
     fn candidate_store(
         &self,
     ) -> Result<&Arc<super::candidate_inspection::CandidateStore>, RuntimeError> {
@@ -1278,25 +1362,20 @@ impl super::ChimeraClient {
     ) -> Result<CandidateInspection, RuntimeError> {
         let key = id.to_string();
         self.candidate_store()?
-            .inspect(id, move |mut archive, stage| {
-                let revision = archive.revision.to_string();
-                let target_core = archive.target_core.to_string();
-                let halted = archive.halted.take();
+            .inspect(id, move |archive, stage| {
                 Ok(CandidateInspection {
-                    inspection: RuntimeInspectionData::candidate(archive).inspection_summary(
-                        &key,
-                        &revision,
-                        &target_core,
-                        None,
-                        None,
-                    ),
-                    halted,
+                    inspection: InspectionView::candidate(&key, &archive).inspection_summary(),
+                    halted: archive.halted.clone(),
                     stage,
                 })
             })
             .await
     }
 
+    /// One node of a kept candidate; only that node and its parent replay.
+    ///
+    /// # Errors
+    /// The stale-snapshot or missing-node error when it is unavailable.
     pub async fn inspect_candidate_node(
         &self,
         id: &CandidateSnapshotId,
@@ -1305,12 +1384,7 @@ impl super::ChimeraClient {
         let key = id.to_string();
         self.candidate_store()?
             .inspect(id, move |archive, _| {
-                if node_id as usize >= archive.graph.nodes.len() {
-                    return Err(RuntimeError::RuntimeNodeNotFound { node_id });
-                }
-                RuntimeInspectionData::candidate(archive)
-                    .inspection_content(&key, None, &key, node_id)
-                    .map_err(|_| RuntimeError::RuntimeSnapshotChanged)
+                InspectionView::candidate(&key, &archive).inspection_content(&key, node_id)
             })
             .await
     }
