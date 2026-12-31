@@ -6,13 +6,7 @@ use super::{
 };
 use crate::{
     actor_v2::service_status::ServiceHostStatus,
-    client::{
-        app_lifecycle::CompletedLifecycleOperation,
-        core_lifecycle::{
-            command::{ApplicationPatchResult, Command},
-            ports::PreparedCoreBinary,
-        },
-    },
+    client::core_lifecycle::command::{ApplicationPatchResult, Command},
 };
 use std::sync::Arc;
 
@@ -24,7 +18,11 @@ type ProxyHandle = ();
 #[async_trait::async_trait]
 pub trait RuntimeReconciler: Send + Sync {
     fn handoff(&self) -> Arc<tokio::sync::RwLock<()>>;
-    async fn startup_reconcile(&self) -> anyhow::Result<CompletedLifecycleOperation>;
+    async fn call_as(
+        &self,
+        id: chimera_core_manager::OperationId,
+        command: super::Command,
+    ) -> anyhow::Result<super::Output>;
     fn status(&self) -> CoreLifecycleStatus;
     fn snapshot_store(&self) -> Option<Arc<crate::client::runtime::RuntimeSnapshotStore>> {
         None
@@ -46,27 +44,10 @@ pub trait RuntimeReconciler: Send + Sync {
     fn service_status(&self) -> ServiceHostStatus;
     fn observe_service_status(&self, info: chimera_ipc::types::StatusInfo<'static>);
     fn observe_service_probe_failure(&self);
-    async fn start_core(&self) -> anyhow::Result<()>;
-    async fn stop_core(&self) -> anyhow::Result<()>;
-    async fn shutdown(&self) -> anyhow::Result<()>;
-    async fn script_storage_committed(&self, revision: u64) -> anyhow::Result<()>;
-    async fn script_storage_settled(&self, revision: u64) -> Option<ReconcilerStatus> {
-        let status = self.subscribe_reconciler()?;
-        Some(super::status::script_storage_settled(status, revision).await)
-    }
-    async fn reconcile(&self) -> anyhow::Result<()>;
-    async fn interrupt_connections(
-        &self,
-    ) -> anyhow::Result<Option<chimera_contracts::runtime::Degradation>>;
     async fn patch_application_config(
         &self,
         patch: chimera_config::application::ChimeraAppConfigPatch,
     ) -> anyhow::Result<ApplicationPatchResult>;
-    async fn replace_core_binary(&self, artifact: PreparedCoreBinary) -> anyhow::Result<()>;
-    async fn unit(
-        &self,
-        operation: crate::client::core_lifecycle::ServiceOperation,
-    ) -> anyhow::Result<()>;
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     async fn disable_stale_system_proxy(
         &self,
@@ -89,10 +70,59 @@ impl<W: Send + 'static> RuntimeReconciler for ActorClient<W, ProxyHandle> {
     fn handoff(&self) -> Arc<tokio::sync::RwLock<()>> {
         self.handoff.clone()
     }
-    async fn startup_reconcile(&self) -> anyhow::Result<CompletedLifecycleOperation> {
-        self.startup_reconcile_with_timeout(None).await
+    async fn call_as(
+        &self,
+        id: chimera_core_manager::OperationId,
+        command: super::Command,
+    ) -> anyhow::Result<super::Output> {
+        use super::{Command, Output};
+        use crate::client::core_lifecycle::{ServiceOperation, command::Command as Lower};
+        match command {
+            Command::Startup => {
+                return Ok(Output::Startup(Box::new(self.startup_as(id, None).await?)));
+            }
+            Command::Start => {
+                self.execute_core_intent(id, super::plan::RunIntent::Running)
+                    .await?
+            }
+            Command::StopCore => {
+                self.execute_core_intent(id, super::plan::RunIntent::Stopped)
+                    .await?
+            }
+            Command::Retry => {
+                if self.startup_recovery_needed() {
+                    self.recover_startup_as(id).await?
+                } else {
+                    self.call_as(id, Lower::Reconcile).await?
+                }
+            }
+            Command::Shutdown => self.call_as(id, Lower::Shutdown).await?,
+            Command::ScriptStorageCommitted(revision) => {
+                self.call_as(id, Lower::ScriptStorageCommitted { revision })
+                    .await?
+            }
+            Command::InterruptConnections => {
+                return Ok(Output::Interruption(self.interrupt_as(id).await?));
+            }
+            Command::ReplaceCoreBinary(artifact) => {
+                self.call_as(id, Lower::replace_core_binary(artifact, self.handoff())?)
+                    .await?
+            }
+            Command::InstallService => self.service_as(id, ServiceOperation::Install).await?,
+            Command::StartService(timeout) => {
+                self.service_as(id, ServiceOperation::Start(timeout))
+                    .await?
+            }
+            Command::StopService => self.service_as(id, ServiceOperation::Stop).await?,
+            Command::RestartService(timeout) => {
+                self.service_as(id, ServiceOperation::Restart(timeout))
+                    .await?
+            }
+            Command::UpdateService => self.service_as(id, ServiceOperation::Update).await?,
+            Command::UninstallService => self.service_as(id, ServiceOperation::Uninstall).await?,
+        }
+        Ok(Output::Unit)
     }
-
     fn status(&self) -> CoreLifecycleStatus {
         ActorClient::status(self)
     }
@@ -144,56 +174,11 @@ impl<W: Send + 'static> RuntimeReconciler for ActorClient<W, ProxyHandle> {
         ActorClient::observe_service_probe_failure(self)
     }
 
-    async fn start_core(&self) -> anyhow::Result<()> {
-        self.execute_core_intent(super::plan::RunIntent::Running)
-            .await
-    }
-
-    async fn stop_core(&self) -> anyhow::Result<()> {
-        self.execute_core_intent(super::plan::RunIntent::Stopped)
-            .await
-    }
-
-    async fn shutdown(&self) -> anyhow::Result<()> {
-        self.execute(Command::Shutdown).await
-    }
-
-    async fn script_storage_committed(&self, revision: u64) -> anyhow::Result<()> {
-        tracing::debug!(revision, "script storage committed");
-        self.execute(Command::ScriptStorageCommitted { revision })
-            .await
-    }
-
-    async fn reconcile(&self) -> anyhow::Result<()> {
-        if self.startup_recovery_needed() {
-            return self.recover_startup().await;
-        }
-        self.execute(Command::Reconcile).await
-    }
-
-    async fn interrupt_connections(
-        &self,
-    ) -> anyhow::Result<Option<chimera_contracts::runtime::Degradation>> {
-        ActorClient::interrupt_connections(self).await
-    }
-
     async fn patch_application_config(
         &self,
         patch: chimera_config::application::ChimeraAppConfigPatch,
     ) -> anyhow::Result<ApplicationPatchResult> {
         ActorClient::patch_application_config(self, patch).await
-    }
-
-    async fn replace_core_binary(&self, artifact: PreparedCoreBinary) -> anyhow::Result<()> {
-        self.execute(Command::replace_core_binary(artifact, self.handoff())?)
-            .await
-    }
-
-    async fn unit(
-        &self,
-        operation: crate::client::core_lifecycle::ServiceOperation,
-    ) -> anyhow::Result<()> {
-        self.execute_service_command(operation).await
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

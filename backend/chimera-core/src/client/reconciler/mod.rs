@@ -88,12 +88,12 @@ pub mod legacy_check;
 use crate::actor_v2::{
     CoreClient, facade::CoreFacade, router::CoreStatusProjection, service_actor::ServiceClient,
 };
-use crate::client::core_lifecycle::ServiceOperation;
+use chimera_core_manager::OperationId;
 use chimera_runtime_values::core_status::ServiceHostStatus;
 use std::sync::Arc;
 use tokio::sync::watch;
 
-enum Command {
+pub enum Command {
     Startup,
     Start,
     Retry,
@@ -110,7 +110,7 @@ enum Command {
     ScriptStorageCommitted(u64),
 }
 
-enum Output {
+pub enum Output {
     Unit,
     Startup(Box<super::app_lifecycle::CompletedLifecycleOperation>),
     Interruption(Option<chimera_contracts::runtime::Degradation>),
@@ -280,11 +280,15 @@ impl RuntimeReconcilerClient {
     }
 
     pub async fn startup_reconcile(&self) -> startup_policy::StartupReport {
-        super::app_lifecycle::startup_report(match self.call(Command::Startup).await {
-            Ok(Output::Startup(completed)) => Ok(*completed),
-            Ok(_) => unreachable!(),
-            Err(error) => Err(error),
-        })
+        let operation_id = OperationId::generate();
+        super::app_lifecycle::startup_report(
+            operation_id,
+            match self.call_as(operation_id, Command::Startup).await {
+                Ok(Output::Startup(completed)) => Ok(*completed),
+                Ok(_) => unreachable!(),
+                Err(error) => Err(error),
+            },
+        )
     }
 
     pub(super) async fn script_storage_committed(&self, revision: u64) -> anyhow::Result<()> {
@@ -326,7 +330,7 @@ impl RuntimeReconcilerClient {
     }
 
     pub async fn retry_runtime(&self) -> anyhow::Result<()> {
-        self.unit(Command::Retry).await
+        self.call(Command::Retry).await.map(|_| ())
     }
 
     pub(super) async fn interrupt_connections(
@@ -378,6 +382,10 @@ impl RuntimeReconcilerClient {
     }
 
     async fn call(&self, command: Command) -> anyhow::Result<Output> {
+        self.call_as(OperationId::generate(), command).await
+    }
+
+    async fn call_as(&self, id: OperationId, command: Command) -> anyhow::Result<Output> {
         let owner = match self.commands() {
             Ok(owner) => owner,
             Err(error) => {
@@ -385,31 +393,7 @@ impl RuntimeReconcilerClient {
                 return Err(error);
             }
         };
-        match command {
-            Command::Startup => {
-                return Ok(Output::Startup(Box::new(owner.startup_reconcile().await?)));
-            }
-            Command::Start => owner.start_core().await?,
-            Command::StopCore => owner.stop_core().await?,
-            Command::Retry => owner.reconcile().await?,
-            Command::Shutdown => owner.shutdown().await?,
-            Command::ScriptStorageCommitted(revision) => {
-                owner.script_storage_committed(revision).await?
-            }
-            Command::InterruptConnections => {
-                return Ok(Output::Interruption(owner.interrupt_connections().await?));
-            }
-            Command::ReplaceCoreBinary(artifact) => owner.replace_core_binary(artifact).await?,
-            Command::InstallService => owner.unit(ServiceOperation::Install).await?,
-            Command::StartService(timeout) => owner.unit(ServiceOperation::Start(timeout)).await?,
-            Command::StopService => owner.unit(ServiceOperation::Stop).await?,
-            Command::RestartService(timeout) => {
-                owner.unit(ServiceOperation::Restart(timeout)).await?
-            }
-            Command::UpdateService => owner.unit(ServiceOperation::Update).await?,
-            Command::UninstallService => owner.unit(ServiceOperation::Uninstall).await?,
-        }
-        Ok(Output::Unit)
+        owner.call_as(id, command).await
     }
 }
 pub use plan::Conclusion;

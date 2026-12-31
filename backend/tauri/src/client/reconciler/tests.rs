@@ -4894,6 +4894,20 @@ async fn shutdown_is_idempotent_and_blocks_follow_up_mutations() {
     );
 }
 
+async fn shared_unit(
+    owner: &Arc<dyn chimera_core::client::reconciler::facade::RuntimeReconciler>,
+    command: chimera_core::client::reconciler::Command,
+) -> anyhow::Result<()> {
+    let output = owner
+        .call_as(chimera_core_manager::OperationId::generate(), command)
+        .await?;
+    assert!(matches!(
+        output,
+        chimera_core::client::reconciler::Output::Unit
+    ));
+    Ok(())
+}
+
 #[tokio::test]
 async fn shared_reconciler_handle_uses_the_original_shutdown_owner() {
     let events = Arc::new(Mutex::new(Vec::new()));
@@ -4917,11 +4931,17 @@ async fn shared_reconciler_handle_uses_the_original_shutdown_owner() {
     let original_watch = client.subscribe_reconciler().unwrap();
     let shared_watch = shared.subscribe_reconciler().unwrap();
     assert!(original_watch.same_channel(&shared_watch));
-    shared.shutdown().await.unwrap();
+    shared_unit(&shared, chimera_core::client::reconciler::Command::Shutdown)
+        .await
+        .unwrap();
     assert!(client.status().shutting_down);
     assert!(shared.status().shutting_down);
     client.shutdown().await.unwrap();
-    assert!(shared.start_core().await.is_err());
+    assert!(
+        shared_unit(&shared, chimera_core::client::reconciler::Command::Start)
+            .await
+            .is_err()
+    );
     assert_eq!(
         events.lock().unwrap().as_slice(),
         ["stop-start", "stop-end"]
@@ -5909,7 +5929,12 @@ async fn stop_core_intent_persists_across_restarts_and_resumes_only_on_explicit_
             usize::from(boot != 2)
         );
         if boot == 1 {
-            client.shared_handle().stop_core().await.unwrap();
+            shared_unit(
+                &client.shared_handle(),
+                chimera_core::client::reconciler::Command::StopCore,
+            )
+            .await
+            .unwrap();
             assert!(matches!(
                 core.local_status.lock().unwrap().0,
                 CoreState::Stopped(_)
@@ -5935,7 +5960,12 @@ async fn stop_core_intent_persists_across_restarts_and_resumes_only_on_explicit_
             let target =
                 startup_target_for(application.clone(), clash, core.clone(), service).await;
             *core.local_receipt.lock().unwrap() = Some(startup_test_receipt(Some(target)));
-            client.shared_handle().start_core().await.unwrap();
+            shared_unit(
+                &client.shared_handle(),
+                chimera_core::client::reconciler::Command::Start,
+            )
+            .await
+            .unwrap();
             assert_eq!(core.reconciles.load(AtomicOrdering::SeqCst), 1);
             assert!(matches!(
                 client.reconciler_status().conclusion,
@@ -5973,7 +6003,12 @@ async fn stop_returning_ok_without_stopped_proof_remains_waiting() {
         matches!(status.conclusion, Conclusion::Waiting { .. }),
         "a successful stop call is not evidence that Core actually stopped"
     );
-    let error = client.shared_handle().stop_core().await.unwrap_err();
+    let error = shared_unit(
+        &client.shared_handle(),
+        chimera_core::client::reconciler::Command::StopCore,
+    )
+    .await
+    .unwrap_err();
     assert!(
         error
             .to_string()

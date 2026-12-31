@@ -322,19 +322,26 @@ impl chimera_updater::CoreUpdateInstaller for CoreInstaller {
     async fn install(&self, artifact: chimera_updater::PreparedCoreBinary) -> anyhow::Result<()> {
         let result = self
             .runtime
-            .replace_core_binary(core_lifecycle::ports::PreparedCoreBinary {
-                target: artifact.target,
-                source: artifact.source.clone(),
-                destination: Default::default(),
-                staging: artifact.staging.clone(),
-                progress: artifact.progress.clone(),
-                managed: Some(Box::new(core_lifecycle::ports::ManagedInstall {
-                    candidate: artifact,
-                    installer: self.installer.clone(),
-                    versions: self.versions.clone(),
-                })),
-            })
-            .await;
+            .call_as(
+                chimera_core_manager::OperationId::generate(),
+                reconciler::Command::ReplaceCoreBinary(core_lifecycle::ports::PreparedCoreBinary {
+                    target: artifact.target,
+                    source: artifact.source.clone(),
+                    destination: Default::default(),
+                    staging: artifact.staging.clone(),
+                    progress: artifact.progress.clone(),
+                    managed: Some(Box::new(core_lifecycle::ports::ManagedInstall {
+                        candidate: artifact,
+                        installer: self.installer.clone(),
+                        versions: self.versions.clone(),
+                    })),
+                }),
+            )
+            .await
+            .map(|output| match output {
+                reconciler::Output::Unit => (),
+                _ => unreachable!(),
+            });
         self.updates.recheck_core();
         result
     }

@@ -1651,10 +1651,41 @@ impl chimera_core::client::reconciler::facade::RuntimeReconciler for RuntimeReco
             ClientInner::Direct { handoff, .. } => handoff.clone(),
         }
     }
-    async fn startup_reconcile(&self) -> anyhow::Result<CompletedLifecycleOperation> {
-        RuntimeReconcilerClient::startup_reconcile(self).await
+    async fn call_as(
+        &self,
+        _id: chimera_core_manager::OperationId,
+        command: chimera_core::client::reconciler::Command,
+    ) -> anyhow::Result<chimera_core::client::reconciler::Output> {
+        use chimera_core::client::{
+            core_lifecycle::ServiceOperation,
+            reconciler::{Command, Output},
+        };
+        match command {
+            Command::Startup => {
+                return Ok(Output::Startup(Box::new(self.startup_reconcile().await?)));
+            }
+            Command::Start => self.start_core().await?,
+            Command::StopCore => self.stop_core().await?,
+            Command::Retry => self.reconcile().await?,
+            Command::Shutdown => self.shutdown().await?,
+            Command::ScriptStorageCommitted(revision) => {
+                self.execute(chimera_core::client::core_lifecycle::command::Command::ScriptStorageCommitted{revision}).await?
+            }
+            Command::InterruptConnections => {
+                return Ok(Output::Interruption({let (reply,settled)=tokio::sync::oneshot::channel();self.execute(chimera_core::client::core_lifecycle::command::Command::InterruptConnections{reply}).await?;settled.await?}));
+            }
+            Command::ReplaceCoreBinary(artifact) => self.replace_core_binary(artifact).await?,
+            Command::InstallService => self.execute_service_command(ServiceOperation::Install).await?,
+            Command::StartService(timeout) => self.execute_service_command(ServiceOperation::Start(timeout)).await?,
+            Command::StopService => self.execute_service_command(ServiceOperation::Stop).await?,
+            Command::RestartService(timeout) => {
+                self.execute_service_command(ServiceOperation::Restart(timeout)).await?
+            }
+            Command::UpdateService => self.execute_service_command(ServiceOperation::Update).await?,
+            Command::UninstallService => self.execute_service_command(ServiceOperation::Uninstall).await?,
+        }
+        Ok(Output::Unit)
     }
-
     fn status(&self) -> CoreLifecycleStatus {
         RuntimeReconcilerClient::status(self)
     }
@@ -1707,55 +1738,11 @@ impl chimera_core::client::reconciler::facade::RuntimeReconciler for RuntimeReco
         RuntimeReconcilerClient::observe_service_probe_failure(self)
     }
 
-    async fn start_core(&self) -> anyhow::Result<()> {
-        RuntimeReconcilerClient::start_core(self).await
-    }
-
-    async fn stop_core(&self) -> anyhow::Result<()> {
-        RuntimeReconcilerClient::stop_core(self).await
-    }
-
-    async fn shutdown(&self) -> anyhow::Result<()> {
-        RuntimeReconcilerClient::shutdown(self).await
-    }
-
-    async fn script_storage_committed(&self, revision: u64) -> anyhow::Result<()> {
-        tracing::debug!(revision, "script storage committed");
-        self.execute(Command::ScriptStorageCommitted { revision })
-            .await
-    }
-
-    async fn reconcile(&self) -> anyhow::Result<()> {
-        RuntimeReconcilerClient::reconcile(self).await
-    }
-
-    async fn interrupt_connections(
-        &self,
-    ) -> anyhow::Result<Option<chimera_contracts::runtime::Degradation>> {
-        let (reply, settled) = tokio::sync::oneshot::channel();
-        self.execute(Command::InterruptConnections { reply })
-            .await?;
-        settled
-            .await
-            .map_err(|_| anyhow::anyhow!("connection interruption result was not delivered"))
-    }
-
     async fn patch_application_config(
         &self,
         patch: chimera_config::application::ChimeraAppConfigPatch,
     ) -> anyhow::Result<workflow::ApplicationPatchResult> {
         RuntimeReconcilerClient::patch_application_config(self, patch).await
-    }
-
-    async fn replace_core_binary(&self, artifact: PreparedCoreBinary) -> anyhow::Result<()> {
-        RuntimeReconcilerClient::replace_core_binary(self, artifact).await
-    }
-
-    async fn unit(
-        &self,
-        operation: chimera_core::client::core_lifecycle::ServiceOperation,
-    ) -> anyhow::Result<()> {
-        self.execute_service_command(operation).await
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

@@ -337,7 +337,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
     }
 
     pub async fn execute(&self, command: Command<P>) -> anyhow::Result<()> {
-        self.execute_with_timeout(command, CALL_WAIT).await
+        self.call_as(Self::operation_id(&command), command).await
     }
     pub async fn install_candidate_gate(
         &self,
@@ -365,28 +365,32 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         command: Command<P>,
         timeout: Duration,
     ) -> anyhow::Result<()> {
-        let id = match &command {
+        self.call_with_timeout(Self::operation_id(&command), command, Some(timeout))
+            .await
+    }
+
+    fn operation_id(command: &Command<P>) -> chimera_core_manager::OperationId {
+        match command {
             Command::StartupReconcile { operation_id, .. }
             | Command::RecoverStartup { operation_id, .. }
             | Command::RetryStartup { operation_id, .. }
             | Command::FollowService { operation_id, .. } => *operation_id,
             _ => chimera_core_manager::OperationId::generate(),
-        };
-        self.call_as(id, command, timeout).await
+        }
     }
 
     // The compatibility mailbox replies once the operation finishes. An
     // explicit RPC also needs the observed outcome for that very operation.
     pub(super) async fn execute_core_intent(
         &self,
+        id: chimera_core_manager::OperationId,
         intent: super::plan::RunIntent,
     ) -> anyhow::Result<()> {
         let (command, expected) = match intent {
             super::plan::RunIntent::Running => (Command::StartCore, "Converged"),
             super::plan::RunIntent::Stopped => (Command::StopCore, "Inactive"),
         };
-        let id = chimera_core_manager::OperationId::generate();
-        self.call_as(id, command, CALL_WAIT).await?;
+        self.call_as(id, command).await?;
         let status = self.reconciler_status();
         let Some(record) = status.recent.iter().find(|round| round.operation_id == id) else {
             anyhow::bail!("core lifecycle operation {id} has no terminal observation")
@@ -401,12 +405,28 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         Ok(())
     }
 
-    async fn call_as(
+    pub(super) async fn call_as(
         &self,
         id: chimera_core_manager::OperationId,
         command: Command<P>,
-        timeout: Duration,
     ) -> anyhow::Result<()> {
+        self.call_with_timeout(id, command, None).await
+    }
+    async fn call_with_timeout(
+        &self,
+        id: chimera_core_manager::OperationId,
+        command: Command<P>,
+        timeout: Option<Duration>,
+    ) -> anyhow::Result<()> {
+        self.request(id, command, timeout).await?
+    }
+
+    async fn request(
+        &self,
+        id: chimera_core_manager::OperationId,
+        command: Command<P>,
+        timeout: Option<Duration>,
+    ) -> anyhow::Result<anyhow::Result<()>> {
         let Self { actor_ref, .. } = self;
         match actor_ref
             .call(
@@ -420,20 +440,30 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
                         deferred_retry: None,
                     })
                 },
-                Some(timeout),
+                timeout,
             )
             .await
         {
-            Ok(CallResult::Success(result)) => result,
+            Ok(CallResult::Success(result)) => Ok(result),
             Ok(CallResult::Timeout) => anyhow::bail!(
                 "core lifecycle operation {id} timed out; it may still be queued or running; inspect get_core_lifecycle_status before retrying"
             ),
-            Ok(CallResult::SenderError) => {
-                anyhow::bail!(
-                    "core lifecycle actor reply dropped for operation {id}; outcome is unknown"
-                )
+            Err(ractor::MessagingErr::SendErr(Message::Request(Request { command, .. }))) => {
+                let error = chimera_contracts::runtime_error::RuntimeError::ShuttingDown;
+                if let Command::ReplaceCoreBinary(artifact, _) = command {
+                    super::worker::finish_binary_progress(
+                        artifact.progress.as_ref(),
+                        Some(&error.to_string()),
+                    );
+                }
+                Err(error.into())
             }
-            Err(error) => Err(error.into()),
+            _ => Err(
+                chimera_contracts::runtime_error::RuntimeError::OwnerUnresponsive {
+                    operation_id: id.to_string(),
+                }
+                .into(),
+            ),
         }
     }
 
@@ -459,38 +489,32 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         &self,
         timeout: Option<Duration>,
     ) -> anyhow::Result<CompletedLifecycleOperation> {
-        let Self {
-            actor_ref, service, ..
-        } = self;
+        self.startup_as(chimera_core_manager::OperationId::generate(), timeout)
+            .await
+    }
 
+    pub(super) async fn startup_as(
+        &self,
+        id: chimera_core_manager::OperationId,
+        timeout: Option<Duration>,
+    ) -> anyhow::Result<CompletedLifecycleOperation> {
         if let Some(report) = self.cached_startup_report().await? {
             return Ok(completed_from_startup_report(report));
         }
-        let id = chimera_core_manager::OperationId::generate();
         let operation_id = id;
-        let transition = match service.begin_transition().await {
+        let transition = match self.service.begin_transition().await {
             Ok(transition) => transition,
             Err(error) => {
                 let reason = format!("could not acquire the Service transition lease: {error:#}");
-                let cache_id = chimera_core_manager::OperationId::generate();
-                let _ = actor_ref
-                    .call(
-                        |reply| {
-                            Message::Request(Request {
-                                command: Command::CacheStartupUnsettled {
-                                    operation_id,
-                                    reason,
-                                },
-                                response: Response {
-                                    id: cache_id,
-                                    reply: Some(reply),
-                                },
-                                deferred_retry: None,
-                            })
-                        },
-                        timeout,
-                    )
-                    .await?;
+                self.call_with_timeout(
+                    chimera_core_manager::OperationId::generate(),
+                    Command::CacheStartupUnsettled {
+                        operation_id,
+                        reason,
+                    },
+                    timeout,
+                )
+                .await?;
                 return self
                     .cached_startup_report()
                     .await?
@@ -501,34 +525,16 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         if let Some(report) = self.cached_startup_report().await? {
             return Ok(completed_from_startup_report(report));
         }
-        let result = match actor_ref
-            .call(
-                |reply| {
-                    Message::Request(Request {
-                        command: Command::StartupReconcile {
-                            operation_id,
-                            transition,
-                        },
-                        response: Response {
-                            id,
-                            reply: Some(reply),
-                        },
-                        deferred_retry: None,
-                    })
+        let result = self
+            .request(
+                id,
+                Command::StartupReconcile {
+                    operation_id,
+                    transition,
                 },
                 timeout,
             )
-            .await
-        {
-            Ok(CallResult::Success(result)) => result,
-            Ok(CallResult::Timeout) => anyhow::bail!(
-                "startup core lifecycle operation {id} timed out; it may still be queued or running"
-            ),
-            Ok(CallResult::SenderError) => anyhow::bail!(
-                "startup core lifecycle actor reply dropped for operation {id}; outcome is unknown"
-            ),
-            Err(error) => Err(error.into()),
-        };
+            .await?;
         let report = match self.cached_startup_report().await? {
             Some(report) => report,
             None => {
@@ -537,25 +543,15 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
                     .err()
                     .map(ToString::to_string)
                     .unwrap_or_else(|| "startup lifecycle completed without a report".into());
-                let cache_id = chimera_core_manager::OperationId::generate();
-                let _ = actor_ref
-                    .call(
-                        |reply| {
-                            Message::Request(Request {
-                                command: Command::CacheStartupUnsettled {
-                                    operation_id,
-                                    reason,
-                                },
-                                response: Response {
-                                    id: cache_id,
-                                    reply: Some(reply),
-                                },
-                                deferred_retry: None,
-                            })
-                        },
-                        Some(CALL_WAIT),
-                    )
-                    .await?;
+                self.call_with_timeout(
+                    chimera_core_manager::OperationId::generate(),
+                    Command::CacheStartupUnsettled {
+                        operation_id,
+                        reason,
+                    },
+                    Some(CALL_WAIT),
+                )
+                .await?;
                 self.cached_startup_report()
                     .await?
                     .ok_or_else(|| anyhow::anyhow!("startup failure report was not cached"))?
@@ -694,12 +690,19 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
     }
 
     pub async fn recover_startup(&self) -> anyhow::Result<()> {
+        self.recover_startup_as(chimera_core_manager::OperationId::generate())
+            .await
+    }
+
+    pub(super) async fn recover_startup_as(
+        &self,
+        operation_id: chimera_core_manager::OperationId,
+    ) -> anyhow::Result<()> {
         let Self { service, .. } = self;
 
         // Keep host-lock-before-mailbox ordering, matching every
         // Service transition and the initial StartupReconcile path.
         let transition = service.begin_transition().await?;
-        let operation_id = chimera_core_manager::OperationId::generate();
         self.execute(Command::RecoverStartup {
             operation_id,
             transition,
@@ -852,25 +855,43 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         &self,
         operation: crate::client::core_lifecycle::ServiceOperation,
     ) -> anyhow::Result<()> {
+        self.service_as(chimera_core_manager::OperationId::generate(), operation)
+            .await
+    }
+    pub(super) async fn service_as(
+        &self,
+        id: chimera_core_manager::OperationId,
+        operation: crate::client::core_lifecycle::ServiceOperation,
+    ) -> anyhow::Result<()> {
         let _lease = self
             .handoff
             .clone()
             .try_read_owned()
             .map_err(|_| chimera_contracts::core_compat::BlockReason::Busy)?;
         let transition = self.service.begin_transition().await?;
-        self.execute(Command::Service {
-            _lease: Arc::new(_lease),
-            operation,
-            transition,
-        })
+        self.call_as(
+            id,
+            Command::Service {
+                _lease: Arc::new(_lease),
+                operation,
+                transition,
+            },
+        )
         .await
     }
 
     pub async fn interrupt_connections(
         &self,
     ) -> anyhow::Result<Option<chimera_contracts::runtime::Degradation>> {
+        self.interrupt_as(chimera_core_manager::OperationId::generate())
+            .await
+    }
+    pub(super) async fn interrupt_as(
+        &self,
+        id: chimera_core_manager::OperationId,
+    ) -> anyhow::Result<Option<chimera_contracts::runtime::Degradation>> {
         let (reply, settled) = tokio::sync::oneshot::channel();
-        self.execute(Command::InterruptConnections { reply })
+        self.call_as(id, Command::InterruptConnections { reply })
             .await?;
         settled
             .await

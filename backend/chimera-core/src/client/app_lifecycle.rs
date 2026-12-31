@@ -61,7 +61,10 @@ pub struct CompletedLifecycleOperation {
     pub report: StartupReport,
 }
 
-pub fn startup_report(completed: anyhow::Result<CompletedLifecycleOperation>) -> StartupReport {
+pub fn startup_report(
+    operation_id: chimera_core_manager::OperationId,
+    completed: anyhow::Result<CompletedLifecycleOperation>,
+) -> StartupReport {
     let report = match completed {
         Ok(completed) => {
             if let Err(error) = completed.result {
@@ -74,7 +77,7 @@ pub fn startup_report(completed: anyhow::Result<CompletedLifecycleOperation>) ->
             completed.report
         }
         Err(error) => StartupReport {
-            operation_id: crate::client::reconciler::startup::UNOBSERVED_STARTUP_OPERATION,
+            operation_id,
             observation: None,
             outcome: StartupOutcome::Unsettled {
                 reason: format!("startup workflow did not return a terminal reply: {error:#}"),
@@ -209,11 +212,9 @@ mod tests {
 
     #[test]
     fn lost_startup_reply_never_claims_ready() {
-        let report = startup_report(Err(anyhow::anyhow!("lost reply")));
-        assert_eq!(
-            report.operation_id,
-            crate::client::reconciler::startup::UNOBSERVED_STARTUP_OPERATION
-        );
+        let operation_id = chimera_core_manager::OperationId::generate();
+        let report = startup_report(operation_id, Err(anyhow::anyhow!("lost reply")));
+        assert_eq!(report.operation_id, operation_id);
         assert!(
             matches!(report.outcome, StartupOutcome::Unsettled { reason } if reason.contains("lost reply"))
         );
@@ -222,16 +223,19 @@ mod tests {
     #[test]
     fn known_startup_refusal_preserves_first_report() {
         let operation_id = chimera_core_manager::OperationId::generate();
-        let report = startup_report(Ok(CompletedLifecycleOperation {
-            result: Err(anyhow::anyhow!("transport")),
-            report: StartupReport {
-                operation_id,
-                observation: None,
-                outcome: StartupOutcome::Unsettled {
-                    reason: "owner unknown".into(),
+        let report = startup_report(
+            chimera_core_manager::OperationId::generate(),
+            Ok(CompletedLifecycleOperation {
+                result: Err(anyhow::anyhow!("transport")),
+                report: StartupReport {
+                    operation_id,
+                    observation: None,
+                    outcome: StartupOutcome::Unsettled {
+                        reason: "owner unknown".into(),
+                    },
                 },
-            },
-        }));
+            }),
+        );
         assert_eq!(report.operation_id, operation_id);
         assert!(
             matches!(report.outcome, StartupOutcome::Unsettled { reason } if reason == "owner unknown")

@@ -867,3 +867,16 @@ and connectivity. Its legacy projection cannot overwrite the actor watch.
 Remove this extra monitor when the remaining host-transition duties migrate.
 No real service commands were run. 19 mailbox, dispatch, source and simulated
 health checks passed. Revert the batch to undo the observation changes.
+
+### Command identity and terminal delivery (L2, ref 14b32ed5)
+
+Route the shared reconciler commands through call_as with one operation ID
+from caller through the actor. Replace the per-command virtual methods with a
+single dispatch entry. Follow ref's no-deadline wait for normal commands and
+preserve an explicit timeout for bounded callers. A rejected send never ran,
+so finish binary progress. A dropped reply retains the operation ID. Startup
+keeps its cached first report, using this request's ID only on missing replies.
+The existing worker returns application errors separately from transport errors
+because an unsettled startup may still have a useful report. No wire changes.
+Seven desktop fixtures and two shared startup tests passed. Revert together
+with the fixture interface if rolling back.
