@@ -339,6 +339,7 @@ pub enum PublicHotkeyErrorKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PublicConfigError {
+    InvalidThemeContrastLevel,
     LeaveNightlyChannel,
     InvalidUpdateSources,
     InvalidCoreLogs,
@@ -373,6 +374,8 @@ pub enum PublicConfigError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PublicStorageError {
+    RevisionConflict,
+    SnapshotDestinationExists,
     OpenDatabase,
     InspectDatabase,
     PreserveDatabase,
@@ -434,6 +437,7 @@ pub enum PublicLocalSocketError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PublicClashReadError {
+    UnknownProxy,
     SettingsUnavailable,
     ProxiesUnavailable,
     UnknownGroup,

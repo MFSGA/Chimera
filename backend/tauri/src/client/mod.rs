@@ -2799,6 +2799,8 @@ pub(crate) mod tests {
             "open_profile",
             "set_profile_file_opener",
             "create_debug_tray_menu_window",
+            "accept_usage_notice",
+            "open_candidate_config_window",
             "create_editor_window",
             "create_main_window",
             "create_legacy_window",

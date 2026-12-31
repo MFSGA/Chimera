@@ -672,6 +672,9 @@ pub enum ConfigError {
         source: TransparentProxyValidationError,
     },
     TransparentProxyRequiresServiceMode,
+    InvalidThemeContrastLevel {
+        reason: String,
+    },
     InvalidLatencyTimeout {
         reason: String,
     },
@@ -712,6 +715,8 @@ pub enum ConfigError {
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StorageOperationError {
+    SnapshotDestinationExists { path: String },
+    RevisionConflict { expected: u64, current: u64 },
     OpenDatabase { path: String },
     InspectDatabase { path: String },
     PreserveDatabase {},
@@ -784,6 +789,7 @@ pub enum ClashReadError {
     SettingsUnavailable,
     ProxiesUnavailable,
     UnknownGroup,
+    UnknownProxy,
     DelayTestFailed,
     VersionUnavailable,
     RulesUnavailable,

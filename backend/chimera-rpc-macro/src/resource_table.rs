@@ -65,7 +65,7 @@ pub(super) enum Declared {
     Namespace(NamespaceDeclaration),
 }
 
-/// The one resource `meta` holds: capability discovery, which every resolved caller may call.
+/// The reviewed, non-sensitive queries every resolved caller may call.
 const META_COMMANDS: &[&str] = &["get_usage_notice_required", "rpc_describe"];
 
 /// The overrides an exposure may name; the desktop is always exposed.

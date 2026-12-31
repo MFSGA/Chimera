@@ -17,7 +17,10 @@ use chimera_profile_transform::RuntimeBuildError;
 use chimera_rpc_protocol::{ResponseVisibility, RpcError, types::*};
 
 pub trait RpcResponseProjection: Sized {
+    /// Extract audit completion metadata from the original typed value before projection or encoding.
     fn summarize_completion(&self) -> CompletionSummary;
+
+    /// Project (when `ResponseVisibility::Public`) and encode the reply to JSON.
     fn encode_for_visibility(
         self,
         visibility: ResponseVisibility,
@@ -31,37 +34,102 @@ impl<T: serde::Serialize> RpcResponseProjection for RpcMutationOutcome<T> {
             Self::Public(outcome) => summarize_public_mutation(outcome),
         }
     }
+
     fn encode_for_visibility(
         self,
         visibility: ResponseVisibility,
     ) -> Result<serde_json::Value, RpcError> {
         let encoded = match (visibility, self) {
             (ResponseVisibility::Full, Self::Full(outcome)) => serde_json::to_value(outcome),
-            (_, Self::Public(outcome)) => serde_json::to_value(outcome),
             (ResponseVisibility::Public, Self::Full(outcome)) => {
                 serde_json::to_value(project_mutation_outcome(outcome))
             }
+            (_, Self::Public(outcome)) => serde_json::to_value(outcome),
         };
         encoded.map_err(|error| crate::error::application_error_for(visibility, error))
     }
 }
 
-macro_rules! project_wrapper {
-    ($($ty:ty),+ $(,)?) => {$(
-        impl RpcResponseProjection for $ty {
-            fn summarize_completion(&self) -> CompletionSummary { self.0.summarize_completion() }
-            fn encode_for_visibility(self, visibility: ResponseVisibility) -> Result<serde_json::Value, RpcError> {
-                self.0.encode_for_visibility(visibility)
-            }
-        }
-    )+};
-}
-project_wrapper!(
-    RpcUnitMutationOutcome,
-    RpcProfileMutationOutcome,
-    RpcFolderMutationOutcome
-);
+impl RpcResponseProjection for RpcUnitMutationOutcome {
+    fn summarize_completion(&self) -> CompletionSummary {
+        self.0.summarize_completion()
+    }
 
+    fn encode_for_visibility(
+        self,
+        visibility: ResponseVisibility,
+    ) -> Result<serde_json::Value, RpcError> {
+        self.0.encode_for_visibility(visibility)
+    }
+}
+
+impl RpcResponseProjection for RpcProfileMutationOutcome {
+    fn summarize_completion(&self) -> CompletionSummary {
+        self.0.summarize_completion()
+    }
+
+    fn encode_for_visibility(
+        self,
+        visibility: ResponseVisibility,
+    ) -> Result<serde_json::Value, RpcError> {
+        self.0.encode_for_visibility(visibility)
+    }
+}
+
+impl RpcResponseProjection for RpcFolderMutationOutcome {
+    fn summarize_completion(&self) -> CompletionSummary {
+        self.0.summarize_completion()
+    }
+
+    fn encode_for_visibility(
+        self,
+        visibility: ResponseVisibility,
+    ) -> Result<serde_json::Value, RpcError> {
+        self.0.encode_for_visibility(visibility)
+    }
+}
+
+impl RpcResponseProjection for RpcAppUpdateOutcome {
+    fn summarize_completion(&self) -> CompletionSummary {
+        CompletionSummary::NotReported
+    }
+
+    fn encode_for_visibility(
+        self,
+        visibility: ResponseVisibility,
+    ) -> Result<serde_json::Value, RpcError> {
+        let encoded = match (visibility, self) {
+            (ResponseVisibility::Full, Self::Full(snapshot)) => serde_json::to_value(snapshot),
+            (ResponseVisibility::Public, Self::Full(snapshot)) => {
+                serde_json::to_value(AppUpdateSummary::from(&snapshot))
+            }
+            (_, Self::Public(summary)) => serde_json::to_value(summary),
+        };
+        encoded.map_err(|error| crate::error::application_error_for(visibility, error))
+    }
+}
+
+impl RpcResponseProjection for RpcNetworkAutomationStatus {
+    fn summarize_completion(&self) -> CompletionSummary {
+        CompletionSummary::NotReported
+    }
+
+    fn encode_for_visibility(
+        self,
+        visibility: ResponseVisibility,
+    ) -> Result<serde_json::Value, RpcError> {
+        let encoded = match (visibility, self) {
+            (ResponseVisibility::Full, Self::Full(status)) => serde_json::to_value(status),
+            (ResponseVisibility::Public, Self::Full(status)) => {
+                serde_json::to_value(NetworkAutomationSummary::from(&status))
+            }
+            (_, Self::Public(summary)) => serde_json::to_value(summary),
+        };
+        encoded.map_err(|error| crate::error::application_error_for(visibility, error))
+    }
+}
+
+/// Project a rich [`MutationOutcome<T>`] onto [`PublicMutationOutcome<T>`] without cloning `T`.
 pub(crate) fn project_mutation_outcome<T>(outcome: MutationOutcome<T>) -> PublicMutationOutcome<T> {
     match outcome {
         MutationOutcome::Committed {
@@ -442,6 +510,332 @@ pub(crate) fn project_runtime_error(error: &RuntimeError) -> PublicRuntimeError 
         RuntimeError::NoRuntimeConfig => PublicRuntimeError::NoRuntimeConfig,
         RuntimeError::RuntimeSnapshotChanged => PublicRuntimeError::RuntimeSnapshotChanged,
         RuntimeError::RuntimeNodeNotFound { .. } => PublicRuntimeError::RuntimeNodeNotFound,
+    }
+}
+
+use crate::error::{IpcError, IpcErrorKind};
+use chimera_config::application::RemoteAccessError;
+use chimera_contracts::{system_dns::SystemDnsError, system_proxy::OsProxyError};
+use chimera_core::{
+    client::{
+        ClashReadError, CoreLogReadError, ProfileSyncReadError,
+        http_server::HttpServerControlError, local_socket::LocalSocketControlError,
+    },
+    logs::query::CoreLogError,
+    state::config_error::ConfigError,
+    storage::StorageOperationError,
+};
+use chimera_runtime_values::{
+    app_update::AppUpdateSummary, effects::EffectsError, hotkey::HotkeyParseError,
+    mutation::CommitAborted, network_automation::NetworkAutomationSummary,
+};
+const PUBLIC_INTERNAL_MESSAGE: &str = "internal error";
+pub(crate) fn project_public_ipc_error(ipc: &IpcError) -> IpcError {
+    match ipc.kind_ref() {
+        IpcErrorKind::Unknown => IpcError::public_unknown(PUBLIC_INTERNAL_MESSAGE),
+        IpcErrorKind::FirstRun(error) => {
+            let projected = PublicFailure::FirstRun(**error);
+            let message = public_failure_message(&projected).to_owned();
+            IpcError::public(projected, message)
+        }
+        IpcErrorKind::Public(failure) => {
+            let message = public_failure_message(failure).to_owned();
+            IpcError::public((**failure).clone(), message)
+        }
+        IpcErrorKind::Profiles(error) => {
+            let projected = PublicFailure::Profiles(project_profile_failure(error));
+            let message = public_failure_message(&projected).to_owned();
+            IpcError::public(projected, message)
+        }
+        IpcErrorKind::Runtime(error) => {
+            let projected = PublicFailure::Runtime(project_runtime_error(error));
+            let message = public_failure_message(&projected).to_owned();
+            IpcError::public(projected, message)
+        }
+        IpcErrorKind::Config(error) => {
+            let projected = PublicFailure::Config(project_config_error(error));
+            let message = public_failure_message(&projected).to_owned();
+            IpcError::public(projected, message)
+        }
+        IpcErrorKind::Storage(error) => {
+            let projected = PublicFailure::Storage(project_storage_error(error));
+            let message = public_failure_message(&projected).to_owned();
+            IpcError::public(projected, message)
+        }
+        IpcErrorKind::SystemDns(error) => {
+            let projected = PublicFailure::SystemDns(project_system_dns_error(error));
+            let message = public_failure_message(&projected).to_owned();
+            IpcError::public(projected, message)
+        }
+        IpcErrorKind::SystemProxy(error) => {
+            let projected = PublicFailure::SystemProxy(project_os_proxy_error(error));
+            let message = public_failure_message(&projected).to_owned();
+            IpcError::public(projected, message)
+        }
+        IpcErrorKind::Effects(error) => {
+            let projected = PublicFailure::Effects(project_effects_error(error));
+            let message = public_failure_message(&projected).to_owned();
+            IpcError::public(projected, message)
+        }
+        IpcErrorKind::HttpServer(error) => {
+            let projected = PublicFailure::HttpServer(project_http_server_error(error));
+            let message = public_failure_message(&projected).to_owned();
+            IpcError::public(projected, message)
+        }
+        IpcErrorKind::LocalSocket(error) => {
+            let projected = PublicFailure::LocalSocket(project_local_socket_error(error));
+            let message = public_failure_message(&projected).to_owned();
+            IpcError::public(projected, message)
+        }
+        IpcErrorKind::ClashRead(error) => {
+            let projected = PublicFailure::ClashRead(project_clash_read_error(error));
+            let message = public_failure_message(&projected).to_owned();
+            IpcError::public(projected, message)
+        }
+        IpcErrorKind::CoreLogRead(error) => {
+            let projected = PublicFailure::CoreLogRead(project_core_log_read_error(error));
+            let message = public_failure_message(&projected).to_owned();
+            IpcError::public(projected, message)
+        }
+        IpcErrorKind::ProfileSyncRead(error) => {
+            let projected = PublicFailure::ProfileSyncRead(project_profile_sync_read_error(error));
+            let message = public_failure_message(&projected).to_owned();
+            IpcError::public(projected, message)
+        }
+    }
+}
+
+fn public_failure_message(failure: &PublicFailure) -> &'static str {
+    match failure {
+        PublicFailure::Profiles(_) => "profile operation failed",
+        PublicFailure::Runtime(_) => "runtime operation failed",
+        PublicFailure::Config(_) => "configuration operation failed",
+        PublicFailure::Storage(_) => "storage operation failed",
+        PublicFailure::SystemDns(_) => "system DNS operation failed",
+        PublicFailure::SystemProxy(_) => "system proxy operation failed",
+        PublicFailure::Effects(_) => "effect application failed",
+        PublicFailure::HttpServer(_) => "HTTP server operation failed",
+        PublicFailure::LocalSocket(_) => "local socket operation failed",
+        PublicFailure::ClashRead(_) => "Clash API read failed",
+        PublicFailure::CoreLogRead(error) => public_core_log_message(*error),
+        PublicFailure::ProfileSyncRead(_) => "profile sync read failed",
+        PublicFailure::FirstRun(_) => "first-run operation failed",
+        PublicFailure::Core { .. } => "core operation failed",
+    }
+}
+
+fn public_core_log_message(error: PublicCoreLogReadError) -> &'static str {
+    match error {
+        PublicCoreLogReadError::InvalidRequest => "invalid core log request",
+        PublicCoreLogReadError::CursorExpired => "core log cursor expired",
+        PublicCoreLogReadError::RecordGone => "core log record unavailable",
+        PublicCoreLogReadError::TooLarge => "core log record too large",
+        PublicCoreLogReadError::Unavailable => "core log storage unavailable",
+    }
+}
+
+fn project_commit_aborted(commit: &CommitAborted) -> PublicCommitAborted {
+    match commit {
+        CommitAborted::WriteConfig { .. } => PublicCommitAborted {
+            kind: PublicCommitAbortedKind::WriteConfig,
+            runtime_causes: Vec::new(),
+        },
+        CommitAborted::RecoverAfterWriteFailure { .. } => PublicCommitAborted {
+            kind: PublicCommitAbortedKind::RecoverAfterWriteFailure,
+            runtime_causes: Vec::new(),
+        },
+        CommitAborted::RuntimeRefused { errors, .. } => PublicCommitAborted {
+            kind: PublicCommitAbortedKind::RuntimeRefused,
+            runtime_causes: errors.iter().map(|e| project_runtime_error(e)).collect(),
+        },
+        CommitAborted::RuntimeFailed { errors, .. } => PublicCommitAborted {
+            kind: PublicCommitAbortedKind::RuntimeFailed,
+            runtime_causes: errors.iter().map(|e| project_runtime_error(e)).collect(),
+        },
+    }
+}
+
+fn project_hotkey_error(error: &HotkeyParseError) -> PublicHotkeyErrorKind {
+    match error {
+        HotkeyParseError::MalformedEntry { .. } => PublicHotkeyErrorKind::MalformedEntry,
+        HotkeyParseError::UnknownFunction { .. } => PublicHotkeyErrorKind::UnknownFunction,
+        HotkeyParseError::EmptyKeySegment { .. } => PublicHotkeyErrorKind::EmptyKeySegment,
+        HotkeyParseError::UnsupportedAccelerator { .. } => {
+            PublicHotkeyErrorKind::UnsupportedAccelerator
+        }
+        HotkeyParseError::MissingSuperKey { .. } => PublicHotkeyErrorKind::MissingSuperKey,
+        HotkeyParseError::DuplicateAccelerator { .. } => {
+            PublicHotkeyErrorKind::DuplicateAccelerator
+        }
+    }
+}
+
+pub(crate) fn project_config_error(error: &ConfigError) -> PublicConfigError {
+    match error {
+        ConfigError::LeaveNightlyChannel { .. } => PublicConfigError::LeaveNightlyChannel,
+        ConfigError::InvalidUpdateSources { .. } => PublicConfigError::InvalidUpdateSources,
+        ConfigError::InvalidCoreLogs { .. } => PublicConfigError::InvalidCoreLogs,
+        ConfigError::InvalidPublicIpProbeSources { .. } => {
+            PublicConfigError::InvalidPublicIpProbeSources
+        }
+        ConfigError::InvalidLatencyTimeout { .. } => PublicConfigError::InvalidLatencyTimeout,
+        ConfigError::InvalidThemeContrastLevel { .. } => {
+            PublicConfigError::InvalidThemeContrastLevel
+        }
+        ConfigError::InvalidRemoteAccess { reason } => PublicConfigError::InvalidRemoteAccess {
+            reason: match reason {
+                RemoteAccessError::PortZero => PublicRemoteAccessErrorKind::PortZero,
+                RemoteAccessError::AnonymousBeyondOperator { .. } => {
+                    PublicRemoteAccessErrorKind::AnonymousBeyondOperator
+                }
+                RemoteAccessError::UseDedicatedCommand => {
+                    PublicRemoteAccessErrorKind::UseDedicatedCommand
+                }
+                RemoteAccessError::OptionalAuthenticationBeyondLocal => {
+                    PublicRemoteAccessErrorKind::OptionalAuthenticationBeyondLocal
+                }
+                RemoteAccessError::NetworkRequiresTls => {
+                    PublicRemoteAccessErrorKind::NetworkRequiresTls
+                }
+                RemoteAccessError::LanAllowEmpty => PublicRemoteAccessErrorKind::LanAllowEmpty,
+            },
+        },
+        ConfigError::InvalidNetworkAutomation { .. } => PublicConfigError::InvalidNetworkAutomation,
+        ConfigError::ValidateHotkeyCapability => PublicConfigError::ValidateHotkeyCapability,
+        ConfigError::ValidateHotkeys { source } => PublicConfigError::ValidateHotkeys {
+            reason: project_hotkey_error(source),
+        },
+        ConfigError::WorkflowNotReady { .. } => PublicConfigError::WorkflowNotReady,
+        ConfigError::ShuttingDown { .. } => PublicConfigError::ShuttingDown,
+        ConfigError::OwnerStopped { .. } => PublicConfigError::OwnerStopped,
+        ConfigError::SessionStateStopped => PublicConfigError::SessionStateStopped,
+        ConfigError::InvalidTransparentProxy { source } => {
+            PublicConfigError::InvalidTransparentProxy {
+                reason: project_transparent_proxy_validation(source),
+            }
+        }
+        ConfigError::TransparentProxyRequiresServiceMode => {
+            PublicConfigError::TransparentProxyRequiresServiceMode
+        }
+        ConfigError::VersionConflict { .. } => PublicConfigError::VersionConflict,
+        ConfigError::Commit { source, .. } => PublicConfigError::Commit {
+            source: project_commit_aborted(source),
+        },
+        ConfigError::PersistSessionState { .. } => PublicConfigError::PersistSessionState,
+    }
+}
+
+fn project_storage_error(error: &StorageOperationError) -> PublicStorageError {
+    match error {
+        StorageOperationError::RevisionConflict { .. } => PublicStorageError::RevisionConflict,
+        StorageOperationError::SnapshotDestinationExists { .. } => {
+            PublicStorageError::SnapshotDestinationExists
+        }
+        StorageOperationError::OpenDatabase { .. } => PublicStorageError::OpenDatabase,
+        StorageOperationError::InspectDatabase { .. } => PublicStorageError::InspectDatabase,
+        StorageOperationError::PreserveDatabase { .. } => PublicStorageError::PreserveDatabase,
+        StorageOperationError::BeginTransaction { .. } => PublicStorageError::BeginTransaction,
+        StorageOperationError::OpenTable { .. } => PublicStorageError::OpenTable,
+        StorageOperationError::ReadItem { .. } => PublicStorageError::ReadItem,
+        StorageOperationError::WriteItem { .. } => PublicStorageError::WriteItem,
+        StorageOperationError::RemoveItem { .. } => PublicStorageError::RemoveItem,
+        StorageOperationError::ListItems { .. } => PublicStorageError::ListItems,
+        StorageOperationError::CommitTransaction { .. } => PublicStorageError::CommitTransaction,
+        StorageOperationError::DecodeValue { .. } => PublicStorageError::DecodeValue,
+        StorageOperationError::EncodeValue { .. } => PublicStorageError::EncodeValue,
+    }
+}
+
+pub(crate) fn project_system_dns_error(error: &SystemDnsError) -> PublicSystemDnsError {
+    match error {
+        SystemDnsError::AuthorizeDnsFlush { .. } => PublicSystemDnsError::AuthorizeDnsFlush,
+        SystemDnsError::RunFlushCommand { .. } => PublicSystemDnsError::RunFlushCommand,
+        SystemDnsError::FlushRejected { code, .. } => {
+            PublicSystemDnsError::FlushRejected { exit_code: *code }
+        }
+        SystemDnsError::Unsupported => PublicSystemDnsError::Unsupported,
+    }
+}
+
+fn project_os_proxy_error(error: &OsProxyError) -> PublicOsProxyError {
+    match error {
+        OsProxyError::ReadOsProxy { .. } => PublicOsProxyError::ReadOsProxy,
+        OsProxyError::WriteOsProxy { enable, port, .. } => PublicOsProxyError::WriteOsProxy {
+            enable: *enable,
+            port: *port,
+        },
+    }
+}
+
+pub(crate) fn project_effects_error(error: &EffectsError) -> PublicEffectsError {
+    match error {
+        EffectsError::EffectsStopped => PublicEffectsError::EffectsStopped,
+    }
+}
+
+fn project_http_server_error(error: &HttpServerControlError) -> PublicHttpServerError {
+    match error {
+        HttpServerControlError::ReadStatusUnsupported => {
+            PublicHttpServerError::ReadStatusUnsupported
+        }
+        HttpServerControlError::ChangeUnsupported => PublicHttpServerError::ChangeUnsupported,
+        HttpServerControlError::ReadStatus { .. } => PublicHttpServerError::ReadStatus,
+    }
+}
+
+fn project_local_socket_error(error: &LocalSocketControlError) -> PublicLocalSocketError {
+    match error {
+        LocalSocketControlError::ReadStatusUnsupported => {
+            PublicLocalSocketError::ReadStatusUnsupported
+        }
+        LocalSocketControlError::ChangeUnsupported => PublicLocalSocketError::ChangeUnsupported,
+        LocalSocketControlError::ReadStatus { .. } => PublicLocalSocketError::ReadStatus,
+    }
+}
+
+pub(crate) fn project_clash_read_error(error: &ClashReadError) -> PublicClashReadError {
+    match error {
+        ClashReadError::SettingsUnavailable => PublicClashReadError::SettingsUnavailable,
+        ClashReadError::ProxiesUnavailable => PublicClashReadError::ProxiesUnavailable,
+        ClashReadError::UnknownGroup => PublicClashReadError::UnknownGroup,
+        ClashReadError::UnknownProxy => PublicClashReadError::UnknownProxy,
+        ClashReadError::DelayTestFailed => PublicClashReadError::DelayTestFailed,
+        ClashReadError::VersionUnavailable => PublicClashReadError::VersionUnavailable,
+        ClashReadError::RulesUnavailable => PublicClashReadError::RulesUnavailable,
+        ClashReadError::RuleProvidersUnavailable => PublicClashReadError::RuleProvidersUnavailable,
+        ClashReadError::ProxyProvidersUnavailable => {
+            PublicClashReadError::ProxyProvidersUnavailable
+        }
+        ClashReadError::StreamsUnavailable => PublicClashReadError::StreamsUnavailable,
+    }
+}
+
+fn project_core_log_read_error(error: &CoreLogReadError) -> PublicCoreLogReadError {
+    match error {
+        CoreLogReadError::InvalidRequest => PublicCoreLogReadError::InvalidRequest,
+        CoreLogReadError::CursorExpired => PublicCoreLogReadError::CursorExpired,
+        CoreLogReadError::RecordGone => PublicCoreLogReadError::RecordGone,
+        CoreLogReadError::TooLarge => PublicCoreLogReadError::TooLarge,
+        CoreLogReadError::Unavailable => PublicCoreLogReadError::Unavailable,
+    }
+}
+
+pub(crate) fn project_core_log_error(error: &CoreLogError) -> PublicCoreLogReadError {
+    match error {
+        CoreLogError::InvalidRequest => PublicCoreLogReadError::InvalidRequest,
+        CoreLogError::CursorExpired => PublicCoreLogReadError::CursorExpired,
+        CoreLogError::RecordGone => PublicCoreLogReadError::RecordGone,
+        CoreLogError::TooLarge => PublicCoreLogReadError::TooLarge,
+        CoreLogError::Unavailable(_) => PublicCoreLogReadError::Unavailable,
+    }
+}
+
+fn project_profile_sync_read_error(error: &ProfileSyncReadError) -> PublicProfileSyncReadError {
+    match error {
+        ProfileSyncReadError::UnknownProfile => PublicProfileSyncReadError::UnknownProfile,
+        ProfileSyncReadError::NotRemote => PublicProfileSyncReadError::NotRemote,
+        ProfileSyncReadError::InvalidCursor => PublicProfileSyncReadError::InvalidCursor,
+        ProfileSyncReadError::Unavailable => PublicProfileSyncReadError::Unavailable,
     }
 }
 

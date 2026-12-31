@@ -10,8 +10,10 @@ use chimera_core::logs::query::{
 
 #[chimera_rpc::rpc(result, expose = [http])]
 #[specta::specta]
-pub async fn clear_core_logs(client: RpcState<'_, ChimeraClient>) -> CoreLogResult<()> {
-    client.clear_core_logs().await
+pub async fn clear_core_logs(
+    client: RpcState<'_, ChimeraClient>,
+) -> std::result::Result<(), crate::error::CoreLogCommandError> {
+    client.clear_core_logs().await.map_err(Into::into)
 }
 
 #[chimera_rpc::rpc(result, query, expose = [http], sensitive)]

@@ -1,6 +1,6 @@
-//! Capability discovery: `rpc_describe`, which every resolved caller may call.
+//! Capability discovery and the GUI entry-gate signal.
 //!
-//! `meta` holds this one command; every resolved caller holds `meta:read`.
+//! Every resolved caller holds `meta:read`; these queries reveal no business data.
 
 chimera_rpc::namespace!(expose = [http, local]);
 

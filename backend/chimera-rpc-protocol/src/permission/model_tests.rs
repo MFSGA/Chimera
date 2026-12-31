@@ -116,7 +116,7 @@ fn every_requirement_is_decided_for_every_role() {
     }
 }
 
-/// Only `rpc_describe` is admitted without any permission; the owner is admitted everywhere.
+/// Only capability discovery and the GUI gate query are admitted without any permission; the owner is admitted everywhere.
 #[test]
 fn the_extremes_of_the_role_table() {
     let open: Vec<_> = RESOURCES
@@ -124,7 +124,7 @@ fn the_extremes_of_the_role_table() {
         .filter(|resource| Permissions::NONE.permits(resource.permission))
         .map(|resource| resource.name)
         .collect();
-    assert_eq!(open, ["rpc_describe"]);
+    assert_eq!(open, ["rpc_describe", "get_usage_notice_required"]);
     assert!(
         RESOURCES
             .iter()
