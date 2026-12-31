@@ -10213,6 +10213,7 @@ export type RuntimeConvergence_Serialize = {
   /**  The candidate the current failure kept for inspection in this session. */
   candidate_snapshot_id?: string | null;
 };
+
 /**  A failure of an operation on the running core or the runtime workflow. */
 export type RuntimeError = RuntimeError_Serialize | RuntimeError_Deserialize;
 
@@ -10885,7 +10886,6 @@ export type RuntimeError_Serialize =
       reason?: never;
       source?: never;
     });
-
 
 export type RuntimeInfos = {
   service_data_dir: string;
