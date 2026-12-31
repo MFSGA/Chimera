@@ -2,6 +2,7 @@
 use chimera_core_manager::CoreKind;
 use chimera_ipc::api::status::CoreStateDetail;
 
+use crate::actor_v2::facade::AppliedConfigBinding;
 use crate::client::runtime::RuntimeApplyReceipt;
 use crate::{
     actor_v2::{
@@ -10,6 +11,7 @@ use crate::{
     },
     client::core_spec::core_kind,
 };
+#[cfg(test)]
 use chimera_ipc::api::status::ConfigRevisionInfo;
 
 /// What the app can observe about the runtime right now. Built from a status
@@ -18,9 +20,7 @@ use chimera_ipc::api::status::ConfigRevisionInfo;
 pub struct ObservedRuntime {
     pub host: ExecutionHost,
     pub instance_id: Option<String>,
-    pub binding: Option<ConfigRevisionInfo>,
-    /// A direct compatibility endpoint has no router generation.
-    pub generation: Option<u64>,
+    pub binding: Option<AppliedConfigBinding>,
     pub applied_kind: Option<CoreKind>,
     /// `None` means the host published no state this app can trust. It is not
     /// `Stopped` and it is not `Running`; it is an absent fact.
@@ -46,28 +46,23 @@ impl ObservedRuntime {
         let snapshot = matches!(status.connectivity, EndpointConnectivity::Connected)
             .then_some(status.snapshot.as_ref())
             .flatten();
-        Self::from_snapshot(status.host, Some(status.generation), snapshot)
-    }
-
-    pub fn from_snapshot(
-        host: ExecutionHost,
-        generation: Option<u64>,
-        snapshot: Option<&CoreStatusSnapshot>,
-    ) -> Self {
         Self {
-            host,
+            host: status.host,
             instance_id: snapshot.and_then(|s| s.instance_id.clone()),
             binding: snapshot
-                .and_then(|s| s.revision.clone())
-                .map(|revision| ConfigRevisionInfo {
-                    epoch: revision.epoch,
-                    generation: revision.generation,
-                    effective_hash: revision.effective_hash,
-                    source_hash: snapshot
-                        .and_then(|s| s.source_hash.clone())
-                        .unwrap_or_default(),
+                .and_then(|snapshot| snapshot.revision.clone())
+                .map(|revision| AppliedConfigBinding {
+                    revision: chimera_ipc::api::status::ConfigRevisionInfo {
+                        epoch: revision.epoch,
+                        generation: revision.generation,
+                        effective_hash: revision.effective_hash,
+                        source_hash: snapshot
+                            .and_then(|s| s.source_hash.clone())
+                            .unwrap_or_default(),
+                    },
+                    host: status.host,
+                    generation: status.generation,
                 }),
-            generation,
             applied_kind: snapshot.and_then(|s| s.applied_kind),
             state: snapshot.and_then(|s| s.state.clone()),
             source_hash: snapshot.and_then(|s| s.source_hash.clone()),
@@ -79,15 +74,15 @@ impl ObservedRuntime {
 /// A different connection must prove that the very same process survived.
 pub fn matches_confirmed_apply(receipt: &RuntimeApplyReceipt, observed: &ObservedRuntime) -> bool {
     observed.host == receipt.host
-        && observed.binding.as_ref() == Some(&receipt.applied_revision)
-        && (receipt
-            .controller_generation
-            .zip(observed.generation)
-            .is_some_and(|(recorded, current)| recorded == current)
-            || receipt
-                .instance_id
-                .as_ref()
-                .is_some_and(|id| observed.instance_id.as_ref() == Some(id)))
+        && observed.binding.as_ref().is_some_and(|binding| {
+            binding.host == observed.host
+                && binding.revision == receipt.applied_revision
+                && (Some(binding.generation) == receipt.controller_generation
+                    || receipt
+                        .instance_id
+                        .as_ref()
+                        .is_some_and(|id| observed.instance_id.as_ref() == Some(id)))
+        })
         && observed.source_hash.as_deref() == Some(receipt.applied_revision.source_hash.as_str())
         && matches!(observed.state, Some(CoreStateDetail::Running { epoch, .. })
             if epoch == receipt.applied_revision.epoch)
@@ -113,19 +108,20 @@ pub fn matches_endpoint_apply(
     host: ExecutionHost,
     status: &CoreStatusSnapshot,
 ) -> bool {
-    let observed = ObservedRuntime::from_snapshot(host, None, Some(status));
-    if receipt.controller_generation.is_none() && receipt.instance_id.is_none() {
-        return observed.host == receipt.host
-            && observed.binding.as_ref() == Some(&receipt.applied_revision)
-            && observed.source_hash.as_deref()
-                == Some(receipt.applied_revision.source_hash.as_str())
-            && matches!(observed.state, Some(CoreStateDetail::Running { epoch, .. })
-                if epoch == receipt.applied_revision.epoch)
-            && observed
-                .applied_kind
-                .is_none_or(|kind| kind == receipt.core_spec.kind);
-    }
-    matches_confirmed_apply(receipt, &observed)
+    // A direct endpoint has no router generation. Never invent one to
+    // satisfy a controller-bound receipt.
+    host == receipt.host
+        && status.revision.as_ref() == Some(&receipt.applied_revision.id())
+        && status.source_hash.as_deref() == Some(receipt.applied_revision.source_hash.as_str())
+        && matches!(status.state, Some(CoreStateDetail::Running { epoch, .. }) if epoch == receipt.applied_revision.epoch)
+        && status
+            .applied_kind
+            .is_none_or(|kind| kind == receipt.core_spec.kind)
+        && ((receipt.controller_generation.is_none() && receipt.instance_id.is_none())
+            || receipt
+                .instance_id
+                .as_ref()
+                .is_some_and(|id| status.instance_id.as_ref() == Some(id)))
 }
 
 #[cfg(test)]
@@ -161,8 +157,11 @@ mod confirmed_apply_tests {
             let observed = ObservedRuntime {
                 host: receipt.host,
                 instance_id: observed_id.map(str::to_owned),
-                binding: Some(binding),
-                generation: Some(generation),
+                binding: Some(AppliedConfigBinding {
+                    revision: binding,
+                    host: receipt.host,
+                    generation,
+                }),
                 applied_kind: None,
                 state: Some(CoreStateDetail::Running {
                     epoch: receipt.applied_revision.epoch,
@@ -186,8 +185,7 @@ mod confirmed_apply_tests {
         let mut observed = ObservedRuntime {
             host: receipt.host,
             instance_id: Some("same-process".into()),
-            binding: Some(receipt.applied_revision.clone()),
-            generation: receipt.controller_generation,
+            binding: receipt.applied_binding(),
             applied_kind: None,
             state: Some(CoreStateDetail::Running {
                 epoch: receipt.applied_revision.epoch,
@@ -195,7 +193,7 @@ mod confirmed_apply_tests {
             }),
             source_hash: Some(receipt.applied_revision.source_hash.clone()),
         };
-        observed.generation = Some(4);
+        observed.binding.as_mut().unwrap().generation = 4;
         assert!(matches_confirmed_apply(&receipt, &observed));
         for field in [
             "host",
@@ -205,20 +203,28 @@ mod confirmed_apply_tests {
             "source_hash",
             "running_epoch",
             "stopped",
+            "binding_host",
             "no_binding",
             "no_source",
         ] {
             let mut mismatch = observed.clone();
             match field {
                 "host" => mismatch.host = ExecutionHost::Service,
-                "epoch" => mismatch.binding.as_mut().unwrap().epoch += 1,
-                "generation" => mismatch.binding.as_mut().unwrap().generation += 1,
-                "effective_hash" => mismatch.binding.as_mut().unwrap().effective_hash.push('x'),
+                "epoch" => mismatch.binding.as_mut().unwrap().revision.epoch += 1,
+                "generation" => mismatch.binding.as_mut().unwrap().revision.generation += 1,
+                "effective_hash" => mismatch
+                    .binding
+                    .as_mut()
+                    .unwrap()
+                    .revision
+                    .effective_hash
+                    .push('x'),
                 "source_hash" => mismatch.source_hash = Some("different".into()),
                 "running_epoch" => {
                     mismatch.state = Some(CoreStateDetail::Running { epoch: 99, pid: 42 })
                 }
                 "stopped" => mismatch.state = Some(CoreStateDetail::Stopped { reason: None }),
+                "binding_host" => mismatch.binding.as_mut().unwrap().host = ExecutionHost::Service,
                 "no_binding" => mismatch.binding = None,
                 "no_source" => mismatch.source_hash = None,
                 _ => unreachable!(),
@@ -306,8 +312,7 @@ mod confirmed_apply_tests {
         let running = ObservedRuntime {
             host: receipt.host,
             instance_id: None,
-            binding: Some(receipt.applied_revision.clone()),
-            generation: receipt.controller_generation,
+            binding: receipt.applied_binding(),
             applied_kind: None,
             state: Some(CoreStateDetail::Running {
                 epoch: receipt.applied_revision.epoch,

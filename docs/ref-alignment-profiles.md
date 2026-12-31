@@ -1047,3 +1047,7 @@ Follow ref core_lifecycle/apply and reconciler/preparation. Get the API instance
 ### Native observations (L2, same ref)
 
 Map ref client/reconciler/mod.rs ClientInner and its nine observation methods directly to the shared client. Store the actual observer, snapshot store and watch receivers at setup. Production requires the runtime owner before opening a session. Injected clients may omit the router or mailbox and retain their existing optional reads. The desktop configuration observer uses reconciler_events to support both builds. Preserve a ServiceClient for the existing actor lifetime and keep the before/after instance checks for asynchronous inspection. Native and all-feature test-target checks passed. These check both Rust shapes, not actual desktop startup. No IPC or persistence change. Revert the shared client and desktop observer together.
+
+### Observed bindings (L2, same ref)
+
+Port client/runtime_recovery::ObservedRuntime and matches_confirmed_apply to AppliedConfigBinding. The host, connection generation and revision travel together through reconfirmation. Keep rejecting stale disconnected projections and contradictory core kinds. Only direct endpoints lack a router generation. Match the exact revision, source, running epoch and instance for those calls, preserving the unbound legacy case without fabricating a generation. No persisted format changes. All 32 filtered core tests passed including mismatched host evidence, reconnection and exact-byte restore. Revert both Rust files together.

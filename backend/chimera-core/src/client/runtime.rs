@@ -331,11 +331,10 @@ impl RuntimeApplyReceipt {
     }
 
     pub fn confirms_projection(&self, status: &crate::actor_v2::CoreStatusProjection) -> bool {
-        super::runtime_recovery::confirmed_apply_kind(
+        super::runtime_recovery::matches_confirmed_apply(
             self,
             &super::runtime_recovery::ObservedRuntime::from_status(status),
         )
-        .is_some()
     }
 }
 
@@ -644,12 +643,13 @@ impl RuntimeSnapshotStore {
             {
                 return false;
             }
-            let changed = receipt.controller_generation != observed.generation
+            let generation = observed.binding.as_ref().map(|binding| binding.generation);
+            let changed = receipt.controller_generation != generation
                 || (observed.instance_id.is_some() && receipt.instance_id != observed.instance_id);
             if changed {
                 record.effective = None;
                 let receipt = Arc::make_mut(receipt);
-                receipt.controller_generation = observed.generation;
+                receipt.controller_generation = generation;
                 if observed.instance_id.is_some() {
                     receipt.instance_id = observed.instance_id.clone();
                 }
@@ -1080,8 +1080,10 @@ mod tests {
         let observed = ObservedRuntime {
             host: receipt.host,
             instance_id: receipt.instance_id.clone(),
-            binding: Some(receipt.applied_revision.clone()),
-            generation: Some(2),
+            binding: Some(crate::actor_v2::facade::AppliedConfigBinding {
+                generation: 2,
+                ..receipt.applied_binding().unwrap()
+            }),
             applied_kind: Some(receipt.core_spec.kind),
             state: Some(chimera_ipc::api::status::CoreStateDetail::Running {
                 epoch: receipt.applied_revision.epoch,
