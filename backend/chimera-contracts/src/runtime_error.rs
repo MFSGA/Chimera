@@ -135,6 +135,11 @@ pub enum RuntimeError {
         failure: CoreFailure,
     },
 
+    #[snafu(display("could not update the service: {failure}"))]
+    UpdateService {
+        #[snafu(source)]
+        failure: CoreFailure,
+    },
     #[snafu(display("could not uninstall the service: {failure}"))]
     UninstallService {
         #[snafu(source)]
@@ -291,6 +296,7 @@ impl RuntimeError {
             | Self::StartService { .. }
             | Self::StopService { .. }
             | Self::RestartService { .. }
+            | Self::UpdateService { .. }
             | Self::UninstallService { .. }
             | Self::MoveHost { .. }
             | Self::ServiceHostsCore
@@ -395,6 +401,7 @@ impl RuntimeError {
             | Self::StartService { failure }
             | Self::StopService { failure }
             | Self::RestartService { failure }
+            | Self::UpdateService { failure }
             | Self::UninstallService { failure }
             | Self::MoveHost { failure, .. }
             | Self::SubmissionUnobserved { failure, .. } => Some(failure),

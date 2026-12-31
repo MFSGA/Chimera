@@ -9894,6 +9894,12 @@ export type PublicRuntimeError_Deserialize =
       reason?: never;
       source?: never;
     })
+  | ({ kind: 'update_service'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
   | ({ kind: 'uninstall_service'; core_kind: CoreErrorKind | null } & {
       core?: never;
       host?: never;
@@ -10099,6 +10105,12 @@ export type PublicRuntimeError_Serialize =
       source?: never;
     })
   | ({ kind: 'restart_service'; core_kind: CoreErrorKind | null } & {
+      core?: never;
+      host?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'update_service'; core_kind: CoreErrorKind | null } & {
       core?: never;
       host?: never;
       reason?: never;
@@ -11046,6 +11058,16 @@ export type RuntimeError_Deserialize =
       reason?: never;
       source?: never;
     })
+  | ({ kind: 'update_service'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
   | ({ kind: 'uninstall_service'; failure: CoreFailure } & {
       candidate_snapshot_id?: never;
       core_kind?: never;
@@ -11372,6 +11394,16 @@ export type RuntimeError_Serialize =
       source?: never;
     })
   | ({ kind: 'restart_service'; failure: CoreFailure } & {
+      candidate_snapshot_id?: never;
+      core_kind?: never;
+      host?: never;
+      message?: never;
+      node_id?: never;
+      operation_id?: never;
+      reason?: never;
+      source?: never;
+    })
+  | ({ kind: 'update_service'; failure: CoreFailure } & {
       candidate_snapshot_id?: never;
       core_kind?: never;
       host?: never;

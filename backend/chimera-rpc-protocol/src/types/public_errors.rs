@@ -266,6 +266,9 @@ pub enum PublicRuntimeError {
     RestartService {
         core_kind: Option<CoreErrorKind>,
     },
+    UpdateService {
+        core_kind: Option<CoreErrorKind>,
+    },
     UninstallService {
         core_kind: Option<CoreErrorKind>,
     },

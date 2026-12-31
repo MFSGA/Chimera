@@ -1354,7 +1354,7 @@ backend/chimera-core/src, NyanpasuAppConfig to ChimeraAppConfig, retaining
 the Service wire directory names. Map ref tauri/src/ipc/system/service.rs
 to the service commands in tauri/src/ipc.rs. Both desktop presentations
 continue through the existing service-mutation commands. Agent diagnostics
-read the same observed status. No changes to the public wire, permissions,
+read the same observed status. Preserve existing payloads, permissions,
 distribution, data format or UI flows. No live host or daemon mutations.
 
 - Follow actor_v2/service_actor and client/reconciler/mod.rs for daemon
@@ -1389,3 +1389,13 @@ ref_service_actor_is_the_source, foreign_runtime_cannot_claim_ready and
 preflight_rejects_handoff. The restart fixture checks the legacy test
 adapter. Independent review prompted a guarded Windows retry. No Windows
 execution, privileged command or UI interaction was exercised.
+
+#### Service update failures
+
+Map ref nyanpasu-runtime-values/runtime_error, rpc-protocol/types/{errors,
+public_errors} and rpc/privacy to chimera-contracts and the corresponding
+RPC crates. Add the update_service error alternative required by the
+workflow. Preserve retryability and operation identity internally and
+disclose only the category on the public surface. No new callable RPC.
+The all-features Specta update_typescript_bindings generator passed.
+Independent review checked the four generated alternatives and projection.
