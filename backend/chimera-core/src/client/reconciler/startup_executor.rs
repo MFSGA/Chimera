@@ -126,7 +126,7 @@ impl<'a> StartupExecutor<'a> {
             &app,
             &service,
             service_ready_generation,
-            lifecycle.startup_failed_generation(),
+            *lifecycle.service_failed.borrow(),
             initial_owner,
         );
 
@@ -273,7 +273,7 @@ impl<'a> StartupExecutor<'a> {
                     }
                 }
                 if let Err(error) = lifecycle
-                    .startup_select_execution_host(ExecutionHost::Local)
+                    .move_execution_host(ExecutionHost::Local, false)
                     .await
                 {
                     return self
@@ -410,7 +410,7 @@ impl<'a> StartupExecutor<'a> {
                     };
                 }
                 if let Err(error) = lifecycle
-                    .startup_select_execution_host(ExecutionHost::Service)
+                    .move_execution_host(ExecutionHost::Service, false)
                     .await
                 {
                     return self
@@ -717,7 +717,9 @@ impl<'a> StartupExecutor<'a> {
                 }
                 match lifecycle.release_service_owner().await {
                     Ok(fresh_service) => {
-                        lifecycle.set_startup_failed_generation(service_ready_generation);
+                        lifecycle
+                            .service_failed
+                            .send_replace(Some(service_ready_generation));
                         self.startup.mark_owner_proven();
                         result = lifecycle
                             .startup_reconcile_application_after_service_release(
@@ -807,7 +809,7 @@ impl<'a> StartupExecutor<'a> {
             && (observation.desired == crate::actor_v2::endpoint::ExecutionHost::Service
                 || !lifecycle.application.get_typed().enable_service_mode)
         {
-            lifecycle.set_startup_failed_generation(0);
+            lifecycle.service_failed.send_replace(None);
         }
         StartupReport {
             operation_id,
@@ -909,7 +911,7 @@ impl<'a> StartupExecutor<'a> {
             &app,
             &service,
             generation,
-            lifecycle.startup_failed_generation(),
+            *lifecycle.service_failed.borrow(),
             owner,
         );
         owner_followup_required(desired, owner, &service, recovering)

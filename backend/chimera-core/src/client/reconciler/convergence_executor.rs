@@ -23,7 +23,7 @@ pub async fn committed_run_type(
             OwnershipTransitionPending::waiting(format!("cannot observe selected owner: {error:#}"))
         })?;
         let (service, generation) = host.service_evidence().await;
-        let failed = host.startup_failed_generation();
+        let failed = *host.service_failed.borrow();
         let host = desired_host(
             application,
             &service,
@@ -44,10 +44,9 @@ pub async fn committed_run_type(
     if preferred != RunType::Service {
         return Ok(preferred);
     }
-    let failed_generation = host.startup_failed_generation();
-    if failed_generation == 0 {
+    let Some(failed_generation) = *host.service_failed.borrow() else {
         return Ok(preferred);
-    }
+    };
     let (_, current_generation) = host.service_evidence().await;
     Ok(if failed_generation == current_generation {
         RunType::Normal
@@ -350,7 +349,7 @@ pub async fn fallback_after_service_refusal(
     // release has been proved. A failed or unknown release MUST NOT make
     // an ordinary Local start eligible.
     if generation != 0 {
-        host.set_startup_failed_generation(generation);
+        host.service_failed.send_replace(Some(generation));
     }
     if !host
         .startup_target_identity()

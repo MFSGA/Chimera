@@ -546,10 +546,9 @@ pub trait CoreLifecyclePort: Send + Sync {
         Ok(None)
     }
 
-    /// Whether the shared Core router currently reports an unreachable Service
-    /// endpoint. Compatibility ports without the ref router report `false`.
-    fn service_endpoint_degraded(&self) -> bool {
-        false
+    /// Committed router state, absent for standalone manager ports.
+    fn routed_status(&self) -> Option<crate::actor_v2::CoreStatusProjection> {
+        None
     }
     fn service_endpoint_recovery_supported(&self) -> bool {
         false

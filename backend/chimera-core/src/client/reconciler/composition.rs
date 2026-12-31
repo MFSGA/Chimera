@@ -87,32 +87,24 @@ pub async fn spawn_native_reconciler(
     #[cfg(not(feature = "test-support"))]
     let service_status = None;
     let lifecycle = crate::client::core_lifecycle::CoreLifecycleWorkflow::new(
-        application.clone(),
+        application,
         clash,
         profiles,
-        core.clone(),
+        core,
         installer,
-        service.clone(),
+        service,
     )
     .with_host_inputs(profiles_dir, host.legacy_service_connected)
     .with_shutdown(shutdown.child_token())
     .with_profile_content_reader(content_reader)
-    .with_source_authority(source_authority.clone());
-    let startup_owner_unproven = lifecycle.startup_owner_unproven_handle();
-    let service_failed_generation = lifecycle.service_failed_generation_handle();
+    .with_source_authority(source_authority);
     let workflow =
         super::application_workflow::NativeApplicationWorkflow::new(lifecycle, notifications);
     NativeReconcilerClient::spawn(
         super::client::SpawnArgs {
-            application,
             workflow,
             host,
-            core,
-            service,
             service_status,
-            source_authority,
-            startup_owner_unproven,
-            service_failed_generation,
             shutdown,
             tasks,
             observe_service: true,

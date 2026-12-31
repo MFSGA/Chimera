@@ -483,16 +483,8 @@ impl CoreLifecyclePort for CoreFacade {
         })
         .await
     }
-    fn service_endpoint_degraded(&self) -> bool {
-        self.core_router.as_ref().is_some_and(|router| {
-            matches!(
-                router.status().connectivity,
-                chimera_core::actor_v2::router::EndpointConnectivity::Degraded {
-                    desired: chimera_core::actor_v2::endpoint::ExecutionHost::Service,
-                    ..
-                }
-            )
-        })
+    fn routed_status(&self) -> Option<chimera_core::actor_v2::CoreStatusProjection> {
+        self.core_router.as_ref().map(CoreClient::status)
     }
     /// Select a host after startup has completed its S2 handoff. This only
     /// changes which already-proven endpoint the shared Core lifecycle uses;

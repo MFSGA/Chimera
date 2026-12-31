@@ -183,7 +183,7 @@ pub async fn planned_committed_round(
                 &lifecycle.application.get_typed(),
                 &service,
                 service_generation,
-                lifecycle.startup_failed_generation(),
+                *lifecycle.service_failed.borrow(),
                 super::proof::host_for(observed.run_type),
             );
             if desired != host {

@@ -270,7 +270,7 @@ pub fn desired_host(
     application: &chimera_config::application::ChimeraAppConfig,
     service: &ServiceEvidence,
     generation: u64,
-    failed_generation: u64,
+    failed_generation: Option<u64>,
     owner: ExecutionHost,
 ) -> ExecutionHost {
     if matches!(service, ServiceEvidence::ForeignCore { .. }) {
@@ -279,7 +279,7 @@ pub fn desired_host(
     let readiness = crate::client::core_lifecycle::workflow::service_usable(
         service.phase(),
         generation,
-        (failed_generation != 0).then_some(failed_generation),
+        failed_generation,
     );
     effective_host(application, readiness, owner)
 }
@@ -488,31 +488,31 @@ mod tests {
             phase: ServicePhase::Ready,
         };
         assert_eq!(
-            desired_host(&enabled, &unknown, 7, 0, ExecutionHost::Service),
+            desired_host(&enabled, &unknown, 7, None, ExecutionHost::Service),
             ExecutionHost::Service
         );
         assert_eq!(
-            desired_host(&enabled, &unknown, 7, 0, ExecutionHost::Local),
+            desired_host(&enabled, &unknown, 7, None, ExecutionHost::Local),
             ExecutionHost::Local
         );
         assert_eq!(
-            desired_host(&enabled, &ready, 7, 0, ExecutionHost::Local),
+            desired_host(&enabled, &ready, 7, None, ExecutionHost::Local),
             ExecutionHost::Service
         );
         assert_eq!(
-            desired_host(&enabled, &ready, 7, 7, ExecutionHost::Service),
+            desired_host(&enabled, &ready, 7, Some(7), ExecutionHost::Service),
             ExecutionHost::Local
         );
         assert_eq!(
-            desired_host(&enabled, &ready, 8, 7, ExecutionHost::Local),
+            desired_host(&enabled, &ready, 8, Some(7), ExecutionHost::Local),
             ExecutionHost::Service
         );
         assert_eq!(
-            desired_host(&enabled, &foreign, 7, 0, ExecutionHost::Service),
+            desired_host(&enabled, &foreign, 7, None, ExecutionHost::Service),
             ExecutionHost::Local
         );
         assert_eq!(
-            desired_host(&disabled, &ready, 7, 0, ExecutionHost::Service),
+            desired_host(&disabled, &ready, 7, None, ExecutionHost::Service),
             ExecutionHost::Local
         );
     }

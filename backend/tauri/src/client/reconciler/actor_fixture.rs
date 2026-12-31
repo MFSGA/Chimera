@@ -199,11 +199,6 @@ impl chimera_core::client::reconciler::actor_state::MailboxWorkflow<ProxyHandle>
     fn recovery_command_allowed(&self, command: &Command) -> bool {
         ApplicationWorkflow::recovery_command_allowed(self, command)
     }
-    async fn service_release_observation(
-        &self,
-    ) -> chimera_core::client::reconciler::release::ReleaseObservation {
-        self.lifecycle().service_release_observation().await
-    }
     fn reject_workflow_command(command: &mut Command, error: &anyhow::Error) {
         #[cfg(test)]
         if let Command::ProfileMutation(mutation) = command {
@@ -226,26 +221,13 @@ impl chimera_core::client::reconciler::actor_state::MailboxWorkflow<ProxyHandle>
         Ok(())
     }
 
-    fn install_candidate_gate(
-        &self,
-        gate: Arc<chimera_core::client::reconciler::check::CandidateCheck>,
-    ) -> anyhow::Result<()> {
-        self.lifecycle().install_checked_gate(gate)
-    }
-    async fn effect_port_binding(
-        &self,
-    ) -> Option<chimera_config::runtime::executor::ResolvedPortBindings> {
-        self.lifecycle().effect_port_binding().await
-    }
     fn runtime_bound(
         &self,
         ports: Option<chimera_config::runtime::executor::ResolvedPortBindings>,
     ) {
         ApplicationWorkflow::runtime_bound(self, ports);
     }
-    async fn service_endpoint_recovery_due(&self) -> bool {
-        ApplicationWorkflow::service_endpoint_recovery_due(self).await
-    }
+
     #[cfg(test)]
     async fn handle_test_message(
         message: Message,
@@ -629,26 +611,26 @@ impl RuntimeReconcilerClient {
         let service_status_rx = service_status.subscribe();
         #[cfg(test)]
         let lifecycle = CoreLifecycleWorkflow::new(
-            application.clone(),
+            application,
             clash,
             profiles,
-            core.clone(),
+            core,
             installer,
             runtime_paths,
-            service.clone(),
+            service,
         )
         .with_shutdown(shutdown.child_token())
         .with_service_status(service_status_rx.clone())
         .with_profile_content_reader(content_reader)
-        .with_source_authority(source_authority.clone());
+        .with_source_authority(source_authority);
         #[cfg(not(test))]
         let lifecycle = CoreLifecycleWorkflow::new(
-            application.clone(),
+            application,
             (*clash).clone(),
             profiles,
-            core.clone(),
+            core,
             installer,
-            service.clone(),
+            service,
         )
         .with_host_inputs(crate::utils::dirs::app_profiles_dir, || {
             crate::core::service::ipc::get_ipc_state().is_connected()
@@ -656,21 +638,13 @@ impl RuntimeReconcilerClient {
         .with_shutdown(shutdown.child_token())
         .with_service_status(service_status_rx.clone())
         .with_profile_content_reader(content_reader)
-        .with_source_authority(source_authority.clone());
-        let startup_owner_unproven = lifecycle.startup_owner_unproven_handle();
-        let service_failed_generation = lifecycle.service_failed_generation_handle();
+        .with_source_authority(source_authority);
         let workflow = ApplicationWorkflow::with_lifecycle(lifecycle);
         let client = ActorClient::spawn(
             chimera_core::client::reconciler::client::SpawnArgs {
-                application,
                 workflow,
                 host: super::host_hooks(),
-                core,
-                service,
                 service_status: Some(service_status),
-                source_authority,
-                startup_owner_unproven,
-                service_failed_generation,
                 shutdown,
                 tasks,
                 observe_service: !cfg!(test),

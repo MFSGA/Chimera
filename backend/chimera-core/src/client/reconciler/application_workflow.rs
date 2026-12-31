@@ -178,16 +178,6 @@ impl<L: ApplicationLifecycleHost> ApplicationWorkflow<L> {
             .is_some_and(|lifecycle| lifecycle.outcome_uncertain())
     }
 
-    pub async fn service_endpoint_recovery_due(&self) -> bool {
-        if self.progress.has_unresolved_attempt() {
-            return false;
-        }
-        let Some(lifecycle) = &self.lifecycle else {
-            return false;
-        };
-        lifecycle.service_endpoint_recovery_due().await
-    }
-
     pub fn service_recovery_blocks_handoff(&self) -> bool {
         self.lifecycle.as_ref().is_some_and(|lifecycle| {
             lifecycle
@@ -453,9 +443,6 @@ impl super::actor_state::MailboxWorkflow<ProxyHandle> for NativeApplicationWorkf
     fn recovery_command_allowed(&self, command: &Command<ProxyHandle>) -> bool {
         recovery_command_allowed(&self.progress, command)
     }
-    async fn service_release_observation(&self) -> super::release::ReleaseObservation {
-        self.lifecycle.service_release_observation().await
-    }
     fn reject_workflow_command(command: &mut Command<ProxyHandle>, error: &anyhow::Error) {
         // A production actor must reject injected fixture commands even if
         // Cargo feature unification enables their wire representation.
@@ -480,28 +467,10 @@ impl super::actor_state::MailboxWorkflow<ProxyHandle> for NativeApplicationWorkf
         Ok(())
     }
 
-    fn install_candidate_gate(
-        &self,
-        gate: Arc<super::check::CandidateCheck>,
-    ) -> anyhow::Result<()> {
-        self.lifecycle.install_checked_gate(gate)
-    }
-
-    async fn effect_port_binding(
-        &self,
-    ) -> Option<chimera_config::runtime::executor::ResolvedPortBindings> {
-        self.lifecycle.effect_port_binding().await
-    }
-
     fn runtime_bound(
         &self,
         ports: Option<chimera_config::runtime::executor::ResolvedPortBindings>,
     ) {
         self.notifications.runtime_bound(ports, false);
-    }
-
-    async fn service_endpoint_recovery_due(&self) -> bool {
-        !self.progress.has_unresolved_attempt()
-            && self.lifecycle.service_endpoint_recovery_due().await
     }
 }

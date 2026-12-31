@@ -48,17 +48,10 @@ pub trait MailboxWorkflow<P: Send + 'static>:
     fn progress(&self) -> &WorkflowProgress;
     fn progress_mut(&mut self) -> &mut WorkflowProgress;
     fn recovery_command_allowed(&self, command: &Command<P>) -> bool;
-    async fn service_release_observation(&self) -> super::release::ReleaseObservation;
     fn reject_workflow_command(command: &mut Command<P>, error: &anyhow::Error);
     fn admit_workflow_command(&self, command: &Command<P>) -> anyhow::Result<()>;
 
-    fn install_candidate_gate(&self, gate: Arc<super::check::CandidateCheck>)
-    -> anyhow::Result<()>;
-    async fn effect_port_binding(
-        &self,
-    ) -> Option<chimera_config::runtime::executor::ResolvedPortBindings>;
     fn runtime_bound(&self, ports: Option<chimera_config::runtime::executor::ResolvedPortBindings>);
-    async fn service_endpoint_recovery_due(&self) -> bool;
     // Production refuses fixture messages even when Cargo unifies test-support.
     async fn handle_test_message(
         _message: Message<Self, P>,
@@ -321,7 +314,11 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         let Some(workflow) = self.workflow.as_ref() else {
             return;
         };
-        let observation = workflow.service_release_observation().await;
+        let observation = workflow
+            .lifecycle()
+            .as_ref()
+            .service_release_observation()
+            .await;
         self.mailbox
             .observe_release(&mut self.runtime, observation, explicit_retry);
         self.publish_maintenance();

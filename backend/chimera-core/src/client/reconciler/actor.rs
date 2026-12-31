@@ -179,7 +179,9 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                         .workflow
                         .as_ref()
                         .ok_or_else(|| anyhow::anyhow!("core lifecycle workflow is busy"))
-                        .and_then(|workflow| workflow.install_candidate_gate(gate))
+                        .and_then(|workflow| {
+                            workflow.lifecycle().as_ref().install_checked_gate(gate)
+                        })
                 };
                 let _ = reply.send(result);
             }
@@ -261,7 +263,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                         service_probe.is_some(),
                         shutdown,
                         terminal,
-                        || workflow.effect_port_binding(),
+                        || workflow.lifecycle().as_ref().effect_port_binding(),
                     )
                     .await
                     .expect("matched active lifecycle operation");
@@ -501,7 +503,14 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     && !state.service_recovery_inflight;
                 let recovery_due = if can_recover {
                     match state.workflow.as_ref() {
-                        Some(workflow) => workflow.service_endpoint_recovery_due().await,
+                        Some(workflow) => {
+                            !workflow.progress().has_unresolved_attempt()
+                                && workflow
+                                    .lifecycle()
+                                    .as_ref()
+                                    .service_endpoint_recovery_due()
+                                    .await
+                        }
                         None => false,
                     }
                 } else {

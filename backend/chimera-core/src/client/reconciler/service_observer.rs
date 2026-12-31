@@ -13,7 +13,7 @@ use crate::{
 };
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, Ordering},
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -46,20 +46,20 @@ pub fn startup_recovery_needed(
     core: &dyn CoreLifecyclePort,
     service: &dyn ServiceLifecyclePort,
     startup_owner_unproven: &AtomicBool,
-    service_failed_generation: &AtomicU64,
+    service_failed_generation: Option<u64>,
     legacy_status: Option<&watch::Receiver<ServiceHostStatus>>,
 ) -> bool {
     !core.outcome_uncertain()
         && (startup_owner_unproven.load(Ordering::Acquire) || {
-            let failed_generation = service_failed_generation.load(Ordering::Acquire);
+            let Some(failed_generation) = service_failed_generation else {
+                return false;
+            };
             // Compare with the same Actor generation that originally failed.
             let current = service
                 .actor_status()
                 .or_else(|| legacy_status.map(|rx| rx.borrow().clone()))
                 .unwrap_or_else(ServiceHostStatus::probing);
-            failed_generation != 0
-                && current.ready_generation != failed_generation
-                && current.phase.readiness() == Some(true)
+            current.ready_generation != failed_generation && current.phase.readiness() == Some(true)
         })
 }
 

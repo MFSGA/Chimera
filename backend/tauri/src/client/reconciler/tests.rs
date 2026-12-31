@@ -257,21 +257,21 @@ async fn ref_service_actor_generation_drives_startup_recovery_not_legacy_watch()
         run_type: RunType::Normal,
     });
     let client = spawn_startup_client(core, service.clone()).await;
-    let ClientInner::Actor(ActorClient {
-        service_failed_generation,
-        service_status,
-        ..
-    }) = client.0.as_ref()
-    else {
+    let ClientInner::Actor(actor) = client.0.as_ref() else {
         panic!("startup fixture must use the lifecycle actor")
     };
+    let mut client = actor.clone();
+    let service_status = &client.service_status;
     let service_status = service_status.as_ref().expect("fixture legacy watch");
     assert_eq!(
         service_status.borrow().ready_generation,
         0,
         "the legacy watch deliberately has a different generation"
     );
-    service_failed_generation.store(5, Ordering::Release);
+    let (failed, generation) = tokio::sync::watch::channel(None);
+    client.service_failed_generation = generation;
+    assert!(!client.startup_recovery_needed());
+    failed.send_replace(Some(5));
     assert!(
         !client.startup_recovery_needed(),
         "the same ref ServiceActor generation must not retry an already failed startup"

@@ -15,7 +15,7 @@ use crate::{
 use chimera_config::application::ChimeraAppConfig;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, Ordering},
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -45,7 +45,7 @@ pub struct CoreLifecycleWorkflow {
     pub installer: Arc<dyn BinaryInstaller>,
     pub service: Arc<dyn ServiceLifecyclePort>,
     startup_owner_unproven: Arc<AtomicBool>,
-    pub service_failed: Arc<AtomicU64>,
+    pub(in crate::client) service_failed: watch::Sender<Option<u64>>,
     pub service_status: Option<watch::Receiver<ServiceHostStatus>>,
     pub recovery: parking_lot::Mutex<ServiceRecovery>,
     pub closing: CancellationToken,
@@ -288,7 +288,7 @@ impl CoreLifecycleWorkflow {
             installer,
             service,
             startup_owner_unproven: Arc::new(AtomicBool::new(false)),
-            service_failed: Arc::new(AtomicU64::new(0)),
+            service_failed: watch::Sender::new(None),
             service_status: None,
             recovery: parking_lot::Mutex::new(ServiceRecovery::default()),
             closing: CancellationToken::new(),
@@ -368,10 +368,6 @@ impl CoreLifecycleWorkflow {
         self.startup_owner_unproven.clone()
     }
 
-    pub fn service_failed_generation_handle(&self) -> Arc<AtomicU64> {
-        self.service_failed.clone()
-    }
-
     pub fn startup_owner_unproven(&self) -> bool {
         self.startup_owner_unproven.load(Ordering::Acquire)
     }
@@ -428,13 +424,13 @@ impl CoreLifecycleWorkflow {
         self.service.restart_policy()
     }
 
-    pub fn follow_service_recovery_host(&self, host: ExecutionHost) {
-        self.recovery.lock().follow_host(host);
-    }
-
     pub async fn refresh_service_recovery_host(&self) {
+        if let Some(status) = self.core.routed_status() {
+            self.recovery.lock().follow_host(status.host);
+            return;
+        }
         if let Ok(status) = self.core.status().await {
-            self.follow_service_recovery_host(
+            self.recovery.lock().follow_host(
                 if status.run_type == super::status::RunType::Service {
                     ExecutionHost::Service
                 } else {
@@ -445,7 +441,15 @@ impl CoreLifecycleWorkflow {
     }
 
     fn recovery_incomplete(&self) -> bool {
-        self.core.service_endpoint_degraded()
+        self.core.routed_status().is_some_and(|status| {
+            matches!(
+                status.connectivity,
+                crate::actor_v2::EndpointConnectivity::Degraded {
+                    desired: ExecutionHost::Service,
+                    ..
+                }
+            )
+        })
     }
 
     pub fn recovery_due(&self) -> bool {
@@ -494,6 +498,10 @@ impl CoreLifecycleWorkflow {
         {
             return Ok(false);
         }
+        if !self.recovery_incomplete() {
+            self.finish_service_recovery(None);
+            return Ok(!self.closing.is_cancelled());
+        }
         let result = self
             .core
             .recover_service_endpoint(&self.closing)
@@ -515,11 +523,9 @@ impl CoreLifecycleWorkflow {
 
     fn finish_service_recovery(&self, error: Option<&chimera_core_manager::CoreError>) {
         let degraded = self.recovery_incomplete();
-        self.recovery.lock().finish_attempt(
-            error.is_some(),
-            error.is_some_and(|e| !e.retryable),
-            degraded,
-        );
+        self.recovery
+            .lock()
+            .finish_attempt(error.is_some_and(|e| !e.retryable), degraded);
     }
 
     pub async fn release_service_owner(&self) -> Result<ServiceEvidence, String> {
@@ -565,24 +571,9 @@ impl CoreLifecycleWorkflow {
         self.settle_service_recovery_action().await && self.service.command_settled().await
     }
 
-    pub fn startup_failed_generation(&self) -> u64 {
-        self.service_failed.load(Ordering::Acquire)
-    }
-
-    pub fn set_startup_failed_generation(&self, generation: u64) {
-        self.service_failed.store(generation, Ordering::Release);
-    }
-
-    pub async fn startup_select_execution_host(
-        &self,
-        host: crate::actor_v2::endpoint::ExecutionHost,
-    ) -> anyhow::Result<()> {
-        self.move_execution_host(host, false).await
-    }
-
     pub async fn adopt_ready_service(&self) -> anyhow::Result<()> {
         self.core.adopt_service_host().await?;
-        self.follow_service_recovery_host(ExecutionHost::Service);
+        self.recovery.lock().follow_host(ExecutionHost::Service);
         Ok(())
     }
 
@@ -595,7 +586,7 @@ impl CoreLifecycleWorkflow {
             return self.adopt_ready_service().await;
         }
         self.core.change_execution_host(host).await?;
-        self.follow_service_recovery_host(host);
+        self.recovery.lock().follow_host(host);
         Ok(())
     }
 
@@ -800,12 +791,12 @@ impl ServiceRecovery {
         true
     }
 
-    pub fn finish_attempt(&mut self, failed: bool, terminal_error: bool, endpoint_degraded: bool) {
+    pub fn finish_attempt(&mut self, terminal_error: bool, endpoint_degraded: bool) {
         self.next_attempt = Some(tokio::time::Instant::now() + super::RECOVERY_INTERVAL);
         if terminal_error {
             self.pause();
         }
-        if self.attempts >= RECOVERY_BUDGET && (failed || endpoint_degraded) {
+        if self.attempts >= RECOVERY_BUDGET && endpoint_degraded {
             tracing::warn!(
                 "service endpoint recovery budget spent; explicitly select or start Service to re-arm"
             );
@@ -854,6 +845,8 @@ mod tests {
 
     #[test]
     fn failed_generation_does_not_convert_unknown_readiness_to_false() {
+        assert_eq!(service_usable(ServicePhase::Ready, 0, None), Some(true));
+        assert_eq!(service_usable(ServicePhase::Ready, 0, Some(0)), Some(false));
         assert_eq!(service_usable(ServicePhase::Unknown, 8, Some(8)), None);
         assert_eq!(service_usable(ServicePhase::Ready, 8, Some(8)), Some(false));
         assert_eq!(service_usable(ServicePhase::Ready, 9, Some(8)), Some(true));
@@ -866,13 +859,13 @@ mod tests {
         for _ in 0..RECOVERY_BUDGET {
             assert!(recovery.begin(true, false));
         }
-        recovery.finish_attempt(false, false, false);
+        recovery.finish_attempt(false, false);
         recovery.follow_host(ExecutionHost::Service);
         assert!(!recovery.armed());
         recovery.rearm();
         assert!(recovery.armed());
         assert!(recovery.begin(true, false));
-        recovery.finish_attempt(false, true, true);
+        recovery.finish_attempt(true, true);
         assert!(!recovery.armed());
     }
 

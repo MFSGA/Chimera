@@ -1001,3 +1001,9 @@ Pass the shared commit sink to the native worker for confirmed port updates, as 
 ### Desktop Service owner (L2, same ref)
 
 Remove ServiceSource and the duplicate host-selection fallback. Production construction requires both a ServiceClient and the shared Core facade. Only manager fixtures can omit them or use the one-shot restart command. Keep ServiceHealthRounds in service_policy so the desktop monitor can discard late results without compiling a second command actor. Keep outstanding command drain at shutdown because OS helpers may outlive callers. Native build and six desktop actor/health tests passed. Revert the adapter, facade and actor policy changes as a group.
+
+### Reconciler startup and recovery ownership (L2, same ref)
+
+Map nyanpasu-core client/core_lifecycle/workflow.rs and client/reconciler to their chimera-core counterparts. ActorClient derives startup dependencies from its workflow. Candidate checks, release observations, confirmed bindings and recovery eligibility use the lifecycle directly. The workflow publishes an optional failed Service generation to the observer. Generation zero is valid. The router's committed host and connectivity decide recovery, including a final check before invoking the helper. A standalone manager without a router still needs its run type. Remove this fallback when the remaining manager fixtures use a router. The watch lets the observer read while the worker owns the workflow. It does not maintain a second writable generation.
+
+Acceptance covers startup contention, stale generations, host selection and recovery budget. Five desktop fixture tests and three core policy tests passed. No external RPC, permissions, persisted schema, branding, host mutation or UI changes. Revert this batch together to restore separate spawn arguments and the mailbox delegates. Any new public authorization or migration would need separate approval.

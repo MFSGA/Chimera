@@ -111,9 +111,6 @@ impl ApplicationWorkflow {
     ) {
         self.shared.runtime_bound(ports)
     }
-    pub(in crate::client) async fn service_endpoint_recovery_due(&self) -> bool {
-        self.shared.service_endpoint_recovery_due().await
-    }
     #[cfg(test)]
     pub(in crate::client) fn startup_retry_schedule(
         &self,

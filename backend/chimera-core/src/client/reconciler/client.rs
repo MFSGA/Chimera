@@ -23,10 +23,7 @@ use crate::{
 use chimera_contracts::runtime_error::RuntimeError;
 use ractor::{ActorRef, RpcReplyPort, rpc::CallResult};
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
+    sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
 
@@ -183,7 +180,7 @@ pub struct ActorClient<W, P> {
     pub core: Arc<dyn CoreLifecyclePort>,
     pub runtime: Option<crate::client::runtime::RuntimeSnapshotStore>,
     pub startup_owner_unproven: Arc<AtomicBool>,
-    pub service_failed_generation: Arc<AtomicU64>,
+    pub service_failed_generation: tokio::sync::watch::Receiver<Option<u64>>,
     pub startup_recovery_pending: Arc<AtomicBool>,
     /// The source verifier comes only from the composition root's
     /// committed Application, Clash and Profiles snapshots plus files.
@@ -195,15 +192,9 @@ pub struct ActorClient<W, P> {
 /// workflow and ownership evidence; the shared actor creates its own handle,
 /// watches and recovery tasks.
 pub struct SpawnArgs<'a, W> {
-    pub application: crate::client::application::ApplicationClient,
     pub workflow: W,
     pub host: super::actor_state::HostHooks,
-    pub core: Arc<dyn CoreLifecyclePort>,
-    pub service: Arc<dyn ServiceLifecyclePort>,
     pub service_status: Option<crate::actor_v2::service_status::ServiceHostWatch>,
-    pub source_authority: Option<Arc<dyn super::authority::RuntimeSourceAuthority>>,
-    pub startup_owner_unproven: Arc<AtomicBool>,
-    pub service_failed_generation: Arc<AtomicU64>,
     pub shutdown: tokio_util::sync::CancellationToken,
     pub tasks: &'a tokio_util::task::TaskTracker,
     pub observe_service: bool,
@@ -220,19 +211,20 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
     ) -> anyhow::Result<Self> {
         use ractor::Actor;
         let SpawnArgs {
-            application,
             workflow,
             host,
-            core,
-            service,
             service_status,
-            source_authority,
-            startup_owner_unproven,
-            service_failed_generation,
             shutdown,
             tasks,
             observe_service,
         } = args;
+        let lifecycle = workflow.lifecycle().as_ref();
+        let application = lifecycle.application.clone();
+        let core = lifecycle.core.clone();
+        let service = lifecycle.service.clone();
+        let source_authority = lifecycle.source_authority.clone();
+        let startup_owner_unproven = lifecycle.startup_owner_unproven_handle();
+        let service_failed_generation = lifecycle.service_failed.subscribe();
         let runtime = core
             .runtime_preparation_session()
             .map(|session| session.snapshot_store());
@@ -577,7 +569,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
             core.as_ref(),
             service.as_ref(),
             startup_owner_unproven,
-            service_failed_generation,
+            *service_failed_generation.borrow(),
             service_status.as_ref(),
         )
     }
