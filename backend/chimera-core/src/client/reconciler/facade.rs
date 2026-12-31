@@ -23,6 +23,7 @@ type ProxyHandle = ();
 
 #[async_trait::async_trait]
 pub trait RuntimeReconciler: Send + Sync {
+    fn handoff(&self) -> Arc<tokio::sync::RwLock<()>>;
     async fn startup_reconcile(&self) -> anyhow::Result<CompletedLifecycleOperation>;
     fn status(&self) -> CoreLifecycleStatus;
     fn snapshot_store(&self) -> Option<Arc<crate::client::runtime::RuntimeSnapshotStore>> {
@@ -85,6 +86,9 @@ pub trait RuntimeReconciler: Send + Sync {
 
 #[async_trait::async_trait]
 impl<W: Send + 'static> RuntimeReconciler for ActorClient<W, ProxyHandle> {
+    fn handoff(&self) -> Arc<tokio::sync::RwLock<()>> {
+        self.handoff.clone()
+    }
     async fn startup_reconcile(&self) -> anyhow::Result<CompletedLifecycleOperation> {
         self.startup_reconcile_with_timeout(None).await
     }
@@ -181,7 +185,8 @@ impl<W: Send + 'static> RuntimeReconciler for ActorClient<W, ProxyHandle> {
     }
 
     async fn replace_core_binary(&self, artifact: PreparedCoreBinary) -> anyhow::Result<()> {
-        self.execute(Command::ReplaceCoreBinary(artifact)).await
+        self.execute(Command::replace_core_binary(artifact, self.handoff())?)
+            .await
     }
 
     async fn unit(

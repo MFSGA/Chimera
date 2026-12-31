@@ -4532,6 +4532,50 @@ async fn service_owner_refuses_update_and_uninstall_before_daemon_mutation() {
     .await
     .unwrap();
 
+    {
+        use chimera_core::client::reconciler::facade::RuntimeReconciler;
+        let _handoff = client.handoff().try_write_owned().unwrap();
+        for result in [
+            client.install_service().await,
+            client
+                .start_service(std::time::Duration::from_secs(1))
+                .await,
+            client.stop_service().await,
+            client
+                .restart_service(std::time::Duration::from_secs(1))
+                .await,
+            client.update_service().await,
+            client.uninstall_service().await,
+        ] {
+            assert!(matches!(
+                result
+                    .unwrap_err()
+                    .downcast_ref::<chimera_contracts::core_compat::BlockReason>(),
+                Some(chimera_contracts::core_compat::BlockReason::Busy)
+            ));
+        }
+        assert!(events.lock().unwrap().is_empty());
+        let staging = Arc::new(tempfile::tempdir().unwrap());
+        let error = client
+            .replace_core_binary(PreparedCoreBinary {
+                managed: None,
+                target: ClashCore::Mihomo,
+                source: staging.path().join("staged-core"),
+                destination: staging.path().join("installed-core"),
+                staging,
+                progress: Arc::new(RecordingProgress {
+                    events: events.clone(),
+                }),
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<chimera_contracts::core_compat::BlockReason>(),
+            Some(chimera_contracts::core_compat::BlockReason::Busy)
+        ));
+        assert_eq!(events.lock().unwrap().as_slice(), ["finished-error"]);
+    }
+
     for result in [
         client.update_service().await,
         client.uninstall_service().await,

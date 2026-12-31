@@ -465,6 +465,7 @@ enum ClientInner {
     Actor(ActorClient),
     #[cfg(test)]
     Direct {
+        handoff: Arc<tokio::sync::RwLock<()>>,
         workflow: tokio::sync::Mutex<CoreLifecycleWorkflow>,
         service_status: tokio::sync::watch::Receiver<ServiceHostStatus>,
         service: Arc<dyn ports::ServiceLifecyclePort>,
@@ -718,6 +719,7 @@ impl RuntimeReconcilerClient {
         let startup_state =
             StartupWorkflowState::with_owner_signal(workflow.startup_owner_unproven_handle());
         Self(Arc::new(ClientInner::Direct {
+            handoff: Default::default(),
             workflow: tokio::sync::Mutex::new(workflow),
             service_status: service_status_rx,
             service,
@@ -1552,7 +1554,9 @@ impl RuntimeReconcilerClient {
         &self,
         artifact: PreparedCoreBinary,
     ) -> anyhow::Result<()> {
-        self.execute(Command::ReplaceCoreBinary(artifact)).await
+        let handoff = chimera_core::client::reconciler::facade::RuntimeReconciler::handoff(self);
+        self.execute(Command::replace_core_binary(artifact, handoff)?)
+            .await
     }
 
     async fn execute_service_command(
@@ -1562,9 +1566,13 @@ impl RuntimeReconcilerClient {
         match self.0.as_ref() {
             ClientInner::Actor(client) => client.execute_service_command(operation).await,
             #[cfg(test)]
-            ClientInner::Direct { service, .. } => {
+            ClientInner::Direct {
+                service, handoff, ..
+            } => {
+                let _lease = handoff.clone().try_read_owned()?;
                 let transition = service.begin_transition().await?;
                 self.execute(Command::Service {
+                    _lease: Arc::new(_lease),
                     operation,
                     transition,
                 })
@@ -1636,6 +1644,13 @@ impl RuntimeReconcilerClient {
 #[cfg(test)]
 #[async_trait::async_trait]
 impl chimera_core::client::reconciler::facade::RuntimeReconciler for RuntimeReconcilerClient {
+    fn handoff(&self) -> Arc<tokio::sync::RwLock<()>> {
+        match self.0.as_ref() {
+            ClientInner::Actor(client) => client.handoff.clone(),
+            #[cfg(test)]
+            ClientInner::Direct { handoff, .. } => handoff.clone(),
+        }
+    }
     async fn startup_reconcile(&self) -> anyhow::Result<CompletedLifecycleOperation> {
         RuntimeReconcilerClient::startup_reconcile(self).await
     }

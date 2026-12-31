@@ -97,6 +97,7 @@ use tokio::sync::watch;
 /// Existing lifecycle commands still cross the desktop transition port.
 pub struct RuntimeReconcilerClient(Arc<ClientInner>);
 struct ClientInner {
+    handoff: Arc<tokio::sync::RwLock<()>>,
     core: Option<CoreClient>,
     ref_facade: Option<CoreFacade>,
     service_status: watch::Receiver<ServiceHostStatus>,
@@ -110,6 +111,10 @@ impl RuntimeReconcilerClient {
         lifecycle: Option<Arc<dyn facade::RuntimeReconciler>>,
     ) -> Self {
         Self(Arc::new(ClientInner {
+            handoff: lifecycle
+                .as_ref()
+                .map(|runtime| runtime.handoff())
+                .unwrap_or_default(),
             ref_facade: core
                 .as_ref()
                 .map(|core| CoreFacade::new(core.clone(), service.clone())),
@@ -124,9 +129,9 @@ impl RuntimeReconcilerClient {
     }
     #[cfg(feature = "test-support")]
     pub(super) fn replace_lifecycle(&mut self, lifecycle: Arc<dyn facade::RuntimeReconciler>) {
-        Arc::get_mut(&mut self.0)
-            .expect("one fixture owner")
-            .lifecycle = Some(lifecycle);
+        let inner = Arc::get_mut(&mut self.0).expect("one fixture owner");
+        inner.handoff = lifecycle.handoff();
+        inner.lifecycle = Some(lifecycle);
     }
     #[cfg(feature = "test-support")]
     pub(super) fn replace_service(&mut self, service: ServiceClient) {

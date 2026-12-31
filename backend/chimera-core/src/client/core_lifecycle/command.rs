@@ -94,12 +94,33 @@ pub enum Command<P> {
         profiles: Arc<chimera_config::profile::Profiles>,
         staged_content: std::collections::BTreeMap<String, String>,
     },
-    ReplaceCoreBinary(PreparedCoreBinary),
+    ReplaceCoreBinary(
+        PreparedCoreBinary,
+        Arc<tokio::sync::OwnedRwLockReadGuard<()>>,
+    ),
     Service {
+        _lease: Arc<tokio::sync::OwnedRwLockReadGuard<()>>,
         operation: super::ServiceOperation,
         transition: Box<dyn ServiceTransitionLease>,
     },
     ServiceEndpointDown(Box<dyn ServiceTransitionLease>),
+}
+
+impl<P> Command<P> {
+    pub fn replace_core_binary(
+        artifact: PreparedCoreBinary,
+        handoff: Arc<tokio::sync::RwLock<()>>,
+    ) -> anyhow::Result<Self> {
+        let Ok(lease) = handoff.try_read_owned() else {
+            let reason = chimera_contracts::core_compat::BlockReason::Busy;
+            crate::client::reconciler::worker::finish_binary_progress(
+                artifact.progress.as_ref(),
+                Some(&reason.to_string()),
+            );
+            return Err(reason.into());
+        };
+        Ok(Self::ReplaceCoreBinary(artifact, Arc::new(lease)))
+    }
 }
 
 pub fn admission_command<P>(command: &Command<P>) -> AdmissionCommand {
@@ -143,7 +164,7 @@ pub fn runtime_trigger<P>(command: &Command<P>) -> Trigger {
         Command::StartupReconcile { .. } | Command::RecoverStartup { .. } => Trigger::Startup,
         Command::RetryStartup { .. } => Trigger::Retry,
         Command::FollowService { .. } => Trigger::ServiceReadiness,
-        Command::ReplaceCoreBinary(_) => Trigger::BinaryReplaced { restart: false },
+        Command::ReplaceCoreBinary(..) => Trigger::BinaryReplaced { restart: false },
         #[cfg(any(test, feature = "test-support"))]
         Command::ProfileMutation(_) => Trigger::Mutation,
         Command::RecoverCore => Trigger::CoreChanged,

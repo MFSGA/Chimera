@@ -192,7 +192,7 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
                 );
                 let _ = degradations.send(result);
             }),
-        Command::ReplaceCoreBinary(artifact) => {
+        Command::ReplaceCoreBinary(artifact, _lease) => {
             use super::workflow::RestartIntent;
             let desired_core = host.application_config().core;
             let restart = CoreLifecycleWorkflow::replace_binary(host, &artifact).await?;
@@ -211,6 +211,7 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
             Ok(())
         }
         Command::Service {
+            _lease,
             operation,
             mut transition,
         } => {

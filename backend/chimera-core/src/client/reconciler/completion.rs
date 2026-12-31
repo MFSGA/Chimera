@@ -176,6 +176,7 @@ pub fn settle_completed<P>(
     reconciler: &tokio::sync::watch::Sender<super::status::ReconcilerStatus>,
     round: Round,
     response: super::mailbox::Response,
+    lease: Option<std::sync::Arc<tokio::sync::OwnedRwLockReadGuard<()>>>,
     trigger: Trigger,
     observed_sources: &SourceVersions,
     reconciled: bool,
@@ -195,6 +196,7 @@ pub fn settle_completed<P>(
         runtime.run_intent,
         reconciled,
     );
+    drop(lease);
     let retry = DeferredRetryEvidence::from_result(&result);
     mailbox.finish_operation(response, shutdown, result);
     (failed, retry)

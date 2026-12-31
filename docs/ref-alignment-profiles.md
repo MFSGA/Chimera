@@ -718,3 +718,20 @@ direct endpoint handling until it supplies router snapshots. The local-only
 ConfigCheckFailed exception for a missing or invalid installation matches
 ref workflow.rs lines 573–584. No changes to RPC, bundles or the host.
 21 focused fixture and unit tests passed. Revert this batch for rollback.
+
+### Exclude concurrent changes during installer handoff (L2)
+
+Reference 14b32ed5 client/reconciler/{mod,upgrade}.rs, client/mod.rs and
+client/core_catalog.rs. Share the actor's handoff lock with CoreUpgradeGate
+and RuntimeReconcilerClient. Reserve config edits for core, service mode,
+variants and release channel. Route set_core_variant through patch_app_config.
+Hold a command lease through publication and release it before the reply.
+A rejected binary install must finish its progress with an error. Six service
+commands must refuse before contacting the daemon while the write lock is held.
+
+The separate actor and worker keep references to the same guard so dropping a
+caller cannot release it during execution. The worker still finishes admitted
+binary progress before publication to preserve the existing terminal callback
+if the actor disappears. Revisit when the worker and actor share ref's single
+request loop. No new RPC, host changes or update policy changes. Roll back by
+reverting this batch. Verify with the service ownership and replacement fixtures.

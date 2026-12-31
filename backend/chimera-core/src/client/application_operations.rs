@@ -70,8 +70,17 @@ impl ChimeraClient {
         Preflight: FnOnce(&ChimeraAppConfigPatch) -> Result<()>,
         Save: FnOnce() -> Result<()>,
     {
-        let _lease = if patch.core.is_some() || patch.enable_service_mode.is_some() {
-            Some(self.inner.handoff.clone().try_read_owned()?)
+        let _lease = if patch.core.is_some()
+            || patch.enable_service_mode.is_some()
+            || patch.core_variants.is_some()
+            || patch.release_channel.is_some()
+        {
+            Some(
+                self.inner
+                    .reconciler
+                    .reserve_change()
+                    .map_err(anyhow::Error::from)?,
+            )
         } else {
             None
         };

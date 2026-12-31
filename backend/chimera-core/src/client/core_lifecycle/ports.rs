@@ -217,7 +217,6 @@ pub trait ServiceTransitionLease: Send {
 }
 
 pub struct ManagedInstall {
-    pub _lease: tokio::sync::OwnedRwLockReadGuard<()>,
     pub candidate: chimera_updater::PreparedCoreBinary,
     pub installer: Arc<dyn chimera_contracts::core_install::managed::BinaryInstaller>,
     pub versions: Arc<dyn chimera_contracts::core_version::CoreVersionReader>,

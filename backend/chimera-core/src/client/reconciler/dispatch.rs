@@ -171,8 +171,15 @@ impl<P> Mailbox<Command<P>> {
         if let Some(phase) = service_phase {
             publish_phase(phase);
         }
+        let handoff = match &request.command {
+            Command::Service { _lease: lease, .. } | Command::ReplaceCoreBinary(_, lease) => {
+                Some(lease.clone())
+            }
+            _ => None,
+        };
         let task = spawn_worker(actor, workflow, request.command, plan, completed);
         self.active = Some(ActiveOperation {
+            handoff,
             response: request.response,
             task,
             shutdown,
@@ -241,7 +248,7 @@ pub fn prepare_round<P>(
             | Command::RetryDeferredProfiles { .. }
             | Command::ReconcileProfiles { .. }
             | Command::RecoverCore
-            | Command::ReplaceCoreBinary(_)
+            | Command::ReplaceCoreBinary(..)
     ) || application_runtime_reconcile;
     #[cfg(any(test, feature = "test-support"))]
     let reconciled = reconciled || matches!(&request.command, Command::SelectCore(_));
@@ -272,7 +279,7 @@ pub fn prepare_round<P>(
     let recover = matches!(&request.command, Command::RecoverCore);
     let service_endpoint_recovery = matches!(&request.command, Command::ServiceEndpointDown(_));
     let progress = match &request.command {
-        Command::ReplaceCoreBinary(artifact) => Some(artifact.progress.clone()),
+        Command::ReplaceCoreBinary(artifact, _) => Some(artifact.progress.clone()),
         _ => None,
     };
 

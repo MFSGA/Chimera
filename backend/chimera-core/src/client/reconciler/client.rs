@@ -172,6 +172,7 @@ pub enum Message<W, P> {
 }
 
 pub struct ActorClient<W, P> {
+    pub handoff: Arc<tokio::sync::RwLock<()>>,
     pub actor_ref: ActorRef<Message<W, P>>,
     pub status: Arc<parking_lot::Mutex<CoreLifecycleStatus>>,
     pub reconciler: tokio::sync::watch::Receiver<ReconcilerStatus>,
@@ -281,6 +282,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
         };
         let service_followup_actor = actor_ref.clone();
         let client = Self {
+            handoff: Default::default(),
             actor_ref,
             status,
             reconciler,
@@ -847,8 +849,14 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         &self,
         operation: crate::client::core_lifecycle::ServiceOperation,
     ) -> anyhow::Result<()> {
+        let _lease = self
+            .handoff
+            .clone()
+            .try_read_owned()
+            .map_err(|_| chimera_contracts::core_compat::BlockReason::Busy)?;
         let transition = self.service.begin_transition().await?;
         self.execute(Command::Service {
+            _lease: Arc::new(_lease),
             operation,
             transition,
         })
@@ -898,6 +906,7 @@ impl<W: Send + 'static> ActorClient<W, NativeProxyHandle> {
 impl<W: Send + 'static, P: Send + 'static> Clone for ActorClient<W, P> {
     fn clone(&self) -> Self {
         Self {
+            handoff: self.handoff.clone(),
             actor_ref: self.actor_ref.clone(),
             status: self.status.clone(),
             reconciler: self.reconciler.clone(),

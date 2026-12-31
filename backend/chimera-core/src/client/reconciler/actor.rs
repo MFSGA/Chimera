@@ -352,6 +352,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                         &state.reconciler,
                         round,
                         active.response,
+                        active.handoff,
                         active.trigger,
                         &active.observed_sources,
                         reconciled,

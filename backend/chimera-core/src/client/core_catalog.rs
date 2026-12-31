@@ -233,13 +233,11 @@ impl ChimeraClient {
             .map_err(anyhow::Error::from)?;
         let mut choices = self.inner.application.snapshot().state.core_variants;
         choices.insert(core, tags);
-        self.inner
-            .application
-            .patch_typed(chimera_config::application::ChimeraAppConfigPatch {
-                core_variants: Some(choices),
-                ..Default::default()
-            })
-            .await?;
+        self.patch_app_config(chimera_config::application::ChimeraAppConfigPatch {
+            core_variants: Some(choices),
+            ..Default::default()
+        })
+        .await?;
         Ok(())
     }
 }

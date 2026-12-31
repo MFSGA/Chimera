@@ -88,6 +88,8 @@ pub struct Request<C> {
 }
 
 pub struct ActiveOperation {
+    // The worker can finish before the actor publishes the observed terminal.
+    pub handoff: Option<std::sync::Arc<tokio::sync::OwnedRwLockReadGuard<()>>>,
     pub response: Response,
     pub task: tokio::task::JoinHandle<()>,
     pub shutdown: bool,

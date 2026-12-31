@@ -761,7 +761,6 @@ impl ChimeraClient {
             let shared = chimera_core::client::ChimeraClient::with_parts(
                 chimera_core::client::ClientParts {
                     updater: None,
-                    handoff: Default::default(),
                     geo_index: None,
                     node_probe: None,
                     paths: resolved_paths.clone(),

@@ -195,7 +195,6 @@ pub struct ClientSetupArgs<N, F> {
 }
 
 pub struct ClientParts {
-    pub handoff: Arc<tokio::sync::RwLock<()>>,
     pub updater: Option<chimera_updater::UpdaterClient>,
     pub geo_index: Option<GeoIndexClient>,
     pub node_probe: Option<node_probe::NodeProbeClient>,
@@ -257,7 +256,6 @@ struct ChimeraClientInner {
     network_automation: std::sync::OnceLock<network_automation::NetworkAutomationClient>,
     product_progress: std::sync::OnceLock<Arc<ProductProgress>>,
     variant_write: tokio::sync::Mutex<()>,
-    handoff: Arc<tokio::sync::RwLock<()>>,
     updater: Option<chimera_updater::UpdaterClient>,
     sync: crate::sync::client::SyncClient,
     sync_status: Arc<sync::SyncStatusHub>,
@@ -314,7 +312,6 @@ impl Drop for ChimeraClientInner {
 }
 
 struct CoreInstaller {
-    handoff: Arc<tokio::sync::RwLock<()>>,
     updates: AppUpdateClient,
     versions: Arc<dyn chimera_contracts::core_version::CoreVersionReader>,
     runtime: Arc<dyn reconciler::facade::RuntimeReconciler>,
@@ -323,11 +320,6 @@ struct CoreInstaller {
 #[async_trait::async_trait]
 impl chimera_updater::CoreUpdateInstaller for CoreInstaller {
     async fn install(&self, artifact: chimera_updater::PreparedCoreBinary) -> anyhow::Result<()> {
-        let lease = self
-            .handoff
-            .clone()
-            .try_read_owned()
-            .context("app installer handoff in progress")?;
         let result = self
             .runtime
             .replace_core_binary(core_lifecycle::ports::PreparedCoreBinary {
@@ -338,7 +330,6 @@ impl chimera_updater::CoreUpdateInstaller for CoreInstaller {
                 progress: artifact.progress.clone(),
                 managed: Some(Box::new(core_lifecycle::ports::ManagedInstall {
                     candidate: artifact,
-                    _lease: lease,
                     installer: self.installer.clone(),
                     versions: self.versions.clone(),
                 })),
@@ -466,10 +457,10 @@ impl ChimeraClient {
         mutations
             .profiles
             .connect_with_outcomes(commit_notifications, gate, outcomes);
-        let handoff: Arc<tokio::sync::RwLock<()>> = Default::default();
+        let handoff = reconciler.handoff();
         let owners = composition::spawn_application_observers(
             Arc::new(reconciler::CoreUpgradeGate {
-                handoff: handoff.clone(),
+                handoff,
                 application: typed.application.clone(),
                 core: core.clone(),
                 reader: host_adapters.core_versions.clone(),
@@ -586,7 +577,6 @@ impl ChimeraClient {
                 bundle_metadata,
             )),
             Arc::new(CoreInstaller {
-                handoff: handoff.clone(),
                 updates: owners.app_updater.clone(),
                 runtime: reconciler.clone(),
                 installer: host_adapters.managed_installer,
@@ -599,7 +589,6 @@ impl ChimeraClient {
         let client = Self::with_owners(
             ClientParts {
                 updater: Some(updater),
-                handoff,
                 geo_index: Some(geo_index),
                 node_probe: Some(node_probe),
                 paths: paths.clone(),
@@ -817,7 +806,6 @@ impl ChimeraClient {
                 updater: parts.updater,
                 product_progress: Default::default(),
                 variant_write: Default::default(),
-                handoff: parts.handoff,
                 shutdown: parts.shutdown,
                 tasks: parts.tasks,
                 app_logs: parts.app_logs,
@@ -1865,7 +1853,6 @@ mod tests {
         service.drain_on_shutdown(&tasks, shutdown.child_token());
         let client = ChimeraClient::with_parts(ClientParts {
             updater: None,
-            handoff: Default::default(),
             geo_index: None,
             node_probe: None,
             paths: paths.clone(),

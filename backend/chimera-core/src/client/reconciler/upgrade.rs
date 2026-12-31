@@ -9,7 +9,7 @@ use chimera_contracts::{
     core_version::CoreVersionReader,
 };
 
-use tokio::sync::OwnedRwLockWriteGuard;
+use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard};
 
 use crate::client::app_update::UpgradeGate;
 
@@ -67,5 +67,15 @@ impl CoreUpgradeGate {
 impl UpgradeGate for CoreUpgradeGate {
     async fn admit(&self, policy: &CorePolicy) -> Result<OwnedRwLockWriteGuard<()>, BlockReason> {
         self.check_upgrade(self.reader.as_ref(), policy).await
+    }
+}
+
+impl super::RuntimeReconcilerClient {
+    pub(crate) fn reserve_change(&self) -> Result<OwnedRwLockReadGuard<()>, BlockReason> {
+        self.0
+            .handoff
+            .clone()
+            .try_read_owned()
+            .map_err(|_| BlockReason::Busy)
     }
 }

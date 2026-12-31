@@ -361,7 +361,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
             self.service_recovery_inflight = false;
         }
         W::reject_workflow_command(&mut request.command, &error);
-        if let Command::ReplaceCoreBinary(artifact) = &request.command {
+        if let Command::ReplaceCoreBinary(artifact, _) = &request.command {
             let message = error.to_string();
             super::worker::finish_binary_progress(artifact.progress.as_ref(), Some(&message));
         }
