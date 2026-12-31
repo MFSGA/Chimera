@@ -365,6 +365,14 @@ impl CoreLifecycleWorkflow {
         std::mem::take(&mut *self.terminal.lock())
     }
 
+    pub(in crate::client) fn mark_owner_unproven(&self) {
+        self.startup_owner_unproven.store(true, Ordering::Release);
+    }
+
+    pub(in crate::client) fn mark_owner_proven(&self) {
+        self.startup_owner_unproven.store(false, Ordering::Release);
+    }
+
     pub fn startup_owner_unproven_handle(&self) -> Arc<AtomicBool> {
         self.startup_owner_unproven.clone()
     }

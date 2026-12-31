@@ -9,13 +9,7 @@ use super::{
 };
 use crate::client::{convergence::ConvergenceHealth, core_lifecycle::ports::CoreLifecyclePort};
 
-#[async_trait::async_trait]
-pub trait StartupTransactionHost:
-    AsRef<crate::client::core_lifecycle::CoreLifecycleWorkflow> + Send + Sync
-{
-    async fn unresolved_startup_target_identity(&self) -> Option<String>;
-}
-
+use crate::client::core_lifecycle::CoreLifecycleWorkflow;
 pub fn startup_report_result(report: &StartupReport) -> anyhow::Result<()> {
     match report.outcome.failure_reason() {
         Some(reason) => Err(anyhow::anyhow!(reason.to_owned())),
@@ -24,24 +18,13 @@ pub fn startup_report_result(report: &StartupReport) -> anyhow::Result<()> {
 }
 
 impl WorkflowProgress {
-    async fn startup_reconcile_once(
-        &mut self,
-        lifecycle: &impl StartupTransactionHost,
-        operation_id: chimera_core_manager::OperationId,
-        allow_receipt_reuse: bool,
-    ) -> StartupReport {
-        super::startup_executor::StartupExecutor::new(lifecycle.as_ref(), &self.startup)
-            .run(operation_id, allow_receipt_reuse)
-            .await
-    }
-
     fn begin_reestablish_attempt(&mut self, cause: ReestablishCause) {
         super::reestablish::begin_reestablish_attempt(&mut self.live, &mut self.deferred, cause);
     }
 
     async fn update_reestablish_attempt(
         &mut self,
-        lifecycle: &impl StartupTransactionHost,
+        lifecycle: &CoreLifecycleWorkflow,
         report: StartupReport,
         automatic: bool,
         cause: ReestablishCause,
@@ -49,9 +32,9 @@ impl WorkflowProgress {
         let report = super::reestablish::update_reestablish_attempt(
             &mut self.live,
             &mut self.deferred,
-            || lifecycle.as_ref().startup_target_identity(),
+            || lifecycle.startup_target_identity(),
             || lifecycle.unresolved_startup_target_identity(),
-            || lifecycle.as_ref().core.as_ref().outcome_uncertain(),
+            || lifecycle.core.outcome_uncertain(),
             report,
             automatic,
             cause,
@@ -69,19 +52,17 @@ impl WorkflowProgress {
     pub async fn startup_reconcile(
         &mut self,
         operation_id: chimera_core_manager::OperationId,
-        lifecycle: &impl StartupTransactionHost,
+        lifecycle: &CoreLifecycleWorkflow,
     ) -> StartupReport {
         if let Some(report) = self.startup_report.as_deref() {
             return report.clone();
         }
-        self.startup.mark_owner_unproven();
+        lifecycle.mark_owner_unproven();
         self.begin_reestablish_attempt(ReestablishCause::Startup);
         if let Some(attempt) = &mut self.live {
             attempt.stage = AttemptStage::TryingCritical;
         }
-        let report = self
-            .startup_reconcile_once(lifecycle, operation_id, false)
-            .await;
+        let report = lifecycle.startup_reconcile_once(operation_id, false).await;
         let report = self
             .update_reestablish_attempt(lifecycle, report, false, ReestablishCause::Startup)
             .await;
@@ -93,16 +74,14 @@ impl WorkflowProgress {
     pub async fn recover_startup(
         &mut self,
         operation_id: chimera_core_manager::OperationId,
-        lifecycle: &impl StartupTransactionHost,
+        lifecycle: &CoreLifecycleWorkflow,
     ) -> StartupReport {
-        self.startup.mark_owner_unproven();
+        lifecycle.mark_owner_unproven();
         self.begin_reestablish_attempt(ReestablishCause::Recovery);
         if let Some(attempt) = &mut self.live {
             attempt.stage = AttemptStage::Recovering;
         }
-        let report = self
-            .startup_reconcile_once(lifecycle, operation_id, true)
-            .await;
+        let report = lifecycle.startup_reconcile_once(operation_id, true).await;
         let report = self
             .update_reestablish_attempt(lifecycle, report, false, ReestablishCause::Recovery)
             .await;
@@ -115,7 +94,7 @@ impl WorkflowProgress {
         &mut self,
         operation_id: chimera_core_manager::OperationId,
         identity: String,
-        lifecycle: &impl StartupTransactionHost,
+        lifecycle: &CoreLifecycleWorkflow,
     ) -> StartupReport {
         let target = self.deferred.as_ref().filter(|target| {
             target.is_reestablish()
@@ -134,19 +113,19 @@ impl WorkflowProgress {
         };
         let allow_receipt_reuse = target.allows_receipt_reuse();
 
-        self.startup.mark_owner_unproven();
+        lifecycle.mark_owner_unproven();
         self.begin_reestablish_attempt(cause);
         if let Some(attempt) = &mut self.live {
             attempt.stage = AttemptStage::TryingCritical;
         }
-        let report = self
-            .startup_reconcile_once(lifecycle, operation_id, allow_receipt_reuse)
+        let report = lifecycle
+            .startup_reconcile_once(operation_id, allow_receipt_reuse)
             .await;
         self.update_reestablish_attempt(lifecycle, report, true, cause)
             .await
     }
 
-    pub async fn service_host_change_due(&self, lifecycle: &impl StartupTransactionHost) -> bool {
+    pub async fn service_host_change_due(&self, lifecycle: &CoreLifecycleWorkflow) -> bool {
         if self.startup_report.as_deref().is_none()
             || self.live.is_some()
             || self.startup.owner_unproven()
@@ -164,27 +143,23 @@ impl WorkflowProgress {
         }) {
             return false;
         }
-        super::startup_executor::StartupExecutor::new(lifecycle.as_ref(), &self.startup)
-            .service_host_change_due()
-            .await
+        lifecycle.service_host_change_due().await
     }
 
     pub async fn follow_service(
         &mut self,
         operation_id: chimera_core_manager::OperationId,
-        lifecycle: &impl StartupTransactionHost,
+        lifecycle: &CoreLifecycleWorkflow,
     ) -> anyhow::Result<()> {
         if !self.service_host_change_due(lifecycle).await {
             return Ok(());
         }
-        self.startup.mark_owner_unproven();
+        lifecycle.mark_owner_unproven();
         self.begin_reestablish_attempt(ReestablishCause::ServiceReadiness);
         if let Some(attempt) = &mut self.live {
             attempt.stage = AttemptStage::TryingCritical;
         }
-        let report = self
-            .startup_reconcile_once(lifecycle, operation_id, false)
-            .await;
+        let report = lifecycle.startup_reconcile_once(operation_id, false).await;
         let report = self
             .update_reestablish_attempt(
                 lifecycle,
@@ -198,7 +173,7 @@ impl WorkflowProgress {
 
     pub async fn refresh_startup_retry_target_after_reconcile(
         &mut self,
-        lifecycle: &impl StartupTransactionHost,
+        lifecycle: &CoreLifecycleWorkflow,
         result: &anyhow::Result<()>,
     ) {
         let Some(target) = self
@@ -220,7 +195,7 @@ impl WorkflowProgress {
         let error = result
             .as_ref()
             .expect_err("failed reconciliation has an error");
-        let outcome = if lifecycle.as_ref().core.as_ref().outcome_uncertain() {
+        let outcome = if lifecycle.core.outcome_uncertain() {
             StartupOutcome::RecoveryRequired {
                 reason: format!("runtime target reconciliation is uncertain: {error:#}"),
             }
@@ -252,11 +227,11 @@ impl WorkflowProgress {
 
     pub async fn reschedule_startup_retry_after_committed_config_patch(
         &mut self,
-        lifecycle: &impl StartupTransactionHost,
+        lifecycle: &CoreLifecycleWorkflow,
     ) {
         super::reestablish::reschedule_after_source_commit(
             &mut self.deferred,
-            || lifecycle.as_ref().startup_target_identity(),
+            || lifecycle.startup_target_identity(),
             || lifecycle.unresolved_startup_target_identity(),
         )
         .await;
@@ -264,14 +239,14 @@ impl WorkflowProgress {
 }
 
 async fn update_reestablish_target(
-    lifecycle: &impl StartupTransactionHost,
+    lifecycle: &CoreLifecycleWorkflow,
     report: StartupReport,
     automatic: bool,
     cause: ReestablishCause,
     deferred: &mut Option<DeferredTarget>,
 ) -> StartupReport {
     super::reestablish::update_reestablish_target(
-        || lifecycle.as_ref().startup_target_identity(),
+        || lifecycle.startup_target_identity(),
         || lifecycle.unresolved_startup_target_identity(),
         report,
         automatic,

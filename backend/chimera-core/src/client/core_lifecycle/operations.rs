@@ -901,12 +901,3 @@ impl crate::client::reconciler::application_command::ApplicationCommandHost
         CoreLifecycleWorkflow::effect_port_binding(self).await
     }
 }
-
-#[async_trait::async_trait]
-impl crate::client::reconciler::startup_transaction::StartupTransactionHost
-    for CoreLifecycleWorkflow
-{
-    async fn unresolved_startup_target_identity(&self) -> Option<String> {
-        CoreLifecycleWorkflow::unresolved_startup_target_identity(self).await
-    }
-}

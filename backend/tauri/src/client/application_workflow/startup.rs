@@ -18,18 +18,6 @@ pub use chimera_core::client::reconciler::startup_policy::{
 };
 
 #[cfg(test)]
-#[async_trait::async_trait]
-impl chimera_core::client::reconciler::startup_transaction::StartupTransactionHost
-    for CoreLifecycleWorkflow
-{
-    async fn unresolved_startup_target_identity(&self) -> Option<String> {
-        self.shared_state()
-            .unresolved_startup_target_identity()
-            .await
-    }
-}
-
-#[cfg(test)]
 impl ApplicationWorkflow {
     #[cfg(test)]
     pub(in crate::client) async fn startup_reconcile(
@@ -39,7 +27,7 @@ impl ApplicationWorkflow {
     ) -> StartupReport {
         let lifecycle = self.lifecycle_handle();
         self.progress
-            .startup_reconcile(operation_id, lifecycle.as_ref())
+            .startup_reconcile(operation_id, lifecycle.shared_state())
             .await
     }
     #[cfg(test)]
@@ -50,7 +38,7 @@ impl ApplicationWorkflow {
     ) -> StartupReport {
         let lifecycle = self.lifecycle_handle();
         self.progress
-            .recover_startup(operation_id, lifecycle.as_ref())
+            .recover_startup(operation_id, lifecycle.shared_state())
             .await
     }
     #[cfg(test)]
@@ -62,13 +50,13 @@ impl ApplicationWorkflow {
     ) -> StartupReport {
         let lifecycle = self.lifecycle_handle();
         self.progress
-            .retry_startup(operation_id, identity, lifecycle.as_ref())
+            .retry_startup(operation_id, identity, lifecycle.shared_state())
             .await
     }
 
     pub(in crate::client) async fn service_host_change_due(&self) -> bool {
         self.progress
-            .service_host_change_due(self.lifecycle())
+            .service_host_change_due(self.lifecycle().shared_state())
             .await
     }
 }

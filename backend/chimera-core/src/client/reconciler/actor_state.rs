@@ -5,7 +5,6 @@ use super::{
     dispatch::{RoundAdmission, request_kind},
     mailbox::{AdmissionFailure, DIRTY_WINDOW, Mailbox, MailboxTimers, Request},
     source_dispatch::{SourceAction, SourceDispatch, SourceDispatchFacts},
-    startup_transaction::StartupTransactionHost,
     status::ReconcilerStatus,
     worker::{WorkerWorkflow, schedule_startup_recovery},
     workflow::RuntimeReconcilerState,
@@ -43,7 +42,10 @@ pub struct HostHooks {
 pub trait MailboxWorkflow<P: Send + 'static>:
     WorkerWorkflow<Command<P>> + Sized + Send + 'static
 {
-    type Lifecycle: StartupTransactionHost + 'static;
+    type Lifecycle: AsRef<crate::client::core_lifecycle::CoreLifecycleWorkflow>
+        + Send
+        + Sync
+        + 'static;
     fn lifecycle(&self) -> &Self::Lifecycle;
     fn progress(&self) -> &WorkflowProgress;
     fn progress_mut(&mut self) -> &mut WorkflowProgress;

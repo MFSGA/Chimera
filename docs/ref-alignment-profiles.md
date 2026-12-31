@@ -1015,3 +1015,7 @@ Align client/core_lifecycle/{apply,workflow}, actor_v2 and client/reconciler wit
 ### Core observer and controller access (L2, same ref)
 
 Match ref client/mod.rs, clash_api.rs and reconciler/mod.rs. Only the application holds CoreClient for controller leases. The outer reconciler now observes status and events with CoreObserver. It no longer holds a lifecycle port or leases controllers. The outer application still needs the port for desktop baseline recovery and confirmed inspection. Only isolated fixtures may omit the router and supply a synthetic API. Preserve command and RPC shapes. Native library and all-feature desktop test compilation passed. Revert the four client files together.
+
+### Startup ownership (L2, same ref)
+
+Move startup execution and proof transitions to CoreLifecycleWorkflow. Remove StartupTransactionHost and the separate StartupExecutor object. Service reads subscribe to the same actor directly. The workflow and progress share one signal. Keep the admission fence until mailbox completion. Seven isolated startup/authority tests passed after fixing the lease failure path. No public RPC or host changes. Revert the startup and transaction files together.

@@ -126,7 +126,6 @@ pub struct RuntimeReconcilerClient(Arc<ClientInner>);
 struct ClientInner {
     handoff: Arc<tokio::sync::RwLock<()>>,
     core: Option<CoreObserver>,
-    service_status: watch::Receiver<ServiceHostStatus>,
     service: ServiceClient,
     lifecycle: Option<Arc<facade::Handle>>,
 }
@@ -142,7 +141,6 @@ impl RuntimeReconcilerClient {
                 .map(|owner| owner.handoff())
                 .unwrap_or_default(),
             core,
-            service_status: service.subscribe(),
             service,
             lifecycle,
         }))
@@ -159,7 +157,6 @@ impl RuntimeReconcilerClient {
     #[cfg(feature = "test-support")]
     pub(super) fn replace_service(&mut self, service: ServiceClient) {
         let inner = Arc::get_mut(&mut self.0).expect("one fixture owner");
-        inner.service_status = service.subscribe();
         inner.service = service;
     }
 
@@ -175,10 +172,10 @@ impl RuntimeReconcilerClient {
         self.0.core.as_ref().map(CoreObserver::subscribe_events)
     }
     pub fn service_status(&self) -> ServiceHostStatus {
-        self.0.service_status.borrow().clone()
+        self.0.service.status()
     }
     pub fn service_events(&self) -> watch::Receiver<ServiceHostStatus> {
-        self.0.service_status.clone()
+        self.0.service.subscribe()
     }
     fn commands(&self) -> anyhow::Result<&facade::Handle> {
         self.0

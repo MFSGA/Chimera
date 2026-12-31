@@ -6,9 +6,9 @@ use super::{
     proof,
     startup_policy::{
         ServiceEvidence, StartupObservation, StartupOutcome, StartupOwnerFailure, StartupReport,
-        StartupWorkflowState, host_for_run_type, owner_followup_required, plan_owner,
-        runtime_evidence, startup_failure_is_retryable, startup_failure_waits_for_dependency,
-        startup_owner_outcome, startup_service_fallback_refused,
+        host_for_run_type, owner_followup_required, plan_owner, runtime_evidence,
+        startup_failure_is_retryable, startup_failure_waits_for_dependency, startup_owner_outcome,
+        startup_service_fallback_refused,
     },
 };
 use crate::client::{
@@ -17,24 +17,17 @@ use crate::client::{
 };
 use chimera_ipc::api::status::CoreState;
 
-pub struct StartupExecutor<'a> {
-    host: &'a CoreLifecycleWorkflow,
-    startup: &'a StartupWorkflowState,
-}
-impl<'a> StartupExecutor<'a> {
-    pub fn new(host: &'a CoreLifecycleWorkflow, startup: &'a StartupWorkflowState) -> Self {
-        Self { host, startup }
-    }
-    pub async fn run(
+impl CoreLifecycleWorkflow {
+    pub(super) async fn startup_reconcile_once(
         &self,
         operation_id: chimera_core_manager::OperationId,
         allow_receipt_reuse: bool,
     ) -> StartupReport {
         use crate::actor_v2::endpoint::ExecutionHost;
 
-        let lifecycle = self.host;
+        let lifecycle = self;
         let core = lifecycle.core.as_ref();
-        self.startup.mark_owner_unproven();
+        self.mark_owner_unproven();
         let app = lifecycle.application.get_typed();
         let current = match core.status().await {
             Ok(current) => current,
@@ -545,7 +538,7 @@ impl<'a> StartupExecutor<'a> {
                     .err()
                     .is_some_and(startup_failure_waits_for_dependency)
             {
-                self.startup.mark_owner_proven();
+                self.mark_owner_proven();
             }
             result
         } else {
@@ -565,7 +558,7 @@ impl<'a> StartupExecutor<'a> {
                 .await
                 {
                     Ok(true) => {
-                        self.startup.mark_owner_proven();
+                        self.mark_owner_proven();
                         return StartupReport {
                             operation_id,
                             observation: Some(StartupObservation {
@@ -660,11 +653,11 @@ impl<'a> StartupExecutor<'a> {
                         },
                     };
                 }
-                self.startup.mark_owner_proven();
+                self.mark_owner_proven();
                 return self.finish_startup_report(operation_id, observation, Ok(()));
             }
 
-            self.startup.mark_owner_proven();
+            self.mark_owner_proven();
             lifecycle
                 .startup_reconcile_application(
                     operation_id,
@@ -705,7 +698,7 @@ impl<'a> StartupExecutor<'a> {
                         || recovery_target.is_none()
                         || lifecycle.startup_target_identity().await.ok() != recovery_target
                     {
-                        self.startup.mark_owner_unproven();
+                        self.mark_owner_unproven();
                         return self.finish_startup_report(
                             operation_id,
                             StartupObservation { desired, service: Some(fresh_service), runtime },
@@ -720,7 +713,7 @@ impl<'a> StartupExecutor<'a> {
                         lifecycle
                             .service_failed
                             .send_replace(Some(service_ready_generation));
-                        self.startup.mark_owner_proven();
+                        self.mark_owner_proven();
                         result = lifecycle
                             .startup_reconcile_application_after_service_release(
                                 operation_id,
@@ -739,7 +732,7 @@ impl<'a> StartupExecutor<'a> {
                         );
                     }
                     Err(reason) => {
-                        self.startup.mark_owner_unproven();
+                        self.mark_owner_unproven();
                         return StartupReport {
                             operation_id,
                             observation: Some(StartupObservation {
@@ -777,11 +770,11 @@ impl<'a> StartupExecutor<'a> {
         observation: StartupObservation,
         result: anyhow::Result<()>,
     ) -> StartupReport {
-        let lifecycle = self.host;
+        let lifecycle = self;
         let outcome = match result {
             Ok(()) => StartupOutcome::Ready,
             Err(error) if lifecycle.core.as_ref().outcome_uncertain() => {
-                self.startup.mark_owner_unproven();
+                self.mark_owner_unproven();
                 StartupOutcome::RecoveryRequired {
                     reason: format!(
                         "startup Core reconciliation has an uncertain outcome: {error:#}"
@@ -824,8 +817,8 @@ impl<'a> StartupExecutor<'a> {
         observation: StartupObservation,
         error: anyhow::Error,
     ) -> StartupReport {
-        self.startup.mark_owner_unproven();
-        let lifecycle = self.host;
+        self.mark_owner_unproven();
+        let lifecycle = self;
         let outcome = if lifecycle.core.as_ref().outcome_uncertain() {
             StartupOutcome::RecoveryRequired {
                 reason: format!("startup owner transition has an uncertain outcome: {error:#}"),
@@ -859,7 +852,7 @@ impl<'a> StartupExecutor<'a> {
         observation: StartupObservation,
         failure: StartupOwnerFailure,
     ) -> StartupReport {
-        self.startup.mark_owner_unproven();
+        self.mark_owner_unproven();
         StartupReport {
             operation_id,
             observation: Some(observation),
@@ -868,7 +861,7 @@ impl<'a> StartupExecutor<'a> {
     }
 
     pub async fn service_host_change_due(&self) -> bool {
-        let lifecycle = self.host;
+        let lifecycle = self;
         let core = lifecycle.core.as_ref();
         if core.outcome_uncertain() {
             return false;

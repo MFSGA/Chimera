@@ -1,8 +1,5 @@
 //! Application-level command execution, with one shared attempt owner.
-use super::{
-    startup_transaction::{StartupTransactionHost, startup_report_result},
-    workflow_progress::WorkflowProgress,
-};
+use super::{startup_transaction::startup_report_result, workflow_progress::WorkflowProgress};
 use crate::client::{
     core_lifecycle::{command::Command, ports::CoreLifecyclePort},
     effects::ports::CommitNotifications,
@@ -10,7 +7,9 @@ use crate::client::{
 use chimera_config::runtime::executor::ResolvedPortBindings;
 
 #[async_trait::async_trait]
-pub trait ApplicationCommandHost: StartupTransactionHost {
+pub trait ApplicationCommandHost:
+    AsRef<crate::client::core_lifecycle::CoreLifecycleWorkflow> + Send + Sync
+{
     type SystemProxy: Send + 'static;
     async fn execute_lower(
         &self,
@@ -39,7 +38,9 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
             operation_id,
             transition: _transition,
         } => {
-            let report = progress.startup_reconcile(operation_id, lifecycle).await;
+            let report = progress
+                .startup_reconcile(operation_id, lifecycle.as_ref())
+                .await;
             startup_report_result(&report)?;
             Ok(ApplicationCommandOutcome::Settled {
                 service_reconnected: false,
@@ -49,7 +50,9 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
             operation_id,
             transition: _transition,
         } => {
-            let report = progress.recover_startup(operation_id, lifecycle).await;
+            let report = progress
+                .recover_startup(operation_id, lifecycle.as_ref())
+                .await;
             startup_report_result(&report)?;
             Ok(ApplicationCommandOutcome::Settled {
                 service_reconnected: false,
@@ -61,7 +64,7 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
             transition: _transition,
         } => {
             let report = progress
-                .retry_startup(operation_id, identity, lifecycle)
+                .retry_startup(operation_id, identity, lifecycle.as_ref())
                 .await;
             startup_report_result(&report)?;
             Ok(ApplicationCommandOutcome::Settled {
@@ -72,7 +75,9 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
             operation_id,
             transition: _transition,
         } => {
-            progress.follow_service(operation_id, lifecycle).await?;
+            progress
+                .follow_service(operation_id, lifecycle.as_ref())
+                .await?;
             Ok(ApplicationCommandOutcome::Settled {
                 service_reconnected: false,
             })
@@ -153,11 +158,11 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
             let result = outcome.map(|_| ());
             if refresh_startup_target {
                 progress
-                    .refresh_startup_retry_target_after_reconcile(lifecycle, &result)
+                    .refresh_startup_retry_target_after_reconcile(lifecycle.as_ref(), &result)
                     .await;
             } else if refresh_startup_retry_identity && result.is_ok() {
                 progress
-                    .reschedule_startup_retry_after_committed_config_patch(lifecycle)
+                    .reschedule_startup_retry_after_committed_config_patch(lifecycle.as_ref())
                     .await;
             }
             progress.finish_lifecycle_attempt(

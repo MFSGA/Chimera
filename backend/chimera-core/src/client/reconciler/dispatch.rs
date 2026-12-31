@@ -483,7 +483,7 @@ pub async fn follow_service<P>(
     startup_recovery_pending: &AtomicBool,
     workflow: Option<(
         &super::workflow_progress::WorkflowProgress,
-        &impl super::startup_transaction::StartupTransactionHost,
+        &impl AsRef<crate::client::core_lifecycle::CoreLifecycleWorkflow>,
     )>,
     service: &dyn crate::client::core_lifecycle::ports::ServiceLifecyclePort,
 ) -> bool {
@@ -493,7 +493,7 @@ pub async fn follow_service<P>(
     let Some((progress, lifecycle)) = workflow else {
         return false;
     };
-    if !progress.service_host_change_due(lifecycle).await {
+    if !progress.service_host_change_due(lifecycle.as_ref()).await {
         return false;
     }
     let transition = match service.try_begin_transition().await {
@@ -506,7 +506,7 @@ pub async fn follow_service<P>(
             return true;
         }
     };
-    if !progress.service_host_change_due(lifecycle).await {
+    if !progress.service_host_change_due(lifecycle.as_ref()).await {
         return false;
     }
     mailbox.enqueue_follow_service(runtime, transition);
