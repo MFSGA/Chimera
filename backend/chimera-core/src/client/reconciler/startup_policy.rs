@@ -662,7 +662,7 @@ mod tests {
         owned: bool,
     ) -> ServiceEvidence {
         let server = detail.map(|detail| StatusResBody {
-            core_compat_sha256: None,
+            core_compat_sha256: Some(crate::service::compat::policy_digest()),
             logs: None,
             log_query_version: None,
             version: Cow::Borrowed("1.0.0"),

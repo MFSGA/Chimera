@@ -208,7 +208,7 @@ mod tests {
             version: Cow::Borrowed("1.10.1"),
             status,
             server: Some(chimera_ipc::api::status::StatusResBody {
-                core_compat_sha256: None,
+                core_compat_sha256: Some(crate::service::compat::policy_digest()),
                 logs: None,
                 log_query_version: None,
                 version: Cow::Borrowed(crate::service::compat::REQUIRED_SERVICE_MIN),

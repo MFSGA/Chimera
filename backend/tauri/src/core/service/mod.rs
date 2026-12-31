@@ -250,13 +250,6 @@ pub(crate) async fn install_service_and_converge(
     result
 }
 
-pub(crate) async fn update_service_for_startup(
-    client: &crate::client::ChimeraClient,
-) -> anyhow::Result<()> {
-    let _expected_epoch = retire_health_check_before_service_transition().await;
-    client.update_service().await
-}
-
 async fn restore_health_check_if_running(
     client: &crate::client::ChimeraClient,
     expected_epoch: u64,

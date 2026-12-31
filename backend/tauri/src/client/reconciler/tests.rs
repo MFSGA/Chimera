@@ -73,7 +73,7 @@ fn startup_recovery_evidence_detects_same_generation_probe_recovery() {
             version: std::borrow::Cow::Borrowed("1.0.0"),
             status: chimera_ipc::types::ServiceStatus::Running,
             server: Some(chimera_ipc::api::status::StatusResBody {
-                core_compat_sha256: None,
+                core_compat_sha256: Some(chimera_core::service::compat::policy_digest()),
                 logs: None,
                 log_query_version: None,
                 version: std::borrow::Cow::Borrowed(
@@ -211,7 +211,7 @@ fn service_followup_retains_generation_owner_core_and_policy_transitions() {
     use chimera_ipc::types::ServiceStatus;
     current.status = ServiceStatus::Running;
     current.server = Some(StatusResBody {
-        core_compat_sha256: None,
+        core_compat_sha256: Some(chimera_core::service::compat::policy_digest()),
         logs: None,
         log_query_version: None,
         version: std::borrow::Cow::Borrowed("test"),
@@ -2396,7 +2396,7 @@ impl ServiceLifecyclePort for StartupServiceProbe {
             ),
             status: chimera_ipc::types::ServiceStatus::Running,
             server: Some(chimera_ipc::api::status::StatusResBody {
-                core_compat_sha256: None,
+                core_compat_sha256: Some(chimera_core::service::compat::policy_digest()),
                 logs: None,
                 log_query_version: None,
                 version: std::borrow::Cow::Borrowed(
@@ -2863,7 +2863,7 @@ impl ServiceLifecyclePort for MutableStartupServiceProbe {
             ),
             status: chimera_ipc::types::ServiceStatus::Running,
             server: Some(chimera_ipc::api::status::StatusResBody {
-                core_compat_sha256: None,
+                core_compat_sha256: Some(chimera_core::service::compat::policy_digest()),
                 logs: None,
                 log_query_version: None,
                 version: std::borrow::Cow::Borrowed(
@@ -2933,7 +2933,7 @@ impl ServiceLifecyclePort for ToggleStartupServiceProbe {
                 chimera_ipc::types::ServiceStatus::Stopped
             },
             server: ready.then(|| chimera_ipc::api::status::StatusResBody {
-                core_compat_sha256: None,
+                core_compat_sha256: Some(chimera_core::service::compat::policy_digest()),
                 logs: None,
                 log_query_version: None,
                 version: std::borrow::Cow::Borrowed(

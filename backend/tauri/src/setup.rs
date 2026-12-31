@@ -707,10 +707,12 @@ async fn start_runtime_owners(
         .await
         .context(SpawnCoreActorSnafu)?;
     owners.core = Some(core.clone());
-    let service = chimera_core::actor_v2::service_actor::ServiceClient::spawn(
+    let service = chimera_core::actor_v2::service_actor::ServiceClient::spawn_for_instance(
         process_control,
         endpoint_factory,
         RESTART_BUDGET,
+        chimera_contracts::service::ServiceHostManagement::Installable,
+        paths.app_config_dir().as_std_path().to_owned(),
     )
     .await
     .context(SpawnServiceActorSnafu)?;

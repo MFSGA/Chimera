@@ -140,6 +140,7 @@ const DEFAULT_SERVICE_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration
 const HEALTH_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub struct ServiceActorArgs {
+    pub instance_config_dir: std::path::PathBuf,
     pub process_control: Arc<dyn ServiceProcessControl>,
     pub endpoint_factory: Arc<dyn ServiceEndpointFactory>,
     pub status_tx: watch::Sender<ServiceHostStatus>,
@@ -260,6 +261,41 @@ impl ServiceActorState {
                 ServiceCommandError::ExternallyManaged { command },
             )),
         }
+    }
+
+    /// One update command, then a probe for what runs now: the command exiting
+    /// successfully does not prove that the bundled version is active.
+    async fn update(&mut self) -> Result<(), CoreError> {
+        let updated = self
+            .tracked(ServiceCommandKind::Update, |adapter| {
+                Box::pin(async move { adapter.update().await })
+            })
+            .await;
+        let (probed, compat, phase) = self.probe_and_publish().await;
+        updated.map_err(|error| Self::command_error("update", error))?;
+        if let Some((running, bundled)) = probed
+            .as_ref()
+            .ok()
+            .and_then(crate::service::compat::outdated)
+        {
+            return Err(CoreError::new(
+                CoreErrorKind::BackendUnavailable,
+                format!(
+                    "service update finished, but the daemon still runs {running} instead of {bundled}"
+                ),
+                false,
+            ));
+        }
+        // A stopped daemon stays stopped, and one that just restarted may not
+        // answer yet, so an unknown version is reported but is no failure.
+        if phase == ServicePhase::Ready {
+            tracing::info!("service update finished; the daemon is {phase:?} ({compat:?})");
+        } else {
+            tracing::warn!(
+                "service update finished, but the running version is not confirmed: the daemon is {phase:?} ({compat:?})"
+            );
+        }
+        Ok(())
     }
 
     /// Bounds one adapter call (F6). An elapsed bound becomes the same
@@ -646,28 +682,32 @@ impl Actor for ServiceActor {
             health_rounds: 0,
             health_timer: None,
         };
-        // Startup version reconcile: an outdated-but-running daemon is
-        // upgraded once, preserving the product's auto `update_service`
-        // (UAC prompt) semantic. Fail-closed either way — a still-incompatible
-        // daemon never passes the gate.
-        let (_, compat, phase) = state.probe_and_publish().await;
-        if phase == ServicePhase::Incompatible
+        // Startup version reconcile: a running daemon that is incompatible or
+        // older than the bundled one is updated once, with the UAC prompt that
+        // takes. After a failed update a compatible daemon still serves, and
+        // an incompatible one never passes the gate. An update restarts the
+        // daemon, so a compatible one of another instance is left alone.
+        let (probed, compat, phase) = state.probe_and_publish().await;
+        let outdated = probed.as_ref().is_ok_and(|info| {
+            crate::service::compat::outdated(info).is_some()
+                && info.server.as_ref().is_some_and(|server| {
+                    crate::service::compat::serves_instance(server, &args.instance_config_dir)
+                })
+        });
+        if (phase == ServicePhase::Incompatible || outdated)
             && state.management == ServiceHostManagement::Installable
         {
-            tracing::info!("daemon incompatible at startup ({compat:?}); attempting one update");
+            let bundled = probed.as_ref().ok().map(|info| info.version.as_ref());
+            tracing::info!(
+                "daemon needs an update at startup ({compat:?}, bundled: {bundled:?}); attempting one"
+            );
             // Tracked like every other mutating call: this runs before any
             // facade exists, so an update that outlives its bound is known
             // only to `outstanding`, and nothing can adopt the daemon until
             // it ends.
-            if let Err(error) = state
-                .tracked(ServiceCommandKind::Update, |adapter| {
-                    Box::pin(async move { adapter.update().await })
-                })
-                .await
-            {
-                tracing::warn!("startup daemon update failed: {error}");
+            if let Err(error) = state.update().await {
+                tracing::warn!("startup daemon update failed: {}", error.message);
             }
-            let _ = state.probe_and_publish().await;
         }
         Ok(state)
     }
@@ -769,13 +809,7 @@ impl Actor for ServiceActor {
                     let _ = reply.send(Err(refusal));
                     return Ok(());
                 }
-                let result = state
-                    .tracked(ServiceCommandKind::Update, |adapter| {
-                        Box::pin(async move { adapter.update().await })
-                    })
-                    .await
-                    .map_err(|error| ServiceActorState::command_error("update", error));
-                let _ = state.probe_and_publish().await;
+                let result = state.update().await;
                 let _ = reply.send(result);
             }
             ServiceActorMessage::Uninstall { reply } => {
@@ -1109,6 +1143,25 @@ impl ServiceClient {
             restart_budget,
             DEFAULT_SERVICE_COMMAND_TIMEOUT,
             management,
+            Default::default(),
+        )
+        .await
+    }
+
+    pub async fn spawn_for_instance(
+        process_control: Arc<dyn ServiceProcessControl>,
+        endpoint_factory: Arc<dyn ServiceEndpointFactory>,
+        restart_budget: u8,
+        management: ServiceHostManagement,
+        instance_config_dir: std::path::PathBuf,
+    ) -> Result<Self, ractor::SpawnErr> {
+        Self::spawn_with_bounds_and_management(
+            process_control,
+            endpoint_factory,
+            restart_budget,
+            DEFAULT_SERVICE_COMMAND_TIMEOUT,
+            management,
+            instance_config_dir,
         )
         .await
     }
@@ -1160,6 +1213,7 @@ impl ServiceClient {
             restart_budget,
             command_timeout,
             ServiceHostManagement::Installable,
+            Default::default(),
         )
         .await
     }
@@ -1170,6 +1224,7 @@ impl ServiceClient {
         restart_budget: u8,
         command_timeout: std::time::Duration,
         management: ServiceHostManagement,
+        instance_config_dir: std::path::PathBuf,
     ) -> Result<Self, ractor::SpawnErr> {
         let (status_tx, status_rx) = watch::channel(ServiceHostStatus {
             name: std::borrow::Cow::Borrowed("chimera-service"),
@@ -1186,6 +1241,7 @@ impl ServiceClient {
             None,
             ServiceActor,
             ServiceActorArgs {
+                instance_config_dir,
                 process_control,
                 endpoint_factory,
                 status_tx,

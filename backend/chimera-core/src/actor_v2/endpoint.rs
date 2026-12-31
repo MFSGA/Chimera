@@ -567,9 +567,7 @@ impl ControlEndpoint for ServiceEndpoint {
         &self,
         identity: &chimera_contracts::core_compat::CoreIdentity,
     ) -> Result<(), CoreError> {
-        if !self.require_store().await? {
-            return Err(store::unavailable());
-        }
+        self.require_store().await?;
         self.match_current(&(&identity.slot()).into(), identity.binary_sha256())
             .await
             .map(|_| ())
@@ -592,7 +590,7 @@ impl ControlEndpoint for ServiceEndpoint {
             .map_err(map_client_error);
         if result.is_err()
             && request.commit
-            && matches!(self.require_store().await, Ok(true))
+            && self.require_store().await.is_ok()
             && self
                 .match_current(&request.core_type, request.binary_sha256.0.into())
                 .await
@@ -692,15 +690,19 @@ impl ControlEndpoint for ServiceEndpoint {
     }
 
     async fn submit(&self, submission: CoreSubmission) -> Result<OperationInfo, CoreError> {
-        let request = wire_submit_request(&submission, self.owner_dirs.as_ref())?;
+        let mut request = wire_submit_request(&submission, self.owner_dirs.as_ref())?;
         if let CoreCommandInfo::Reconcile {
             core_type,
-            binary_sha256: Some(hash),
+            binary_sha256,
             ..
-        } = &request.command
-            && self.require_store().await?
+        } = &mut request.command
+            && let CoreCommand::Reconcile(reconcile) = &submission.envelope.command
         {
-            self.match_current(core_type, hash.0.into()).await?;
+            if store::product_slot(core_type) {
+                self.require_store().await?;
+            } else {
+                *binary_sha256 = Some(self.current_digest(core_type, &reconcile.core).await?);
+            }
         }
         self.client
             .submit_core(&request)

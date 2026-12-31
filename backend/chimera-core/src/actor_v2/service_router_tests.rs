@@ -20,6 +20,9 @@ use std::borrow::Cow;
 /// A scriptable daemon: `state` drives what probe answers; commands
 /// mutate it the way the real SCM would.
 struct FakeDaemon {
+    installed_for: Mutex<&'static str>,
+    bundled: Mutex<&'static str>,
+    update_changes_nothing: AtomicBool,
     /// (installed, running, version)
     state: Mutex<(bool, bool, String)>,
     installs: AtomicUsize,
@@ -57,6 +60,9 @@ struct FakeDaemon {
 impl FakeDaemon {
     fn new(installed: bool, running: bool, version: &str) -> Arc<Self> {
         Arc::new(Self {
+            installed_for: Mutex::new(""),
+            bundled: Mutex::new(REQUIRED_SERVICE_MIN),
+            update_changes_nothing: AtomicBool::new(false),
             state: Mutex::new((installed, running, version.to_owned())),
             installs: AtomicUsize::new(0),
             starts: AtomicUsize::new(0),
@@ -129,7 +135,7 @@ impl ServiceProcessControl for FakeDaemon {
         let detail = self.core_detail.lock().unwrap().clone();
         let blind = self.probe_blind.load(Ordering::SeqCst);
         let server = (installed && running && !blind).then(|| StatusResBody {
-            core_compat_sha256: None,
+            core_compat_sha256: Some(crate::service::compat::policy_digest()),
             logs: None,
             log_query_version: None,
             version: Cow::Owned(version.clone()),
@@ -155,13 +161,13 @@ impl ServiceProcessControl for FakeDaemon {
             runtime_infos: chimera_ipc::api::status::RuntimeInfos {
                 service_data_dir: Cow::Owned(std::path::PathBuf::new()),
                 service_config_dir: Cow::Owned(std::path::PathBuf::new()),
-                nyanpasu_config_dir: Cow::Owned(std::path::PathBuf::new()),
+                nyanpasu_config_dir: Cow::Owned((*self.installed_for.lock().unwrap()).into()),
                 nyanpasu_data_dir: Cow::Owned(std::path::PathBuf::new()),
             },
         });
         Ok(serde_json::to_string(&StatusInfo {
             name: Cow::Borrowed("chimera-service"),
-            version: Cow::Borrowed("test"),
+            version: Cow::Borrowed(*self.bundled.lock().unwrap()),
             status,
             server,
         })
@@ -234,7 +240,12 @@ impl ServiceProcessControl for FakeDaemon {
             self.release.notified().await;
         }
         self.updates.fetch_add(1, Ordering::SeqCst);
-        self.state.lock().unwrap().2 = REQUIRED_SERVICE_MIN.to_owned();
+        if let Some(error) = self.command_failure.lock().unwrap().take() {
+            return Err(error);
+        }
+        if !self.update_changes_nothing.load(Ordering::SeqCst) {
+            self.state.lock().unwrap().2 = (*self.bundled.lock().unwrap()).to_owned();
+        }
         Ok(())
     }
     async fn restart_daemon(&self) -> Result<(), chimera_contracts::service::ServiceCommandError> {
@@ -449,6 +460,8 @@ async fn an_outdated_daemon_is_upgraded_once_at_startup() {
         "1.11.2",
         "1.12.0",
         "1.13.0-rc.1",
+        "1.13.0",
+        "1.14.0-rc.1",
     ] {
         let daemon = FakeDaemon::new(true, true, version);
         let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
@@ -1399,4 +1412,84 @@ async fn externally_managed_host_adopts_ready_daemon_without_mutating() {
     assert_eq!(daemon.starts.load(Ordering::SeqCst), 0);
     assert_eq!(daemon.updates.load(Ordering::SeqCst), 0);
     assert_eq!(daemon.uninstalls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_compatible_daemon_older_than_the_bundled_one_is_updated_once_at_startup() {
+    let daemon = FakeDaemon::new(true, true, "1.14.4");
+    *daemon.bundled.lock().unwrap() = "1.14.5";
+    let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        client.status().compat,
+        ServiceCompat::Compatible {
+            server_version: "1.14.5".to_owned()
+        }
+    );
+    client.probe().await.unwrap();
+    client.ensure_ready().await.unwrap();
+    assert_eq!(daemon.updates.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn startup_leaves_a_daemon_that_is_not_older_alone() {
+    for (installed, running, version, bundled) in [
+        (true, true, "1.14.5", "1.14.5"),
+        (true, true, "1.14.6", "1.14.5"),
+        (true, true, "1.14.4", "unknown"),
+        (true, false, "1.14.4", "1.14.5"),
+        (false, false, "", "1.14.5"),
+    ] {
+        let daemon = FakeDaemon::new(installed, running, version);
+        *daemon.bundled.lock().unwrap() = bundled;
+        ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
+            .await
+            .unwrap();
+        assert_eq!(
+            daemon.updates.load(Ordering::SeqCst),
+            0,
+            "{version:?} with {bundled:?} bundled"
+        );
+    }
+}
+
+/// The update would stop the core that instance runs in the daemon.
+#[tokio::test]
+async fn startup_does_not_update_a_compatible_daemon_of_another_instance() {
+    let daemon = FakeDaemon::new(true, true, "1.14.4");
+    *daemon.bundled.lock().unwrap() = "1.14.5";
+    *daemon.installed_for.lock().unwrap() = "/another-instance/config";
+    let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
+        .await
+        .unwrap();
+    assert_eq!(daemon.updates.load(Ordering::SeqCst), 0);
+    assert_eq!(client.status().phase, ServicePhase::Ready);
+}
+
+#[tokio::test]
+async fn a_compatible_daemon_still_serves_after_a_failed_startup_update() {
+    let daemon = FakeDaemon::new(true, true, "1.14.4");
+    *daemon.bundled.lock().unwrap() = "1.14.5";
+    *daemon.command_failure.lock().unwrap() = Some(service_command_error("elevation cancelled"));
+    let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
+        .await
+        .unwrap();
+    assert_eq!(client.status().phase, ServicePhase::Ready);
+    client.adopt_if_ready().await.unwrap();
+    assert_eq!(daemon.updates.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn an_update_that_leaves_the_old_daemon_running_is_an_error() {
+    let daemon = FakeDaemon::new(true, true, "1.14.4");
+    *daemon.bundled.lock().unwrap() = "1.14.5";
+    daemon.update_changes_nothing.store(true, Ordering::SeqCst);
+    let client = ServiceClient::spawn(daemon.clone(), daemon.clone(), 2)
+        .await
+        .unwrap();
+    let error = client.update().await.unwrap_err();
+    assert!(error.message.contains("1.14.4"), "{}", error.message);
+    assert!(error.message.contains("1.14.5"), "{}", error.message);
+    assert_eq!(client.status().phase, ServicePhase::Ready);
 }

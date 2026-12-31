@@ -1,12 +1,10 @@
 //! IPC admission of a new archive and proof of the current program on every execution.
 use super::{ServiceEndpoint, map_client_error};
-use chimera_contracts::core_compat::BinarySha256;
-use chimera_contracts::core_compat::CoreProvenance;
+use chimera_contracts::core_compat::{BinarySha256, CoreProvenance};
 use chimera_core_manager::{CoreError, CoreErrorKind, CoreSpec};
 use chimera_core_metadata::Sha256Hex;
 use chimera_ipc::api::core::ingest::{FinishReq, IngestHeader, IngestSource, Ticket};
 use chimera_updater::PreparedCoreBinary;
-
 use chimera_utils::core::CoreType;
 
 fn rejected(message: &str) -> CoreError {
@@ -21,6 +19,8 @@ pub(super) fn unavailable() -> CoreError {
     )
 }
 
+// Only a refusal about the existing copy can be repaired by sending a new one.
+// A busy, incompatible or unreachable service must retain its actual diagnosis.
 fn needs_ingest(error: &CoreError) -> bool {
     matches!(
         error.kind,
@@ -33,18 +33,42 @@ fn needs_ingest(error: &CoreError) -> bool {
         )
     )
 }
+
+#[test]
+fn only_copy_failures_allow_a_new_candidate() {
+    for (kind, repair) in [
+        (CoreErrorKind::CoreNotIngested, true),
+        (CoreErrorKind::BinaryHashMismatch, true),
+        (CoreErrorKind::TooOld, true),
+        (CoreErrorKind::Busy, false),
+        (CoreErrorKind::UnsupportedSlot, false),
+        (CoreErrorKind::BackendUnavailable, false),
+    ] {
+        assert_eq!(
+            needs_ingest(&CoreError::new(kind, "service readback", false)),
+            repair
+        );
+    }
+}
+
+// Only the product sidecars are outside the upstream signed catalog.
+pub(super) fn product_slot(core: &CoreType) -> bool {
+    use chimera_utils::core::ClashCoreType;
+    matches!(
+        core,
+        CoreType::Clash(ClashCoreType::ChimeraClient | ClashCoreType::ChimeraClientAlpha)
+    )
+}
+
 impl ServiceEndpoint {
-    // A missing declaration identifies the pre-store v1.13 protocol.
-    pub(super) async fn require_store(&self) -> Result<bool, CoreError> {
+    pub(super) async fn require_store(&self) -> Result<(), CoreError> {
         let server = self.client.status().await.map_err(map_client_error)?;
-        if server.core_compat_sha256.is_none() {
-            return Ok(false);
-        }
         if !crate::service::compat::supports_store(&server) {
             return Err(unavailable());
         }
-        Ok(true)
+        Ok(())
     }
+
     pub(super) async fn current_digest(
         &self,
         core: &CoreType,
@@ -59,9 +83,7 @@ impl ServiceEndpoint {
         spec: &CoreSpec,
         candidate: bool,
     ) -> Result<Sha256Hex, CoreError> {
-        if !self.require_store().await? {
-            return Err(unavailable());
-        }
+        self.require_store().await?;
         let spec = spec.clone();
         let digest = tokio::task::spawn_blocking(move || {
             let _guard = spec
@@ -124,15 +146,15 @@ impl ServiceEndpoint {
                 .await
                 .map_err(map_client_error);
         }
-        let local = spec
-            .execution_guard
-            .as_ref()
-            .and_then(|g| g.expected_digest());
+        let local = if product_slot(&core) {
+            self.require_store().await?;
+            None
+        } else {
+            Some(self.check_digest(&core, spec, true).await?)
+        };
         let mut ticket = None;
-        if let Some(hash) = local
-            && self.require_store().await?
-        {
-            match self.current_digest(&core, spec).await {
+        if let Some(hash) = local {
+            match self.match_current(&core, hash.0.into()).await {
                 Ok(_) => {}
                 Err(error) if needs_ingest(&error) => {
                     ticket = Some(self.ingest_bundle(core.clone(), hash.0.into()).await?);
@@ -152,10 +174,8 @@ impl ServiceEndpoint {
             .map_err(map_client_error);
         if let Some(mut request) = ticket {
             request.commit = result.is_ok();
-            self.client
-                .finish_core(&request)
-                .await
-                .map_err(map_client_error)?;
+            use super::ControlEndpoint as _;
+            self.finish_core(&request).await?;
             if request.commit {
                 self.match_current(&core, request.binary_sha256.0.into())
                     .await?;
@@ -189,9 +209,7 @@ impl ServiceEndpoint {
         &self,
         artifact: &PreparedCoreBinary,
     ) -> Result<Option<FinishReq>, CoreError> {
-        if !self.require_store().await? {
-            return Err(unavailable());
-        }
+        self.require_store().await?;
         let core_type: CoreType = (&artifact.target).into();
         let digest = artifact.record.identity.binary_sha256();
         match self.match_current(&core_type, digest).await {

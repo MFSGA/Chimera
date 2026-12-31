@@ -1,22 +1,22 @@
-//! Service daemon version gate owned by the independent core.
-//! Adapted from ref/backend/nyanpasu-core/src/service/compat.rs.
-//! The minimum is tied to this checkout's bundled daemon until its service
-//! runtime is migrated, not to a discarded upstream binary version.
-//!
-//! Status payloads can remain decodable across incompatible daemon revisions,
-//! so service-mode eligibility must not rely on deserialization failures.
+//! Admit only services that enforce the same executable policy as the application.
 
+use chimera_core_metadata::Sha256Hex;
 use chimera_ipc::types::{ServiceStatus, StatusInfo};
-
-/// The service release line used by the app.
-pub const REQUIRED_SERVICE_MAJOR: u64 = 1;
-
-/// Require the bundled native-store and log-directory contract. Earlier daemons
-/// may decode status but lack owner-checked stop/recovery or service log metadata.
-pub const REQUIRED_SERVICE_MIN: &str = "1.13.0";
-
 pub use chimera_runtime_values::core_status::ServiceCompat;
+use sha2::{Digest as _, Sha256};
 
+/// Protocol generation with an independently verified core store.
+pub const REQUIRED_SERVICE_MAJOR: u64 = 1;
+/// First version implementing transactional ingestion and hash-bound execution.
+pub const REQUIRED_SERVICE_MIN: &str = "1.14.0";
+
+/// Compare the bytes compiled into each host, independent of local configuration.
+#[must_use]
+pub fn policy_digest() -> Sha256Hex {
+    Sha256Hex(Sha256::digest(chimera_contracts::core_compat::POLICY_BYTES).into())
+}
+
+/// 纯函数：无 I/O、无全局状态、无 `Config::*()`。
 pub fn classify(info: &StatusInfo<'_>) -> ServiceCompat {
     if info.status != ServiceStatus::Running {
         return ServiceCompat::Unknown;
@@ -26,13 +26,11 @@ pub fn classify(info: &StatusInfo<'_>) -> ServiceCompat {
         return ServiceCompat::Unknown;
     };
     let server_version = server.version.to_string();
-    let Some(version) = parse_service_version(&server_version) else {
+    let Some(_) = parse_service_version(&server_version) else {
         return ServiceCompat::Unparsable { server_version };
     };
 
-    // 两条判据都要：最低版本挡住同主版本的旧 rc，主版本挡住比它更高的
-    // 大版本（`3.0.0` 满足最低版本，却不该被这一代承载）。
-    if version.major != REQUIRED_SERVICE_MAJOR || version < required_service_min() {
+    if !supports_store(server) {
         return ServiceCompat::Incompatible {
             server_version,
             required_major: REQUIRED_SERVICE_MAJOR,
@@ -43,9 +41,43 @@ pub fn classify(info: &StatusInfo<'_>) -> ServiceCompat {
     ServiceCompat::Compatible { server_version }
 }
 
+pub(crate) fn supports_store(server: &chimera_ipc::api::status::StatusResBody<'_>) -> bool {
+    server.core_compat_sha256 == Some(policy_digest())
+        && parse_service_version(&server.version).is_some_and(|version| {
+            version.major == REQUIRED_SERVICE_MAJOR && version >= required_service_min()
+        })
+}
+
 /// 唯一的放行判据。
 pub fn allows_service_backend(compat: &ServiceCompat) -> bool {
     matches!(compat, ServiceCompat::Compatible { .. })
+}
+
+/// The running daemon's version and the bundled one, if the daemon is older.
+/// Separate from [`classify`]: a compatible daemon can be outdated too. A
+/// version that is missing or does not parse is not taken for an older one.
+pub fn outdated(info: &StatusInfo<'_>) -> Option<(semver::Version, semver::Version)> {
+    if info.status != ServiceStatus::Running {
+        return None;
+    }
+    let running = parse_service_version(&info.server.as_ref()?.version)?;
+    let bundled = parse_service_version(&info.version)?;
+    (running < bundled).then_some((running, bundled))
+}
+
+/// Whether the daemon was installed for this instance. Every instance of the
+/// app reaches the same daemon, but each installs it with its own config dir,
+/// which the daemon reports back; a dev build next to a release is another
+/// instance. The Unix install passes the dir wrapped in quotes, so those are
+/// not part of the identity.
+pub(crate) fn serves_instance(
+    server: &chimera_ipc::api::status::StatusResBody<'_>,
+    instance_config_dir: &std::path::Path,
+) -> bool {
+    let reported = server.runtime_infos.nyanpasu_config_dir.as_os_str();
+    reported.to_str().map_or(reported, |reported| {
+        std::ffi::OsStr::new(reported.trim_matches('"'))
+    }) == instance_config_dir.as_os_str()
 }
 
 /// 供 `ServiceCompat` 与启动时自动升级检查复用的唯一版本解析入口。
@@ -60,10 +92,6 @@ fn required_service_min() -> semver::Version {
         .expect("REQUIRED_SERVICE_MIN must be a valid semver version")
 }
 
-/// Source: nyanpasu-runtime @ tag v1.4.5 —
-/// `chimera_ipc/src/{types,api}/status.rs`.
-/// 用途：证明 v1 daemon 的 `/status` 会静默解码成 v2 结构，因此兼容门必须做显式
-/// semver 比较。
 #[cfg(test)]
 mod tests {
     use std::{borrow::Cow, path::PathBuf};
@@ -80,7 +108,7 @@ mod tests {
 
     fn status(status: ServiceStatus, server_version: Option<&str>) -> StatusInfo<'static> {
         let server = server_version.map(|version| StatusResBody {
-            core_compat_sha256: None,
+            core_compat_sha256: Some(crate::service::compat::policy_digest()),
             logs: None,
             log_query_version: None,
             version: Cow::Owned(version.to_owned()),
@@ -121,6 +149,18 @@ mod tests {
             }
         );
         assert!(allows_service_backend(&compat));
+    }
+
+    #[test]
+    fn the_minimum_still_requires_a_matching_policy() {
+        let mut info = status(ServiceStatus::Running, Some(REQUIRED_SERVICE_MIN));
+        for digest in [None, Some(chimera_core_metadata::Sha256Hex([0; 32]))] {
+            info.server.as_mut().unwrap().core_compat_sha256 = digest;
+            assert!(matches!(
+                classify(&info),
+                ServiceCompat::Incompatible { .. }
+            ));
+        }
     }
 
     #[test]
@@ -206,16 +246,4 @@ mod tests {
         assert!(required_service_min() <= bundled);
         assert_eq!(bundled.major, REQUIRED_SERVICE_MAJOR);
     }
-}
-
-use chimera_core_metadata::Sha256Hex;
-pub fn policy_digest() -> Sha256Hex {
-    use sha2::{Digest as _, Sha256};
-    Sha256Hex(Sha256::digest(chimera_contracts::core_compat::POLICY_BYTES).into())
-}
-pub(crate) fn supports_store(server: &chimera_ipc::api::status::StatusResBody<'_>) -> bool {
-    server.core_compat_sha256 == Some(policy_digest())
-        && parse_service_version(&server.version).is_some_and(|version| {
-            version.major == REQUIRED_SERVICE_MAJOR && version >= required_service_min()
-        })
 }
