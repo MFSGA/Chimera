@@ -213,9 +213,7 @@ impl ActorRunningConfigBridge {
     }
 
     async fn api_client(&self) -> anyhow::Result<crate::core::actor_v2::api::ApiClient> {
-        Ok(crate::core::actor_v2::api::ApiClient::from_core_client(
-            self.core.api_client().await?,
-        ))
+        Ok(self.core.api_client().await?)
     }
 }
 
@@ -623,10 +621,7 @@ impl CoreLifecyclePort for LegacyCoreBridge {
     }
 
     async fn clash_api_client(&self) -> anyhow::Result<chimera_core::actor_v2::api::ApiClient> {
-        self.facade()
-            .clash_api_client()
-            .await
-            .map(|client| client.core_client())
+        self.facade().clash_api_client().await
     }
 
     async fn on_profile_change(&self, break_when: bool) {

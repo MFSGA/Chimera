@@ -1,142 +1,9 @@
-//! App-owned CoreControl adapter and lifecycle notification monitor.
-//! The complete instance-bound Clash API implementation lives in
-//! `chimera_core::actor_v2::api`, with no Tauri dependency.
-
-use std::{ops::Deref, sync::Arc};
-
-use anyhow::Result;
-use chimera_core::actor_v2::api::{
-    ApiChanges as CoreApiChanges, ApiClient as CoreApiClient, ApiLease as CoreApiLease,
-    CoreApiEndpoint,
-};
-use chimera_core::actor_v2::endpoint::ControlEndpoint;
-use chimera_ipc::api::core::v2::CoreApiConnection;
-use futures_util::StreamExt;
-
-pub(crate) use chimera_core::actor_v2::api::ProxySnapshot;
+//! Desktop users share the router's instance-bound client and monitor.
+pub(crate) use chimera_core::actor_v2::api::{ApiClient, ApiLease, ProxySnapshot};
 #[cfg(test)]
 use chimera_core::actor_v2::api::{forward_api_stream, serialize_api_sample};
 #[cfg(test)]
 use chimera_core::clash::api::ClashRuntimeConfig;
-
-/// Bridges the application's full CoreControl endpoint to the core's narrow
-/// read-only authority check. No endpoint lifecycle command enters the core.
-struct CoreEndpointAdapter(Arc<dyn ControlEndpoint>);
-
-#[async_trait::async_trait]
-impl CoreApiEndpoint for CoreEndpointAdapter {
-    async fn api_connection(&self) -> Result<Option<CoreApiConnection>> {
-        self.0
-            .api_connection()
-            .await
-            .map_err(|error| anyhow::anyhow!(error.to_string()))
-    }
-
-    async fn api_changes(&self) -> Result<Option<CoreApiChanges>> {
-        let changes = self
-            .0
-            .api_changes()
-            .await
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-        Ok(changes.map(|changes| {
-            Box::pin(changes.map(|event| event.map_err(|error| anyhow::anyhow!(error.to_string()))))
-                as CoreApiChanges
-        }))
-    }
-
-    fn host_label(&self) -> String {
-        format!("{:?}", self.0.host())
-    }
-}
-
-/// Existing application-side constructor and lifecycle adapter. Deref keeps
-/// callers working while the protocol/client methods now run in chimera-core.
-#[derive(Clone)]
-pub(crate) struct ApiClient {
-    inner: CoreApiClient,
-}
-
-impl std::fmt::Debug for ApiClient {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("ApiClient").field(&self.inner).finish()
-    }
-}
-
-impl Deref for ApiClient {
-    type Target = CoreApiClient;
-
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-impl ApiClient {
-    /// A Tauri-facing view of the ref CoreActor's instance-bound API lease.
-    /// No second lease monitor or endpoint authority is created here.
-    pub(crate) fn from_core_client(inner: CoreApiClient) -> Self {
-        Self { inner }
-    }
-
-    pub(crate) fn new(info: crate::config::clash::ClashInfo) -> Result<Self> {
-        Ok(Self {
-            inner: CoreApiClient::new_unbound(info.server, info.secret)?,
-        })
-    }
-
-    pub(crate) fn from_connection(
-        binding: CoreApiConnection,
-        endpoint: Arc<dyn ControlEndpoint>,
-    ) -> Result<Self> {
-        let check: Arc<dyn CoreApiEndpoint> = Arc::new(CoreEndpointAdapter(endpoint.clone()));
-        Ok(Self {
-            inner: CoreApiClient::from_connection(binding, check)?,
-        })
-    }
-
-    /// Transfer the instance-bound core lease to core-owned actors without
-    /// exposing the Tauri ControlEndpoint adapter.
-    pub(crate) fn core_client(&self) -> CoreApiClient {
-        self.inner.clone()
-    }
-}
-
-/// Keep existing facade storage and API signatures; monitor ownership lives
-/// in chimera-core's ApiLease and drop revokes the same shared capability.
-pub(crate) struct ApiLease {
-    pub(crate) client: ApiClient,
-    _lease: CoreApiLease,
-}
-
-impl std::fmt::Debug for ApiLease {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("ApiLease")
-            .field("client", &self.client)
-            .finish_non_exhaustive()
-    }
-}
-
-impl ApiLease {
-    pub(crate) fn new(client: ApiClient) -> Self {
-        let lease = CoreApiLease::new(client.inner.clone());
-        Self {
-            client,
-            _lease: lease,
-        }
-    }
-
-    /// Compatibility-only lease retirement. The production Client uses the
-    /// ref CoreActor, not this extra facade cache. Keep its sole monitor
-    /// owned until its revocation has actually completed.
-    pub(crate) async fn stop(self) {
-        if let Err(error) = self._lease.stop().await
-            && let Ok(panic) = error.try_into_panic()
-        {
-            std::panic::resume_unwind(panic);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -268,8 +135,7 @@ mod tests {
             secret: None,
         };
         let endpoint = Arc::new(MutableApiEndpoint::new(binding.clone()));
-        let api =
-            ApiClient::from_connection(binding, endpoint).expect("bound API client should build");
+        let api = ApiClient::new(binding, endpoint).expect("bound API client should build");
         let config = api.configs().await.expect("typed config should be parsed");
         assert_eq!(
             config.mode.as_ref().map(|value| value.as_str()),
@@ -343,8 +209,7 @@ mod tests {
             secret: None,
         };
         let endpoint = Arc::new(MutableApiEndpoint::new(binding.clone()));
-        let api =
-            ApiClient::from_connection(binding, endpoint).expect("bound API client should build");
+        let api = ApiClient::new(binding, endpoint).expect("bound API client should build");
 
         let rules = api.rule_providers().await.expect("rule providers");
         let rules_item = &rules[&clash_api::RuleProviderName::new("rules")];
@@ -420,7 +285,7 @@ mod tests {
             secret: None,
         };
         let endpoint = Arc::new(MutableApiEndpoint::new(binding.clone()));
-        let api = ApiClient::from_connection(binding, endpoint).unwrap();
+        let api = ApiClient::new(binding, endpoint).unwrap();
         for _ in 0..2 {
             let snapshot = tokio::time::timeout(Duration::from_secs(5), api.proxy_snapshot())
                 .await
@@ -455,8 +320,7 @@ mod tests {
             secret: Some("first-secret".into()),
         };
         let endpoint = Arc::new(MutableApiEndpoint::new(first.clone()));
-        let api = ApiClient::from_connection(first, endpoint.clone())
-            .expect("bound API client should build");
+        let api = ApiClient::new(first, endpoint.clone()).expect("bound API client should build");
         let replacement = CoreApiConnection {
             instance_id: "replacement-instance".into(),
             controller: CoreControllerInfo::Http("http://127.0.0.1:1/".into()),
@@ -514,8 +378,7 @@ mod tests {
         };
         let endpoint = Arc::new(MutableApiEndpoint::new(binding.clone()));
         let endpoint_trait: Arc<dyn ControlEndpoint> = endpoint.clone();
-        let api = ApiClient::from_connection(binding, endpoint_trait)
-            .expect("bound API client should build");
+        let api = ApiClient::new(binding, endpoint_trait).expect("bound API client should build");
         let _lease = super::ApiLease::new(api.clone());
         tokio::time::timeout(Duration::from_secs(1), endpoint.subscribed.notified())
             .await
@@ -565,15 +428,11 @@ mod tests {
             let _ = &probe;
             std::task::Poll::<Option<clash_api::Result<serde_json::Value>>>::Pending
         });
-        let api = ApiClient::new(crate::config::clash::ClashInfo {
-            port: 1,
-            server: "127.0.0.1:1".to_owned(),
-            secret: None,
-        })
-        .expect("API client should build");
+        let api = ApiClient::new_unbound("127.0.0.1:1".to_owned(), None)
+            .expect("API client should build");
 
         let receiver = forward_api_stream(
-            api.inner.clone(),
+            api.clone(),
             stream,
             serialize_api_sample::<serde_json::Value>,
         );
@@ -615,15 +474,11 @@ mod tests {
                 serde_json::json!({ "index": index }),
             )))
         });
-        let api = ApiClient::new(crate::config::clash::ClashInfo {
-            port: 1,
-            server: "127.0.0.1:1".to_owned(),
-            secret: None,
-        })
-        .expect("API client should build");
+        let api = ApiClient::new_unbound("127.0.0.1:1".to_owned(), None)
+            .expect("API client should build");
 
         let receiver = forward_api_stream(
-            api.inner.clone(),
+            api.clone(),
             stream,
             serialize_api_sample::<serde_json::Value>,
         );
@@ -662,12 +517,8 @@ mod tests {
                 .expect("response should write");
             stream.shutdown().await.expect("response should close");
         });
-        let api = ApiClient::new(crate::config::clash::ClashInfo {
-            port: address.port(),
-            server: address.to_string(),
-            secret: None,
-        })
-        .expect("API client should build");
+        let api =
+            ApiClient::new_unbound(address.to_string(), None).expect("API client should build");
 
         api.wait_until_ready(Duration::from_secs(1))
             .await

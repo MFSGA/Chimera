@@ -4,7 +4,6 @@
 use std::{
     collections::HashMap,
     future::Future,
-    pin::Pin,
     sync::{Arc, OnceLock},
     time::Duration,
 };
@@ -23,19 +22,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::clash::api::{ClashRuntimeConfig, ConnectionItem, ConnectionsRes, DelayRes};
 
-/// Lifecycle notifications in the narrow core API boundary. The application
-/// adapter projects its host's error type without exposing that host crate.
-pub type ApiChanges = Pin<Box<dyn Stream<Item = Result<()>> + Send>>;
-
-/// Narrow authority and lifecycle port injected by Local/Service adapters.
-/// The core's API capability never depends on Tauri or the full host facade.
-#[async_trait::async_trait]
-pub trait CoreApiEndpoint: Send + Sync {
-    async fn api_connection(&self) -> Result<Option<CoreApiConnection>>;
-    async fn api_changes(&self) -> Result<Option<ApiChanges>>;
-    fn host_label(&self) -> String;
-}
-
+use super::endpoint::{ApiChanges, EndpointHandle};
 /// Core-owned controller error semantics, matching ref's actor_v2::api.
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
@@ -96,8 +83,8 @@ pub enum ApiStreamKind {
 #[derive(Clone)]
 pub struct ApiClient {
     client: clash_api::Client,
-    binding: Option<chimera_ipc::api::core::v2::CoreApiConnection>,
-    endpoint: Option<Arc<dyn CoreApiEndpoint>>,
+    binding: Option<CoreApiConnection>,
+    endpoint: Option<EndpointHandle>,
     /// Clones share identity; separately acquired leases with the same
     /// authoritative CoreApiConnection compare equal by their binding.
     identity: Arc<()>,
@@ -148,10 +135,7 @@ impl ApiClient {
         Self::from_host(host, secret, false).context("failed to create Clash API client")
     }
 
-    pub fn from_connection(
-        binding: chimera_ipc::api::core::v2::CoreApiConnection,
-        endpoint: Arc<dyn CoreApiEndpoint>,
-    ) -> Result<Self> {
+    pub fn new(binding: CoreApiConnection, endpoint: EndpointHandle) -> Result<Self> {
         anyhow::ensure!(
             !binding.instance_id.is_empty(),
             "the running core API has no stable instance identity"
@@ -190,7 +174,7 @@ impl ApiClient {
         })
     }
 
-    pub fn matches_binding(&self, binding: &chimera_ipc::api::core::v2::CoreApiConnection) -> bool {
+    pub fn matches(&self, binding: &CoreApiConnection) -> bool {
         !self.revoked.is_cancelled() && self.binding.as_ref() == Some(binding)
     }
 
@@ -207,11 +191,11 @@ impl ApiClient {
         if self.revoked.is_cancelled() {
             return Err(ApiError::Stale);
         }
-        let (Some(expected), Some(endpoint)) = (&self.binding, &self.endpoint) else {
+        let (Some(_), Some(endpoint)) = (&self.binding, &self.endpoint) else {
             return Ok(());
         };
         match endpoint.api_connection().await {
-            Ok(Some(current)) if current == *expected => Ok(()),
+            Ok(Some(binding)) if self.matches(&binding) => Ok(()),
             Ok(_) => {
                 self.revoke();
                 Err(ApiError::Stale)
@@ -800,12 +784,12 @@ impl ApiLease {
                 Ok(Ok(Some(changes))) => changes,
                 Ok(Ok(None)) => Box::pin(futures_util::stream::pending()),
                 Ok(Err(error)) => {
-                    tracing::warn!(host = %endpoint.host_label(), "API lifecycle subscription failed: {error}");
+                    tracing::warn!(host = ?endpoint.host(), "API lifecycle subscription failed: {error}");
                     monitored.revoke();
                     return;
                 }
                 Err(error) => {
-                    tracing::warn!(host = %endpoint.host_label(), "API lifecycle subscription timed out: {error}");
+                    tracing::warn!(host = ?endpoint.host(), "API lifecycle subscription timed out: {error}");
                     monitored.revoke();
                     return;
                 }
@@ -818,12 +802,12 @@ impl ApiLease {
                     event = changes.next() => match event {
                         Some(Ok(())) => {}
                         Some(Err(error)) => {
-                            tracing::warn!(host = %endpoint.host_label(), "API lifecycle stream failed: {error}");
+                            tracing::warn!(host = ?endpoint.host(), "API lifecycle stream failed: {error}");
                             monitored.revoke();
                             return;
                         }
                         None => {
-                            tracing::warn!(host = %endpoint.host_label(), "API lifecycle stream ended; revoking API access");
+                            tracing::warn!(host = ?endpoint.host(), "API lifecycle stream ended; revoking API access");
                             monitored.revoke();
                             return;
                         }
@@ -854,14 +838,17 @@ impl ApiLease {
         }
     }
 
-    /// Ref's deterministic test seam uses the same production shutdown path.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(in crate::actor_v2) async fn stop_for_test(self) {
+    pub async fn retire(self) {
         if let Err(error) = self.stop().await
             && let Ok(panic) = error.try_into_panic()
         {
             std::panic::resume_unwind(panic);
         }
+    }
+    /// Ref's deterministic test seam uses the same production shutdown path.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(in crate::actor_v2) async fn stop_for_test(self) {
+        self.retire().await;
     }
 }
 
@@ -874,7 +861,7 @@ impl Drop for ApiLease {
 
 #[cfg(test)]
 mod typed_error_tests {
-    use super::{ApiChanges, ApiClient, ApiError, ApiLease, CoreApiEndpoint};
+    use super::{ApiClient, ApiError, ApiLease};
     use chimera_ipc::api::{core::v2::CoreApiConnection, status::CoreControllerInfo};
     use std::{
         future::pending,
@@ -892,21 +879,43 @@ mod typed_error_tests {
     }
 
     #[async_trait::async_trait]
-    impl CoreApiEndpoint for Endpoint {
-        async fn api_connection(&self) -> anyhow::Result<Option<CoreApiConnection>> {
+    impl crate::actor_v2::endpoint::ControlEndpoint for Endpoint {
+        async fn api_connection(
+            &self,
+        ) -> Result<Option<CoreApiConnection>, chimera_core_manager::CoreError> {
             self.checks.fetch_add(1, Ordering::SeqCst);
             if self.unavailable.load(Ordering::SeqCst) {
-                anyhow::bail!("controller authority is offline");
+                return Err(chimera_core_manager::CoreError::new(
+                    chimera_core_manager::CoreErrorKind::BackendUnavailable,
+                    "controller authority is offline",
+                    false,
+                ));
             }
             Ok(self.binding.lock().expect("binding lock").clone())
         }
 
-        async fn api_changes(&self) -> anyhow::Result<Option<ApiChanges>> {
-            Ok(None)
+        fn host(&self) -> crate::actor_v2::endpoint::ExecutionHost {
+            crate::actor_v2::endpoint::ExecutionHost::Local
         }
-
-        fn host_label(&self) -> String {
-            "test-endpoint".into()
+        async fn submit(
+            &self,
+            _: crate::actor_v2::endpoint::CoreSubmission,
+        ) -> Result<chimera_ipc::api::core::v2::OperationInfo, chimera_core_manager::CoreError>
+        {
+            unreachable!()
+        }
+        async fn wait_operation(
+            &self,
+            _: chimera_core_manager::OperationId,
+            _: std::time::Duration,
+        ) -> Option<chimera_ipc::api::core::v2::OperationInfo> {
+            unreachable!()
+        }
+        async fn status(
+            &self,
+        ) -> Result<crate::actor_v2::endpoint::CoreStatusSnapshot, chimera_core_manager::CoreError>
+        {
+            unreachable!()
         }
     }
 
@@ -921,10 +930,7 @@ mod typed_error_tests {
             unavailable: AtomicBool::new(false),
             checks: AtomicUsize::new(0),
         });
-        (
-            ApiClient::from_connection(binding, endpoint.clone()).unwrap(),
-            endpoint,
-        )
+        (ApiClient::new(binding, endpoint.clone()).unwrap(), endpoint)
     }
 
     #[tokio::test]
@@ -980,7 +986,7 @@ mod typed_error_tests {
             unavailable: AtomicBool::new(false),
             checks: AtomicUsize::new(0),
         });
-        let client = ApiClient::from_connection(binding, endpoint.clone()).unwrap();
+        let client = ApiClient::new(binding, endpoint.clone()).unwrap();
 
         let rules = tokio::time::timeout(Duration::from_secs(5), client.rules())
             .await
@@ -1042,7 +1048,7 @@ mod typed_error_tests {
 
         let (bound, endpoint) = bound();
         let receipt = endpoint.binding.lock().unwrap().clone().unwrap();
-        let same_receipt = ApiClient::from_connection(receipt, endpoint).unwrap();
+        let same_receipt = ApiClient::new(receipt, endpoint).unwrap();
         assert!(bound.same_instance(&same_receipt));
     }
 

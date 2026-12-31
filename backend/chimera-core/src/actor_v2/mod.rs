@@ -53,7 +53,6 @@ pub mod service_transition;
 
 use std::{sync::Arc, time::Duration};
 
-use futures_util::StreamExt as _;
 use ractor::{Actor, ActorProcessingErr, ActorRef, RpcReplyPort};
 use tokio::sync::{broadcast, watch};
 
@@ -70,30 +69,6 @@ use chimera_ipc::api::{
 use endpoint::{
     ControlEndpoint, CoreStatusSnapshot, CoreSubmission, EndpointHandle, ExecutionHost,
 };
-
-/// Bridges the original router endpoint to Chimera's existing API capability
-/// contract until the API boundary can be copied as one coherent ref module.
-struct RouterApiEndpoint(EndpointHandle);
-
-#[async_trait::async_trait]
-impl api::CoreApiEndpoint for RouterApiEndpoint {
-    async fn api_connection(
-        &self,
-    ) -> anyhow::Result<Option<chimera_ipc::api::core::v2::CoreApiConnection>> {
-        self.0.api_connection().await.map_err(Into::into)
-    }
-
-    async fn api_changes(&self) -> anyhow::Result<Option<api::ApiChanges>> {
-        let changes = self.0.api_changes().await?;
-        Ok(changes.map(|changes| {
-            Box::pin(changes.map(|event| event.map_err(anyhow::Error::from))) as api::ApiChanges
-        }))
-    }
-
-    fn host_label(&self) -> String {
-        format!("{:?}", self.0.host())
-    }
-}
 
 #[cfg(test)]
 #[path = "router_tests.rs"]
@@ -529,11 +504,8 @@ impl CoreActorState {
     /// Revoke an instance-bound API before another owner can serve requests;
     /// join its monitor so fatal task failures reach actor supervision.
     async fn retire_api(&mut self) {
-        if let Some(lease) = self.api.take()
-            && let Err(error) = lease.stop().await
-            && let Ok(panic) = error.try_into_panic()
-        {
-            std::panic::resume_unwind(panic);
+        if let Some(lease) = self.api.take() {
+            lease.retire().await;
         }
     }
 }
@@ -989,15 +961,12 @@ impl Actor for CoreActor {
                                 if state
                                     .api
                                     .as_ref()
-                                    .is_some_and(|lease| lease.client.matches_binding(&binding))
+                                    .is_some_and(|lease| lease.client.matches(&binding))
                                 {
                                     Ok(state.api.as_ref().expect("checked above").client.clone())
                                 } else {
                                     state.retire_api().await;
-                                    match api::ApiClient::from_connection(
-                                        binding,
-                                        std::sync::Arc::new(RouterApiEndpoint(endpoint.clone())),
-                                    ) {
+                                    match api::ApiClient::new(binding, endpoint.clone()) {
                                         Ok(client) => {
                                             state.api = Some(api::ApiLease::new(client.clone()));
                                             Ok(client)

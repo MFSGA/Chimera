@@ -1261,7 +1261,7 @@ impl CoreFacade {
             return self
                 .clash_api_client()
                 .await
-                .map(|client| Some(client.core_client()))
+                .map(Some)
                 .map_err(|error| ApiError::Unavailable(error.to_string()));
         };
         let status = router.refresh_status().await.map_err(|error| {
@@ -1280,7 +1280,8 @@ impl CoreFacade {
 
     pub(crate) async fn clash_api_client(&self) -> anyhow::Result<ApiClient> {
         if self.local_runtime.is_none() {
-            return ApiClient::new(self.active_clash_info().await?);
+            let info = self.active_clash_info().await?;
+            return ApiClient::new_unbound(info.server, info.secret);
         }
         let (endpoint, connection) = match self.active_control_endpoint().await {
             Ok(active) => active,
@@ -1289,21 +1290,21 @@ impl CoreFacade {
                 // legacy cache. Never let an old controller lease outlive
                 // the host whose Running receipt could not be established.
                 if let Some(retired) = self.api_client.lock().await.take() {
-                    retired.stop().await;
+                    retired.retire().await;
                 }
                 return Err(error);
             }
         };
         let mut cached = self.api_client.lock().await;
         if let Some(lease) = cached.as_ref() {
-            if lease.client.matches_binding(&connection) {
+            if lease.client.matches(&connection) {
                 return Ok(lease.client.clone());
             }
         }
         if let Some(retired) = cached.take() {
-            retired.stop().await;
+            retired.retire().await;
         }
-        let client = ApiClient::from_connection(connection, endpoint)?;
+        let client = ApiClient::new(connection, endpoint)?;
         *cached = Some(ApiLease::new(client.clone()));
         Ok(client)
     }
@@ -1404,7 +1405,7 @@ impl CoreFacade {
         // Retire any compatibility cached API before stopping Core or Service.
         // In production this cache is empty: the ref CoreActor owns its lease.
         if let Some(retired) = self.api_client.lock().await.take() {
-            retired.stop().await;
+            retired.retire().await;
         }
         let mut result = Ok(());
         if let Some(router) = &self.core_router {

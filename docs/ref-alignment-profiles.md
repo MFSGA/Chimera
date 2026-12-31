@@ -833,3 +833,14 @@ registry until the remaining desktop commands share ref's actor. No changes
 to RPC, persisted data, privileges or host settings. The 30 focused runtime
 and local host checks include stale receipt isolation. Revert this batch for
 rollback. Review any future change to authority boundaries separately.
+
+### One Core API lease (L2, ref 14b32ed5)
+
+Use actor_v2/api.rs ApiClient::new(binding, endpoint) and matches with the
+router's EndpointHandle. Remove CoreApiEndpoint, both endpoint adapters,
+the desktop client and the second ApiLease wrapper. The existing legacy
+readiness probe must construct an unbound client until it has a controller.
+It cannot create a lease. Keep the existing Chimera Client socket fallback
+and await monitor termination to preserve panic reporting. No new endpoint
+access or RPC. Both API suites plus the retired-instance delay fixture passed
+(9 desktop and 25 core). Revert the API batch as a unit.

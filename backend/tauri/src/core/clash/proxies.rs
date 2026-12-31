@@ -320,12 +320,7 @@ mod tests {
             paths
         });
 
-        let api = ApiClient::new(crate::config::clash::ClashInfo {
-            port: address.port(),
-            server: address.to_string(),
-            secret: None,
-        })
-        .unwrap();
+        let api = ApiClient::new_unbound(address.to_string(), None).unwrap();
         let view = tokio::time::timeout(
             std::time::Duration::from_secs(5),
             LegacyProxies::fetch(&api),

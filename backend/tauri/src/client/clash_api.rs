@@ -34,9 +34,7 @@ fn into_mutation_outcome(outcome: ProxyMutationOutcome) -> MutationOutcome<()> {
 
 impl ChimeraClient {
     pub(crate) async fn clash_api_client(&self) -> Result<crate::core::actor_v2::api::ApiClient> {
-        Ok(crate::core::actor_v2::api::ApiClient::from_core_client(
-            self.inner.shared.clash_api_client().await?,
-        ))
+        Ok(self.inner.shared.clash_api_client().await?)
     }
 
     /// Read the single actor-owned proxy snapshot and project it to the

@@ -1,5 +1,5 @@
 use super::*;
-use crate::actor_v2::api::{ApiChanges, CoreApiEndpoint};
+
 use chimera_ipc::api::{core::v2::CoreApiConnection, status::CoreControllerInfo};
 use std::sync::{
     Arc, Mutex,
@@ -403,20 +403,37 @@ struct RetiringEndpoint {
 }
 
 #[async_trait::async_trait]
-impl CoreApiEndpoint for RetiringEndpoint {
-    async fn api_connection(&self) -> anyhow::Result<Option<CoreApiConnection>> {
+impl crate::actor_v2::endpoint::ControlEndpoint for RetiringEndpoint {
+    async fn api_connection(
+        &self,
+    ) -> Result<Option<CoreApiConnection>, chimera_core_manager::CoreError> {
         // The proxy snapshot succeeds with the original instance. The first
         // per-member request sees the retired session and must not proceed.
         let call = self.checks.fetch_add(1, Ordering::SeqCst);
         Ok((call < 2).then(|| self.binding.lock().unwrap().clone()))
     }
 
-    async fn api_changes(&self) -> anyhow::Result<Option<ApiChanges>> {
-        Ok(None)
+    fn host(&self) -> crate::actor_v2::endpoint::ExecutionHost {
+        crate::actor_v2::endpoint::ExecutionHost::Local
     }
-
-    fn host_label(&self) -> String {
-        "mock-group-delay-core".into()
+    async fn submit(
+        &self,
+        _: crate::actor_v2::endpoint::CoreSubmission,
+    ) -> Result<chimera_ipc::api::core::v2::OperationInfo, chimera_core_manager::CoreError> {
+        unreachable!()
+    }
+    async fn wait_operation(
+        &self,
+        _: chimera_core_manager::OperationId,
+        _: std::time::Duration,
+    ) -> Option<chimera_ipc::api::core::v2::OperationInfo> {
+        unreachable!()
+    }
+    async fn status(
+        &self,
+    ) -> Result<crate::actor_v2::endpoint::CoreStatusSnapshot, chimera_core_manager::CoreError>
+    {
+        unreachable!()
     }
 }
 
@@ -432,7 +449,7 @@ async fn profile_switch_before_member_fanout_cannot_report_success_on_old_instan
         binding: Mutex::new(binding.clone()),
         checks: AtomicUsize::new(0),
     });
-    let api = ApiClient::from_connection(binding, endpoint.clone()).unwrap();
+    let api = ApiClient::new(binding, endpoint.clone()).unwrap();
 
     let result = tokio::time::timeout(
         DEADLINE,
