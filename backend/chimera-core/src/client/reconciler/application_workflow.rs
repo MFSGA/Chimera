@@ -29,7 +29,6 @@ use tokio::sync::Mutex;
 pub trait ApplicationLifecycleHost: ApplicationCommandHost + ProfileRuntime {
     fn startup_owner_unproven_handle(&self) -> Arc<AtomicBool>;
     fn outcome_uncertain(&self) -> bool;
-    async fn service_endpoint_recovery_due(&self) -> bool;
 }
 
 #[async_trait::async_trait]

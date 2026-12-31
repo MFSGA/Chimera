@@ -4,9 +4,6 @@ use crate::client::application_workflow::startup::ServiceEvidence;
 use crate::client::core_lifecycle::CoreLifecycleWorkflow;
 
 impl CoreLifecycleWorkflow {
-    pub(in crate::client) async fn service_endpoint_recovery_due(&self) -> bool {
-        self.shared_state().service_endpoint_recovery_due().await
-    }
     pub(in crate::client) async fn try_release_service_owner(
         &self,
     ) -> Result<ServiceEvidence, String> {

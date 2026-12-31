@@ -657,9 +657,6 @@ impl crate::client::reconciler::application_workflow::ApplicationLifecycleHost
     fn outcome_uncertain(&self) -> bool {
         CoreLifecycleWorkflow::outcome_uncertain(self)
     }
-    async fn service_endpoint_recovery_due(&self) -> bool {
-        CoreLifecycleWorkflow::service_endpoint_recovery_due(self).await
-    }
 }
 
 #[async_trait::async_trait]

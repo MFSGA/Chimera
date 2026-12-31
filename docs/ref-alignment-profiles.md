@@ -1235,3 +1235,24 @@ No new permissions or persisted data. Revert this commit as a unit.
 Independent review checked both paths after correcting the initial assumption
 that a persisted source already proved settlement. Native and all-feature
 desktop checks passed. Fixture checks cover layout and activation only.
+
+### Service recovery tick (L2, same ref)
+
+Map ref client/reconciler/mod.rs ServiceRecoveryTick to reconciler/actor.rs.
+Check lifecycle.recovery_due directly. Remove the asynchronous host query
+from the shared workflow and desktop fixtures. The worker consumes evidence
+for the previous action under the Core lock before reserving an attempt.
+Keep admission checks for uncertain, busy and closing mailbox states and
+an outstanding lease. Unlike ref's mutable owner, this worker can be queued
+behind another action. Remove the recheck only with exclusive ownership.
+No host actions, UI or protocol changes. Revert this commit to roll back.
+Independent review found no blocker. Native desktop and all-feature tests
+compiled. The following focused tests passed with offline locked Cargo.
+
+- chimera --lib --all-features -- proxy_group_layout_is_profile_scoped create_proxy_group_folder_moves set_layout_commits_folders auto_activation_uses_actual
+- chimera-core --lib -- ref_recovery_budget failed_generation_does_not_convert confirmed_daemon_stop
+
+From b8b4ccb3 the Rust syntax comparison counted 109 changed production
+function bodies, including integration changes. Ten match ref by name
+and body tokens after branding, nine in corresponding files. This does
+not establish full parity for the remaining functions.

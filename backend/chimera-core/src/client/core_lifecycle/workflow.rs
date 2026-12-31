@@ -726,10 +726,6 @@ impl CoreLifecycleWorkflow {
                 .due(self.recovery_incomplete(), self.closing.is_cancelled())
     }
 
-    pub async fn service_endpoint_recovery_due(&self) -> bool {
-        self.recovery_due() && self.settle_service_recovery_action().await && self.recovery_due()
-    }
-
     pub fn service_recovery_blocks_handoff(&self) -> bool {
         self.recovery_armed() && self.recovery_incomplete()
     }
@@ -757,7 +753,7 @@ impl CoreLifecycleWorkflow {
     }
 
     async fn recover_service_endpoint(&self) -> anyhow::Result<bool> {
-        if !self.service_endpoint_recovery_due().await {
+        if !self.recovery_due() {
             return Ok(false);
         }
         let Some(core) = &self.shared_core else {
@@ -766,11 +762,14 @@ impl CoreLifecycleWorkflow {
         // Recheck after acquiring the only owner. Queued ticks cannot spend
         // another attempt while a preceding recovery is completing.
         let mut core = core.lock().await;
-        if core.pending_action().is_some()
-            || !self
-                .recovery
-                .lock()
-                .begin(self.recovery_incomplete(), self.closing.is_cancelled())
+        if let Err(reason) = core.consume_settled_action().await {
+            tracing::debug!(%reason, "Service endpoint recovery deferred until the previous Core action settles");
+            return Ok(false);
+        }
+        if !self
+            .recovery
+            .lock()
+            .begin(self.recovery_incomplete(), self.closing.is_cancelled())
         {
             return Ok(false);
         }

@@ -508,22 +508,12 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     && !state.mailbox.shutting_down
                     && state.mailbox.idle()
                     && !state.service_recovery_inflight;
-                let recovery_due = if can_recover {
-                    match state.workflow.as_ref() {
-                        Some(workflow) => {
-                            !workflow.progress().has_unresolved_attempt()
-                                && workflow
-                                    .lifecycle()
-                                    .as_ref()
-                                    .service_endpoint_recovery_due()
-                                    .await
-                        }
-                        None => false,
-                    }
-                } else {
-                    false
-                };
-                if recovery_due {
+                if can_recover
+                    && state.workflow.as_ref().is_some_and(|workflow| {
+                        !workflow.progress().has_unresolved_attempt()
+                            && workflow.lifecycle().as_ref().recovery_due()
+                    })
+                {
                     state.service_recovery_inflight = true;
                     state.runtime.service_recovery_maintenance =
                         Some("Service endpoint recovery is in progress".into());
