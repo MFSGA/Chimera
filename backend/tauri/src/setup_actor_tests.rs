@@ -1,5 +1,5 @@
 //! Ref-style partial startup: exercise actual actor/mailbox owners without
-//! starting the desktop's existing LegacyCoreBridge in parallel.
+//! starting the desktop's existing desktop CoreFacade in parallel.
 
 use std::{
     sync::{
@@ -202,7 +202,7 @@ fn synchronous_tauri_setup_registers_service_drain_on_the_runtime() {
 
 #[tokio::test]
 async fn lifecycle_service_probe_and_settlement_use_ref_actor_not_facade() {
-    use crate::client::core_lifecycle::{LegacyServiceBridge, ports::ServiceLifecyclePort};
+    use crate::client::core_lifecycle::{ServiceSource, ports::ServiceLifecyclePort};
 
     let daemon = Arc::new(OfflineService::default());
     let service = chimera_core::actor_v2::service_actor::ServiceClient::spawn(
@@ -216,10 +216,8 @@ async fn lifecycle_service_probe_and_settlement_use_ref_actor_not_facade() {
     .expect("spawn production ServiceActor");
     // A test-only Facade has no production OS process executor or Service
     // ownership. Any successful probe here must have come from ServiceActor.
-    let adapter = LegacyServiceBridge::with_actor(
-        Arc::new(crate::core::actor_v2::facade::CoreFacade::new_local()),
-        service.clone(),
-    );
+    let mut adapter = crate::core::actor_v2::facade::CoreFacade::new_local();
+    adapter.source = ServiceSource::Actor(service.clone());
 
     let mut status_updates = ServiceLifecyclePort::actor_status_updates(&adapter)
         .expect("production Service bridge must subscribe to ref ServiceActor");
@@ -278,7 +276,7 @@ async fn lifecycle_service_probe_and_settlement_use_ref_actor_not_facade() {
 
 #[tokio::test]
 async fn service_endpoint_recovery_uses_ref_actor_restart_budget_not_facade_counter() {
-    use crate::client::core_lifecycle::{LegacyServiceBridge, ports::ServiceLifecyclePort};
+    use crate::client::core_lifecycle::{ServiceSource, ports::ServiceLifecyclePort};
     use chimera_core::actor_v2::service_router::ServicePhase as RefServicePhase;
 
     let daemon = Arc::new(PersistentlyStoppedService::default());
@@ -291,30 +289,30 @@ async fn service_endpoint_recovery_uses_ref_actor_restart_budget_not_facade_coun
     )
     .await
     .expect("spawn ref ServiceActor");
-    let facade = Arc::new(crate::core::actor_v2::facade::CoreFacade::new_local());
-    let adapter = LegacyServiceBridge::with_actor(facade.clone(), service.clone());
+    let mut facade = crate::core::actor_v2::facade::CoreFacade::new_local();
+    facade.source = ServiceSource::Actor(service.clone());
 
     assert_eq!(service.status().phase, RefServicePhase::DaemonStopped);
     // An unreadable probe is Unknown: it cannot authorize a restart.
     daemon.unreadable.store(true, Ordering::SeqCst);
     {
-        let mut lease = ServiceLifecyclePort::begin_transition(&adapter)
+        let mut lease = ServiceLifecyclePort::begin_transition(&facade)
             .await
             .expect("acquire exclusive host lease");
         lease.report_endpoint_down().await.unwrap();
     }
     assert_eq!(daemon.starts.load(Ordering::SeqCst), 0);
-    assert_eq!(ServiceLifecyclePort::restart_policy(&adapter).attempts, 0);
+    assert_eq!(ServiceLifecyclePort::restart_policy(&facade).attempts, 0);
     daemon.unreadable.store(false, Ordering::SeqCst);
 
     for expected in 1..=3 {
-        let mut lease = ServiceLifecyclePort::begin_transition(&adapter)
+        let mut lease = ServiceLifecyclePort::begin_transition(&facade)
             .await
             .expect("acquire exclusive host lease");
         lease.report_endpoint_down().await.unwrap();
         drop(lease);
         assert_eq!(daemon.starts.load(Ordering::SeqCst), expected);
-        let policy = ServiceLifecyclePort::restart_policy(&adapter);
+        let policy = ServiceLifecyclePort::restart_policy(&facade);
         assert_eq!(policy.attempts as usize, expected);
         assert!(!policy.exhausted);
         assert_eq!(
@@ -325,13 +323,13 @@ async fn service_endpoint_recovery_uses_ref_actor_restart_budget_not_facade_coun
     }
 
     {
-        let mut lease = ServiceLifecyclePort::begin_transition(&adapter)
+        let mut lease = ServiceLifecyclePort::begin_transition(&facade)
             .await
             .expect("acquire exclusive host lease");
         lease.report_endpoint_down().await.unwrap();
     }
     assert_eq!(daemon.starts.load(Ordering::SeqCst), 3);
-    assert!(ServiceLifecyclePort::restart_policy(&adapter).exhausted);
+    assert!(ServiceLifecyclePort::restart_policy(&facade).exhausted);
     assert_eq!(service.status().phase, RefServicePhase::Exhausted);
 
     // An explicit user start is an Actor command, not an implicit retry.
@@ -341,16 +339,16 @@ async fn service_endpoint_recovery_uses_ref_actor_restart_budget_not_facade_coun
         .await
         .expect("explicit daemon start settles");
     assert_eq!(daemon.starts.load(Ordering::SeqCst), 4);
-    assert_eq!(ServiceLifecyclePort::restart_policy(&adapter).attempts, 0);
-    assert!(!ServiceLifecyclePort::restart_policy(&adapter).exhausted);
+    assert_eq!(ServiceLifecyclePort::restart_policy(&facade).attempts, 0);
+    assert!(!ServiceLifecyclePort::restart_policy(&facade).exhausted);
     {
-        let mut lease = ServiceLifecyclePort::begin_transition(&adapter)
+        let mut lease = ServiceLifecyclePort::begin_transition(&facade)
             .await
             .expect("rearmed Service owner lease");
         lease.report_endpoint_down().await.unwrap();
     }
     assert_eq!(daemon.starts.load(Ordering::SeqCst), 5);
-    assert_eq!(ServiceLifecyclePort::restart_policy(&adapter).attempts, 1);
+    assert_eq!(ServiceLifecyclePort::restart_policy(&facade).attempts, 1);
 
     let tasks = tokio_util::task::TaskTracker::new();
     let shutdown = tokio_util::sync::CancellationToken::new();

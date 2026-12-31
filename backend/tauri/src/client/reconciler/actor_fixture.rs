@@ -34,9 +34,7 @@ use crate::client::application_workflow::{
     workflow::ProfileRuntime,
 };
 #[cfg(test)]
-use crate::client::core_lifecycle::{
-    BinaryInstallProgress, LegacyServiceBridge, ServiceTransitionLease,
-};
+use crate::client::core_lifecycle::{BinaryInstallProgress, ServiceTransitionLease};
 use crate::client::core_lifecycle::{
     Command, CoreLifecyclePort, CoreLifecycleWorkflow, CoreStatusSnapshot, PreparedCoreBinary,
     RuntimeTransformDiagnostics, ServiceLifecyclePort, ports, workflow,
@@ -527,9 +525,7 @@ impl RuntimeReconcilerClient {
             Arc::new(chimera_os::core_install::FsBinaryInstaller::new(Arc::new(
                 chimera_os::elevation::RefuseElevation,
             ))),
-            Arc::new(LegacyServiceBridge::new(Arc::new(
-                crate::core::actor_v2::CoreFacade::new_local(),
-            ))),
+            Arc::new(crate::core::actor_v2::CoreFacade::new_local()),
         )
         .await
     }
@@ -542,9 +538,8 @@ impl RuntimeReconcilerClient {
         runtime_paths: RuntimePaths,
         installer: Arc<dyn ports::BinaryInstaller>,
     ) -> anyhow::Result<Self> {
-        let service: Arc<dyn ports::ServiceLifecyclePort> = Arc::new(LegacyServiceBridge::new(
-            Arc::new(crate::core::actor_v2::CoreFacade::new_local()),
-        ));
+        let service: Arc<dyn ports::ServiceLifecyclePort> =
+            Arc::new(crate::core::actor_v2::CoreFacade::new_local());
         Self::spawn_with_service(core, application, clash, runtime_paths, installer, service).await
     }
 
@@ -699,9 +694,7 @@ impl RuntimeReconcilerClient {
         runtime_paths: RuntimePaths,
     ) -> Self {
         let service: Arc<dyn ports::ServiceLifecyclePort> = Arc::new(DirectNoDaemonService {
-            inner: Arc::new(LegacyServiceBridge::new(Arc::new(
-                crate::core::actor_v2::CoreFacade::new_local(),
-            ))),
+            inner: Arc::new(crate::core::actor_v2::CoreFacade::new_local()),
         });
         let (_service_status_tx, service_status_rx) =
             tokio::sync::watch::channel(ServiceHostStatus::probing());

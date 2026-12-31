@@ -44,8 +44,7 @@ use chimera_core::{
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) use self::application::SystemProxyMutation;
-#[allow(unused_imports)]
-pub(crate) use self::core_lifecycle::LegacyCoreBridge;
+
 pub use self::runtime::{Degradation, DegradationPhase, MutationOutcome};
 use self::{
     application::ApplicationClient, clash_config::ClashConfigClient,

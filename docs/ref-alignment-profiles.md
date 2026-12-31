@@ -880,3 +880,14 @@ The existing worker returns application errors separately from transport errors
 because an unsettled startup may still have a useful report. No wire changes.
 Seven desktop fixtures and two shared startup tests passed. Revert together
 with the fixture interface if rolling back.
+
+### Desktop lifecycle owner (L2, same pinned ref)
+
+Map ref actor_v2/facade.rs and setup to the desktop CoreFacade. Setup shares
+one instance for both lifecycle ports. Remove LegacyCoreBridge, LegacyServiceBridge
+and the parallel desktop API lease. CoreActor is the only production lease
+owner, ServiceActor supplies probe, health and command settlement. Keep the
+desktop transition lease until OS daemon commands move to the shared actor,
+and the unbound manager path for fixtures. No IPC, UI or privilege changes.
+Nine selected desktop tests passed, including stopped API and local operation
+fencing. Revert this batch as a unit to restore the two bridges.

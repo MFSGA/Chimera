@@ -468,20 +468,12 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         control,
         runtime_paths.clone(),
         core_v2.clone(),
+        service.clone(),
         service_commands,
         runtime_build.clone(),
         shutdown.child_token(),
         &tasks,
     ));
-    let service_recovery_facade =
-        chimera_core::actor_v2::facade::CoreFacade::new(core_v2.clone(), service.clone());
-    let core_bridge: Arc<dyn crate::client::core_lifecycle::CoreLifecyclePort> = Arc::new(
-        crate::client::core_lifecycle::LegacyCoreBridge::with_service_recovery(
-            core_facade.clone(),
-            service_recovery_facade,
-        ),
-    );
-
     let traffic_store = open_traffic_store(&paths);
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let (hotkey_tx, hotkey_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -615,10 +607,8 @@ pub fn setup<M: tauri::Manager<tauri::Wry>>(
         bridges,
         core_v2,
         service_v2: service.clone(),
-        core: core_bridge,
-        service: Arc::new(
-            crate::client::core_lifecycle::LegacyServiceBridge::with_actor(core_facade, service),
-        ),
+        core: core_facade.clone(),
+        service: core_facade,
         system_dns: Arc::new(OsSystemDnsCache::new(Arc::new(
             crate::adapters::elevation::InteractiveElevationConsent,
         ))),

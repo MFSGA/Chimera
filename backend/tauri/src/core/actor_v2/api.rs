@@ -1,5 +1,5 @@
 //! Desktop users share the router's instance-bound client and monitor.
-pub(crate) use chimera_core::actor_v2::api::{ApiClient, ApiLease, ProxySnapshot};
+pub(crate) use chimera_core::actor_v2::api::{ApiClient, ProxySnapshot};
 #[cfg(test)]
 use chimera_core::actor_v2::api::{forward_api_stream, serialize_api_sample};
 #[cfg(test)]
@@ -379,7 +379,7 @@ mod tests {
         let endpoint = Arc::new(MutableApiEndpoint::new(binding.clone()));
         let endpoint_trait: Arc<dyn ControlEndpoint> = endpoint.clone();
         let api = ApiClient::new(binding, endpoint_trait).expect("bound API client should build");
-        let _lease = super::ApiLease::new(api.clone());
+        let _lease = chimera_core::actor_v2::api::ApiLease::new(api.clone());
         tokio::time::timeout(Duration::from_secs(1), endpoint.subscribed.notified())
             .await
             .expect("lease should subscribe to API lifecycle changes");

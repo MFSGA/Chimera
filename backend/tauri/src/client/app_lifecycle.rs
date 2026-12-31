@@ -9,7 +9,7 @@ use super::ChimeraClient;
 impl ChimeraClient {
     /// Publish the additional desktop projections after the shared startup report.
     pub(crate) async fn publish_startup_effects(&self) {
-        // The ref actors, not LegacyCoreBridge, own the current host and
+        // The ref actors, not desktop CoreFacade, own the current host and
         // Service phase. Surface those typed projections while the
         // application-level startup report retains Chimera's extra details.
         if let Some(status) = self.routed_core_status() {

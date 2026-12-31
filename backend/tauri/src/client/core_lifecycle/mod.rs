@@ -18,7 +18,7 @@ pub(crate) use super::reconciler::{
 pub(in crate::client) use workflow::{Command, CoreLifecycleWorkflow};
 
 #[allow(unused_imports)]
-pub(crate) use adapters::{ActorRunningConfigBridge, LegacyCoreBridge, LegacyServiceBridge};
+pub(crate) use adapters::{ActorRunningConfigBridge, ServiceSource};
 #[allow(unused_imports)]
 pub(crate) use ports::{
     BinaryInstallProgress, CoreLifecyclePort, CoreStatusSnapshot, PreparedCoreBinary,
