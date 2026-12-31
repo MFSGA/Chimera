@@ -146,7 +146,6 @@ const MIHOMO_FAMILY: &[ClashCore] = &[
     ClashCore::ChimeraClientAlpha,
 ];
 const ALL_CORES: &[ClashCore] = &[
-    ClashCore::ClashPremium,
     ClashCore::ClashRs,
     ClashCore::Mihomo,
     ClashCore::MihomoAlpha,

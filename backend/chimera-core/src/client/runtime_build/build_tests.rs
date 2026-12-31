@@ -60,29 +60,6 @@ impl ScriptRunner for RejectingScripts {
     }
 }
 
-struct EmitInvalidStack;
-impl ScriptRunner for EmitInvalidStack {
-    fn run(
-        &self,
-        _: ScriptRuntime,
-        _: &str,
-        _: &ConfigValue,
-        _: &mut Vec<StepLogEntry>,
-    ) -> Result<ConfigValue, PortError> {
-        Ok(ConfigValue::try_from(serde_json::json!({
-            "proxies": [],
-            "tun": {"enable": false, "stack": "mixed"}
-        }))
-        .unwrap())
-    }
-    fn eval_item_predicate(&self, _: &str, _: &ConfigValue) -> Result<bool, PortError> {
-        Ok(true)
-    }
-    fn eval_item_expr(&self, _: &str, item: &ConfigValue) -> Result<ConfigValue, PortError> {
-        Ok(item.clone())
-    }
-}
-
 #[test]
 fn mips_controller_is_emitted_only_when_selected_for_mihomo() {
     use chimera_config::clash::config::tun_stack::{TunCongestionController, TunStack};
@@ -108,68 +85,6 @@ fn mips_controller_is_emitted_only_when_selected_for_mihomo() {
             expected
         );
     }
-}
-
-#[test]
-fn unsupported_premium_mips_downgrades_with_warning_but_keeps_saved_selection() {
-    use chimera_config::clash::config::tun_stack::{TunCongestionController, TunStack};
-    let mut candidate = input();
-    candidate.app.core = ClashCore::ClashPremium;
-    candidate.clash.enable_tun_mode = true;
-    candidate.clash.tun_stack = TunStack::Mips;
-    candidate.clash.tun_mips.congestion_controller = Some(TunCongestionController::Bbr);
-    let artifact =
-        RuntimeBuilder::build_with_builtins(&candidate, &[], &EmptyContent, &PassthroughScripts)
-            .unwrap();
-    let config = artifact.final_config.to_json();
-    assert_eq!(config["tun"]["stack"], "gvisor");
-    assert!(config["tun"].get("congestion-controller").is_none());
-    assert_eq!(candidate.clash.tun_stack, TunStack::Mips);
-    let warnings: Vec<_> = artifact
-        .step_logs
-        .iter()
-        .flat_map(|log| &log.entries)
-        .filter(|entry| entry.level == chimera_config::runtime::executor::StepLogLevel::Warn)
-        .collect();
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].message.contains("mips"));
-    assert!(warnings[0].message.contains("gvisor"));
-
-    candidate.clash.enable_tun_mode = false;
-    let disabled =
-        RuntimeBuilder::build_with_builtins(&candidate, &[], &EmptyContent, &PassthroughScripts)
-            .unwrap();
-    assert!(disabled.step_logs.iter().all(|log| {
-        log.entries
-            .iter()
-            .all(|entry| entry.level != chimera_config::runtime::executor::StepLogLevel::Warn)
-    }));
-}
-
-#[test]
-fn final_config_validation_rejects_a_known_unsupported_stack_even_if_tun_is_off() {
-    let mut candidate = input();
-    candidate.app.core = ClashCore::ClashPremium;
-    candidate.clash.enable_tun_mode = false;
-    let builtins = [BuiltinTransform {
-        name: "invalid-tun-script".into(),
-        runtime: ScriptRuntime::JavaScript,
-        source: "replace".into(),
-    }];
-    let error = RuntimeBuilder::build_with_builtins(
-        &candidate,
-        &builtins,
-        &EmptyContent,
-        &EmitInvalidStack,
-    )
-    .unwrap_err();
-    let RuntimeBuildError::UnsupportedConfigValues { values } = error else {
-        panic!("unsupported stack must reject the candidate, not publish it");
-    };
-    assert_eq!(values.len(), 1);
-    assert_eq!(values[0].path, "tun.stack");
-    assert_eq!(values[0].value, "mixed");
-    assert_eq!(values[0].supported, ["system", "gvisor"]);
 }
 
 #[test]

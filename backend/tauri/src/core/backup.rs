@@ -719,7 +719,7 @@ mod tests {
         let migrated = MigrationStore::load(&state_path).unwrap();
         assert!(migrated.app.last_succeeded.is_some());
         assert_eq!(migrated.module_state("profiles").applied_revision, 4);
-        assert_eq!(migrated.module_state("typed_config").applied_revision, 2);
+        assert_eq!(migrated.module_state("typed_config").applied_revision, 3);
         assert_eq!(migrated.module_state("storage").applied_revision, 2);
 
         let restored = temp.path().join("isolated-upstream-v1.6.1-restore");

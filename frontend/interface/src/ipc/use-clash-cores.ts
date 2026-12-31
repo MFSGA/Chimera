@@ -20,7 +20,6 @@ import { createCommandTransport } from './rpc-transport/command-transport';
 import { detectRuntime } from './rpc-transport/runtime';
 
 export const ClashCores = {
-  // clash: 'Clash Premium',
   mihomo: 'Mihomo',
   'mihomo-alpha': 'Mihomo Alpha',
   'clash-rs': 'Clash Rust',

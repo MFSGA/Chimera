@@ -108,6 +108,7 @@ impl From<&ChimeraAppConfig> for ApplicationSettings {
             core,
             first_run: _,
             core_run_intent,
+            core_variants: _,
             hotkeys,
             default_latency_test,
             enable_builtin_enhanced,

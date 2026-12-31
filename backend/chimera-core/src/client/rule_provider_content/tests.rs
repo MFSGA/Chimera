@@ -896,7 +896,6 @@ fn chimera_core_homes_match_the_runtime_store_and_never_guess_premium_paths() {
         (CoreKind::ClashRust, ClashCore::ClashRsAlpha),
         (CoreKind::ChimeraClient, ClashCore::ChimeraClient),
         (CoreKind::ChimeraClient, ClashCore::ChimeraClientAlpha),
-        (CoreKind::ClashPremium, ClashCore::ClashPremium),
     ] {
         let home = core_kind_to_home(kind);
         assert_eq!(home.dir_name(), kind.as_ref());

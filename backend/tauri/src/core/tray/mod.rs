@@ -131,24 +131,9 @@ const CLASH_MODE_MENU_ITEMS: [ClashModeMenuItem; 3] = [
     },
 ];
 
-const CLASH_PREMIUM_MODE_MENU_ITEMS: [ClashModeMenuItem; 4] = [
-    CLASH_MODE_MENU_ITEMS[0],
-    CLASH_MODE_MENU_ITEMS[1],
-    CLASH_MODE_MENU_ITEMS[2],
-    ClashModeMenuItem {
-        id: "script_mode",
-        mode: Mode::Script,
-    },
-];
-
-fn mode_menu_items(core: ClashCore) -> &'static [ClashModeMenuItem] {
-    if core == ClashCore::ClashPremium {
-        &CLASH_PREMIUM_MODE_MENU_ITEMS
-    } else {
-        &CLASH_MODE_MENU_ITEMS
-    }
+fn mode_menu_items(_core: ClashCore) -> &'static [ClashModeMenuItem] {
+    &CLASH_MODE_MENU_ITEMS
 }
-
 fn mode_menu_label(mode: Mode) -> Cow<'static, str> {
     match mode {
         Mode::Rule => t!("tray.rule_mode"),
@@ -949,15 +934,7 @@ mod tests {
     }
 
     #[test]
-    fn script_mode_menu_item_is_only_defined_for_the_clash_premium_core() {
-        assert_eq!(
-            mode_menu_items(ClashCore::ClashPremium)
-                .iter()
-                .map(|item| item.id)
-                .collect::<Vec<_>>(),
-            ["rule_mode", "global_mode", "direct_mode", "script_mode"]
-        );
-
+    fn retired_script_mode_is_absent_for_all_cores() {
         for core in [
             ClashCore::ClashRs,
             ClashCore::ClashRsAlpha,
@@ -978,13 +955,7 @@ mod tests {
     #[test]
     fn mode_menu_check_tracks_script_and_other_modes() {
         assert_eq!(
-            mode_menu_checks(ClashCore::ClashPremium, Mode::Script)
-                .filter_map(|(id, checked)| checked.then_some(id))
-                .collect::<Vec<_>>(),
-            ["script_mode"]
-        );
-        assert_eq!(
-            mode_menu_checks(ClashCore::ClashPremium, Mode::Direct)
+            mode_menu_checks(ClashCore::Mihomo, Mode::Direct)
                 .filter_map(|(id, checked)| checked.then_some(id))
                 .collect::<Vec<_>>(),
             ["direct_mode"]

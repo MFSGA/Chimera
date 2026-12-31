@@ -29,18 +29,13 @@ pub(super) fn params_for(clash: &ClashConfig, core: ClashCore) -> TunParams {
 }
 
 /// Mirrors the upstream typed runtime builder: only stable ClashRs uses the
-/// ClashRs-specific branch; ClashRsAlpha follows the standard path. Premium
-/// cannot use the mixed stack, so it falls back to gVisor.
+/// ClashRs-specific branch; ClashRsAlpha follows the standard path.
 pub(super) fn derive_tun_flavor(core: ClashCore, stack: TunStack) -> TunFlavor {
     match core {
         ClashCore::ClashRs => TunFlavor::ClashRs,
         ClashCore::ChimeraClient | ClashCore::ChimeraClientAlpha => TunFlavor::ChimeraClient,
         _ => TunFlavor::Standard {
-            stack: if core == ClashCore::ClashPremium && stack == TunStack::Mixed {
-                TunStack::Gvisor
-            } else {
-                stack
-            },
+            stack,
         },
     }
 }
@@ -293,12 +288,6 @@ mod tests {
             derive_tun_flavor(ClashCore::ClashRsAlpha, TunStack::Mixed),
             TunFlavor::Standard {
                 stack: TunStack::Mixed
-            }
-        );
-        assert_eq!(
-            derive_tun_flavor(ClashCore::ClashPremium, TunStack::Mixed),
-            TunFlavor::Standard {
-                stack: TunStack::Gvisor
             }
         );
         assert_eq!(

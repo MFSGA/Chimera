@@ -233,16 +233,6 @@ mod tests {
             }
         );
         assert_eq!(
-            derive_tun_flavor(ClashCore::ClashPremium, SelectedTunStack::Mixed),
-            TunFlavor::Standard {
-                stack: TunStackWrite::Downgraded {
-                    selected: TunStack::Mixed,
-                    written: TunStack::Gvisor
-                },
-                congestion_controller: None
-            }
-        );
-        assert_eq!(
             derive_tun_flavor(ClashCore::Mihomo, SelectedTunStack::System),
             TunFlavor::Standard {
                 stack: TunStackWrite::Selected(TunStack::System),

@@ -24,7 +24,6 @@ pub use chimera_contracts::core_spec::CoreSpecError;
 /// alpha binary, not a ClashRust alias.
 pub fn core_kind(core: ClashCore) -> CoreKind {
     match core {
-        ClashCore::ClashPremium => CoreKind::ClashPremium,
         ClashCore::ClashRs | ClashCore::ClashRsAlpha => CoreKind::ClashRust,
         ClashCore::Mihomo | ClashCore::MihomoAlpha => CoreKind::Mihomo,
         ClashCore::ChimeraClient | ClashCore::ChimeraClientAlpha => CoreKind::ChimeraClient,
@@ -62,7 +61,6 @@ mod tests {
     #[test]
     fn every_core_variant_maps_to_its_manager_kind_and_own_binary() {
         for (core, kind) in [
-            (ClashCore::ClashPremium, CoreKind::ClashPremium),
             (ClashCore::ClashRs, CoreKind::ClashRust),
             (ClashCore::ClashRsAlpha, CoreKind::ClashRust),
             (ClashCore::Mihomo, CoreKind::Mihomo),

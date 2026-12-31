@@ -68,6 +68,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             core,
             first_run,
             core_run_intent,
+            core_variants,
             hotkeys,
             default_latency_test,
             enable_builtin_enhanced,
@@ -110,6 +111,7 @@ impl TryFrom<ChimeraAppConfigPatch> for SystemSettingsPatch {
             core,
             first_run,
             core_run_intent,
+            core_variants,
             app_singleton_port,
             app_log_level,
             core_logs,
@@ -405,13 +407,14 @@ mod tests {
     /// the serialized default config, so a newly added field takes part automatically.
     #[test]
     fn every_config_field_has_exactly_one_request_type() {
-        const DEDICATED: [&str; 7] = [
+        const DEDICATED: [&str; 8] = [
             "hotkeys",
             "enable_service_mode",
             "remote_access",
             "core",
             "first_run",
             "core_run_intent",
+            "core_variants",
             "profile_file_opener",
         ];
         let config = serde_json::to_value(ChimeraAppConfig::default()).unwrap();

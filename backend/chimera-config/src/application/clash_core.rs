@@ -24,12 +24,14 @@ use strum::{AsRefStr, Display, EnumString, IntoStaticStr};
 )]
 #[strum(serialize_all = "kebab-case")]
 pub enum ClashCore {
-    #[strum(serialize = "clash")]
-    #[serde(rename = "clash", alias = "clash-premium")]
-    ClashPremium = 0b0001,
     #[serde(rename = "clash-rs")]
-    ClashRs,
-    #[serde(rename = "mihomo", alias = "clash-meta")]
+    ClashRs = 0b0010,
+    #[serde(
+        rename = "mihomo",
+        alias = "clash-meta",
+        alias = "clash",
+        alias = "clash-premium"
+    )]
     Mihomo,
     #[serde(rename = "chimera-client", alias = "chimera", alias = "chimera_client")]
     ChimeraClient,
@@ -75,7 +77,6 @@ impl ClashCore {
     /// Kept distinct from Display as in ref; Chimera adds two Client variants.
     pub fn binary_name(&self) -> &'static str {
         match self {
-            Self::ClashPremium => "clash",
             Self::ClashRs => "clash-rs",
             Self::ClashRsAlpha => "clash-rs-alpha",
             Self::Mihomo => "mihomo",
@@ -89,8 +90,7 @@ impl ClashCore {
     /// The desktop's chimera-cli skill is bundled separately.
     pub fn agent_skills(&self) -> &'static [&'static str] {
         match self {
-            Self::ClashPremium
-            | Self::ClashRs
+            Self::ClashRs
             | Self::ClashRsAlpha
             | Self::Mihomo
             | Self::MihomoAlpha
@@ -102,10 +102,7 @@ impl ClashCore {
 
 impl Default for ClashCore {
     fn default() -> Self {
-        match cfg!(feature = "default-meta") {
-            false => Self::ClashPremium,
-            true => Self::Mihomo,
-        }
+        Self::Mihomo
     }
 }
 
@@ -113,7 +110,6 @@ impl From<&ClashCore> for chimera_utils::core::CoreType {
     fn from(core: &ClashCore) -> Self {
         use chimera_utils::core::{ClashCoreType, CoreType};
         CoreType::Clash(match core {
-            ClashCore::ClashPremium => ClashCoreType::ClashPremium,
             ClashCore::ClashRs => ClashCoreType::ClashRust,
             ClashCore::Mihomo => ClashCoreType::Mihomo,
             ClashCore::ChimeraClient => ClashCoreType::ChimeraClient,
@@ -137,7 +133,7 @@ impl TryFrom<&chimera_utils::core::CoreType> for ClashCore {
         use chimera_utils::core::{ClashCoreType, CoreType};
         match core {
             CoreType::Clash(clash) => match clash {
-                ClashCoreType::ClashPremium => Ok(Self::ClashPremium),
+                ClashCoreType::ClashPremium => Err(UnsupportedCoreTypeError(core.clone())),
                 ClashCoreType::ClashRust => Ok(Self::ClashRs),
                 ClashCoreType::ClashRustAlpha => Ok(Self::ClashRsAlpha),
                 ClashCoreType::Mihomo => Ok(Self::Mihomo),
@@ -156,9 +152,16 @@ mod tests {
     use chimera_utils::core::{ClashCoreType, CoreType};
 
     #[test]
+    fn retired_premium_selections_round_trip_as_mihomo() {
+        for old in ["clash", "clash-premium"] {
+            let core: ClashCore = serde_json::from_value(serde_json::json!(old)).unwrap();
+            assert_eq!(core, ClashCore::Mihomo);
+            assert_eq!(serde_json::to_value(core).unwrap(), "mihomo");
+        }
+    }
+    #[test]
     fn binary_name_follows_the_upstream_sidecar_contract_with_chimera_extensions() {
         for (core, binary) in [
-            (ClashCore::ClashPremium, "clash"),
             (ClashCore::ClashRs, "clash-rs"),
             (ClashCore::ClashRsAlpha, "clash-rs-alpha"),
             (ClashCore::Mihomo, "mihomo"),

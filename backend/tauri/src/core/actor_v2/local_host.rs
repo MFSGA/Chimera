@@ -121,7 +121,6 @@ mod tests {
     fn core_spec_preserves_each_supported_brand_and_executable_mapping() {
         let root = tempfile::TempDir::new().unwrap();
         let variants = [
-            (ClashCore::ClashPremium, CoreKind::ClashPremium),
             (ClashCore::ClashRs, CoreKind::ClashRust),
             (ClashCore::ClashRsAlpha, CoreKind::ClashRust),
             (ClashCore::Mihomo, CoreKind::Mihomo),
@@ -183,7 +182,6 @@ mod tests {
 
     fn core_type_name(core: &ClashCore) -> &'static str {
         match core {
-            ClashCore::ClashPremium => "clash",
             ClashCore::ClashRs => "clash-rs",
             ClashCore::ClashRsAlpha => "clash-rs-alpha",
             ClashCore::Mihomo => "mihomo",

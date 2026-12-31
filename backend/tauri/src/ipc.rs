@@ -779,6 +779,10 @@ fn ensure_general_settings_patch_scope(
         "usage notice edits require the dedicated acceptance command"
     );
     anyhow::ensure!(
+        patch.core_variants.is_none(),
+        "core variants require the dedicated catalog command"
+    );
+    anyhow::ensure!(
         patch.core_run_intent.is_none(),
         "core run intent requires the dedicated lifecycle command"
     );

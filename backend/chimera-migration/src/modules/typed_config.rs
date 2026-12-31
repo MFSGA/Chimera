@@ -29,7 +29,11 @@ pub static SPLIT_LEGACY_CONFIG: SplitLegacyConfig = SplitLegacyConfig;
 pub static REPAIR_CLASH_CONFIG: RepairClashConfig = RepairClashConfig;
 struct TypedConfigSteps<C>(std::marker::PhantomData<C>);
 impl<C: TypedConfigHost + 'static> TypedConfigSteps<C> {
-    const ALL: [&'static dyn MigrationStep<C>; 2] = [&SPLIT_LEGACY_CONFIG, &REPAIR_CLASH_CONFIG];
+    const ALL: [&'static dyn MigrationStep<C>; 3] = [
+        &SPLIT_LEGACY_CONFIG,
+        &REPAIR_CLASH_CONFIG,
+        &MigratePremiumCore,
+    ];
 }
 
 pub struct TypedConfigMigrator;
@@ -41,7 +45,17 @@ impl<C: TypedConfigHost + 'static> ModuleMigrator<C> for TypedConfigMigrator {
 
     fn detect_baseline(&self, ctx: &C) -> anyhow::Result<u64> {
         match typed_file_state(ctx)? {
-            TypedFileState::All => Ok(current_revision()),
+            TypedFileState::All => {
+                let mut document =
+                    read_yaml::<serde_yaml::Mapping>(&ctx.as_ref().application_config_path())?;
+                let original = document.get("core").cloned();
+                normalize_premium_core(&mut document);
+                Ok(if original.as_ref() == document.get("core") {
+                    current_revision()
+                } else {
+                    2
+                })
+            }
             TypedFileState::None => Ok(0),
             TypedFileState::NeedsClashRepair => Ok(1),
         }
@@ -353,8 +367,46 @@ fn write_typed_files<C: TypedConfigHost>(
     Ok(())
 }
 
+pub(crate) fn normalize_premium_core(payload: &mut serde_yaml::Mapping) {
+    if let Some(core) = payload.get_mut("core")
+        && matches!(core.as_str(), Some("clash" | "clash-premium"))
+    {
+        *core = Value::from("mihomo");
+    }
+}
+pub struct MigratePremiumCore;
+impl<C: TypedConfigHost + 'static> MigrationStep<C> for MigratePremiumCore {
+    fn id(&self) -> &'static str {
+        "typed_config/premium_core"
+    }
+    fn module(&self) -> &'static str {
+        "typed_config"
+    }
+    fn revision(&self) -> u64 {
+        3
+    }
+    fn introduced_in(&self) -> &'static Version {
+        static VERSION: LazyLock<Version> = LazyLock::new(|| Version::new(0, 31, 0));
+        &VERSION
+    }
+    fn name(&self) -> &'static str {
+        "MigratePremiumCore"
+    }
+    fn run(&self, ctx: &mut C) -> anyhow::Result<()> {
+        let path = ctx.as_ref().application_config_path();
+        let mut document = read_yaml::<serde_yaml::Mapping>(&path)?;
+        let old = document.get("core").cloned();
+        normalize_premium_core(&mut document);
+        if document.get("core") != old.as_ref() {
+            let yaml = serde_yaml::to_string(&document)?;
+            serde_yaml::from_str::<ChimeraAppConfig>(&yaml)?;
+            crate::fs::atomic_write(&path, yaml.as_bytes())?;
+        }
+        Ok(())
+    }
+}
 fn current_revision() -> u64 {
-    2 // two frozen typed-config migration steps
+    3
 }
 
 #[cfg(test)]
@@ -437,6 +489,22 @@ mod tests {
     }
 
     #[test]
+    fn retired_premium_selections_are_migrated_once_and_keep_other_fields() {
+        for old in ["clash", "clash-premium"] {
+            let mut fixture = Fixture::new();
+            SPLIT_LEGACY_CONFIG.run(&mut fixture.host).unwrap();
+            let path = fixture.host.ctx.application_config_path();
+            let mut config = read_yaml::<serde_yaml::Mapping>(&path).unwrap();
+            config.insert(Value::from("core"), Value::from(old));
+            std::fs::write(&path, serde_yaml::to_string(&config).unwrap()).unwrap();
+            assert_eq!(MIGRATOR.detect_baseline(&fixture.host).unwrap(), 2);
+            MigratePremiumCore.run(&mut fixture.host).unwrap();
+            config.insert(Value::from("core"), Value::from("mihomo"));
+            assert_eq!(read_yaml::<serde_yaml::Mapping>(&path).unwrap(), config);
+            assert_eq!(MIGRATOR.detect_baseline(&fixture.host).unwrap(), 3);
+        }
+    }
+    #[test]
     fn shared_migrator_splits_once_and_detects_complete_typed_files() {
         let mut fixture = Fixture::new();
         assert_eq!(MIGRATOR.detect_baseline(&fixture.host).unwrap(), 0);
@@ -449,6 +517,7 @@ mod tests {
             [
                 ("typed_config/split_legacy_config", 1),
                 ("typed_config/repair_clash_config", 2),
+                ("typed_config/premium_core", 3),
             ]
         );
         SPLIT_LEGACY_CONFIG.run(&mut fixture.host).unwrap();
@@ -456,7 +525,7 @@ mod tests {
             typed_file_state(&fixture.host).unwrap(),
             TypedFileState::All
         );
-        assert_eq!(MIGRATOR.detect_baseline(&fixture.host).unwrap(), 2);
+        assert_eq!(MIGRATOR.detect_baseline(&fixture.host).unwrap(), 3);
         let bytes = std::fs::read(fixture.host.ctx.application_config_path()).unwrap();
         SPLIT_LEGACY_CONFIG.run(&mut fixture.host).unwrap();
         assert_eq!(
@@ -478,7 +547,7 @@ mod tests {
         );
         assert_eq!(MIGRATOR.detect_baseline(&fixture.host).unwrap(), 1);
         REPAIR_CLASH_CONFIG.run(&mut fixture.host).unwrap();
-        assert_eq!(MIGRATOR.detect_baseline(&fixture.host).unwrap(), 2);
+        assert_eq!(MIGRATOR.detect_baseline(&fixture.host).unwrap(), 3);
         assert_eq!(
             std::fs::read(fixture.host.ctx.application_config_path()).unwrap(),
             app.as_bytes()

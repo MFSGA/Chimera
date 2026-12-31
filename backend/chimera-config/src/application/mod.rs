@@ -243,6 +243,9 @@ pub struct ChimeraAppConfig {
     #[serde(default)]
     #[patch(attribute(specta(optional)))]
     pub core_run_intent: CoreRunIntent,
+    #[serde(default)]
+    #[specta(skip)]
+    pub core_variants: std::collections::BTreeMap<ClashCore, std::collections::BTreeSet<String>>,
 
     /// hotkey map, formatted as `{func},{key}`
     #[patch(attribute(specta(optional)))]
@@ -389,6 +392,7 @@ impl Default for ChimeraAppConfig {
             theme_color: CssColor::from_rgba8(24, 103, 192, 255),
             core: ClashCore::default(),
             core_run_intent: CoreRunIntent::default(),
+            core_variants: Default::default(),
             hotkeys: Vec::new(),
             default_latency_test: "http://www.gstatic.com/generate_204".into(),
             enable_builtin_enhanced: true,

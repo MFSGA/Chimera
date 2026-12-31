@@ -230,10 +230,6 @@ fn reads_tun_stack(core: ClashCore, stack: TunStack) -> bool {
     use TunStack::*;
     match (core, stack) {
         (Mihomo | MihomoAlpha, System | Gvisor | Mixed | Mips) => true,
-        // Legacy Premium accepts system and gvisor but not mixed/mips.
-        // Keep its existing Mixed -> Gvisor downgrade via the shared matrix.
-        (ClashPremium, System | Gvisor) => true,
-        (ClashPremium, Mixed | Mips) => false,
         // Chimera Client has its own TUN contract, not Mihomo stack fields.
         (
             ClashRs | ClashRsAlpha | ChimeraClient | ChimeraClientAlpha,
@@ -253,14 +249,14 @@ fn reads_tun_congestion_controller(core: ClashCore, controller: TunCongestionCon
     match (core, controller) {
         (Mihomo | MihomoAlpha, Cubic | Reno | Bbr | Bbr3) => true,
         (
-            ClashPremium | ClashRs | ClashRsAlpha | ChimeraClient | ChimeraClientAlpha,
+            ClashRs | ClashRsAlpha | ChimeraClient | ChimeraClientAlpha,
             Cubic | Reno | Bbr | Bbr3,
         ) => false,
     }
 }
 
-fn reads_enhanced_mode(core: ClashCore, _mode: EnhancedMode) -> bool {
-    !matches!(core, ClashCore::ClashPremium)
+fn reads_enhanced_mode(_core: ClashCore, _mode: EnhancedMode) -> bool {
+    true
 }
 
 fn reads_dns_key(core: ClashCore, key: DnsKey) -> bool {
@@ -323,13 +319,6 @@ mod tests {
             (ClashCore::MihomoAlpha, mihomo),
             (ClashCore::ClashRs, ignored.clone()),
             (ClashCore::ClashRsAlpha, ignored.clone()),
-            (
-                ClashCore::ClashPremium,
-                TunFeatures {
-                    stack: FieldSupport::Values(vec![System, Gvisor]),
-                    congestion_controller: FieldSupport::Ignored,
-                },
-            ),
             (ClashCore::ChimeraClient, ignored.clone()),
             (ClashCore::ChimeraClientAlpha, ignored),
         ];
@@ -345,7 +334,6 @@ mod tests {
             ClashCore::Mihomo,
             ClashCore::MihomoAlpha,
             ClashCore::ClashRsAlpha,
-            ClashCore::ClashPremium,
             ClashCore::ChimeraClient,
             ClashCore::ChimeraClientAlpha,
         ] {
@@ -441,7 +429,6 @@ mod tests {
         ] {
             assert!(!core.dns_features().keys.is_ignored(), "{core}");
         }
-        assert!(ClashCore::ClashPremium.dns_features().keys.is_ignored());
     }
 
     #[test]

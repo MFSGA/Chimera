@@ -68,7 +68,6 @@ pub struct ManifestVersionLatest {
     #[serde(default)]
     chimera_client_alpha: String,
     clash_rs_alpha: String,
-    clash_premium: String,
 }
 
 #[derive(Deserialize, Serialize, Default, Clone, Debug)]
@@ -77,7 +76,6 @@ pub struct ArchTemplate {
     mihomo_alpha: HashMap<String, String>,
     clash_rs: HashMap<String, String>,
     clash_rs_alpha: HashMap<String, String>,
-    clash_premium: HashMap<String, String>,
     chimera_client: HashMap<String, String>,
     #[serde(default)]
     chimera_client_alpha: HashMap<String, String>,
@@ -103,7 +101,6 @@ impl Default for ManifestVersionLatest {
             chimera_client: String::new(),
             chimera_client_alpha: String::new(),
             clash_rs_alpha: String::new(),
-            clash_premium: String::new(),
         }
     }
 }
@@ -131,14 +128,6 @@ impl ManifestVersion {
     fn get_matches(&self, core_type: &ClashCore) -> Option<(String, shared::CoreTypeMeta)> {
         let arch = shared::get_arch().ok()?;
         match core_type {
-            ClashCore::ClashPremium => Some((
-                self.arch_template
-                    .clash_premium
-                    .get(arch)?
-                    .clone()
-                    .replace("{}", &self.latest.clash_premium),
-                shared::CoreTypeMeta::ClashPremium(self.latest.clash_premium.clone()),
-            )),
             ClashCore::Mihomo => Some((
                 self.arch_template
                     .mihomo
@@ -381,7 +370,6 @@ mod tests {
                 chimera_client: "v0.27.3".to_owned(),
                 chimera_client_alpha: "0.28.0-alpha+sha.2c354de".to_owned(),
                 clash_rs_alpha: String::new(),
-                clash_premium: String::new(),
             },
             arch_template: ArchTemplate {
                 chimera_client_alpha: alpha_mapping,

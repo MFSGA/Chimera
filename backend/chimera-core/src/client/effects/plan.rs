@@ -1312,7 +1312,7 @@ mod tests {
     fn full_tray_effect_carries_the_complete_current_snapshot() {
         let before = inputs();
         let mut after = inputs();
-        after.app.core = ClashCore::ClashPremium;
+        after.app.core = ClashCore::ClashRs;
         after.app.tray_selector_mode = ProxiesSelectorMode::Submenu;
         after.clash.mode = Mode::Script;
         after.clash.enable_tun_mode = true;

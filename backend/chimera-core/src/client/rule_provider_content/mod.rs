@@ -143,7 +143,6 @@ pub(crate) const fn clash_core_to_home(core: Option<ClashCore>) -> NativeStoreCo
         Some(ClashCore::ChimeraClient | ClashCore::ChimeraClientAlpha) => {
             NativeStoreCoreHome::ChimeraClient
         }
-        Some(ClashCore::ClashPremium) => NativeStoreCoreHome::ClashPremium,
         Some(ClashCore::Mihomo | ClashCore::MihomoAlpha) | None => NativeStoreCoreHome::Mihomo,
     }
 }

@@ -52,6 +52,7 @@ pub const APPLICATION_SCOPES: &[(&str, FieldScope)] = &[
     ("theme_color", Portable),
     ("core", Device),
     ("core_run_intent", Device),
+    ("core_variants", Device),
     ("hotkeys", Device),
     ("default_latency_test", Portable),
     ("enable_builtin_enhanced", Portable),

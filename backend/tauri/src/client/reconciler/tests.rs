@@ -3467,7 +3467,7 @@ impl CoreLifecyclePort for CoreUpdateRecordingCore {
         let target_core = match kind {
             chimera_core_manager::CoreKind::Mihomo => ClashCore::Mihomo,
             chimera_core_manager::CoreKind::ClashRust => ClashCore::ClashRs,
-            chimera_core_manager::CoreKind::ClashPremium => ClashCore::ClashPremium,
+            chimera_core_manager::CoreKind::ClashPremium => ClashCore::Mihomo,
             chimera_core_manager::CoreKind::ChimeraClient => ClashCore::ChimeraClient,
             chimera_core_manager::CoreKind::Meow => return Ok(None),
         };

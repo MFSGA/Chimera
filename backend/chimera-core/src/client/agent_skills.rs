@@ -72,7 +72,6 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let paths = paths(dir.path());
         for core in [
-            ClashCore::ClashPremium,
             ClashCore::Mihomo,
             ClashCore::MihomoAlpha,
             ClashCore::ClashRs,

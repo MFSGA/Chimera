@@ -1,6 +1,5 @@
 import { useMemo } from 'react';
 import { useClashConfig } from './use-clash-config';
-import { useSetting } from './use-settings';
 
 export type ProxyMode = 'rule' | 'global' | 'direct' | 'script';
 
@@ -12,14 +11,11 @@ export type ProxyMode = 'rule' | 'global' | 'direct' | 'script';
  * - upsert: Function to update the proxy mode
  *
  * @remarks
- * - Script mode is only available when using Clash Premium
  * - Default mode is 'rule' if current mode is invalid or not set
  * - The backend applies the configured connection-interruption policy
  */
 export const useProxyMode = () => {
   const clashConfig = useClashConfig();
-
-  const clashCore = useSetting('core');
 
   const value = useMemo(() => {
     const modes: Record<'rule' | 'global' | 'direct', boolean> & {
@@ -29,11 +25,6 @@ export const useProxyMode = () => {
       global: false,
       direct: false,
     };
-
-    // only clash premium support script mode
-    if (clashCore.value === 'clash') {
-      modes.script = false;
-    }
 
     const currentMode = clashConfig.query.data?.mode?.toLowerCase();
 
@@ -47,12 +38,11 @@ export const useProxyMode = () => {
     }
 
     return modes;
-  }, [clashConfig.query.data, clashCore.value]);
+  }, [clashConfig.query.data]);
 
   const upsert = async (mode: ProxyMode) => {
-    // only clash premium support script mode
-    if (clashCore.value !== 'clash' && mode === 'script') {
-      throw new Error('Script mode is only available for Clash Premium');
+    if (mode === 'script') {
+      throw new Error('Script mode has been retired');
     }
 
     await clashConfig.upsert.mutateAsync({ mode });
