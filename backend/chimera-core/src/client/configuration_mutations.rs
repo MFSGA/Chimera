@@ -112,7 +112,7 @@ impl super::ChimeraClient {
         patch: ClashGuardOverridesPatch,
     ) -> anyhow::Result<MutationOutcome<()>> {
         anyhow::ensure!(!self.shutdown().is_cancelled(), "client is shutting down");
-        let current = self.get_clash_config()?;
+        let current = self.get_clash_config().await?;
         let outcome = if patch
             .mode
             .is_some_and(|mode| mode == current.overrides.mode())
@@ -143,7 +143,7 @@ impl super::ChimeraClient {
     // Mobile has no desktop effects actor to observe a Clash commit.
     #[cfg(any(target_os = "android", target_os = "ios"))]
     pub async fn refresh_stream_log_level(&self) {
-        match self.get_clash_config() {
+        match self.get_clash_config().await {
             Ok(config) => {
                 if let Err(error) = self
                     .streams()

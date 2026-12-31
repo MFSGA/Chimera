@@ -229,7 +229,7 @@ impl ChimeraClient {
         if patch.enable_tun_mode == Some(true) {
             #[cfg(target_os = "macos")]
             {
-                let app = self.get_app_config()?;
+                let app = self.get_app_config().await?;
                 let service_connected = crate::core::service::ipc::get_ipc_state().is_connected();
                 if !(app.enable_service_mode && service_connected) {
                     let core: chimera_utils::core::CoreType = (&app.core).into();
@@ -278,8 +278,8 @@ impl ChimeraClient {
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
-            let app = self.get_app_config()?;
-            let clash = self.get_clash_config()?;
+            let app = self.get_app_config().await?;
+            let clash = self.get_clash_config().await?;
             let inputs = super::effects::plan::ApplicationEffectInputs::project(&app, &clash, None);
             self.publish_runtime_port_binding().await;
             if report.checked_version.is_none() {
@@ -576,7 +576,7 @@ async fn patch_legacy_uncoordinated(client: &ChimeraClient, patch: IVerge) -> Re
     #[cfg(target_os = "windows")]
     validate_windows_service_mode_tun_transition(
         plan.service_mode,
-        client.get_clash_config()?.enable_tun_mode,
+        client.get_clash_config().await?.enable_tun_mode,
         split
             .clash_config
             .as_ref()
@@ -801,8 +801,8 @@ async fn patch_legacy_uncoordinated(client: &ChimeraClient, patch: IVerge) -> Re
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         if split.application.is_some() {
-            let app = client.get_app_config()?;
-            let clash = client.get_clash_config()?;
+            let app = client.get_app_config().await?;
+            let clash = client.get_clash_config().await?;
             let inputs = super::effects::plan::ApplicationEffectInputs::project(&app, &clash, None);
             super::effects::ports::CommitNotifications::application_committed(
                 &client.inner.effects,
@@ -812,8 +812,8 @@ async fn patch_legacy_uncoordinated(client: &ChimeraClient, patch: IVerge) -> Re
         }
         if split.clash_config.is_some() {
             client.publish_runtime_port_binding().await;
-            let app = client.get_app_config()?;
-            let clash = client.get_clash_config()?;
+            let app = client.get_app_config().await?;
+            let clash = client.get_clash_config().await?;
             let inputs = super::effects::plan::ApplicationEffectInputs::project(&app, &clash, None);
             super::effects::ports::CommitNotifications::clash_committed(
                 &client.inner.effects,

@@ -464,7 +464,7 @@ pub async fn view_profile(client: State<'_, ChimeraClient>, uid: ProfileId) -> R
 pub async fn open_profile(client: State<'_, ChimeraClient>, uid: ProfileId) -> Result {
     let path = client.get_profile_materialized_path(uid.clone()).await?;
     ensure_viewable_profile_file(uid, &path)?;
-    help::open_profile_file(&path, &client.get_app_config()?.profile_file_opener)?;
+    help::open_profile_file(&path, &client.get_app_config().await?.profile_file_opener)?;
     Ok(())
 }
 

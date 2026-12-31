@@ -777,6 +777,7 @@ async fn restore_tun_enabled(client: &ChimeraClient, enabled: bool) -> bool {
 async fn tun_enabled_is_applied(client: &ChimeraClient, enabled: bool) -> bool {
     let desired = client
         .get_clash_config()
+        .await
         .map(|config| config.enable_tun_mode)
         .ok();
     if desired != Some(enabled) || generated_tun_enabled() != Some(enabled) {
@@ -828,6 +829,7 @@ async fn set_system_proxy_enabled(
     let mutation = client.lock_system_proxy_mutation().await;
     let current = client
         .get_app_config()
+        .await
         .map_err(|_| AgentCommandError::ActionFailed)?;
     let current_port = if target {
         client.active_system_proxy_port().await
@@ -885,6 +887,7 @@ async fn system_proxy_is_applied(
 ) -> bool {
     let desired = client
         .get_app_config()
+        .await
         .map(|config| config.enable_system_proxy)
         .ok();
     let observed = read_system_proxy().await.ok();

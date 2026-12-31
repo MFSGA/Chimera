@@ -6,7 +6,7 @@ use chimera_core::client::ChimeraClient;
 #[chimera_rpc::rpc(query, expose = [http], sensitive)]
 #[specta::specta]
 pub async fn get_app_config(client: RpcState<'_, ChimeraClient>) -> Result<ChimeraAppConfig> {
-    Ok(client.get_app_config()?)
+    Ok(client.get_app_config().await?)
 }
 
 #[chimera_rpc::rpc(query, expose = [http, local])]

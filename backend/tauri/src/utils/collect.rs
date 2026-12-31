@@ -119,7 +119,7 @@ pub fn diagnose(
             Step::Core,
             Box::new(|_, report, _| {
                 if let Some(client) = &client {
-                    let core = client.get_app_config().map_err(|e| e.to_string())?.core;
+                    let core = client.app_config_snapshot().core;
                     add_core(
                         report,
                         core,

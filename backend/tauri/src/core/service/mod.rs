@@ -149,6 +149,7 @@ pub(crate) async fn ensure_tun_host_ready(
     {
         let service_mode = client
             .get_app_config()
+            .await
             .context("failed to read Service Mode before Windows TUN preflight")?
             .enable_service_mode;
         if !service_mode {
@@ -275,6 +276,7 @@ async fn restore_health_check_if_running(
 pub async fn init_service(client: crate::client::ChimeraClient) -> anyhow::Result<()> {
     let enable_service_mode = client
         .get_app_config()
+        .await
         .context("failed to read typed Service Mode preference before monitor setup")?
         .enable_service_mode;
     if !enable_service_mode {
@@ -290,6 +292,7 @@ pub async fn init_service(client: crate::client::ChimeraClient) -> anyhow::Resul
             // setting before starting a long-lived background monitor.
             let mode_enabled = client
                 .get_app_config()
+                .await
                 .context("failed to re-read typed Service Mode preference after daemon probe")?
                 .enable_service_mode;
             mode_enabled.then(ipc::service_transition_epoch)

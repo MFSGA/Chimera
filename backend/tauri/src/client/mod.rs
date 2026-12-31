@@ -1965,11 +1965,14 @@ pub(crate) mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(client.get_app_config().unwrap().proxy_layout_column, 9);
+        assert_eq!(
+            client.get_app_config().await.unwrap().proxy_layout_column,
+            9
+        );
         assert_eq!(committed["commits"][0]["domain"], "application");
         let deferred = rpc.call(RpcTransport::TauriIpc, "patch_clash_system_config", owner.clone(), serde_json::json!({"patch":{"enable_clash_fields":!clash_before.state.enable_clash_fields}})).await.unwrap();
         assert_eq!(
-            client.get_clash_config().unwrap().enable_clash_fields,
+            client.get_clash_config().await.unwrap().enable_clash_fields,
             !clash_before.state.enable_clash_fields
         );
         assert_eq!(deferred["status"], "committed_degraded");
@@ -2089,7 +2092,7 @@ pub(crate) mod tests {
         let committed = rpc.call(RpcTransport::Http, "patch_runtime_overrides", settings,
             serde_json::json!({"patch":{"ipv6":expected_ipv6,"log-level":"warning","unified-delay":{"kind":"unmanaged"}}})).await.unwrap();
         assert_eq!(committed["commits"][0]["domain"], "clash");
-        let current = client.get_clash_config().unwrap();
+        let current = client.get_clash_config().await.unwrap();
         assert_eq!(
             current.overrides.log_level(),
             chimera_config::clash::config::overrides::LogLevel::Warning
@@ -2113,11 +2116,11 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(access["commits"][0]["domain"], "clash");
         assert_eq!(
-            client.get_clash_config().unwrap().overrides.secret(),
+            client.get_clash_config().await.unwrap().overrides.secret(),
             "private-test-secret"
         );
         assert_eq!(
-            serde_json::to_value(&client.get_clash_config().unwrap().overrides).unwrap()["allow-lan"],
+            serde_json::to_value(&client.get_clash_config().await.unwrap().overrides).unwrap()["allow-lan"],
             true
         );
 
@@ -3677,7 +3680,10 @@ pub(crate) mod tests {
     async fn change_core_is_a_committed_application_patch_not_a_direct_core_mutation() {
         let (client, events) = isolated_application_client(false, None).await;
         let outcome = client.change_core(ClashCore::Mihomo).await.unwrap();
-        assert_eq!(client.get_app_config().unwrap().core, ClashCore::Mihomo);
+        assert_eq!(
+            client.get_app_config().await.unwrap().core,
+            ClashCore::Mihomo
+        );
         assert_eq!(outcome.value(), &());
         assert_eq!(events.lock().unwrap().as_slice(), ["rebuild"]);
         assert!(
@@ -3693,7 +3699,10 @@ pub(crate) mod tests {
     async fn change_core_commits_source_even_when_postcommit_runtime_apply_fails() {
         let (client, events) = isolated_application_client(true, None).await;
         let outcome = client.change_core(ClashCore::ClashRs).await.unwrap();
-        assert_eq!(client.get_app_config().unwrap().core, ClashCore::ClashRs);
+        assert_eq!(
+            client.get_app_config().await.unwrap().core,
+            ClashCore::ClashRs
+        );
         assert!(matches!(outcome, MutationOutcome::CommittedDegraded { .. }));
         assert!(outcome.degradations().iter().any(|degradation| {
             degradation.code == "application_runtime_deferred"
@@ -3705,12 +3714,12 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn clash_runtime_failure_is_reported_as_committed_degraded() {
         let (client, events) = recording_client(true).await;
-        let previous = client.get_clash_config().unwrap();
+        let previous = client.get_clash_config().await.unwrap();
         let mut patch = chimera_config::clash::config::ClashConfig::new_empty_patch();
         patch.enable_clash_fields = Some(!previous.enable_clash_fields);
         let outcome = client.patch_clash_config(patch).await.unwrap();
         assert_ne!(
-            client.get_clash_config().unwrap().enable_clash_fields,
+            client.get_clash_config().await.unwrap().enable_clash_fields,
             previous.enable_clash_fields,
         );
         assert!(matches!(
@@ -3737,7 +3746,7 @@ pub(crate) mod tests {
         patch.web_ui_list = Some(vec!["https://dashboard.example".into()]);
         let outcome = client.patch_clash_config(patch).await.unwrap();
         assert_eq!(
-            client.get_clash_config().unwrap().web_ui_list,
+            client.get_clash_config().await.unwrap().web_ui_list,
             vec!["https://dashboard.example"],
         );
         assert!(

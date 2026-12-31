@@ -64,14 +64,7 @@ pub fn toggle_system_proxy(app_handle: &AppHandle) {
         log::error!(target: "app", "failed to resolve client for system proxy toggle");
         return;
     };
-    let enabled = match client.get_app_config() {
-        Ok(config) => config.enable_system_proxy,
-        Err(err) => {
-            log::error!(target: "app", "failed to read typed app config for system proxy toggle: {err:?}");
-            return;
-        }
-    };
-
+    let enabled = client.app_config_snapshot().enable_system_proxy;
     tauri::async_runtime::spawn(async move {
         let patch = ChimeraAppConfigPatch {
             enable_system_proxy: Some(!enabled),
@@ -91,15 +84,15 @@ pub fn toggle_tun_mode(app_handle: &AppHandle) {
         log::error!(target: "app", "failed to resolve client for tun toggle");
         return;
     };
-    let enabled = match client.get_clash_config() {
-        Ok(config) => config.enable_tun_mode,
-        Err(err) => {
-            log::error!(target: "app", "failed to read typed clash config for tun toggle: {err:?}");
-            return;
-        }
-    };
-
     tauri::async_runtime::spawn(async move {
+        let enabled = match client.get_clash_config().await {
+            Ok(config) => config.enable_tun_mode,
+            Err(err) => {
+                log::error!(target: "app", "failed to read typed clash config for tun toggle: {err:?}");
+                return;
+            }
+        };
+
         let patch = ClashConfigPatch {
             enable_tun_mode: Some(!enabled),
             ..Default::default()

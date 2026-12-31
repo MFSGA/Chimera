@@ -241,7 +241,7 @@ impl ChimeraClient {
     }
 
     pub async fn clash_native_proxies(&self) -> Result<crate::clash::proxies::Proxies> {
-        let default_url = self.get_app_config()?.default_latency_test;
+        let default_url = self.get_app_config().await?.default_latency_test;
         Ok(self
             .proxies()
             .get(false)
@@ -273,14 +273,22 @@ impl ChimeraClient {
         group: String,
         name: String,
     ) -> Result<chimera_contracts::runtime::MutationOutcome<()>> {
-        let strategy = self.get_clash_config()?.break_connection.on_proxy_change;
+        let strategy = self
+            .get_clash_config()
+            .await?
+            .break_connection
+            .on_proxy_change;
         self.inner.proxies.select(group, name, strategy).await
     }
     pub async fn clear_proxy_fixed(
         &self,
         group: String,
     ) -> Result<chimera_contracts::runtime::MutationOutcome<()>> {
-        let strategy = self.get_clash_config()?.break_connection.on_proxy_change;
+        let strategy = self
+            .get_clash_config()
+            .await?
+            .break_connection
+            .on_proxy_change;
         self.inner.proxies.clear_fixed(group, strategy).await
     }
     pub async fn update_proxy_provider(&self, name: String) -> Result<()> {
@@ -314,7 +322,7 @@ impl ChimeraClient {
         let query = delay_query(
             url.as_deref(),
             expected.as_deref(),
-            &self.get_app_config()?.default_latency_test,
+            &self.get_app_config().await?.default_latency_test,
             Duration::from_secs(10),
         )?;
         let provider = provider
@@ -338,7 +346,7 @@ impl ChimeraClient {
         let query = delay_query(
             url.as_deref(),
             expected.as_deref(),
-            &self.get_app_config()?.default_latency_test,
+            &self.get_app_config().await?.default_latency_test,
             Duration::from_secs(10),
         )?;
         Ok(self
@@ -352,7 +360,7 @@ impl ChimeraClient {
 
     /// Native UI names a member, not its potentially private test URL.
     pub async fn test_native_proxy_node_delay(&self, group: String, name: String) -> Result<u16> {
-        let default_url = self.get_app_config()?.default_latency_test;
+        let default_url = self.get_app_config().await?.default_latency_test;
         let api = self.inner.core_api.api_client().await?;
         let result = crate::proxies::test_group_node_delay(
             &api,
@@ -370,7 +378,7 @@ impl ChimeraClient {
         &self,
         group: String,
     ) -> Result<indexmap::IndexMap<clash_api::ProxyName, u16>> {
-        let default_url = self.get_app_config()?.default_latency_test;
+        let default_url = self.get_app_config().await?.default_latency_test;
         let api = self.inner.core_api.api_client().await?;
         crate::proxies::test_group_delay(
             &api,
@@ -409,7 +417,7 @@ impl ChimeraClient {
     }
 
     async fn default_latency_test_url(&self) -> Result<String> {
-        Ok(app_latency_test_url(&self.get_app_config()?).to_owned())
+        Ok(app_latency_test_url(&self.get_app_config().await?).to_owned())
     }
 
     async fn read_proxies(&self, force: bool) -> Result<Proxies, ClashReadError> {

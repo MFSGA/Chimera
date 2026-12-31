@@ -51,7 +51,7 @@ impl ChimeraClient {
             &candidate.ip_lookup_providers,
         )
         .map_err(anyhow::Error::msg)?;
-        let clash = self.get_clash_config()?;
+        let clash = self.clash_config_owner().snapshot().state;
         super::clash_operations::validate_clash_for_application(&clash, &candidate)?;
         Ok((before, candidate))
     }
@@ -89,7 +89,7 @@ impl ChimeraClient {
         #[cfg(windows)]
         validate_windows_service_mode_tun_transition(
             patch.enable_service_mode,
-            self.get_clash_config()?.enable_tun_mode,
+            self.get_clash_config().await?.enable_tun_mode,
             None,
         )?;
         let route = application_patch_route(
@@ -171,7 +171,7 @@ impl ChimeraClient {
     }
 
     pub async fn expected_system_proxy_port(&self) -> anyhow::Result<Option<u16>> {
-        let clash = self.get_clash_config()?;
+        let clash = self.get_clash_config().await?;
         let receipt = match self.observe_runtime_baseline().await? {
             KnownRuntimeState::Applied(receipt) => Some(receipt),
             #[cfg(any(test, feature = "test-support"))]

@@ -24,7 +24,7 @@ pub async fn clash_api_get_configs(
 pub async fn get_clash_config(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<chimera_config::clash::config::ClashConfig> {
-    Ok(client.get_clash_config()?)
+    Ok(client.get_clash_config().await?)
 }
 
 #[chimera_rpc::rpc(query, expose = [http], sensitive)]

@@ -1287,3 +1287,13 @@ No change to the legacy UI. Re-review found no blocker. Native compilation
 passed. Four all-feature chimera --lib fixtures passed (service_startup_submits_one_prepared_core_only,
 desktop_service_commands_share, service_control_commands_share,
 service_handoff_lease_failure). No live daemon transition was exercised.
+
+### Committed read interfaces (L2)
+
+Match ref client/mod.rs get_app_config, get_clash_config and get_profiles
+async contracts. RPC handlers, desktop IPC, agent, service transition and
+hotkey callers await the same source. Synchronous handlers keep
+app_config_snapshot. Validation reads snapshots before accepting a patch.
+No frontend payload changes. Offline all-feature test compilation passed
+on macOS. Review also identified a Windows-only synchronous TUN guard.
+Both stop and uninstall now await it. No Windows execution claimed.

@@ -134,7 +134,7 @@ impl specta::Type for IpcError {
 pub async fn get_profiles(
     client: State<'_, ChimeraClient>,
 ) -> Result<chimera_config::profile::Profiles> {
-    let profiles = client.get_profiles()?;
+    let profiles = client.get_profiles().await?;
     Ok((*profiles).clone())
 }
 
@@ -632,7 +632,13 @@ pub async fn open_http_webui(
     app_handle: AppHandle,
 ) -> Result {
     use tauri_plugin_opener::OpenerExt;
-    if !client.get_app_config()?.remote_access.http.serve_webui {
+    if !client
+        .get_app_config()
+        .await?
+        .remote_access
+        .http
+        .serve_webui
+    {
         return Err(anyhow!("WebUI is disabled").into());
     }
     let url: Option<String> = client
@@ -766,7 +772,7 @@ pub async fn get_app_config(
 ) -> Result<chimera_config::application::ChimeraAppConfig> {
     // The generic IPC is not scoped to sensitive_read. SSIDs, gateway MACs,
     // rule IDs and policy actions require a dedicated authorized read.
-    Ok(client.get_app_config()?.unprivileged_settings_view())
+    Ok(client.get_app_config().await?.unprivileged_settings_view())
 }
 
 /// Ordinary preference edits cannot overwrite network rules. A dedicated
@@ -816,7 +822,7 @@ pub async fn patch_app_config(
 pub async fn get_clash_config(
     client: State<'_, ChimeraClient>,
 ) -> Result<chimera_config::clash::config::ClashConfig> {
-    Ok(client.get_clash_config()?)
+    Ok(client.get_clash_config().await?)
 }
 
 /// DNS key and value support for the currently selected core. The renderer
@@ -826,7 +832,7 @@ pub async fn get_clash_config(
 pub fn get_dns_features(
     client: State<'_, ChimeraClient>,
 ) -> Result<chimera_config::clash::features::DnsFeatures> {
-    Ok(client.get_app_config()?.core.dns_features())
+    Ok(client.app_config_snapshot().core.dns_features())
 }
 
 /// Mirror ref's read-only system.core query over the runtime capability matrix.
@@ -850,7 +856,7 @@ pub async fn patch_clash_config(
 #[tauri::command]
 #[specta::specta]
 pub fn get_hotkeys(client: State<'_, ChimeraClient>) -> Result<Vec<String>> {
-    Ok(client.get_app_config()?.hotkeys)
+    Ok(client.app_config_snapshot().hotkeys)
 }
 
 #[tauri::command]
@@ -1068,9 +1074,9 @@ pub mod service {
     use super::{ChimeraClient, Result, State};
     use crate::core::service;
 
-    fn ensure_service_can_stop_for_tun(client: &ChimeraClient) -> Result {
+    async fn ensure_service_can_stop_for_tun(client: &ChimeraClient) -> Result {
         #[cfg(target_os = "windows")]
-        if client.get_clash_config()?.enable_tun_mode {
+        if client.get_clash_config().await?.enable_tun_mode {
             return Err(anyhow::anyhow!(
                 "disable TUN before stopping or uninstalling Chimera Service on Windows"
             )
@@ -1121,7 +1127,7 @@ pub mod service {
     #[tauri::command]
     #[specta::specta]
     pub async fn uninstall_service(client: State<'_, ChimeraClient>) -> Result {
-        ensure_service_can_stop_for_tun(&client)?;
+        ensure_service_can_stop_for_tun(&client).await?;
         service::uninstall_service_and_converge(&client).await?;
         Ok(())
     }
@@ -1134,7 +1140,7 @@ pub mod service {
     #[tauri::command]
     #[specta::specta]
     pub async fn stop_service(client: State<'_, ChimeraClient>) -> Result {
-        ensure_service_can_stop_for_tun(&client)?;
+        ensure_service_can_stop_for_tun(&client).await?;
         service::stop_service_and_converge(&client).await?;
         Ok(())
     }

@@ -315,7 +315,7 @@ fn on_ipc_state_changed(state: IpcState, client: &ChimeraClient, health_round: O
             return;
         };
 
-        let enabled_service = match client.get_app_config() {
+        let enabled_service = match client.get_app_config().await {
             Ok(config) => config.enable_service_mode,
             Err(error) => {
                 tracing::warn!(

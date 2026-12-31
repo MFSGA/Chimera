@@ -81,10 +81,11 @@ impl ChimeraClient {
 
     /// Runs a full hotkey reconcile through the shared application effect actor.
     pub(crate) async fn reconcile_hotkeys(&self) -> EffectStatus {
-        let inputs = self.get_app_config().and_then(|application| {
-            self.get_clash_config()
-                .map(|clash| ApplicationEffectInputs::project(&application, &clash, None))
-        });
+        let application = self.app_config_snapshot();
+        let inputs = self
+            .get_clash_config()
+            .await
+            .map(|clash| ApplicationEffectInputs::project(&application, &clash, None));
         let status = match inputs {
             Ok(inputs) => self.inner.effects.reconcile_hotkeys(inputs).await,
             Err(error) => EffectStatus {

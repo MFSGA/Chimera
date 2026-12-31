@@ -822,6 +822,7 @@ mod tests {
         assert_eq!(
             client
                 .get_app_config()
+                .await
                 .unwrap()
                 .remote_access
                 .http

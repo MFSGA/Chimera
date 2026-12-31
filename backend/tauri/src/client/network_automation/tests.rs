@@ -20,7 +20,7 @@ async fn capture_switches_commit_system_proxy_through_chimera_owner() {
     let switches = super::switches::ConfigCaptureSwitches {
         client: client.downgrade(),
     };
-    assert!(!client.get_app_config().unwrap().enable_system_proxy);
+    assert!(!client.get_app_config().await.unwrap().enable_system_proxy);
 
     let first = switches.apply(PROXY_ON).await;
     assert!(
@@ -31,7 +31,7 @@ async fn capture_switches_commit_system_proxy_through_chimera_owner() {
         "the source may commit with a legacy mirror degradation in the test fixture"
     );
     assert!(
-        client.get_app_config().unwrap().enable_system_proxy,
+        client.get_app_config().await.unwrap().enable_system_proxy,
         "a network action must use the same typed source as manual settings"
     );
 
@@ -43,7 +43,7 @@ async fn capture_switches_commit_system_proxy_through_chimera_owner() {
         second.system_proxy,
         MechanismOutcome::Disabled | MechanismOutcome::Failed { .. }
     ));
-    assert!(!client.get_app_config().unwrap().enable_system_proxy);
+    assert!(!client.get_app_config().await.unwrap().enable_system_proxy);
 }
 
 #[tokio::test]
@@ -52,7 +52,7 @@ async fn unsupported_transparent_capture_does_not_commit_or_disable_tun() {
     let switches = super::switches::ConfigCaptureSwitches {
         client: client.downgrade(),
     };
-    let before = client.get_clash_config().unwrap();
+    let before = client.get_clash_config().await.unwrap();
 
     let result = switches
         .apply(MechanismActions {
@@ -65,7 +65,7 @@ async fn unsupported_transparent_capture_does_not_commit_or_disable_tun() {
         MechanismOutcome::Failed { .. }
     ));
     assert_eq!(result.tun, MechanismOutcome::Unchanged);
-    let after = client.get_clash_config().unwrap();
+    let after = client.get_clash_config().await.unwrap();
     assert_eq!(after.enable_tun_mode, before.enable_tun_mode);
     assert_eq!(after.transparent_proxy, before.transparent_proxy);
     assert_eq!(after.tproxy_port, before.tproxy_port);

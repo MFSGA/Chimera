@@ -166,5 +166,5 @@ pub async fn update_profile(
 pub async fn get_profiles(
     client: RpcState<'_, ChimeraClient>,
 ) -> Result<chimera_config::profile::Profiles> {
-    Ok((*client.get_profiles()?).clone())
+    Ok((*client.get_profiles().await?).clone())
 }

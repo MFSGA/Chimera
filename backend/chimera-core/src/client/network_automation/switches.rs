@@ -47,7 +47,7 @@ impl CaptureSwitches for ConfigCaptureSwitches {
 
 impl ActiveSwitches {
     async fn apply_system_proxy(&self, action: MechanismAction) -> MechanismOutcome {
-        let enabled = match self.client.get_app_config() {
+        let enabled = match self.client.get_app_config().await {
             Ok(config) => config.enable_system_proxy,
             Err(error) => return failed(&error),
         };
@@ -74,7 +74,7 @@ impl ActiveSwitches {
         tun: MechanismAction,
         transparent_proxy: MechanismAction,
     ) -> (MechanismOutcome, MechanismOutcome) {
-        let config = match self.client.get_clash_config() {
+        let config = match self.client.get_clash_config().await {
             Ok(config) => config,
             Err(error) => return (failed(&error), failed(&error)),
         };
@@ -83,7 +83,7 @@ impl ActiveSwitches {
         let mut refusal = None;
         let mut plan = plan;
         if plan.transparent_target && !plan.transparent_before {
-            let app = match self.client.get_app_config() {
+            let app = match self.client.get_app_config().await {
                 Ok(app) => app,
                 Err(error) => return (failed(&error), failed(&error)),
             };

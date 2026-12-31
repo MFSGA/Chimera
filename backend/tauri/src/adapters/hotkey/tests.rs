@@ -108,7 +108,7 @@ async fn assert_rejected_before_commit(raw: &[&str], expected: &str, accelerator
     };
     std::fs::write(&config_path, serde_yaml::to_string(&seed).unwrap()).unwrap();
     let (client, events) = isolated_application_client(false, Some(config_path.clone())).await;
-    let before = client.get_app_config().unwrap();
+    let before = client.get_app_config().await.unwrap();
     assert_eq!(before.hotkeys, seed.hotkeys);
     let before = serde_json::to_value(before).unwrap();
     let bytes_before = std::fs::read(&config_path).unwrap();
@@ -124,7 +124,7 @@ async fn assert_rejected_before_commit(raw: &[&str], expected: &str, accelerator
     );
     assert_eq!(std::fs::read(&config_path).unwrap(), bytes_before);
     assert_eq!(
-        serde_json::to_value(client.get_app_config().unwrap()).unwrap(),
+        serde_json::to_value(client.get_app_config().await.unwrap()).unwrap(),
         before
     );
 
@@ -141,7 +141,7 @@ async fn assert_rejected_before_commit(raw: &[&str], expected: &str, accelerator
     );
     assert_eq!(std::fs::read(&config_path).unwrap(), bytes_before);
     assert_eq!(
-        serde_json::to_value(client.get_app_config().unwrap()).unwrap(),
+        serde_json::to_value(client.get_app_config().await.unwrap()).unwrap(),
         before
     );
     assert!(

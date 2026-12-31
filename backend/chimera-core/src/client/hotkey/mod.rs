@@ -58,19 +58,19 @@ impl ChimeraClient {
             HotkeyAction::ClashModeDirect => self.set_clash_mode(Mode::Direct, by).await,
             HotkeyAction::ClashModeScript => self.set_clash_mode(Mode::Script, by).await,
             HotkeyAction::ToggleSystemProxy => {
-                let enabled = self.get_app_config()?.enable_system_proxy;
+                let enabled = self.get_app_config().await?.enable_system_proxy;
                 self.set_system_proxy(!enabled, by).await
             }
             HotkeyAction::EnableSystemProxy => self.set_system_proxy(true, by).await,
             HotkeyAction::DisableSystemProxy => self.set_system_proxy(false, by).await,
             HotkeyAction::ToggleTunMode => {
-                let enabled = self.get_clash_config()?.enable_tun_mode;
+                let enabled = self.get_clash_config().await?.enable_tun_mode;
                 self.set_tun_mode(!enabled, by).await
             }
             HotkeyAction::EnableTunMode => self.set_tun_mode(true, by).await,
             HotkeyAction::DisableTunMode => self.set_tun_mode(false, by).await,
             HotkeyAction::ToggleTransparentProxy => {
-                let enabled = self.get_clash_config()?.transparent_proxy.mode
+                let enabled = self.get_clash_config().await?.transparent_proxy.mode
                     != TransparentProxyMode::Disabled;
                 self.set_transparent_proxy(!enabled, by).await
             }
@@ -104,7 +104,7 @@ impl ChimeraClient {
             cfg!(target_os = "linux"),
             "transparent capture is supported only on Linux"
         );
-        let config = self.get_clash_config()?;
+        let config = self.get_clash_config().await?;
         let patch = switch_patch(&config, enabled);
         // Check the candidate before querying the privileged execution host.
         self.validate_clash_candidate(&patch)?;

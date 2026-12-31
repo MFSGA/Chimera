@@ -21,5 +21,5 @@ pub fn get_hotkey_functions() -> Vec<&'static str> {
 #[chimera_rpc::rpc(query, expose = [http])]
 #[specta::specta]
 pub async fn get_hotkeys(client: RpcState<'_, ChimeraClient>) -> Result<Vec<String>> {
-    Ok(client.get_app_config()?.hotkeys)
+    Ok(client.get_app_config().await?.hotkeys)
 }

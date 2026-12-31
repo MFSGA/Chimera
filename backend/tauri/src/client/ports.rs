@@ -42,7 +42,7 @@ pub(crate) async fn resolve_random_mixed_port(client: &ChimeraClient) -> Result<
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let _system_proxy_mutation = client.lock_system_proxy_mutation().await;
 
-    let clash = client.get_clash_config()?;
+    let clash = client.get_clash_config().await?;
     if clash.mixed_port.kind != PortStrategyKind::Random {
         return Ok(());
     }

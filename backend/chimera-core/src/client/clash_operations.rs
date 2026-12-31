@@ -1786,9 +1786,9 @@ pub fn validate_clash_for_application(
 
 impl super::ChimeraClient {
     pub fn validate_clash_candidate(&self, patch: &ClashConfigPatch) -> Result<()> {
-        let mut candidate = self.get_clash_config()?;
+        let mut candidate = self.clash_config_owner().snapshot().state;
         candidate.apply(patch.clone());
-        validate_clash_for_application(&candidate, &self.get_app_config()?)
+        validate_clash_for_application(&candidate, &self.app_config_snapshot())
     }
 }
 

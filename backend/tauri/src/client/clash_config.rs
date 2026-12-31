@@ -108,7 +108,7 @@ impl ClashConfigClient {
         patch: ClashConfigPatch,
     ) -> Result<ClashCommitReport> {
         let expected_sources = owner.committed_runtime_source_versions();
-        let application = owner.get_app_config()?;
+        let application = owner.get_app_config().await?;
         let service_connected = crate::core::service::ipc::get_ipc_state().is_connected();
         let candidate_patch = patch.clone();
         self.patch_validated_with(
@@ -229,7 +229,7 @@ impl ClashConfigClient {
             && reaches_runtime
             && checked_raw_clash_patch_eligible(
                 &patch,
-                &owner.get_app_config()?,
+                &owner.get_app_config().await?,
                 crate::core::service::ipc::get_ipc_state().is_connected(),
             )
             && owner.inner.checked_gate.is_some()
@@ -480,7 +480,13 @@ async fn running_override_publishes_the_committed_log_level() {
     effects.barrier().await;
     let mut updates = effects.subscribe();
     let previous = updates.borrow().revision;
-    let (wire, level) = match client.get_clash_config().unwrap().overrides.log_level() {
+    let (wire, level) = match client
+        .get_clash_config()
+        .await
+        .unwrap()
+        .overrides
+        .log_level()
+    {
         LogLevel::Warning => ("debug", LogLevel::Debug),
         _ => ("warning", LogLevel::Warning),
     };
@@ -493,7 +499,12 @@ async fn running_override_publishes_the_committed_log_level() {
         .into_result()
         .unwrap();
     assert_eq!(
-        client.get_clash_config().unwrap().overrides.log_level(),
+        client
+            .get_clash_config()
+            .await
+            .unwrap()
+            .overrides
+            .log_level(),
         level
     );
     let applied = tokio::time::timeout(

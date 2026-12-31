@@ -1514,7 +1514,7 @@ impl ChimeraClient {
             .ok_or_else(|| anyhow!("typed ProfilesClient is not configured"))
     }
 
-    pub fn get_profiles(&self) -> anyhow::Result<Arc<Profiles>> {
+    pub async fn get_profiles(&self) -> anyhow::Result<Arc<Profiles>> {
         #[cfg(not(any(test, feature = "test-support")))]
         return Ok(self.inner.profiles.snapshot());
         #[cfg(any(test, feature = "test-support"))]
@@ -1545,7 +1545,7 @@ impl ChimeraClient {
         Ok(self.inner.core_api.transparent_proxy_status().await?)
     }
 
-    pub fn get_app_config(&self) -> Result<ChimeraAppConfig> {
+    pub async fn get_app_config(&self) -> Result<ChimeraAppConfig> {
         Ok(self.inner.application.snapshot().state)
     }
 
@@ -1667,7 +1667,7 @@ impl ChimeraClient {
         Ok(outcome)
     }
 
-    pub fn get_clash_config(&self) -> Result<ClashConfig> {
+    pub async fn get_clash_config(&self) -> Result<ClashConfig> {
         Ok(self.inner.clash_config.snapshot().state)
     }
 
@@ -1690,7 +1690,7 @@ impl ChimeraClient {
         }
         ClashInfo::derive(
             self.session_ports().as_ref(),
-            &self.inner.clash_config.load().state,
+            &self.inner.clash_config.snapshot().state,
         )
     }
 
@@ -1835,8 +1835,8 @@ mod tests {
             .await
             .unwrap();
 
-        let system_proxy = client.get_app_config().unwrap().enable_system_proxy;
-        let tun = client.get_clash_config().unwrap().enable_tun_mode;
+        let system_proxy = client.get_app_config().await.unwrap().enable_system_proxy;
+        let tun = client.get_clash_config().await.unwrap().enable_tun_mode;
         for action in [
             HotkeyAction::ToggleSystemProxy,
             HotkeyAction::EnableSystemProxy,
@@ -2056,12 +2056,17 @@ mod tests {
         assert_hotkey_dispatch_uses_composed_ports(&client, &mutations).await;
         assert_eq!(
             serde_json::to_value(client.get_app_settings().await.unwrap()).unwrap(),
-            serde_json::to_value(ApplicationSettings::from(&client.get_app_config().unwrap()))
-                .unwrap()
+            serde_json::to_value(ApplicationSettings::from(
+                &client.get_app_config().await.unwrap()
+            ))
+            .unwrap()
         );
         assert_eq!(
             serde_json::to_value(client.get_clash_settings().await.unwrap()).unwrap(),
-            serde_json::to_value(ClashSettings::from(&client.get_clash_config().unwrap())).unwrap()
+            serde_json::to_value(ClashSettings::from(
+                &client.get_clash_config().await.unwrap()
+            ))
+            .unwrap()
         );
         assert!(client.get_app_update_state().await.is_err());
         let relocation = client.storage_relocation().await.unwrap();

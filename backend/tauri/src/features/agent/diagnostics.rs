@@ -72,7 +72,7 @@ pub(crate) async fn collect_network_snapshot(app: &AppHandle) -> AgentNetworkSna
     let (core_status, system_proxy) = tokio::join!(core_status, system_proxy);
 
     let mut failures = Vec::new();
-    let profiles = match client.get_profiles() {
+    let profiles = match client.get_profiles().await {
         Ok(profiles) => summarize_profiles(&profiles),
         Err(error) => {
             log::warn!(target: "app", "failed to read typed profiles for agent diagnostics: {error}");
