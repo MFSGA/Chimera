@@ -10,7 +10,6 @@ use crate::{
     adapters::cli_install::{AgentSkillInstallation, CliInstallation, CliIntegration, SkillAgent},
     ipc::{IpcError, Result, system::os::FileDialogFilter},
     utils::proxy_env::CopyEnvOption,
-    window::kinds::EditorWindowType,
 };
 
 macro_rules! forward {
@@ -58,13 +57,3 @@ forward!(
     install_agent_skill(agent: SkillAgent => "agent", force: bool => "force") -> AgentSkillInstallation
 );
 forward!(open_native_file_dialog(title: Option<String> => "title", filters: Vec<FileDialogFilter> => "filters") -> Option<String>);
-forward!(create_editor_window(window_type: EditorWindowType => "windowType", uid: Option<String> => "uid") -> ());
-forward!(create_main_window() -> ());
-forward!(create_legacy_window() -> ());
-forward!(quit_application() -> ());
-forward!(
-    /// The invoking webview can only report its own readiness.
-    report_window_ready() -> ()
-);
-forward!(restart_application() -> ());
-forward!(save_window_size_state(label: String => "label") -> ());

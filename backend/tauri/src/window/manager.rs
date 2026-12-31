@@ -86,6 +86,7 @@ impl WindowManager {
     /// The frontend of `label` has rendered.
     pub fn report_ready(&self, label: &str) {
         self.ready(label);
+        crate::utils::resolve::mark_frontend_mounted(label);
     }
 
     /// Closes the window: it is no longer wanted. Applying that destroys or

@@ -5,7 +5,6 @@ use tauri::{AppHandle, Manager, State, Webview};
 
 use crate::{
     ipc::Result,
-    utils::resolve,
     window::{
         WindowManager, kinds,
         kinds::{EditorWindow, EditorWindowType, LegacyWindow, MainWindow},
@@ -23,7 +22,7 @@ pub async fn create_debug_tray_menu_window(app_handle: AppHandle) -> Result<()> 
 #[chimera_rpc::rpc(capabilities(window))]
 #[tauri::command]
 #[specta::specta]
-async fn create_editor_window(
+pub async fn create_editor_window(
     windows: State<'_, WindowManager>,
     window_type: EditorWindowType,
     uid: Option<String>,
@@ -36,7 +35,7 @@ async fn create_editor_window(
 #[chimera_rpc::rpc(capabilities(window))]
 #[tauri::command]
 #[specta::specta]
-async fn create_main_window(webview: Webview, windows: State<'_, WindowManager>) -> Result<()> {
+pub async fn create_main_window(webview: Webview, windows: State<'_, WindowManager>) -> Result<()> {
     // The tray asks for the dashboard. The UI switch explicitly requests
     // Main before committing the selection and must not be redirected.
     if webview.label() == crate::consts::TRAY_MENU_WINDOW_LABEL {
@@ -51,7 +50,7 @@ async fn create_main_window(webview: Webview, windows: State<'_, WindowManager>)
 #[chimera_rpc::rpc(capabilities(window))]
 #[tauri::command]
 #[specta::specta]
-async fn create_legacy_window(windows: State<'_, WindowManager>) -> Result<()> {
+pub async fn create_legacy_window(windows: State<'_, WindowManager>) -> Result<()> {
     windows.open_presented(&LegacyWindow)?.wait().await?;
     Ok(())
 }
@@ -59,25 +58,27 @@ async fn create_legacy_window(windows: State<'_, WindowManager>) -> Result<()> {
 #[chimera_rpc::rpc(capabilities(lifecycle))]
 #[tauri::command]
 #[specta::specta]
-fn quit_application(app_handle: AppHandle) {
+pub fn quit_application(app_handle: AppHandle) -> Result {
     crate::utils::help::quit_application(&app_handle);
+    Ok(())
 }
 
-/// The calling window has rendered. Its label comes from the invoking webview,
-/// so a window can only report itself.
+/// The invoking webview can only report its own readiness.
 #[chimera_rpc::rpc(capabilities(caller_webview))]
 #[tauri::command]
 #[specta::specta]
-async fn report_window_ready(windows: State<'_, WindowManager>, webview: Webview) -> Result<()> {
+pub async fn report_window_ready(
+    windows: State<'_, WindowManager>,
+    webview: Webview,
+) -> Result<()> {
     windows.report_ready(webview.label());
-    resolve::mark_frontend_mounted(webview.label());
     Ok(())
 }
 
 #[chimera_rpc::rpc(capabilities(lifecycle))]
 #[tauri::command]
 #[specta::specta]
-fn restart_application(app_handle: tauri::AppHandle) -> Result {
+pub fn restart_application(app_handle: tauri::AppHandle) -> Result {
     crate::utils::help::restart_application(&app_handle);
     Ok(())
 }
@@ -85,7 +86,10 @@ fn restart_application(app_handle: tauri::AppHandle) -> Result {
 #[chimera_rpc::rpc(capabilities(window))]
 #[tauri::command]
 #[specta::specta]
-async fn save_window_size_state(windows: State<'_, WindowManager>, label: String) -> Result<()> {
+pub async fn save_window_size_state(
+    windows: State<'_, WindowManager>,
+    label: String,
+) -> Result<()> {
     if !matches!(
         label.as_str(),
         crate::consts::LEGACY_WINDOW_LABEL | crate::consts::MAIN_WINDOW_LABEL

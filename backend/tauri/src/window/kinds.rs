@@ -215,7 +215,10 @@ impl EditorWindow {
                 {
                     return Err(anyhow::anyhow!("invalid CSS editor uid"));
                 }
-                Self::css_editor(uid)
+                match uid {
+                    Some(uid) => Self::css_editor(uid),
+                    None => Self::legacy_css_editor(),
+                }
             }
             EditorWindowType::DnsHosts => Self::dns_hosts(),
         };
@@ -235,15 +238,26 @@ impl EditorWindow {
     }
 
     /// CSS editor — singleton per custom CSS item uid.
-    fn css_editor(uid: Option<&str>) -> Self {
-        let base = format!(
-            "{}-{}",
-            crate::consts::EDITOR_WINDOW_LABEL,
-            EditorWindowType::CssEditor.label_suffix()
-        );
+    fn css_editor(uid: &str) -> Self {
         Self {
-            // Legacy can open the global CSS editor without an item id.
-            label: uid.map(|uid| format!("{base}-{uid}")).unwrap_or(base),
+            label: format!(
+                "{}-{}-{}",
+                crate::consts::EDITOR_WINDOW_LABEL,
+                EditorWindowType::CssEditor.label_suffix(),
+                uid
+            ),
+            window_type: EditorWindowType::CssEditor,
+        }
+    }
+
+    // The legacy global editor has no custom CSS item ID.
+    fn legacy_css_editor() -> Self {
+        Self {
+            label: format!(
+                "{}-{}",
+                crate::consts::EDITOR_WINDOW_LABEL,
+                EditorWindowType::CssEditor.label_suffix()
+            ),
             window_type: EditorWindowType::CssEditor,
         }
     }

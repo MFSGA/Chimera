@@ -452,3 +452,21 @@ Independent static review found no blocker. From backend,
 `cargo test --offline --locked -p chimera -p chimera-core -p chimera-rpc --lib -- configuration_status shared_facade_owns_real_handles adapters::event_delivery::`
 passed seven desktop and three core tests. No RPC test matched and live
 delivery was not exercised. Revert this commit as a unit to restore desktop publication.
+
+### Window commands and Specta registration (L2)
+
+Same pinned ref. Follow `tauri/src/window/kinds.rs` and
+`ipc/system/window.rs` and collect the real commands in
+`specta_export.rs`. Remove seven same-name desktop forwarding wrappers
+that would collide with public Tauri and Specta macros. Retain a global
+CSS editor only for the no-ID legacy route. Keep per-profile singleton
+draft protection, the dedicated legacy window and explicit main selection
+during UI switching. The tray still follows the selected UI. Record
+mounting in WindowManager after readiness so both primary labels keep their
+startup signal. Preserve label checks for geometry and the existing typed
+quit result. There is no first-run or candidate viewer route in this desktop
+checkout, so registering windows pointing to those missing pages is deferred.
+
+From backend, `cargo test --offline --locked -p chimera --lib -- window::kinds:: window::table:: desktop::first_run:: utils::resolve::tests:: specta_export::tests::typescript_bindings_are_fresh`
+passed 30 checks including exact generated binding freshness. No real
+webview session. Revert the window commit together with its export changes.
