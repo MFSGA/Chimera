@@ -276,9 +276,11 @@ mod tests {
                 "inspect_applied_runtime",
                 "inspect_candidate_node",
                 "inspect_candidate_runtime",
+                "inspect_core_catalog",
                 "inspect_runtime",
                 "inspect_runtime_node",
                 "inspect_updater",
+                "list_core_slots",
                 "list_sync_conflicts",
                 "list_sync_devices",
                 "probe_profile_url",
@@ -418,7 +420,12 @@ mod tests {
 
     #[test]
     fn dedicated_settings_commands_are_desktop_only() {
-        for name in ["set_hotkeys", "set_service_mode"] {
+        for name in [
+            "set_hotkeys",
+            "set_service_mode",
+            "set_core_variant",
+            "refresh_core_catalog",
+        ] {
             let command = RESOURCES
                 .iter()
                 .find(|command| command.name == name)
@@ -426,6 +433,8 @@ mod tests {
             assert_eq!(command.targets, &[RpcTarget::Desktop]);
         }
         for name in [
+            "inspect_core_catalog",
+            "inspect_core_catalog_summary",
             "retry_configuration_effect",
             "create_profile",
             "update_profile",
