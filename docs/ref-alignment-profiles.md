@@ -1335,3 +1335,13 @@ passed for rejected_build_names_its_own_unpublished_candidate,
 real_builder_and_ref_preparation_share_bytes, committed_target_uses_one_core_owned,
 profile_tcc_try_prepares_one_strict, observer_ignores_repeated_probes and
 lifecycle_panic_preserves_recovery_evidence. No live Core or network tests.
+
+### Core selection (L2)
+
+Restrict CoreLifecyclePort::change_core, the facade implementation and the
+manager lease selection route to fixtures. The production desktop command
+selects a core through an Application patch and receives the same committed
+outcome as other configuration clients. No privileged actions or real
+core launch. Native check and the two isolated change_core tests passed on
+the default stack, including postcommit failure. Independent review found
+no remaining direct production caller. Revert this commit as one unit.

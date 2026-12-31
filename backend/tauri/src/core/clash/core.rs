@@ -425,6 +425,7 @@ impl CoreLifecycleLease<'_> {
         self.manager.stop_core_with_lease(self).await
     }
 
+    #[cfg(test)]
     pub(crate) async fn change_core(&self, clash_core: ClashCore) -> Result<()> {
         self.manager.change_core_with_lease(self, clash_core).await
     }
@@ -694,6 +695,7 @@ impl CoreManager {
     }
 
     /// 切换核心
+    #[cfg(test)]
     #[instrument(skip(self, _lease))]
     async fn change_core_with_lease(
         &self,

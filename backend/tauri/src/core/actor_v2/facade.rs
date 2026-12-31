@@ -6,9 +6,7 @@
 //! facades constructed without the production `LocalRuntimeHost`.
 
 use chimera_core::actor_v2::endpoint::ControlEndpoint;
-use chimera_core::actor_v2::host_operations::{
-    recover_service_core, select_routed_host, stop_service_core,
-};
+use chimera_core::actor_v2::host_operations::{recover_service_core, stop_service_core};
 use chimera_core::actor_v2::local_operations::LocalOperationRegistry;
 #[cfg(test)]
 use chimera_core::actor_v2::local_operations::{
@@ -29,8 +27,13 @@ use std::{
     },
 };
 
+#[cfg(test)]
+use crate::config::chimera::ClashCore;
 use anyhow::Context;
+#[cfg(test)]
 use chimera_config::clash::config::ClashConfig;
+#[cfg(test)]
+use chimera_core::actor_v2::host_operations::select_routed_host;
 use chimera_core_manager::{CoreOwner, OperationId};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -43,7 +46,7 @@ use crate::{
     config::clash::ClashInfo, core::connection_interruption::ConnectionInterruptionService,
 };
 use crate::{
-    config::{chimera::ClashCore, core::Config},
+    config::core::Config,
     core::clash::core::{CoreManager, RunType},
     log_err,
 };
@@ -412,6 +415,7 @@ impl CoreLifecyclePort for CoreFacade {
         })
         .await
     }
+    #[cfg(test)]
     async fn change_core(&self, clash_core: ClashCore) -> anyhow::Result<()> {
         if let Some(local_runtime) = self.local_runtime.as_ref() {
             let local_runtime = local_runtime.clone();

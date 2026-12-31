@@ -618,7 +618,10 @@ pub trait CoreLifecyclePort: Send + Sync {
     async fn finish_shutdown(&self) -> anyhow::Result<()> {
         Ok(())
     }
-    async fn change_core(&self, clash_core: ClashCore) -> anyhow::Result<()>;
+    #[cfg(any(test, feature = "test-support"))]
+    async fn change_core(&self, _clash_core: ClashCore) -> anyhow::Result<()> {
+        anyhow::bail!("fixture has no direct core selection handler")
+    }
     async fn status(&self) -> anyhow::Result<CoreStatusSnapshot> {
         let router = self
             .core_router()
