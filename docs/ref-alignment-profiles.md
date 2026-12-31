@@ -585,3 +585,7 @@ ref 14b32ed5 rpc/error.rs, privacy.rs, commands/logs/core.rs and protocol/types 
 ### feat(window): preload desktop boot state before the first page loads
 
 L2, ref 14b32ed5 window/boot, setup, main and window-boot → corresponding desktop paths. Register RPC before resolve_setup and start listeners afterward. Only preload language, theme inputs and notice with discovery, never the larger local network settings. Keep Material theme generation until the Rust theme package and preferences migrate. Preserve live queries, reload fallback and main/legacy readiness checks. Specta regenerated, 2 boot tests and UI types passed. No live browser/desktop/host change. Roll back together. Maintainer-directed master fast-forward fafc5ab2 to 856ff324 preceded this batch with checks pending, no CI success assumed.
+
+### refactor(rpc): apply host transport policy to discovery and delivery
+
+L2, ref 14b32ed5 permission, registry, HTTP routes and local control → same modules. Carry HostTransportPolicy across reconstruction and event delivery. Desktop defaults to AllowAll within resource targets, capabilities and existing sensitive read gates. No Ubus in this host. No listener or permission changes at startup. Six offline permission tests passed. Revert as one batch.

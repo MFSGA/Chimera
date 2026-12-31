@@ -77,6 +77,57 @@ impl ResourceMetadata {
     }
 }
 
+/// Static allowlist of HTTP-exposed resources by kind.
+///
+/// Anything not listed here is refused as `unsupported` on HTTP regardless of caller role or
+/// permissions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HttpResourceAllowlist {
+    pub commands: &'static [&'static str],
+    pub events: &'static [&'static str],
+    pub routes: &'static [&'static str],
+    pub streams: &'static [&'static str],
+}
+
+impl HttpResourceAllowlist {
+    /// Whether `resource` is explicitly permitted by this HTTP allowlist.
+    #[must_use]
+    pub fn allows(&self, resource: &ResourceMetadata) -> bool {
+        let allowed = match resource.kind {
+            ResourceKind::Command(_) => self.commands,
+            ResourceKind::Event => self.events,
+            ResourceKind::Route => self.routes,
+            ResourceKind::Stream => self.streams,
+        };
+        allowed.contains(&resource.name)
+    }
+}
+
+/// Per-transport static resource exposure policy enforced uniformly inside `Authority::offers()`.
+///
+/// Desktop hosts use [`Self::AllowAll`], where every resource's declared `targets` apply as-is.
+/// Hardened remote hosts (such as OpenWrt) use [`Self::HttpAllowlist`], denying every HTTP
+/// command, event, route, and stream outside the allowlist across dispatch, discovery, direct
+/// routes, and SSE delivery.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HostTransportPolicy {
+    #[default]
+    AllowAll,
+    HttpAllowlist(HttpResourceAllowlist),
+}
+
+impl HostTransportPolicy {
+    /// Whether this host policy allows offering `resource` on `target`.
+    #[must_use]
+    pub fn allows(&self, resource: &ResourceMetadata, target: RpcTarget) -> bool {
+        match (self, target) {
+            (Self::AllowAll, _) => true,
+            (Self::HttpAllowlist(list), RpcTarget::Http) => list.allows(resource),
+            (Self::HttpAllowlist(_), RpcTarget::Desktop | RpcTarget::Local) => true,
+        }
+    }
+}
+
 #[cfg(test)]
 mod model_tests;
 

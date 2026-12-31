@@ -1,5 +1,6 @@
 //! Shared command registry, audit kernel and experimental HTTP routes.
 
+use chimera_rpc_protocol::permission::HostTransportPolicy;
 use std::{collections::HashMap, future::Future, pin::Pin, sync::Arc};
 
 use chimera_rpc_protocol::{
@@ -147,6 +148,7 @@ pub struct RpcCallMeta {
     target: RpcTarget,
     commands: CommandHandlers,
     provided: Vec<ShellCapability>,
+    transport_policy: chimera_rpc_protocol::permission::HostTransportPolicy,
     /// The row admission admitted this call to: the seam the layers inside admission read.
     resource: ResourceMetadata,
     /// What the redaction layer decided the caller sees of the result and errors.
@@ -173,7 +175,7 @@ impl RpcCallMeta {
             response: describe(
                 &self.server,
                 &self.commands,
-                Authority::new(&self.provided),
+                Authority::with_policy(&self.provided, self.transport_policy),
                 self.target,
                 auth,
             ),
@@ -372,6 +374,7 @@ pub struct UnifiedRpc {
     pub(crate) dependencies: Arc<RpcDependencies>,
     pub(crate) server: ServerInfo,
     pub(crate) provided: Vec<ShellCapability>,
+    pub(crate) transport_policy: chimera_rpc_protocol::permission::HostTransportPolicy,
     pub(crate) commands: CommandHandlers,
 }
 
@@ -391,10 +394,18 @@ impl UnifiedRpc {
             dependencies: Arc::new(dependencies),
             server,
             provided: provided.to_vec(),
+            transport_policy: HostTransportPolicy::AllowAll,
             commands,
         })
     }
 
+    /// Apply a static per-transport host exposure policy across dispatch, `rpc_describe`,
+    /// direct routes, and SSE delivery.
+    #[must_use]
+    pub fn with_transport_policy(mut self, policy: HostTransportPolicy) -> Self {
+        self.transport_policy = policy;
+        self
+    }
     /// Record native Tauri wrappers linked by the desktop shell so `rpc_describe`
     /// accurately reports desktop availability without introducing a GUI dependency.
     pub fn mark_native_linked(&mut self, names: impl IntoIterator<Item = &'static str>) {
@@ -422,7 +433,7 @@ impl UnifiedRpc {
 
     /// Admission for the capabilities this host provides.
     pub(crate) fn authority(&self) -> Authority<'_> {
-        Authority::new(&self.provided)
+        Authority::with_policy(&self.provided, self.transport_policy)
     }
 
     /// Dispatch a shared command with an already-resolved caller context.
@@ -518,6 +529,7 @@ impl UnifiedRpc {
                 target,
                 commands: self.commands.clone(),
                 provided: self.provided.clone(),
+                transport_policy: self.transport_policy,
                 resource: command.metadata,
                 visibility: crate::redaction::visibility(
                     &command.metadata,

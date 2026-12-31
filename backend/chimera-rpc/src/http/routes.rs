@@ -125,6 +125,7 @@ struct InstalledHttpRoutes {
     dependencies: std::sync::Weak<RpcDependencies>,
     server: ServerInfo,
     provided: Vec<ShellCapability>,
+    transport_policy: chimera_rpc_protocol::permission::HostTransportPolicy,
     commands: CommandHandlers,
 }
 
@@ -138,6 +139,7 @@ impl RpcHttpRoutes {
                 dependencies: Arc::downgrade(&rpc.dependencies),
                 server: rpc.server.clone(),
                 provided: rpc.provided.clone(),
+                transport_policy: rpc.transport_policy,
                 commands: rpc.commands.clone(),
             })
             .map_err(|_| SetupError::InstallRoutes)
@@ -156,6 +158,7 @@ impl super::HttpRoutes for RpcHttpRoutes {
                 .ok_or_else(|| anyhow::anyhow!("application has shut down"))?,
             server: installed.server.clone(),
             provided: installed.provided.clone(),
+            transport_policy: installed.transport_policy,
             commands: installed.commands.clone(),
         }
         .router())
@@ -545,9 +548,10 @@ async fn http_events(
             let receiver = rpc.dependencies.events.subscribe();
             let name = request.name;
             let provided = rpc.provided.clone();
+            let transport_policy = rpc.transport_policy;
             let events = stream::unfold(
-                (receiver, name, provided, caller),
-                |(mut receiver, name, provided, caller)| async move {
+                (receiver, name, provided, transport_policy, caller),
+                |(mut receiver, name, provided, transport_policy, caller)| async move {
                     loop {
                         match receiver.recv().await {
                             Ok((event_name, payload))
@@ -555,7 +559,11 @@ async fn http_events(
                             {
                                 let visible =
                                     EventName::from_name(event_name).is_some_and(|event| {
-                                        crate::permission::Authority::new(&provided).visible(
+                                        crate::permission::Authority::with_policy(
+                                            &provided,
+                                            transport_policy,
+                                        )
+                                        .visible(
                                             event.resource(),
                                             RpcTarget::Http,
                                             &caller.permissions,
@@ -575,14 +583,14 @@ async fn http_events(
                                 let data = serde_json::to_string(&payload).ok()?;
                                 return Some((
                                     Ok::<Event, Infallible>(Event::default().data(data)),
-                                    (receiver, name, provided, caller),
+                                    (receiver, name, provided, transport_policy, caller),
                                 ));
                             }
                             Ok(_) => continue,
                             Err(broadcast::error::RecvError::Lagged(_)) => {
                                 return Some((
                                     Ok(Event::default().event("resync").data("{}")),
-                                    (receiver, name, provided, caller),
+                                    (receiver, name, provided, transport_policy, caller),
                                 ));
                             }
                             Err(broadcast::error::RecvError::Closed) => return None,

@@ -37,6 +37,7 @@ struct InstalledLocalRoutes {
     dependencies: std::sync::Weak<RpcDependencies>,
     server: ServerInfo,
     provided: Vec<ShellCapability>,
+    transport_policy: chimera_rpc_protocol::permission::HostTransportPolicy,
     commands: CommandHandlers,
 }
 
@@ -50,6 +51,7 @@ impl RpcLocalRoutes {
                 dependencies: Arc::downgrade(&rpc.dependencies),
                 server: rpc.server.clone(),
                 provided: rpc.provided.clone(),
+                transport_policy: rpc.transport_policy,
                 commands: rpc.commands.clone(),
             })
             .map_err(|_| SetupError::InstallRoutes)
@@ -69,6 +71,7 @@ impl LocalRoutes for RpcLocalRoutes {
                 .ok_or_else(|| anyhow::anyhow!("application has shut down"))?,
             server: installed.server.clone(),
             provided: installed.provided.clone(),
+            transport_policy: installed.transport_policy,
             commands: installed.commands.clone(),
         })
     }
