@@ -54,9 +54,7 @@ impl super::ChimeraClient {
         let extra = legacy_configuration_degradations(degradations);
         if await_runtime
             && receipt.runtime == RuntimeCommitStatus::Pending
-            && let Some(watch) = self
-                .reconciler()
-                .and_then(|owner| owner.subscribe_reconciler())
+            && let Some(watch) = self.inner.reconciler.subscribe_reconciler()
             && let Ok(Some(settled)) = tokio::time::timeout(
                 std::time::Duration::from_secs(10),
                 super::reconciler::status::runtime_settled(watch, domain, receipt.source_version),
@@ -123,7 +121,7 @@ impl super::ChimeraClient {
                 remaining.mode = None;
                 remaining.is_empty()
             } {
-            let failure = self.runtime_reconciler()?.interrupt_connections().await?;
+            let failure = self.inner.reconciler.interrupt_connections().await?;
             MutationOutcome::from_parts((), failure.into_iter().collect())
         } else {
             self.configuration_mutations()?

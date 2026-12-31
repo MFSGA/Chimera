@@ -617,7 +617,7 @@ impl ChimeraClient {
             .cloned();
 
         let (runtime_yaml, snapshot_core) = self.active_runtime_config_yaml().await;
-        let core_home = match self.applied_core_kind() {
+        let core_home = match self.inner.reconciler.applied_core_kind() {
             Some(kind) => core_kind_to_home(kind),
             None => clash_core_to_home(snapshot_core),
         };
@@ -639,30 +639,8 @@ impl ChimeraClient {
         )
     }
 
-    // A service host can omit applied_kind. Accept a receipt only while it
-    // still describes this running instance, as in the ref reconciler.
-    fn applied_core_kind(&self) -> Option<CoreKind> {
-        use super::runtime_recovery::{ObservedRuntime, confirmed_apply_kind};
-
-        let status = self.routed_core_status()?;
-        status
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.applied_kind)
-            .or_else(|| {
-                let receipt = self
-                    .reconciler()?
-                    .snapshot_store()?
-                    .last_confirmed_runtime_receipt()?;
-                confirmed_apply_kind(&receipt, &ObservedRuntime::from_status(&status))
-            })
-    }
-
     async fn active_runtime_config_yaml(&self) -> (Option<String>, Option<ClashCore>) {
-        let state = self
-            .reconciler()
-            .map(|reconciler| reconciler.runtime())
-            .unwrap_or_default();
+        let state = self.inner.reconciler.runtime();
         let snapshot_core = state
             .applied
             .as_ref()

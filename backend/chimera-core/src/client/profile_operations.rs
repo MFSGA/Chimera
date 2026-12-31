@@ -502,16 +502,18 @@ impl ChimeraClient {
     async fn notify_script_storage_changed(&self, previous_revision: u64, current_revision: u64) {
         if current_revision > previous_revision {
             // The source command waits for its round without forcing a manual retry.
-            let result = match self.runtime_reconciler() {
-                Ok(owner) => match owner.script_storage_committed(current_revision).await {
-                    Ok(()) => {
-                        let _ = owner.script_storage_settled(current_revision).await;
-                        Ok(())
-                    }
-                    Err(error) => Err(error),
-                },
-                Err(error) => Err(error),
-            };
+            let result = self
+                .inner
+                .reconciler
+                .script_storage_committed(current_revision)
+                .await;
+            if result.is_ok() {
+                let _ = self
+                    .inner
+                    .reconciler
+                    .script_storage_settled(current_revision)
+                    .await;
+            }
             if let Err(error) = result {
                 tracing::warn!(%error, current_revision, "script storage committed but runtime refresh failed");
             }

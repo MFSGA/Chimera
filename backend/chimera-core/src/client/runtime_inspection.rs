@@ -1206,7 +1206,7 @@ impl super::ChimeraClient {
         RuntimeInspectionReader::new(
             self.core().as_ref(),
             self.core_api().as_ref(),
-            self.reconciler().and_then(|owner| owner.snapshot_store()),
+            self.inner.reconciler.snapshot_store(),
         )
     }
 

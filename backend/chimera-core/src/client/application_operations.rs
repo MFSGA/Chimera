@@ -90,9 +90,12 @@ impl ChimeraClient {
             service_connected,
             checked_gate_ready,
         );
-        let reconciler = self
-            .reconciler()
-            .ok_or_else(|| anyhow::anyhow!("runtime reconciler is not connected"))?;
+        let reconciler = &self.inner.reconciler;
+        // An isolated read-only host must fail before committing any source.
+        anyhow::ensure!(
+            reconciler.lifecycle().is_some(),
+            "runtime reconciler is not connected"
+        );
         let (mut degradations, notified_version, snapshot) = if route.native() {
             let snapshot = self
                 .commit_native_application_candidate(before.version, candidate, route, &patch)

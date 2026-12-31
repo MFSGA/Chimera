@@ -171,6 +171,107 @@ impl RuntimeReconcilerClient {
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("runtime reconciler is not connected"))
     }
+    pub fn status(&self) -> anyhow::Result<mailbox::CoreLifecycleStatus> {
+        Ok(self.commands()?.status())
+    }
+
+    pub(super) fn snapshot_store(&self) -> Option<Arc<super::runtime::RuntimeSnapshotStore>> {
+        self.0.lifecycle.as_ref()?.snapshot_store()
+    }
+
+    pub fn runtime(&self) -> super::runtime::RuntimeReadView {
+        self.0
+            .lifecycle
+            .as_ref()
+            .map(|owner| owner.runtime())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn subscribe_reconciler(&self) -> Option<watch::Receiver<ReconcilerStatus>> {
+        self.0.lifecycle.as_ref()?.subscribe_reconciler()
+    }
+
+    pub(super) fn reconciler_status(&self) -> anyhow::Result<ReconcilerStatus> {
+        Ok(self.commands()?.reconciler_status())
+    }
+
+    pub async fn startup_reconcile(&self) -> startup_policy::StartupReport {
+        super::app_lifecycle::startup_report(match self.commands() {
+            Ok(owner) => owner.startup_reconcile().await,
+            Err(error) => Err(error),
+        })
+    }
+
+    pub(super) async fn script_storage_committed(&self, revision: u64) -> anyhow::Result<()> {
+        self.commands()?.script_storage_committed(revision).await
+    }
+
+    pub(super) async fn script_storage_settled(&self, revision: u64) -> Option<ReconcilerStatus> {
+        self.0
+            .lifecycle
+            .as_ref()?
+            .script_storage_settled(revision)
+            .await
+    }
+
+    pub(super) fn source_committed(
+        &self,
+        domain: committed::SourceDomain,
+        version: u64,
+        reconcile_requested: bool,
+    ) {
+        if let Some(owner) = self.0.lifecycle.as_ref() {
+            owner.source_committed(domain, version, reconcile_requested)
+        }
+    }
+
+    pub(super) async fn patch_application_config(
+        &self,
+        patch: chimera_config::application::ChimeraAppConfigPatch,
+    ) -> anyhow::Result<super::core_lifecycle::command::ApplicationPatchResult> {
+        self.commands()?.patch_application_config(patch).await
+    }
+
+    pub async fn reconcile_core(&self) -> anyhow::Result<()> {
+        self.commands()?.start_core().await
+    }
+
+    pub async fn stop_core(&self) -> anyhow::Result<()> {
+        self.commands()?.stop_core().await
+    }
+
+    pub async fn shutdown(&self) -> anyhow::Result<()> {
+        self.commands()?.shutdown().await
+    }
+
+    pub async fn retry_runtime(&self) -> anyhow::Result<()> {
+        self.commands()?.reconcile().await
+    }
+
+    pub(super) async fn interrupt_connections(
+        &self,
+    ) -> anyhow::Result<Option<chimera_contracts::runtime::Degradation>> {
+        self.commands()?.interrupt_connections().await
+    }
+
+    pub async fn replace_binary(
+        &self,
+        artifact: super::core_lifecycle::ports::PreparedCoreBinary,
+    ) -> anyhow::Result<()> {
+        self.commands()?.replace_core_binary(artifact).await
+    }
+
+    /// A disconnected projection can still carry the last instance's kind.
+    /// Resolve only from the same live observation used for binary replacement.
+    pub fn applied_core_kind(&self) -> Option<chimera_core_manager::CoreKind> {
+        use super::runtime_recovery::{ObservedRuntime, confirmed_apply_kind};
+        let observed = ObservedRuntime::from_status(&self.core_status()?);
+        observed.applied_kind.or_else(|| {
+            let receipt = self.snapshot_store()?.last_confirmed_runtime_receipt()?;
+            confirmed_apply_kind(&receipt, &observed)
+        })
+    }
+
     pub async fn install_service(&self) -> anyhow::Result<()> {
         self.commands()?.install_service().await
     }

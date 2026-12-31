@@ -119,10 +119,7 @@ impl NodeProbeClient {
 
 impl ChimeraClient {
     fn active_runtime_for_inspection(&self) -> (String, Option<Arc<str>>) {
-        let state = self
-            .reconciler()
-            .map(|owner| owner.runtime())
-            .unwrap_or_default();
+        let state = self.inner.reconciler.runtime();
         let snapshot = state.applied.or(state.promoted);
         match snapshot {
             Some(snapshot) => {

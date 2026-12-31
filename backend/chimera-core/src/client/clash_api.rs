@@ -18,6 +18,43 @@ use clash_api::{
 use indexmap::IndexMap;
 use std::time::Duration;
 
+use crate::actor_v2::api::ApiError;
+use chimera_config::application::ChimeraAppConfig;
+
+fn app_latency_test_url(app: &ChimeraAppConfig) -> &str {
+    match app.default_latency_test.as_str() {
+        "" => FALLBACK_LATENCY_TEST_URL,
+        url => url,
+    }
+}
+
+// Never format the source chain here: it can include the controller URL, a
+// response body, or a field value rejected by the decoder.
+fn read_failure(
+    endpoint: &'static str,
+    public: ClashReadError,
+    error: anyhow::Error,
+) -> ClashReadError {
+    let (operation, status, reason) = match error.downcast_ref::<ApiError>() {
+        Some(ApiError::Protocol(clash_api::Error::HttpStatus {
+            operation, status, ..
+        })) => (Some(*operation), Some(status.as_u16()), "HTTP error"),
+        Some(ApiError::Protocol(clash_api::Error::Decode { operation, .. })) => {
+            (Some(*operation), None, "response decode failed")
+        }
+        Some(ApiError::Protocol(clash_api::Error::Request { operation, .. })) => {
+            (Some(*operation), None, "request failed")
+        }
+        Some(ApiError::Timeout) => (None, None, "request timed out"),
+        Some(ApiError::Stale) => (None, None, "retired instance"),
+        Some(ApiError::Unavailable(_)) => (None, None, "controller unavailable"),
+        Some(ApiError::Protocol(_)) => (None, None, "protocol error"),
+        None => (None, None, "snapshot unavailable"),
+    };
+    tracing::warn!(endpoint, operation, status, reason, "Clash API read failed");
+    public
+}
+
 /// Used only if neither the caller nor the app supplies a test URL.
 pub const FALLBACK_LATENCY_TEST_URL: &str = "http://www.gstatic.com/generate_204";
 
@@ -98,8 +135,14 @@ impl ChimeraClient {
         config_item(self.clash_api_client().await?.configs().await?)
     }
 
-    pub async fn clash_version(&self) -> Result<ClashVersion> {
-        let version = self.clash_api_client().await?.version().await?;
+    pub async fn clash_version(&self) -> Result<ClashVersion, ClashReadError> {
+        let version = self
+            .clash_api_client()
+            .await
+            .map_err(|_| ClashReadError::VersionUnavailable)?
+            .version()
+            .await
+            .map_err(|_| ClashReadError::VersionUnavailable)?;
         Ok(ClashVersion {
             version: version.version,
             premium: version.premium,
@@ -122,8 +165,17 @@ impl ChimeraClient {
         Ok(())
     }
 
-    pub async fn clash_rules(&self) -> Result<RulesRes> {
-        let rules = self.clash_api_client().await?.rules().await?;
+    pub async fn clash_rules(&self) -> Result<RulesRes, ClashReadError> {
+        let unavailable = |error: ApiError| {
+            read_failure("/rules", ClashReadError::RulesUnavailable, error.into())
+        };
+        let rules = self
+            .clash_api_client()
+            .await
+            .map_err(|error| read_failure("/rules", ClashReadError::RulesUnavailable, error))?
+            .rules()
+            .await
+            .map_err(unavailable)?;
         Ok(RulesRes {
             rules: rules
                 .into_iter()
@@ -136,24 +188,39 @@ impl ChimeraClient {
         })
     }
 
-    pub async fn clash_rule_providers(&self) -> Result<ProvidersRulesRes> {
-        let providers = self.clash_api_client().await?.rule_providers().await?;
-        Ok(ProvidersRulesRes {
-            providers: providers
-                .into_iter()
-                .map(|(name, provider)| {
-                    Ok((name.as_str().to_owned(), rule_provider_item(provider)?))
-                })
-                .collect::<Result<_>>()?,
-        })
+    pub async fn clash_rule_providers(&self) -> Result<ProvidersRulesRes, ClashReadError> {
+        let unavailable = |error| {
+            read_failure(
+                "/providers/rules",
+                ClashReadError::RuleProvidersUnavailable,
+                error,
+            )
+        };
+        self.clash_api_client()
+            .await
+            .map_err(unavailable)?
+            .rule_providers()
+            .await
+            .map_err(|error| unavailable(error.into()))
+            .and_then(|providers| {
+                providers
+                    .into_iter()
+                    .map(|(name, provider)| {
+                        rule_provider_item(provider)
+                            .map(|item| (name.as_str().to_owned(), item))
+                            .map_err(unavailable)
+                    })
+                    .collect()
+            })
+            .map(|providers| ProvidersRulesRes { providers })
     }
 
     pub async fn update_clash_rule_provider(&self, name: String) -> Result<()> {
         self.clash_api_client()
             .await?
             .update_rule_provider(&clash_api::RuleProviderName::new(name))
-            .await
-            .map_err(Into::into)
+            .await?;
+        Ok(())
     }
 
     pub async fn clash_native_proxies(&self) -> Result<crate::clash::proxies::Proxies> {
@@ -175,11 +242,13 @@ impl ChimeraClient {
     pub async fn proxy_providers(
         &self,
     ) -> Result<IndexMap<ProviderName, ProxyProviderSummary>, ClashReadError> {
-        self.inner
-            .proxies
-            .providers()
-            .await
-            .map_err(|_| ClashReadError::ProxyProvidersUnavailable)
+        self.inner.proxies.providers().await.map_err(|error| {
+            read_failure(
+                "/providers/proxies",
+                ClashReadError::ProxyProvidersUnavailable,
+                error,
+            )
+        })
     }
 
     pub async fn select_proxy(
@@ -317,16 +386,12 @@ impl ChimeraClient {
     }
 
     async fn default_latency_test_url(&self) -> Result<String> {
-        let url = self.get_app_config()?.default_latency_test;
-        Ok(if url.is_empty() {
-            FALLBACK_LATENCY_TEST_URL.into()
-        } else {
-            url
-        })
+        Ok(app_latency_test_url(&self.get_app_config()?).to_owned())
     }
 
     async fn read_proxies(&self, force: bool) -> Result<Proxies, ClashReadError> {
-        let unavailable = |_| ClashReadError::ProxiesUnavailable;
+        let unavailable =
+            |error| read_failure("/proxies", ClashReadError::ProxiesUnavailable, error);
         let proxies = self.inner.proxies.get(force).await.map_err(unavailable)?;
         let default_url = self.default_latency_test_url().await.map_err(unavailable)?;
         Ok(proxies.trim_for_frontend(&default_url))
@@ -343,7 +408,54 @@ fn public_settings(
 
 #[cfg(test)]
 mod tests {
-    use super::{ClashReadError, config_item, rule_provider_item};
+    use super::{ApiError, ClashReadError, config_item, rule_provider_item};
+
+    #[test]
+    fn read_warnings_record_http_status_and_decode_failure_without_private_values() {
+        use std::io::{Read as _, Seek as _};
+
+        let mut log = tempfile::tempfile().unwrap();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .with_writer(std::sync::Mutex::new(log.try_clone().unwrap()))
+            .finish();
+        let errors = [
+            clash_api::Error::HttpStatus {
+                operation: "rules",
+                status: axum::http::StatusCode::NOT_FOUND,
+                body: None,
+            },
+            clash_api::Error::Decode {
+                operation: "rules",
+                source: serde_json::from_str::<u32>(r#""private-value""#).unwrap_err(),
+            },
+        ];
+        tracing::subscriber::with_default(subscriber, || {
+            for error in errors {
+                let failure =
+                    anyhow::Error::new(ApiError::Protocol(error)).context("private-context");
+                let mapped =
+                    super::read_failure("/rules", ClashReadError::RulesUnavailable, failure);
+                assert_eq!(mapped, ClashReadError::RulesUnavailable);
+            }
+        });
+
+        log.rewind().unwrap();
+        let mut output = String::new();
+        log.read_to_string(&mut output).unwrap();
+        assert!(!output.contains("private-"));
+        let events: Vec<serde_json::Value> = output
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(events.len(), 2);
+        for event in &events {
+            assert_eq!(event["level"], "WARN");
+            assert_eq!(event["fields"]["endpoint"], "/rules");
+        }
+        assert_eq!(events[0]["fields"]["status"], 404);
+        assert_eq!(events[1]["fields"]["reason"], "response decode failed");
+    }
 
     #[test]
     fn a_failed_live_settings_read_carries_neither_the_source_nor_its_context() {

@@ -326,7 +326,7 @@ impl super::ChimeraClient {
         Option<tokio::sync::watch::Receiver<u64>>,
     )> {
         Some((
-            self.reconciler()?.subscribe_reconciler()?,
+            self.inner.reconciler.subscribe_reconciler()?,
             self.inner
                 .effects
                 .as_ref()

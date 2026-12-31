@@ -860,12 +860,6 @@ impl ChimeraClient {
         self.inner.reconciler.lifecycle()
     }
 
-    fn runtime_reconciler(&self) -> Result<&dyn reconciler::facade::RuntimeReconciler> {
-        self.reconciler()
-            .map(Arc::as_ref)
-            .context("runtime reconciler is not connected")
-    }
-
     /// Saves geometry for a window kind and waits for the commit.
     pub async fn save_window_geometry(
         &self,
@@ -928,17 +922,17 @@ impl ChimeraClient {
     }
 
     pub async fn reconcile_core(&self) -> Result<()> {
-        self.runtime_reconciler()?.start_core().await
+        self.inner.reconciler.reconcile_core().await
     }
     pub async fn start_core(&self) -> Result<()> {
         self.reconcile_core().await
     }
     /// Explicitly stops the proxy core and persists the stopped intent in `application.yaml`.
     pub async fn stop_core(&self) -> Result<()> {
-        self.runtime_reconciler()?.stop_core().await
+        self.inner.reconciler.stop_core().await
     }
     pub async fn shutdown_core(&self) -> Result<()> {
-        self.runtime_reconciler()?.shutdown().await
+        self.inner.reconciler.shutdown().await
     }
     /// Notify the existing presentation owner after a tray icon write.
     pub fn request_tray_refresh(&self) -> Result<()> {
@@ -964,7 +958,7 @@ impl ChimeraClient {
 
     pub async fn retry_configuration_runtime(&self) -> Result<()> {
         anyhow::ensure!(!self.shutdown().is_cancelled(), "client is shutting down");
-        self.runtime_reconciler()?.reconcile().await
+        self.inner.reconciler.retry_runtime().await
     }
     fn updater(&self) -> Result<&chimera_updater::UpdaterClient> {
         self.inner
@@ -1028,9 +1022,7 @@ impl ChimeraClient {
         &self,
         artifact: core_lifecycle::ports::PreparedCoreBinary,
     ) -> Result<()> {
-        self.runtime_reconciler()?
-            .replace_core_binary(artifact)
-            .await
+        self.inner.reconciler.replace_binary(artifact).await
     }
 
     #[cfg(feature = "test-support")]
@@ -1144,7 +1136,7 @@ impl ChimeraClient {
     /// Snapshot of the existing configuration owners for local RPC recovery.
     pub fn configuration_status_snapshot(&self) -> Result<configuration::ConfigurationStatus> {
         let evictions = self.candidate_evictions();
-        let status = self.runtime_reconciler()?.reconciler_status();
+        let status = self.inner.reconciler.reconciler_status()?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let effects = self
             .inner

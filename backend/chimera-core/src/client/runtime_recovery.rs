@@ -254,6 +254,7 @@ mod confirmed_apply_tests {
             desired: receipt.host,
             reason: "lost connection".into(),
         };
+        assert!(ObservedRuntime::from_status(&status).applied_kind.is_none());
         assert!(!matches_confirmed_apply(
             &receipt,
             &ObservedRuntime::from_status(&status)

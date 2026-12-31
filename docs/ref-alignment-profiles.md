@@ -682,3 +682,14 @@ Independent review identified the fixture's stale order. After correcting it the
 L2 on the same ref. Restore client/ports.rs, client/runtime.rs and client/mod.rs receipt semantics. Only an available confirmed receipt supplies candidate picks during transition. Only an accepted binding supplies SelfProxyPortSource. Tauri setup passes the Core host's own resolver to update, changelog and profile adapters instead of reading the legacy config port. Keep Arc around the existing watch store because the desktop preparation session owns it. Hosts without a session retain the injected info port until they implement the preparation session. No extra store, user configuration writes or network activation.
 
 Independent review found no blocker. In backend, cargo test --locked --offline -p chimera-core --lib -- client::ports::tests client::clash_info::tests host_transition_hides_binding actual_builder_and_shared_owner_session passed 17 checks. The occupied-listener test also checks transition, acceptance and invalidation. No live proxy request was made. Roll back this batch as one commit.
+
+### Runtime command and read boundary (L2)
+
+Pinned ref 14b32ed567f3f9768c01167e67f9758da279625b, nyanpasu-core → chimera-core,
+client/reconciler/mod.rs and client/clash_api.rs. Route shared client operations
+through RuntimeReconcilerClient and redact controller read failures. Keep one
+mailbox, the direct host adapter and existing synchronous config DTO. Remove the
+adapter when all embedded hosts use the same runtime. Reject cached applied kind
+on a disconnected endpoint, including when a snapshot survives disconnection.
+No UI, agent, RPC schema or host networking changes. Check runtime projections,
+read failures and desktop compilation. Revert this batch for rollback.

@@ -19,10 +19,7 @@ impl ChimeraClient {
     /// on it until the workflow answers, with no bound (see `TODO(startup)`
     /// in `resolve_setup`). An unavailable workflow reports an unsettled startup.
     pub async fn startup_reconcile(&self) -> StartupReport {
-        startup_report(match self.runtime_reconciler() {
-            Ok(reconciler) => reconciler.startup_reconcile().await,
-            Err(error) => Err(error),
-        })
+        self.inner.reconciler.startup_reconcile().await
     }
 
     /// Lets the background sources run: scheduled subscription refreshes,
