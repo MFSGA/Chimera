@@ -26,11 +26,10 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
     extension_state: &mut H::ExtensionState,
 ) -> anyhow::Result<bool> {
     let host = extension.lifecycle();
+    host.progress.lock().clear_pending();
     // Reference's explicit interruption does not invalidate a confirmed
     // runtime selection or start another apply/recovery round.
     if let Command::InterruptConnections { reply } = command {
-        host.clear_round_effects();
-        host.progress.lock().clear_pending();
         let failure = if host.clash.get()?.break_connection.on_mode_change {
             crate::client::reconciler::apply::CheckedConnectionEffect {
                 change: crate::client::reconciler::committed::SelectionChange::Mode,
@@ -52,8 +51,6 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
         let _ = reply.send(failure);
         return Ok(false);
     }
-    host.clear_round_effects();
-    host.progress.lock().clear_pending();
     // Retain selection only for the exact checked apply or ref's prepared
     // selection reuse paths. Never carry stale evidence across a new round.
     let prepared_selection_candidate = matches!(

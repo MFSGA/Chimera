@@ -1027,3 +1027,7 @@ Use the lifecycle's original SessionPortResolver and candidate context throughou
 ### Core facade recovery and Service commands (L2, same ref)
 
 Read router projections directly and consume settled actions on the shared actor_v2::facade::CoreFacade. Remove status, recovery capability, settlement, recovery and host-selection delegates. One move_execution_host operation retains the desktop registry and invalidates or restores local bindings on a failed handoff. Startup adoption cannot start a daemon. This retains the desktop transition lease for OS commands until the shared actor owns the outstanding helper drain. Standalone manager fixtures have no router. No system Service was changed. Nine isolated Service tests and all-feature desktop test compilation passed. Revert shared and desktop host changes together.
+
+### Runtime round state (L2, same ref)
+
+As in ref client/reconciler/apply and workflow, the selected configuration and interruption belong to one operation. RuntimeProgress now owns WorkerTerminal, reset with the pending attempt and consumed once. Keep one short progress lock because desktop dispatch still borrows the lifecycle across async commands. Do not hold it through Core I/O. Only the mailbox executes the effect after validating that the source is still current. Two state/worker tests and six desktop fixture tests passed. Revert progress, executor and fixture changes together. No change to external contracts or user data.

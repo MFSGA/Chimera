@@ -59,17 +59,15 @@ pub async fn apply_checked_runtime(
     .await;
     match result {
         Ok((selection, interruption, context, replaced)) => {
-            lifecycle.progress.lock().set_selection(selection);
-            // The worker cannot know about source notices that reached
-            // the Actor after its final read. Defer the one-shot mode
-            // effect to Completed; only that mailbox can settle it.
-            if let Some(change) = interruption {
-                lifecycle.stage_connection_effect(CheckedConnectionEffect {
+            // Only Completed can settle a source-fenced interruption.
+            lifecycle.progress.lock().record_apply(
+                selection,
+                interruption.map(|change| CheckedConnectionEffect {
                     change,
                     replaced,
                     context,
-                });
-            }
+                }),
+            );
             Ok(())
         }
         Err(error) => {
@@ -247,14 +245,11 @@ pub async fn reconcile_prepared_selected_with_policy(
             return Err(anyhow::Error::new(CommittedTargetAdvanced)
                 .context("committed selection or policy advanced after prepared Core apply"));
         }
-        lifecycle.progress.lock().set_selection(Some(candidate.selection));
-        if let Some(change) = candidate.interruption {
-            lifecycle.stage_connection_effect(CheckedConnectionEffect {
-                change,
-                replaced: applied.replaced,
-                context,
-            });
-        }
+        lifecycle.progress.lock().record_apply(Some(candidate.selection), candidate.interruption.map(|change| CheckedConnectionEffect {
+            change,
+            replaced: applied.replaced,
+            context,
+        }));
         Ok(())
     }
     .await;

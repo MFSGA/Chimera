@@ -220,17 +220,6 @@ impl CoreLifecycleWorkflow {
         self.shared.checked_gate.get().map(|gate| gate.as_ref())
     }
 
-    pub(in crate::client) fn stage_prepared_outcome(
-        &self,
-        outcome: Option<crate::client::reconciler::mutation::ApplyOutcome>,
-    ) {
-        self.shared.stage_prepared_outcome(outcome)
-    }
-
-    pub(in crate::client) fn stage_connection_effect(&self, effect: CheckedConnectionEffect) {
-        self.shared.stage_connection_effect(effect)
-    }
-
     pub(in crate::client) fn canonical_convergence_session(&self) -> bool {
         self.shared.canonical_convergence_session()
     }

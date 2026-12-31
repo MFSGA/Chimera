@@ -31,6 +31,7 @@ struct PendingAttempt {
 
 #[derive(Default)]
 pub struct RuntimeProgress {
+    pub(in crate::client) terminal: super::worker::WorkerTerminal,
     attempt: AttemptPolicy,
     applied_selection: Option<Selection>,
     pending: Option<PendingAttempt>,
@@ -59,6 +60,16 @@ impl RuntimeProgress {
         self.applied_selection = selection;
     }
 
+    /// Keep the selection and its one-shot effect in the same worker round.
+    pub(super) fn record_apply(
+        &mut self,
+        selection: Option<Selection>,
+        effect: Option<super::apply::CheckedConnectionEffect>,
+    ) {
+        self.applied_selection = selection;
+        self.terminal.connection_effect = effect;
+    }
+
     pub fn invalidate_selection(&mut self) {
         self.applied_selection = None;
     }
@@ -81,6 +92,7 @@ impl RuntimeProgress {
     /// A different lifecycle command must never inherit a worker's proposal.
     /// Called once at the beginning of CoreLifecycleWorkflow::execute.
     pub fn clear_pending(&mut self) {
+        self.terminal = Default::default();
         self.pending = None;
     }
 
@@ -450,7 +462,9 @@ mod tests {
         assert!(matches!(final_attempt.outcome, AttemptOutcome::Applied));
 
         progress.stage("obsolete".into(), ExecutionHost::Local);
+        progress.terminal.prepared = Some(unknown);
         progress.clear_pending();
+        assert!(progress.terminal.prepared.is_none());
         progress.settle(
             &Err(anyhow::anyhow!("unrelated command failed")),
             false,

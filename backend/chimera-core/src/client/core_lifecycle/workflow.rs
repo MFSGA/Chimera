@@ -8,8 +8,7 @@ use super::ports::{
 use crate::{
     actor_v2::service_status::ServiceHostStatus,
     client::reconciler::{
-        apply::CheckedConnectionEffect, service_evidence::ServiceEvidence, state::RuntimeProgress,
-        worker::WorkerTerminal,
+        service_evidence::ServiceEvidence, state::RuntimeProgress, worker::WorkerTerminal,
     },
 };
 use chimera_config::application::ChimeraAppConfig;
@@ -33,9 +32,6 @@ pub struct CoreLifecycleWorkflow {
     /// runtime-progress owner. Only the current Core worker may record them,
     /// and the Actor retains final Conclusion/source-version authority.
     pub progress: parking_lot::Mutex<RuntimeProgress>,
-    /// Worker-local evidence, taken together before transferring the terminal
-    /// back to the sole Actor. No separate result/effect read at completion.
-    terminal: parking_lot::Mutex<WorkerTerminal>,
     /// The exact read-only source authority already used by Checked Apply.
     /// Ordinary startup/reconcile may adopt selection only when an active
     /// Core receipt and this authority agree on the full committed target.
@@ -161,7 +157,7 @@ impl CoreLifecycleWorkflow {
         let core = &self.core;
         let baseline = self.ports.as_ref().and_then(|ports| {
             let store = ports.runtime();
-            Some((store.clone(), store.last_confirmed_runtime_receipt()?))
+            Some((store, store.last_confirmed_runtime_receipt()?))
         });
         let result = core.reconcile_prepared_submission(prepared, spec).await;
         // The new instance may already own the same port numbers. Neither a
@@ -290,7 +286,6 @@ impl CoreLifecycleWorkflow {
             content_reader: None,
             checked_gate: std::sync::OnceLock::new(),
             progress: parking_lot::Mutex::new(RuntimeProgress::default()),
-            terminal: parking_lot::Mutex::new(WorkerTerminal::default()),
             source_authority: None,
             router: core.core_router(),
             shared_core: core.shared_core(),
@@ -370,12 +365,14 @@ impl CoreLifecycleWorkflow {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn take_checked_connection_effect(&self) -> Option<CheckedConnectionEffect> {
-        self.terminal.lock().connection_effect.take()
+    pub fn take_checked_connection_effect(
+        &self,
+    ) -> Option<crate::client::reconciler::apply::CheckedConnectionEffect> {
+        self.progress.lock().terminal.connection_effect.take()
     }
 
     pub fn take_terminal(&self) -> WorkerTerminal {
-        std::mem::take(&mut *self.terminal.lock())
+        std::mem::take(&mut self.progress.lock().terminal)
     }
 
     pub(in crate::client) fn mark_owner_unproven(&self) {
@@ -421,11 +418,7 @@ impl CoreLifecycleWorkflow {
         &self,
         outcome: Option<crate::client::reconciler::mutation::ApplyOutcome>,
     ) {
-        self.terminal.lock().prepared = outcome;
-    }
-
-    pub fn stage_connection_effect(&self, effect: CheckedConnectionEffect) {
-        self.terminal.lock().connection_effect = Some(effect);
+        self.progress.lock().terminal.prepared = outcome;
     }
 
     pub fn canonical_convergence_session(&self) -> bool {
@@ -611,10 +604,6 @@ impl CoreLifecycleWorkflow {
             ports.invalidate();
         }
         stopped
-    }
-
-    pub fn clear_round_effects(&self) {
-        self.take_terminal();
     }
 
     pub async fn validate_profile_runtime(
