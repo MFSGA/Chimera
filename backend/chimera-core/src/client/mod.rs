@@ -203,7 +203,12 @@ pub struct ClientParts {
     pub configuration_mutations: Option<Arc<dyn configuration_mutations::ConfigurationMutations>>,
     pub window: Option<Arc<dyn hotkey::ports::WindowControl>>,
     pub effects: Option<effects::actor::EffectsClient>,
+    #[cfg(any(test, feature = "test-support"))]
     pub reconciler: Option<Arc<reconciler::facade::Handle>>,
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub reconciler: Arc<reconciler::facade::Handle>,
+    #[cfg(not(any(test, feature = "test-support")))]
+    runtime_host: Arc<crate::actor_v2::local_runtime::LocalRuntimeHost>,
     pub script_storage: Option<Arc<crate::script_storage::ScriptStorage>>,
     pub runtime_build: Option<Arc<runtime_build::RuntimeBuildService>>,
     pub profile_fs: Arc<dyn crate::state::profiles::ports::ProfileFsPort>,
@@ -255,7 +260,10 @@ impl WeakChimeraClient {
 
 type ProductProgress = dyn Fn(usize) -> Option<chimera_updater::UpdaterSummary> + Send + Sync;
 struct ChimeraClientInner {
+    #[cfg(any(test, feature = "test-support"))]
     ports: Option<Arc<SessionPortResolver>>,
+    #[cfg(not(any(test, feature = "test-support")))]
+    ports: Arc<SessionPortResolver>,
     network_automation: std::sync::OnceLock<network_automation::NetworkAutomationClient>,
     product_progress: std::sync::OnceLock<Arc<ProductProgress>>,
     variant_write: tokio::sync::Mutex<()>,
@@ -276,7 +284,10 @@ struct ChimeraClientInner {
     core_api: CoreClientV2,
     #[cfg(any(test, feature = "test-support"))]
     core_api: FixtureCoreApi,
+    #[cfg(any(test, feature = "test-support"))]
     runtime_host: Option<Arc<crate::actor_v2::local_runtime::LocalRuntimeHost>>,
+    #[cfg(not(any(test, feature = "test-support")))]
+    runtime_host: Arc<crate::actor_v2::local_runtime::LocalRuntimeHost>,
     reconciler: reconciler::RuntimeReconcilerClient,
     script_storage: Option<Arc<crate::script_storage::ScriptStorage>>,
     runtime_build: Option<Arc<runtime_build::RuntimeBuildService>>,
@@ -407,6 +418,10 @@ impl ChimeraClient {
             geo_index,
             node_entry_resolver,
         } = args;
+        #[cfg(not(any(test, feature = "test-support")))]
+        let runtime_host = core
+            .runtime_host()
+            .ok_or_else(|| anyhow::anyhow!("Core runtime owner is required for desktop startup"))?;
         let mutations = MutationCoordinators::pending();
         runtime_paths
             .cleanup_stale_candidates(std::time::Duration::from_secs(24 * 60 * 60))
@@ -623,7 +638,12 @@ impl ChimeraClient {
                 effects: Some(observers.effects),
                 #[cfg(any(target_os = "android", target_os = "ios"))]
                 effects: None,
+                #[cfg(any(test, feature = "test-support"))]
                 reconciler: Some(reconciler),
+                #[cfg(not(any(test, feature = "test-support")))]
+                reconciler,
+                #[cfg(not(any(test, feature = "test-support")))]
+                runtime_host,
                 script_storage,
                 runtime_build: Some(runtime_build),
                 profile_fs: file_ports.fs,
@@ -786,10 +806,15 @@ impl ChimeraClient {
         sync: crate::sync::client::SyncClient,
         sync_status: Arc<sync::SyncStatusHub>,
     ) -> Self {
-        let runtime_host = parts.core.runtime_host();
-        let session = runtime_host.as_ref().map(|host| host.preparation_session());
         #[cfg(any(test, feature = "test-support"))]
-        let session = session.or_else(|| parts.core.runtime_preparation_session());
+        let runtime_host = parts.core.runtime_host();
+        #[cfg(not(any(test, feature = "test-support")))]
+        let runtime_host = parts.runtime_host;
+        #[cfg(any(test, feature = "test-support"))]
+        let session = runtime_host
+            .as_ref()
+            .map(|host| host.preparation_session())
+            .or_else(|| parts.core.runtime_preparation_session());
         Self {
             inner: Arc::new(ChimeraClientInner {
                 network_automation: Default::default(),
@@ -802,10 +827,15 @@ impl ChimeraClient {
                 configuration_mutations: parts.configuration_mutations,
                 window: parts.window,
                 effects: parts.effects,
+                #[cfg(any(test, feature = "test-support"))]
                 ports: session.map(|session| session.ports),
+                #[cfg(not(any(test, feature = "test-support")))]
+                ports: runtime_host.preparation_session().ports,
                 reconciler: reconciler::RuntimeReconcilerClient::new(
                     #[cfg(not(any(test, feature = "test-support")))]
-                    Some(parts.core_api.observer()),
+                    parts.core_api.observer(),
+                    #[cfg(not(any(test, feature = "test-support")))]
+                    runtime_host.preparation_session().snapshot_store(),
                     #[cfg(any(test, feature = "test-support"))]
                     parts.core_api.as_ref().map(CoreClientV2::observer),
                     parts.service,
@@ -885,7 +915,10 @@ impl ChimeraClient {
     }
 
     pub fn reconciler(&self) -> Option<&Arc<reconciler::facade::Handle>> {
-        self.inner.reconciler.lifecycle()
+        #[cfg(any(test, feature = "test-support"))]
+        return self.inner.reconciler.lifecycle();
+        #[cfg(not(any(test, feature = "test-support")))]
+        Some(self.inner.reconciler.lifecycle())
     }
 
     /// Saves geometry for a window kind and waits for the commit.
@@ -1076,24 +1109,36 @@ impl ChimeraClient {
     pub(in crate::client) async fn active_runtime_receipt(
         &self,
     ) -> anyhow::Result<Option<Arc<crate::client::runtime::RuntimeApplyReceipt>>> {
-        if let (Some(runtime), Some(router)) = (&self.inner.runtime_host, self.core_api()) {
-            return runtime.active_runtime_receipt(router).await;
-        }
         #[cfg(any(test, feature = "test-support"))]
-        return self.core().active_runtime_receipt().await;
+        {
+            if let (Some(runtime), Some(router)) = (&self.inner.runtime_host, self.core_api()) {
+                return runtime.active_runtime_receipt(router).await;
+            }
+
+            return self.core().active_runtime_receipt().await;
+        }
         #[cfg(not(any(test, feature = "test-support")))]
-        Ok(None)
+        self.inner
+            .runtime_host
+            .active_runtime_receipt(&self.inner.core_api)
+            .await
     }
     pub(in crate::client) async fn observe_runtime_baseline(
         &self,
     ) -> anyhow::Result<crate::client::reconciler::workflow_mutation::KnownRuntimeState> {
-        if let (Some(runtime), Some(router)) = (&self.inner.runtime_host, self.core_api()) {
-            return runtime.observe_runtime_baseline(router).await;
-        }
         #[cfg(any(test, feature = "test-support"))]
-        return self.core().observe_runtime_baseline().await;
+        {
+            if let (Some(runtime), Some(router)) = (&self.inner.runtime_host, self.core_api()) {
+                return runtime.observe_runtime_baseline(router).await;
+            }
+
+            return self.core().observe_runtime_baseline().await;
+        }
         #[cfg(not(any(test, feature = "test-support")))]
-        anyhow::bail!("runtime baseline requires a connected Core owner")
+        self.inner
+            .runtime_host
+            .observe_runtime_baseline(&self.inner.core_api)
+            .await
     }
     pub fn core_api(&self) -> Option<&CoreClientV2> {
         #[cfg(any(test, feature = "test-support"))]
@@ -1178,7 +1223,10 @@ impl ChimeraClient {
     /// Snapshot of the existing configuration owners for local RPC recovery.
     pub fn configuration_status_snapshot(&self) -> Result<configuration::ConfigurationStatus> {
         let evictions = self.candidate_evictions();
+        #[cfg(any(test, feature = "test-support"))]
         let status = self.inner.reconciler.reconciler_status()?;
+        #[cfg(not(any(test, feature = "test-support")))]
+        let status = self.inner.reconciler.reconciler_status();
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let effects = self
             .inner
@@ -1384,13 +1432,19 @@ impl ChimeraClient {
     /// The legacy CoreLifecyclePort remains a Chimera runtime-config adapter,
     /// not the owner of Core routing state.
     pub fn routed_core_status(&self) -> Option<CoreStatusProjection> {
-        self.inner.reconciler.core_status()
+        #[cfg(any(test, feature = "test-support"))]
+        return self.inner.reconciler.core_status();
+        #[cfg(not(any(test, feature = "test-support")))]
+        Some(self.inner.reconciler.core_status())
     }
 
     pub fn subscribe_core_events(
         &self,
     ) -> Option<tokio::sync::broadcast::Receiver<CoreStatusProjection>> {
-        self.inner.reconciler.core_events()
+        #[cfg(any(test, feature = "test-support"))]
+        return self.inner.reconciler.core_events();
+        #[cfg(not(any(test, feature = "test-support")))]
+        Some(self.inner.reconciler.core_events())
     }
 
     pub fn service_status(&self) -> ServiceHostStatus {
@@ -1599,10 +1653,14 @@ impl ChimeraClient {
     }
 
     pub fn session_ports(&self) -> Option<chimera_config::runtime::executor::ResolvedPortBindings> {
-        self.inner.ports.as_ref()?.confirmed()
+        #[cfg(any(test, feature = "test-support"))]
+        return self.inner.ports.as_ref()?.confirmed();
+        #[cfg(not(any(test, feature = "test-support")))]
+        self.inner.ports.confirmed()
     }
 
     pub fn clash_info(&self) -> ClashInfo {
+        #[cfg(any(test, feature = "test-support"))]
         if self.inner.ports.is_none() {
             return self.core().effective_clash_info();
         }

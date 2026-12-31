@@ -114,6 +114,7 @@ pub enum Output {
     Interruption(Option<chimera_contracts::runtime::Degradation>),
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn refuse(command: Command, error: &anyhow::Error) {
     if let Command::ReplaceCoreBinary(artifact) = command {
         worker::finish_binary_progress(artifact.progress.as_ref(), Some(&error.to_string()));
@@ -123,12 +124,77 @@ fn refuse(command: Command, error: &anyhow::Error) {
 /// The actor's own watch is the only source for shared service reads.
 /// Existing lifecycle commands still cross the desktop transition port.
 pub struct RuntimeReconcilerClient(Arc<ClientInner>);
+#[cfg(not(any(test, feature = "test-support")))]
+use {super::runtime, mailbox::CoreLifecycleStatus, tokio::sync::broadcast};
+#[cfg(not(any(test, feature = "test-support")))]
+struct ClientInner {
+    handoff: Arc<tokio::sync::RwLock<()>>,
+    core: CoreObserver,
+    runtime: runtime::RuntimeSnapshotStore,
+    status: watch::Receiver<CoreLifecycleStatus>,
+    reconciler: watch::Receiver<ReconcilerStatus>,
+    service_status: watch::Receiver<ServiceHostStatus>,
+    lifecycle: Arc<facade::Handle>,
+    _service: ServiceClient,
+}
+#[cfg(not(any(test, feature = "test-support")))]
+impl RuntimeReconcilerClient {
+    pub(super) fn new(
+        core: CoreObserver,
+        runtime: runtime::RuntimeSnapshotStore,
+        service: ServiceClient,
+        lifecycle: Arc<facade::Handle>,
+    ) -> Self {
+        Self(Arc::new(ClientInner {
+            handoff: lifecycle.handoff(),
+            core,
+            runtime,
+            status: lifecycle.status.clone(),
+            reconciler: lifecycle.reconciler.clone(),
+            service_status: service.subscribe(),
+            lifecycle,
+            _service: service,
+        }))
+    }
+    pub(super) fn lifecycle(&self) -> &Arc<facade::Handle> {
+        &self.0.lifecycle
+    }
+    pub fn status(&self) -> CoreLifecycleStatus {
+        self.0.status.borrow().clone()
+    }
+    pub fn reconciler_status(&self) -> ReconcilerStatus {
+        self.0.reconciler.borrow().clone()
+    }
+    pub(crate) fn subscribe_reconciler(&self) -> watch::Receiver<ReconcilerStatus> {
+        self.0.reconciler.clone()
+    }
+    pub(super) fn snapshot_store(&self) -> &runtime::RuntimeSnapshotStore {
+        &self.0.runtime
+    }
+    pub fn runtime(&self) -> runtime::RuntimeLifecycleState {
+        self.0.runtime.read()
+    }
+    pub fn core_status(&self) -> CoreStatusProjection {
+        self.0.core.status()
+    }
+    pub fn core_events(&self) -> broadcast::Receiver<CoreStatusProjection> {
+        self.0.core.subscribe_events()
+    }
+    pub fn service_status(&self) -> ServiceHostStatus {
+        self.0.service_status.borrow().clone()
+    }
+    pub fn service_events(&self) -> watch::Receiver<ServiceHostStatus> {
+        self.0.service_status.clone()
+    }
+}
+#[cfg(any(test, feature = "test-support"))]
 struct ClientInner {
     handoff: Arc<tokio::sync::RwLock<()>>,
     core: Option<CoreObserver>,
     service: ServiceClient,
     lifecycle: Option<Arc<facade::Handle>>,
 }
+#[cfg(any(test, feature = "test-support"))]
 impl RuntimeReconcilerClient {
     pub(super) fn new(
         core: Option<CoreObserver>,
@@ -165,55 +231,6 @@ impl RuntimeReconcilerClient {
         Arc::get_mut(&mut self.0).expect("one fixture owner").core = core;
     }
 
-    pub fn core_status(&self) -> Option<CoreStatusProjection> {
-        self.0.core.as_ref().map(CoreObserver::status)
-    }
-    pub fn core_events(&self) -> Option<tokio::sync::broadcast::Receiver<CoreStatusProjection>> {
-        self.0.core.as_ref().map(CoreObserver::subscribe_events)
-    }
-    pub fn service_status(&self) -> ServiceHostStatus {
-        self.0.service.status()
-    }
-    pub fn service_events(&self) -> watch::Receiver<ServiceHostStatus> {
-        self.0.service.subscribe()
-    }
-    fn commands(&self) -> anyhow::Result<&facade::Handle> {
-        self.0
-            .lifecycle
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("runtime reconciler is not connected"))
-    }
-    #[cfg(feature = "test-support")]
-    pub fn observe_service_status(&self, info: chimera_ipc::types::StatusInfo<'static>) {
-        if let Some(owner) = self.lifecycle() {
-            owner.observe_service_status(info);
-        }
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn observe_service_probe_failure(&self) {
-        if let Some(owner) = self.lifecycle() {
-            owner.observe_service_probe_failure();
-        }
-    }
-
-    pub async fn request_service_endpoint_down_if(
-        &self,
-        still_current: impl Fn() -> bool + Send + 'static,
-    ) {
-        if let Some(owner) = self.lifecycle() {
-            owner
-                .request_service_endpoint_down_if(Box::new(still_current))
-                .await;
-        }
-    }
-
-    pub fn request_runtime_rebuild(&self) {
-        if let Some(owner) = self.lifecycle() {
-            owner.request_runtime_rebuild();
-        }
-    }
-
     pub fn status(&self) -> anyhow::Result<mailbox::CoreLifecycleStatus> {
         Ok(self.commands()?.status())
     }
@@ -242,13 +259,81 @@ impl RuntimeReconcilerClient {
         Ok(self.commands()?.reconciler_status())
     }
 
+    pub fn core_status(&self) -> Option<CoreStatusProjection> {
+        self.0.core.as_ref().map(CoreObserver::status)
+    }
+    pub fn core_events(&self) -> Option<tokio::sync::broadcast::Receiver<CoreStatusProjection>> {
+        self.0.core.as_ref().map(CoreObserver::subscribe_events)
+    }
+    pub fn service_status(&self) -> ServiceHostStatus {
+        self.0.service.status()
+    }
+    pub fn service_events(&self) -> watch::Receiver<ServiceHostStatus> {
+        self.0.service.subscribe()
+    }
+}
+impl RuntimeReconcilerClient {
+    #[cfg(any(test, feature = "test-support"))]
+    fn commands(&self) -> anyhow::Result<&facade::Handle> {
+        self.0
+            .lifecycle
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("runtime reconciler is not connected"))
+    }
+    #[cfg(feature = "test-support")]
+    pub fn observe_service_status(&self, info: chimera_ipc::types::StatusInfo<'static>) {
+        if let Some(owner) = self.lifecycle() {
+            owner.observe_service_status(info);
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn observe_service_probe_failure(&self) {
+        if let Some(owner) = self.lifecycle() {
+            owner.observe_service_probe_failure();
+        }
+    }
+
+    pub async fn request_service_endpoint_down_if(
+        &self,
+        still_current: impl Fn() -> bool + Send + 'static,
+    ) {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let owner = &self.0.lifecycle;
+        #[cfg(any(test, feature = "test-support"))]
+        let Some(owner) = self.lifecycle() else {
+            return;
+        };
+
+        owner
+            .request_service_endpoint_down_if(Box::new(still_current))
+            .await;
+    }
+
+    pub fn request_runtime_rebuild(&self) {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let owner = &self.0.lifecycle;
+        #[cfg(any(test, feature = "test-support"))]
+        let Some(owner) = self.lifecycle() else {
+            return;
+        };
+
+        owner.request_runtime_rebuild();
+    }
+
+    pub fn reconciler_events(&self) -> Option<watch::Receiver<ReconcilerStatus>> {
+        #[cfg(any(test, feature = "test-support"))]
+        return self.subscribe_reconciler();
+        #[cfg(not(any(test, feature = "test-support")))]
+        Some(self.subscribe_reconciler())
+    }
     pub(super) async fn settled(
         &self,
         domain: committed::SourceDomain,
         version: u64,
     ) -> Option<ReconcilerStatus> {
         // A source-only acknowledgement cannot confirm a runtime application.
-        status::runtime_settled(self.subscribe_reconciler()?, domain, version).await
+        status::runtime_settled(self.reconciler_events()?, domain, version).await
     }
 
     pub async fn startup_reconcile(&self) -> startup_policy::StartupReport {
@@ -268,7 +353,7 @@ impl RuntimeReconcilerClient {
     }
 
     pub(super) async fn script_storage_settled(&self, revision: u64) -> Option<ReconcilerStatus> {
-        Some(status::script_storage_settled(self.subscribe_reconciler()?, revision).await)
+        Some(status::script_storage_settled(self.reconciler_events()?, revision).await)
     }
 
     pub fn source_committed(
@@ -277,16 +362,24 @@ impl RuntimeReconcilerClient {
         version: u64,
         reconcile_requested: bool,
     ) {
-        if let Some(owner) = self.0.lifecycle.as_ref() {
-            owner.source_committed(domain, version, reconcile_requested)
-        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        let owner = &self.0.lifecycle;
+        #[cfg(any(test, feature = "test-support"))]
+        let Some(owner) = self.lifecycle() else {
+            return;
+        };
+
+        owner.source_committed(domain, version, reconcile_requested)
     }
 
     pub(super) async fn patch_application_config(
         &self,
         patch: chimera_config::application::ChimeraAppConfigPatch,
     ) -> anyhow::Result<super::core_lifecycle::command::ApplicationPatchResult> {
-        self.commands()?.patch_application_config(patch).await
+        #[cfg(any(test, feature = "test-support"))]
+        return self.commands()?.patch_application_config(patch).await;
+        #[cfg(not(any(test, feature = "test-support")))]
+        self.0.lifecycle.patch_application_config(patch).await
     }
 
     pub async fn reconcile_core(&self) -> anyhow::Result<()> {
@@ -324,8 +417,12 @@ impl RuntimeReconcilerClient {
     /// A disconnected projection can still carry the last instance's kind.
     /// Resolve only from the same live observation used for binary replacement.
     pub fn applied_core_kind(&self) -> Option<chimera_core_manager::CoreKind> {
-        super::runtime_recovery::ObservedRuntime::from_status(&self.core_status()?)
-            .confirmed_applied_kind(|| self.snapshot_store()?.last_confirmed_runtime_receipt())
+        #[cfg(any(test, feature = "test-support"))]
+        return super::runtime_recovery::ObservedRuntime::from_status(&self.core_status()?)
+            .confirmed_applied_kind(|| self.snapshot_store()?.last_confirmed_runtime_receipt());
+        #[cfg(not(any(test, feature = "test-support")))]
+        super::runtime_recovery::ObservedRuntime::from_status(&self.core_status())
+            .confirmed_applied_kind(|| self.snapshot_store().last_confirmed_runtime_receipt())
     }
 
     pub async fn install_service(&self) -> anyhow::Result<()> {
@@ -358,6 +455,9 @@ impl RuntimeReconcilerClient {
     }
 
     async fn call_as(&self, id: OperationId, command: Command) -> anyhow::Result<Output> {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let owner = &self.0.lifecycle;
+        #[cfg(any(test, feature = "test-support"))]
         let owner = match self.commands() {
             Ok(owner) => owner,
             Err(error) => {

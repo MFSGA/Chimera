@@ -790,7 +790,10 @@ impl super::ChimeraClient {
             // An unbound legacy port cannot authenticate a routed effective view.
             return (snapshot.without_effective_config(), Some(revision));
         };
+        #[cfg(any(test, feature = "test-support"))]
         let store = self.inner.reconciler.snapshot_store();
+        #[cfg(not(any(test, feature = "test-support")))]
+        let store = Some(self.inner.reconciler.snapshot_store());
         let bound = match &store {
             Some(store) => {
                 let Some(pending) = store.bound_snapshot(&receipt).filter(|pending| {
@@ -871,24 +874,27 @@ impl super::ChimeraClient {
     /// Ref's applied view is the active, successfully inspected build,
     /// not the historical receipt retained only for recovery.
     pub async fn inspect_applied_runtime(&self) -> Option<RuntimeInspection> {
-        if let Some(store) = self.inner.reconciler.snapshot_store() {
-            // Observe first so a same-instance reconnection can refresh the
-            // binding before an effective inspection is attempted.
-            let receipt = self.active_runtime_receipt().await.ok().flatten()?;
+        #[cfg(not(any(test, feature = "test-support")))]
+        let store = self.inner.reconciler.snapshot_store();
+        #[cfg(any(test, feature = "test-support"))]
+        let Some(store) = self.inner.reconciler.snapshot_store() else {
+            // Injected legacy ports do not own the shared snapshot store.
+            let receipt = self.core().last_confirmed_runtime_receipt()?;
             let snapshot = receipt.artifact.as_ref()?;
-            let (view, binding) = self.recover_effective_snapshot(snapshot).await;
-            let binding = binding?;
-            let current = self.active_runtime_receipt().await.ok().flatten()?;
-            let published = store.effective_inspection(&current)?;
-            if view.effective.is_none() || published.inspection_id != view.inspection_id {
-                return None;
-            }
-            return Some(published.inspection_summary(Some(binding)));
-        }
-        // Injected legacy ports do not own the shared snapshot store.
-        let receipt = self.core().last_confirmed_runtime_receipt()?;
+            return Some(self.inspect_snapshot(snapshot).await);
+        };
+        // Observe first so a same-instance reconnection can refresh the
+        // binding before an effective inspection is attempted.
+        let receipt = self.active_runtime_receipt().await.ok().flatten()?;
         let snapshot = receipt.artifact.as_ref()?;
-        Some(self.inspect_snapshot(snapshot).await)
+        let (view, binding) = self.recover_effective_snapshot(snapshot).await;
+        let binding = binding?;
+        let current = self.active_runtime_receipt().await.ok().flatten()?;
+        let published = store.effective_inspection(&current)?;
+        if view.effective.is_none() || published.inspection_id != view.inspection_id {
+            return None;
+        }
+        Some(published.inspection_summary(Some(binding)))
     }
 
     pub async fn inspect_runtime_node(
@@ -896,51 +902,54 @@ impl super::ChimeraClient {
         snapshot_id: &str,
         node_id: u32,
     ) -> anyhow::Result<RuntimeInspectionContent> {
-        if let Some(store) = self.inner.reconciler.snapshot_store() {
-            // Raw promoted nodes need no Core request. Effective nodes are
-            // selected from the published view, never rebuilt from a reply.
-            let snapshot = match store.inspection_snapshot(snapshot_id, None) {
-                Some(snapshot) => Some(snapshot),
-                None => {
-                    let active = self.active_runtime_receipt().await.ok().flatten();
-                    store.inspection_snapshot(snapshot_id, active.as_ref())
-                }
-            }
-            .ok_or(chimera_contracts::runtime_error::RuntimeError::RuntimeSnapshotChanged)?;
-            let snapshot_id = snapshot_id.to_owned();
-            return tokio::task::spawn_blocking(move || {
-                snapshot.inspection_content(&snapshot_id, node_id)
-            })
-            .await?;
-        }
-        let snapshots = [
-            self.core().promoted_runtime_snapshot(),
-            self.core()
-                .last_confirmed_runtime_receipt()
-                .and_then(|receipt| receipt.artifact.clone()),
-        ];
-        for snapshot in snapshots.into_iter().flatten() {
-            if snapshot.inspection_id == snapshot_id {
-                let snapshot_id = snapshot_id.to_owned();
-                return tokio::task::spawn_blocking(move || {
-                    snapshot.inspection_content(&snapshot_id, node_id)
-                })
-                .await?;
-            }
-            // Only an actively verified effective view can satisfy a derived
-            // inspection id; stale or replaced reports are rejected.
-            if snapshot_id.starts_with(&format!("{}:effective:", snapshot.inspection_id)) {
-                let (view, _) = self.recover_effective_snapshot(&snapshot).await;
-                if view.inspection_id == snapshot_id {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let store = self.inner.reconciler.snapshot_store();
+        #[cfg(any(test, feature = "test-support"))]
+        let Some(store) = self.inner.reconciler.snapshot_store() else {
+            let snapshots = [
+                self.core().promoted_runtime_snapshot(),
+                self.core()
+                    .last_confirmed_runtime_receipt()
+                    .and_then(|receipt| receipt.artifact.clone()),
+            ];
+            for snapshot in snapshots.into_iter().flatten() {
+                if snapshot.inspection_id == snapshot_id {
                     let snapshot_id = snapshot_id.to_owned();
                     return tokio::task::spawn_blocking(move || {
-                        view.inspection_content(&snapshot_id, node_id)
+                        snapshot.inspection_content(&snapshot_id, node_id)
                     })
                     .await?;
                 }
+                // Only an actively verified effective view can satisfy a derived
+                // inspection id; stale or replaced reports are rejected.
+                if snapshot_id.starts_with(&format!("{}:effective:", snapshot.inspection_id)) {
+                    let (view, _) = self.recover_effective_snapshot(&snapshot).await;
+                    if view.inspection_id == snapshot_id {
+                        let snapshot_id = snapshot_id.to_owned();
+                        return tokio::task::spawn_blocking(move || {
+                            view.inspection_content(&snapshot_id, node_id)
+                        })
+                        .await?;
+                    }
+                }
+            }
+            return Err(
+                chimera_contracts::runtime_error::RuntimeError::RuntimeSnapshotChanged.into(),
+            );
+        };
+        // Raw promoted nodes need no Core request. Effective nodes are
+        // selected from the published view, never rebuilt from a reply.
+        let snapshot = match store.inspection_snapshot(snapshot_id, None) {
+            Some(snapshot) => Some(snapshot),
+            None => {
+                let active = self.active_runtime_receipt().await.ok().flatten();
+                store.inspection_snapshot(snapshot_id, active.as_ref())
             }
         }
-        Err(chimera_contracts::runtime_error::RuntimeError::RuntimeSnapshotChanged.into())
+        .ok_or(chimera_contracts::runtime_error::RuntimeError::RuntimeSnapshotChanged)?;
+        let snapshot_id = snapshot_id.to_owned();
+        tokio::task::spawn_blocking(move || snapshot.inspection_content(&snapshot_id, node_id))
+            .await?
     }
 }
 
@@ -1341,10 +1350,11 @@ mod reader_tests {
 
 impl super::ChimeraClient {
     pub async fn promoted_runtime(&self) -> Option<Arc<RuntimeSnapshot>> {
-        if self.inner.reconciler.snapshot_store().is_some() {
-            return self.inner.reconciler.runtime().promoted;
+        #[cfg(any(test, feature = "test-support"))]
+        if self.inner.reconciler.snapshot_store().is_none() {
+            return self.core().promoted_runtime_snapshot();
         }
-        self.core().promoted_runtime_snapshot()
+        self.inner.reconciler.runtime().promoted
     }
 
     pub async fn runtime_config(&self) -> anyhow::Result<Option<serde_json::Value>> {

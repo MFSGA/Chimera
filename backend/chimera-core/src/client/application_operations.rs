@@ -101,6 +101,7 @@ impl ChimeraClient {
         );
         let reconciler = &self.inner.reconciler;
         // An isolated read-only host must fail before committing any source.
+        #[cfg(any(test, feature = "test-support"))]
         anyhow::ensure!(
             reconciler.lifecycle().is_some(),
             "runtime reconciler is not connected"

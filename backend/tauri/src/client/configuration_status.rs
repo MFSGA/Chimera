@@ -64,12 +64,7 @@ impl ChimeraClient {
 
     pub(crate) fn start_configuration_status_observer(&self) -> bool {
         // Configuration events belong to RPC. Only refresh the legacy proxy view here.
-        let Some(mut rounds) = self
-            .inner
-            .shared
-            .runtime_reconciler()
-            .subscribe_reconciler()
-        else {
+        let Some(mut rounds) = self.inner.shared.runtime_reconciler().reconciler_events() else {
             return true;
         };
         let shutdown = self.shutdown_child_token();
