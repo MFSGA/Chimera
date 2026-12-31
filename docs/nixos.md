@@ -29,7 +29,7 @@ pnpm install --frozen-lockfile
 pnpm nixos:check
 ```
 
-The Nix shell supplies the pinned `nodejs_24`, Corepack-backed `pnpm`, Deno,
+The Nix shell supplies the pinned `nodejs_24`, Corepack-backed `pnpm`,
 Rust build tools, and pkg-config libraries required by WebKitGTK and GTK3.
 Corepack chooses the pnpm version declared in `package.json` rather than
 requiring a system-wide pnpm installation.

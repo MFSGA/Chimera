@@ -40,7 +40,7 @@ test('files map to the parts that check them', () => {
     ['backend/Cargo.lock', ['backend']],
     ['rust-toolchain.toml', ['backend']],
     ['scripts/src/ci/changed-parts.ts', ['scripts']],
-    ['scripts/src/ci/deno.lock', ['scripts']],
+    ['scripts/src/ci/release-preflight_test.ts', ['scripts']],
     ['scripts/tsconfig.prepare.json', ['scripts']],
     ['manifest/version.json', ['backend', 'frontend', 'scripts']],
     ['frontend/chimera/src/nested/settings.tsx', ['frontend']],

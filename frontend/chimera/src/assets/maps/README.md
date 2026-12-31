@@ -15,9 +15,9 @@ is bundled with Chimera; the app does not request map tiles or geolocation data.
 This copy follows local reference commit
 `fb0039b11a12c0f575fb92c1481f4ebaf66eb1d5`. The reference generator is
 `ref/scripts/src/generate/generate-topology-map.ts`, exposed there as
-`deno task generate:topology-map`. Regenerate in the reference checkout, review
+`node scripts/src/generate/generate-topology-map.ts`. Regenerate in the reference checkout, review
 the source revision and asset diff, then copy the generated JSON here. Chimera
-does not yet carry the generator or its Deno dependencies; migrate that tool
+does not yet carry the generator or its dependencies; migrate that tool
 when the offline map data needs an independent update path.
 
 Region names and usage come from the backend traffic report. Unknown or

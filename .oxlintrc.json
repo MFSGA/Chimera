@@ -29,7 +29,6 @@
     "backend/",
     "backend/**/target",
     "scripts/",
-    "scripts/deno/**",
     ".lintstagedrc.js",
     "commitlint.config.js"
   ],

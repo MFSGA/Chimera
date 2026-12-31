@@ -16,7 +16,7 @@ else
   warn 'Host is not NixOS; Linux dependency checks still apply'
 fi
 
-for tool in node pnpm deno cargo rustc pkg-config file xdotool; do
+for tool in node pnpm cargo rustc pkg-config file xdotool; do
   if command -v "$tool" >/dev/null 2>&1; then
     ok "$tool available"
   else

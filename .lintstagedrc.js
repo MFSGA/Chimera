@@ -5,7 +5,6 @@ const frontendTasks = (typecheckScript) => [
 ];
 
 export default {
-  // Scripts are currently a mixed Node/Deno tree and are excluded from oxlint.
   // Keep commit-time handling deterministic: format staged script files only.
   'scripts/**/*.{js,cjs,mjs,jsx,ts,tsx}': ['prettier --write'],
 

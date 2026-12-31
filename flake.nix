@@ -117,7 +117,6 @@
               nodejs_24
               corepack
               pnpm
-              deno
               git
               rustup
               clang
@@ -144,7 +143,6 @@
               export XDG_DATA_HOME="''${XDG_DATA_HOME:-$HOME/.local/share}"
               export COREPACK_HOME="''${COREPACK_HOME:-$XDG_CACHE_HOME/node/corepack}"
               export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-              export DENO_INSTALL_ROOT="''${DENO_INSTALL_ROOT:-$HOME/.deno}"
 
               ${linuxShellHook}
 
@@ -157,7 +155,7 @@
                 done
               fi
 
-              # Keep proxy configuration opt-in: Nix, Cargo, Deno and Corepack
+              # Keep proxy configuration opt-in: Nix, Cargo and Corepack
               # already honor the standard proxy environment variables.
               if [ -n "''${CHIMERA_HTTP_PROXY:-}" ]; then
                 export http_proxy="$CHIMERA_HTTP_PROXY"
@@ -177,7 +175,7 @@
                 fi
               fi
 
-              echo "Chimera dev shell ($system): Node $(node --version); pnpm via corepack (packageManager pin); Deno $(deno --version | head -n 1)"
+              echo "Chimera dev shell ($system): Node $(node --version); pnpm via corepack (packageManager pin)"
               echo "Rust: rustup follows rust-toolchain.toml; rustfmt and clippy are available through the pinned toolchain."
               echo "Network: inherited proxy variables are respected; set CHIMERA_HTTP_PROXY and CHIMERA_NO_PROXY to override inside this shell."
             '';
