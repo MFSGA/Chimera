@@ -668,3 +668,11 @@ Local evidence (fixtures and unit checks only)
 - pnpm typecheck:interface, pnpm exec tsc -p frontend/chimera/tsconfig.json --noEmit, pnpm lint:frontend-boundaries. Vitest providers-batch and providers-detail browser fixtures (42), activity-reducer and batch-activity (6).
 
 No live policy, TUN, notifications, real desktop interaction, elevated installation or cross-platform E2E verified. Disable configured rules before downgrade and revert these signed batches in reverse order.
+
+### Lifecycle ownership and Service operations (7929d345)
+
+L2. Map ref 14b32ed567f3f9768c01167e67f9758da279625b nyanpasu-core/client/core_lifecycle to chimera-core/client/core_lifecycle. Replace the desktop alias with the actual shared CoreLifecycleWorkflow. Route daemon operations through ServiceOperation. Require local ownership before update and uninstall. Rearm after update, retain the current recovery policy on refusal and use one effective_host for startup and committed rounds. The mailbox still holds the Service transition lease through ready confirmation and uses the caller's timeout. The direct endpoint lacks a router projection so it checks its own run type only when no projection port exists. Keep the existing synchronized recovery budget until the actor owns all mutable workflow state. No new privilege, RPC, persistence or host change.
+
+Independent review identified the fixture's stale order. After correcting it the command below passed 6 desktop and 3 shared library tests in backend. No real daemon or OS mutation was exercised. Revert the lifecycle commit to roll back.
+
+`cargo test --offline --locked -p chimera -p chimera-core --lib -- service_owner_refuses_update service_control_commands_share desktop_service_commands_share start_and_restart_service_confirm ref_recovery_budget service_readiness_does_not_restart binary_replacement_respects_explicit_stop ref_effective_host service_mode_falls_back_on_settled`

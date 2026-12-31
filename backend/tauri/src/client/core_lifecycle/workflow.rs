@@ -12,7 +12,7 @@ pub(in crate::client) type Command = chimera_core::client::core_lifecycle::comma
 pub(in crate::client) use crate::client::reconciler::apply::CheckedConnectionEffect;
 
 #[cfg(not(test))]
-pub(in crate::client) use chimera_core::client::core_lifecycle::state::CoreLifecycleState as CoreLifecycleWorkflow;
+pub(in crate::client) use chimera_core::client::core_lifecycle::CoreLifecycleWorkflow;
 #[cfg(test)]
 pub(in crate::client) use fixture::CoreLifecycleWorkflow;
 #[cfg(test)]

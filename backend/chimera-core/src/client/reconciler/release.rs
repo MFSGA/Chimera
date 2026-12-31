@@ -330,14 +330,14 @@ where
 }
 
 use super::startup_executor::StartupHost;
-use crate::client::core_lifecycle::{state::CoreLifecycleState, status::RunType};
+use crate::client::core_lifecycle::{CoreLifecycleWorkflow, status::RunType};
 
 /// Independent ref release-owed maintenance: only a verified Local
 /// runtime may retire a daemon whose *stopped* Core is still owned by this
 /// instance. Running, foreign, quarantined and unreadable Service owners
 /// are never grounds for stopping the daemon.
 pub async fn service_release_observation(
-    state: &CoreLifecycleState,
+    state: &CoreLifecycleWorkflow,
     host: &(impl StartupHost + ?Sized),
 ) -> crate::client::reconciler::release::ReleaseObservation {
     if state.application.get_typed().enable_service_mode {
@@ -361,12 +361,12 @@ pub async fn service_release_observation(
 }
 
 pub async fn maintain_release_for_host(
-    state: &CoreLifecycleState,
+    state: &CoreLifecycleWorkflow,
     host: &(impl StartupHost + ?Sized),
 ) -> anyhow::Result<()> {
     maintain_service_release(
         state.core.as_ref(),
-        &state.service_recovery,
+        &state.recovery,
         || service_release_observation(state, host),
         || state.service_evidence(),
         || state.try_begin_service_transition(),

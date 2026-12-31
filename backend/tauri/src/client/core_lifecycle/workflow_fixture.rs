@@ -45,13 +45,13 @@ use crate::client::{
 
 #[derive(Clone)]
 pub(in crate::client) struct CoreLifecycleWorkflow {
-    shared: chimera_core::client::core_lifecycle::state::CoreLifecycleState,
+    shared: chimera_core::client::core_lifecycle::CoreLifecycleWorkflow,
     #[cfg(test)]
     startup_report: Arc<parking_lot::Mutex<Option<StartupReport>>>,
 }
 
 impl std::ops::Deref for CoreLifecycleWorkflow {
-    type Target = chimera_core::client::core_lifecycle::state::CoreLifecycleState;
+    type Target = chimera_core::client::core_lifecycle::CoreLifecycleWorkflow;
     fn deref(&self) -> &Self::Target {
         &self.shared
     }
@@ -66,7 +66,7 @@ impl std::ops::DerefMut for CoreLifecycleWorkflow {
 impl CoreLifecycleWorkflow {
     pub(in crate::client) fn shared_state(
         &self,
-    ) -> &chimera_core::client::core_lifecycle::state::CoreLifecycleState {
+    ) -> &chimera_core::client::core_lifecycle::CoreLifecycleWorkflow {
         &self.shared
     }
 
@@ -83,7 +83,7 @@ impl CoreLifecycleWorkflow {
         // A library fixture has no desktop bootstrap or E2E host roots.
         let profiles_dir = tempfile::tempdir().expect("isolated lifecycle profiles");
         Self {
-            shared: chimera_core::client::core_lifecycle::state::CoreLifecycleState::new(
+            shared: chimera_core::client::core_lifecycle::CoreLifecycleWorkflow::new(
                 application,
                 (*clash).clone(),
                 profiles,
@@ -102,7 +102,7 @@ impl CoreLifecycleWorkflow {
     }
 
     pub(in crate::client) fn with_shutdown(mut self, shutdown: CancellationToken) -> Self {
-        self.shutdown = shutdown;
+        self.closing = shutdown;
         self
     }
 
@@ -774,7 +774,7 @@ impl chimera_core::client::core_lifecycle::executor::LifecycleHost for CoreLifec
         self.installer.as_ref()
     }
     fn service_recovery(&self) -> &parking_lot::Mutex<ServiceRecovery> {
-        &self.service_recovery
+        &self.recovery
     }
     fn progress(&self) -> &parking_lot::Mutex<RuntimeProgress> {
         &self.progress

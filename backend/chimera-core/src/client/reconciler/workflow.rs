@@ -5,17 +5,7 @@ use chimera_contracts::runtime_error::RuntimeError;
 use chimera_runtime_values::candidate::CandidateSnapshotId;
 use std::sync::Arc;
 
-pub fn effective_host(
-    enable_service_mode: bool,
-    service: Option<bool>,
-    current: ExecutionHost,
-) -> ExecutionHost {
-    match (enable_service_mode, service) {
-        (true, Some(true)) => ExecutionHost::Service,
-        (true, None) => current,
-        _ => ExecutionHost::Local,
-    }
-}
+use crate::client::core_lifecycle::effective_host;
 
 use super::{
     attempt::CommittedTargetAdvanced,
@@ -249,7 +239,7 @@ pub struct ProfilesSourceAdvanced {
 /// used by the owner planner. Chimera's foreign-owner and generation fence
 /// must remain outside the generic upstream policy.
 pub fn desired_host(
-    enabled: bool,
+    application: &chimera_config::application::ChimeraAppConfig,
     service: &ServiceEvidence,
     generation: u64,
     failed_generation: u64,
@@ -263,7 +253,7 @@ pub fn desired_host(
         generation,
         (failed_generation != 0).then_some(failed_generation),
     );
-    effective_host(enabled, readiness, owner)
+    effective_host(application, readiness, owner)
 }
 
 pub enum WaitEvidence {
@@ -449,6 +439,14 @@ mod tests {
 
     #[test]
     fn ref_effective_host_keeps_unknown_owner_and_respects_generation_fence() {
+        let enabled = chimera_config::application::ChimeraAppConfig {
+            enable_service_mode: true,
+            ..Default::default()
+        };
+        let disabled = chimera_config::application::ChimeraAppConfig {
+            enable_service_mode: false,
+            ..Default::default()
+        };
         let unknown = ServiceEvidence::Unreadable {
             phase: ServicePhase::Unknown,
         };
@@ -462,31 +460,31 @@ mod tests {
             phase: ServicePhase::Ready,
         };
         assert_eq!(
-            desired_host(true, &unknown, 7, 0, ExecutionHost::Service),
+            desired_host(&enabled, &unknown, 7, 0, ExecutionHost::Service),
             ExecutionHost::Service
         );
         assert_eq!(
-            desired_host(true, &unknown, 7, 0, ExecutionHost::Local),
+            desired_host(&enabled, &unknown, 7, 0, ExecutionHost::Local),
             ExecutionHost::Local
         );
         assert_eq!(
-            desired_host(true, &ready, 7, 0, ExecutionHost::Local),
+            desired_host(&enabled, &ready, 7, 0, ExecutionHost::Local),
             ExecutionHost::Service
         );
         assert_eq!(
-            desired_host(true, &ready, 7, 7, ExecutionHost::Service),
+            desired_host(&enabled, &ready, 7, 7, ExecutionHost::Service),
             ExecutionHost::Local
         );
         assert_eq!(
-            desired_host(true, &ready, 8, 7, ExecutionHost::Local),
+            desired_host(&enabled, &ready, 8, 7, ExecutionHost::Local),
             ExecutionHost::Service
         );
         assert_eq!(
-            desired_host(true, &foreign, 7, 0, ExecutionHost::Service),
+            desired_host(&enabled, &foreign, 7, 0, ExecutionHost::Service),
             ExecutionHost::Local
         );
         assert_eq!(
-            desired_host(false, &ready, 7, 0, ExecutionHost::Service),
+            desired_host(&disabled, &ready, 7, 0, ExecutionHost::Service),
             ExecutionHost::Local
         );
     }

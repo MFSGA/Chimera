@@ -61,7 +61,7 @@ pub trait ConvergenceHost: StartupHost {
 /// preference only after the previous Service Core was safely released.
 pub async fn committed_run_type(
     host: &(impl ConvergenceHost + ?Sized),
-    enable_service_mode: bool,
+    application: &chimera_config::application::ChimeraAppConfig,
     trigger: Trigger,
 ) -> anyhow::Result<RunType> {
     if host.canonical_convergence_session() && uses_committed_convergence(trigger, true) {
@@ -71,7 +71,7 @@ pub async fn committed_run_type(
         let (service, generation) = host.service_evidence().await;
         let failed = host.startup_failed_generation();
         let host = desired_host(
-            enable_service_mode,
+            application,
             &service,
             generation,
             failed,
@@ -83,7 +83,10 @@ pub async fn committed_run_type(
         });
     }
 
-    let preferred = RunType::classify(enable_service_mode, host.legacy_service_connected());
+    let preferred = RunType::classify(
+        application.enable_service_mode,
+        host.legacy_service_connected(),
+    );
     if preferred != RunType::Service {
         return Ok(preferred);
     }
@@ -131,7 +134,7 @@ pub async fn reconcile_with_trigger(
             }
             .into());
         }
-        let run_type = committed_run_type(host, inputs.app.enable_service_mode, trigger).await?;
+        let run_type = committed_run_type(host, &inputs.app, trigger).await?;
         let execution_host = match run_type {
             RunType::Service => ExecutionHost::Service,
             RunType::Normal | RunType::Elevated => ExecutionHost::Local,
@@ -230,7 +233,7 @@ pub async fn reconcile_with_trigger(
         }
         applied
     } else {
-        let run_type = committed_run_type(host, app.enable_service_mode, trigger).await?;
+        let run_type = committed_run_type(host, &app, trigger).await?;
         let target = host.startup_target_identity().await?;
         let execution_host = match run_type {
             RunType::Service => ExecutionHost::Service,

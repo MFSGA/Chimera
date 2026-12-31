@@ -181,7 +181,7 @@ pub async fn planned_committed_round<H: StartupHost + ?Sized>(
         }
         if canonical_session {
             let desired = super::workflow::desired_host(
-                lifecycle.startup_application_config().enable_service_mode,
+                &lifecycle.startup_application_config(),
                 &service,
                 service_generation,
                 lifecycle.startup_failed_generation(),

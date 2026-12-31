@@ -6,8 +6,8 @@ use super::{
     plan::Trigger, startup::CommittedRound,
 };
 use crate::client::core_lifecycle::{
+    CoreLifecycleWorkflow,
     ports::CoreLifecyclePort,
-    state::CoreLifecycleState,
     status::{CoreStatusSnapshot, RunType},
 };
 use chimera_config::{application::ChimeraAppConfig, clash::config::ClashConfig};
@@ -145,7 +145,7 @@ pub async fn recover_committed_startup(
 
 /// The caller holds the original transition lease and has already proved Service release.
 pub async fn reconcile_application_after_service_release(
-    state: &CoreLifecycleState,
+    state: &CoreLifecycleWorkflow,
     operation_id: chimera_core_manager::OperationId,
     host: &(impl ConvergenceHost + ApplyHost + ?Sized),
     allow_legacy_fixture: bool,

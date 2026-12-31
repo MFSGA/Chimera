@@ -405,10 +405,8 @@ pub use crate::client::reconciler::service_evidence::{
     ServiceEvidence, reconciler_service_evidence,
 };
 
-/// The shared startup rule: Service Mode is a preference. An unusable
-/// Service falls back to Local; an unknown transition stays with the current
-/// host until the next observation.
-pub use crate::client::reconciler::workflow::effective_host;
+#[cfg(test)]
+use crate::client::core_lifecycle::effective_host;
 
 /// An S2-only `Facts` round from ref. Ownership has not been established
 /// until the decision is made; the core's S3/S4 facts are intentionally
@@ -899,10 +897,18 @@ mod tests {
 
     #[test]
     fn service_mode_falls_back_on_settled_unready_and_waits_during_transition() {
-        assert_eq!(effective_host(true, Some(true), Local), Service);
-        assert_eq!(effective_host(true, Some(false), Service), Local);
-        assert_eq!(effective_host(true, None, Service), Service);
-        assert_eq!(effective_host(false, None, Service), Local);
+        let enabled = chimera_config::application::ChimeraAppConfig {
+            enable_service_mode: true,
+            ..Default::default()
+        };
+        let disabled = chimera_config::application::ChimeraAppConfig {
+            enable_service_mode: false,
+            ..Default::default()
+        };
+        assert_eq!(effective_host(&enabled, Some(true), Local), Service);
+        assert_eq!(effective_host(&enabled, Some(false), Service), Local);
+        assert_eq!(effective_host(&enabled, None, Service), Service);
+        assert_eq!(effective_host(&disabled, None, Service), Local);
     }
 
     #[test]

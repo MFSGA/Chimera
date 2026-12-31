@@ -17,9 +17,18 @@ pub mod binary;
 pub mod command;
 pub mod executor;
 
-pub mod state;
+pub use workflow::CoreLifecycleWorkflow;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod stale_proxy;
 
 mod operations;
+
+pub(in crate::client) enum ServiceOperation {
+    Install,
+    Start,
+    Stop,
+    Restart,
+    Update,
+    Uninstall,
+}

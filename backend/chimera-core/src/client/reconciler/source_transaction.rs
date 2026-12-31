@@ -6,7 +6,7 @@ use crate::client::{
     application::ApplicationClient,
     application_operations::checked_application_patch_eligible,
     clash_config::ClashConfigClient,
-    core_lifecycle::{command::ApplicationPatchResult, state::CoreLifecycleState},
+    core_lifecycle::{CoreLifecycleWorkflow, command::ApplicationPatchResult},
 };
 use chimera_config::application::{ChimeraAppConfig, ChimeraAppConfigPatch};
 use chimera_profile_io::content_source::FsProfileContentSource;
@@ -14,7 +14,7 @@ use std::sync::Arc;
 use struct_patch::Patch;
 
 pub struct SourceTransaction<'a> {
-    pub state: &'a CoreLifecycleState,
+    pub state: &'a CoreLifecycleWorkflow,
     pub application: &'a ApplicationClient,
     pub clash: &'a ClashConfigClient,
 }

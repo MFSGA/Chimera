@@ -76,7 +76,7 @@ pub async fn spawn_native_reconciler(
             )) as Arc<dyn super::authority::RuntimeSourceAuthority>
         });
     let service_status = crate::actor_v2::service_status::ServiceHostWatch::new();
-    let lifecycle = crate::client::core_lifecycle::state::CoreLifecycleState::new(
+    let lifecycle = crate::client::core_lifecycle::CoreLifecycleWorkflow::new(
         application.clone(),
         clash,
         profiles,

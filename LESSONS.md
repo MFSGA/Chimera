@@ -1784,3 +1784,8 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - `45c922df` 的 [Ubuntu RPC 宏测试](https://github.com/MFSGA/Chimera/actions/runs/53006159395/job/164128355494) 发现生产命令中 31 项生成完成摘要，固定预期只有 28 项。宏展开测试没有桌面画面。
 - 对照 ref `14b32ed5` 和本项目实际注册项，补上 `apply_network_automation`、`request_wifi_name_access`、`set_activity_notifications`，保留清单严格比较。新增摘要命令时同时核对此清单。在 backend 运行 `cargo test --offline --locked -p chimera-rpc-macro --lib -- production_privacy_projection_commands_are_fixed`，1 项通过。
+
+### 2026-12-31 · Service 更新先交接内核
+
+- 接入 ref 的所有权保护后，`desktop_service_commands_share_the_lifecycle_mailbox` 在 Service 仍托管内核时调用更新，原成功预期收到 `ServiceHostsCore`。ref 的 `service_recovery.rs` 同样要求先交回本地。
+- 将正常操作顺序改为停止 Service、更新、卸载，保留命令次数和顺序断言。另用 `service_owner_refuses_update_and_uninstall_before_daemon_mutation` 验证拒绝且没有更新或卸载事件。两项均在隔离替身上通过，未操作真实服务。

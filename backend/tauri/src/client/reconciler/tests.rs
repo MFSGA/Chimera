@@ -4509,6 +4509,51 @@ async fn stop_service_hands_core_back_to_local_inside_lifecycle_mailbox() {
 }
 
 #[tokio::test]
+async fn service_owner_refuses_update_and_uninstall_before_daemon_mutation() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let client = RuntimeReconcilerClient::spawn_with_service(
+        Arc::new(RecordingCore {
+            events: events.clone(),
+            stop_started: Arc::new(Notify::new()),
+            release_stop: Arc::new(Notify::new()),
+            recovery_notify: Arc::new(Notify::new()),
+            run_type: RunType::Service,
+        }),
+        ApplicationClient::legacy().unwrap(),
+        ClashConfigClient::legacy().unwrap(),
+        RuntimePaths::from_config_root(std::path::PathBuf::from("test-runtime-root")),
+        Arc::new(RecordingInstaller {
+            events: events.clone(),
+        }),
+        Arc::new(RecordingService {
+            events: events.clone(),
+        }),
+    )
+    .await
+    .unwrap();
+
+    for result in [
+        client.update_service().await,
+        client.uninstall_service().await,
+    ] {
+        let error = result.unwrap_err();
+        assert!(
+            error.to_string().contains(
+                &chimera_contracts::runtime_error::RuntimeError::ServiceHostsCore.to_string()
+            ),
+            "{error:#}"
+        );
+    }
+    assert!(
+        !events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| matches!(*e, "service-update" | "service-uninstall"))
+    );
+}
+
+#[tokio::test]
 async fn service_control_commands_share_the_lifecycle_actor() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let client = RuntimeReconcilerClient::spawn_with_service(
@@ -4694,8 +4739,8 @@ async fn desktop_service_commands_share_the_lifecycle_mailbox() {
         .restart_service(Duration::from_secs(1))
         .await
         .unwrap();
-    client.update_service().await.unwrap();
     client.stop_service().await.unwrap();
+    client.update_service().await.unwrap();
     client.uninstall_service().await.unwrap();
     let events = events.lock().unwrap();
     assert_eq!(
@@ -4709,8 +4754,8 @@ async fn desktop_service_commands_share_the_lifecycle_mailbox() {
         "service-install",
         "service-start",
         "service-restart",
-        "service-update",
         "service-stop",
+        "service-update",
         "service-uninstall",
     ];
     assert_eq!(

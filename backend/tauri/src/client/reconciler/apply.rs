@@ -8,25 +8,25 @@ impl chimera_core::client::reconciler::apply_executor::ApplyHost for CoreLifecyc
     fn convergence_authority(
         &self,
     ) -> Option<&dyn crate::client::reconciler::authority::RuntimeSourceAuthority> {
-        chimera_core::client::core_lifecycle::state::CoreLifecycleState::convergence_authority(
+        chimera_core::client::core_lifecycle::CoreLifecycleWorkflow::convergence_authority(
             self.shared_state(),
         )
     }
     fn convergence_candidate_check(
         &self,
     ) -> Option<&crate::client::reconciler::check::CandidateCheck> {
-        chimera_core::client::core_lifecycle::state::CoreLifecycleState::convergence_candidate_check(
+        chimera_core::client::core_lifecycle::CoreLifecycleWorkflow::convergence_candidate_check(
             self.shared_state(),
         )
     }
     fn stage_prepared_outcome(&self, outcome: Option<ApplyOutcome>) {
-        chimera_core::client::core_lifecycle::state::CoreLifecycleState::stage_prepared_outcome(
+        chimera_core::client::core_lifecycle::CoreLifecycleWorkflow::stage_prepared_outcome(
             self.shared_state(),
             outcome,
         );
     }
     fn stage_connection_effect(&self, effect: CheckedConnectionEffect) {
-        chimera_core::client::core_lifecycle::state::CoreLifecycleState::stage_connection_effect(
+        chimera_core::client::core_lifecycle::CoreLifecycleWorkflow::stage_connection_effect(
             self.shared_state(),
             effect,
         );

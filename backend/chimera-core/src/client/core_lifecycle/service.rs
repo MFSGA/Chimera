@@ -1,5 +1,5 @@
 //! Shared lower Service endpoint recovery, following the ref retry budget.
-use super::{ports::CoreLifecyclePort, workflow::ServiceRecovery};
+use super::ports::CoreLifecyclePort;
 pub async fn settle_service_recovery_action(core: &(impl CoreLifecyclePort + ?Sized)) -> bool {
     match core.settle_service_recovery_action().await {
         Some(Ok(())) | None => true,
@@ -8,48 +8,6 @@ pub async fn settle_service_recovery_action(core: &(impl CoreLifecyclePort + ?Si
             false
         }
     }
-}
-
-pub async fn report_service_endpoint_down(
-    core: &(impl CoreLifecyclePort + ?Sized),
-    recovery: &parking_lot::Mutex<ServiceRecovery>,
-    shutdown: &tokio_util::sync::CancellationToken,
-) -> anyhow::Result<bool> {
-    let due = recovery
-        .lock()
-        .due(core.service_endpoint_degraded(), shutdown.is_cancelled());
-    if !due || !settle_service_recovery_action(core).await {
-        return Ok(false);
-    }
-    let endpoint_degraded = core.service_endpoint_degraded();
-    {
-        let mut recovery = recovery.lock();
-        if !recovery.begin(endpoint_degraded, shutdown.is_cancelled()) {
-            return Ok(false);
-        }
-    }
-
-    let result = core
-        .recover_service_endpoint(shutdown)
-        .await
-        .unwrap_or_else(|| {
-            Err(chimera_core_manager::CoreError::new(
-                chimera_core_manager::CoreErrorKind::BackendUnavailable,
-                "the shared Core router does not support Service endpoint recovery",
-                true,
-            ))
-        });
-    let failed = result.is_err();
-    let terminal_error = result.as_ref().err().is_some_and(|error| !error.retryable);
-    let endpoint_degraded = core.service_endpoint_degraded();
-    recovery
-        .lock()
-        .finish_attempt(failed, terminal_error, endpoint_degraded);
-    if let Err(error) = result {
-        tracing::warn!(%error, "Service endpoint recovery attempt failed");
-        return Err(error.into());
-    }
-    Ok(!shutdown.is_cancelled())
 }
 
 use super::{executor::LifecycleHost, ports::ServiceTransitionLease, status::RunType};
@@ -151,7 +109,7 @@ pub async fn stop_service(
 
 use super::ports::ServiceLifecyclePort;
 use crate::{
-    actor_v2::{endpoint::ExecutionHost, service_status::ServiceHostStatus},
+    actor_v2::service_status::ServiceHostStatus,
     client::reconciler::service_evidence::ServiceEvidence,
 };
 
@@ -197,43 +155,4 @@ pub async fn service_evidence(
     let status = previous.observe_probe(info, runtime_owned, Some(service.restart_policy()));
     let generation = status.ready_generation;
     (ServiceEvidence::from_status(&status), generation)
-}
-pub async fn refresh_service_recovery_host(
-    core: &(impl CoreLifecyclePort + ?Sized),
-    recovery: &parking_lot::Mutex<ServiceRecovery>,
-) {
-    let Ok(status) = core.status().await else {
-        return;
-    };
-    recovery
-        .lock()
-        .follow_host(if status.run_type == RunType::Service {
-            ExecutionHost::Service
-        } else {
-            ExecutionHost::Local
-        });
-}
-
-pub fn service_recovery_due_now(
-    core: &(impl CoreLifecyclePort + ?Sized),
-    recovery: &parking_lot::Mutex<ServiceRecovery>,
-    shutdown: &tokio_util::sync::CancellationToken,
-) -> bool {
-    core.service_endpoint_recovery_supported()
-        && recovery
-            .lock()
-            .due(core.service_endpoint_degraded(), shutdown.is_cancelled())
-}
-
-pub async fn service_endpoint_recovery_due(
-    core: &(impl CoreLifecyclePort + ?Sized),
-    recovery: &parking_lot::Mutex<ServiceRecovery>,
-    shutdown: &tokio_util::sync::CancellationToken,
-) -> bool {
-    if !service_recovery_due_now(core, recovery, shutdown)
-        || !settle_service_recovery_action(core).await
-    {
-        return false;
-    }
-    service_recovery_due_now(core, recovery, shutdown)
 }

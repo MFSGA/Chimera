@@ -341,7 +341,7 @@ impl<L: ApplicationLifecycleHost> ApplicationWorkflow<L> {
 type ProxyHandle = crate::client::system_proxy::SystemProxyClient;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 type ProxyHandle = ();
-type Lifecycle = crate::client::core_lifecycle::state::CoreLifecycleState;
+type Lifecycle = crate::client::core_lifecycle::CoreLifecycleWorkflow;
 pub type NativeApplicationWorkflow = ApplicationWorkflow<Lifecycle>;
 
 #[async_trait::async_trait]

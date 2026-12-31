@@ -170,7 +170,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
         let initial_owner = host_for_run_type(current.run_type);
         let runtime = Some(runtime_evidence(&current));
         let desired = crate::client::reconciler::workflow::desired_host(
-            app.enable_service_mode,
+            &app,
             &service,
             service_ready_generation,
             lifecycle.startup_failed_generation(),
@@ -950,7 +950,7 @@ impl<'a, H: StartupHost + ?Sized> StartupExecutor<'a, H> {
             return false;
         }
         let desired = crate::client::reconciler::workflow::desired_host(
-            app.enable_service_mode,
+            &app,
             &service,
             generation,
             lifecycle.startup_failed_generation(),
