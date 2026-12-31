@@ -2,7 +2,9 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use chimera_rpc_protocol::{ResponseVisibility, RpcError, RpcValue};
+use chimera_rpc_protocol::{
+    ResponseVisibility, RpcDescribeResponse, RpcError, RpcTarget, RpcValue,
+};
 use serde_json::Value;
 use tauri::Manager as _;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -72,6 +74,13 @@ impl DesktopRpc {
         })
     }
 
+    /// What `rpc_describe` answers the window labelled `window`.
+    #[must_use]
+    pub(crate) fn describe(&self, window: &str) -> RpcDescribeResponse {
+        self.rpc
+            .describe(RpcTarget::Desktop, RpcCaller::desktop(window).auth())
+    }
+
     pub(super) fn icon_dependencies(&self) -> Arc<chimera_rpc::registry::RpcDependencies> {
         self.rpc.dependencies()
     }
@@ -93,20 +102,7 @@ impl DesktopRpc {
             return self
                 .rpc
                 .call_native(method, caller, |visibility| {
-                    // Keep the caller's original Tauri plugin ACL (including
-                    // the origin and webview) when crossing the native bridge.
-                    if let Some((plugin, command)) = plugin_command(method) {
-                        if !matches!(
-                            webview.resolve_command_scope::<Value>(plugin, command),
-                            Ok(Some(_))
-                        ) {
-                            return Err(RpcError::forbidden(
-                                "native operation unavailable in this window",
-                            ));
-                        }
-                    } else if !is_application_command(method) {
-                        return Err(RpcError::unsupported(method));
-                    }
+                    authorize_native_command(&webview, method)?;
                     handler(app, window, webview, visibility, params)
                 })
                 .await;
@@ -115,6 +111,24 @@ impl DesktopRpc {
             .call(RpcTransport::TauriIpc, method, caller, params)
             .await
     }
+}
+
+fn authorize_native_command(webview: &tauri::Webview, method: &str) -> Result<(), RpcError> {
+    // Keep the caller's original Tauri plugin ACL (including
+    // the origin and webview) when crossing the native bridge.
+    if let Some((plugin, command)) = plugin_command(method) {
+        if !matches!(
+            webview.resolve_command_scope::<Value>(plugin, command),
+            Ok(Some(_))
+        ) {
+            return Err(RpcError::forbidden(
+                "native operation unavailable in this window",
+            ));
+        }
+    } else if !is_application_command(method) {
+        return Err(RpcError::unsupported(method));
+    }
+    Ok(())
 }
 
 // These operations use application APIs directly. Keep unknown native

@@ -103,6 +103,24 @@ impl specta::function::FunctionArg for RpcCaller {
 
 const RPC_DESCRIBE_PROTOCOL_VERSION: u32 = chimera_rpc_protocol::frame::PROTOCOL_VERSION;
 
+fn describe(
+    server: &ServerInfo,
+    commands: &CommandHandlers,
+    authority: Authority<'_>,
+    target: RpcTarget,
+    auth: &AuthContext,
+) -> RpcDescribeResponse {
+    RpcDescribeResponse {
+        protocol: RPC_DESCRIBE_PROTOCOL_VERSION,
+        server: server.clone(),
+        transport: target,
+        principal: auth.principal.clone(),
+        role: auth.role,
+        permissions: auth.permissions,
+        commands: crate::permission::describe_commands(commands, authority, target, auth),
+    }
+}
+
 /// Host and caller snapshot injected into [`crate::commands::meta::rpc_describe`].
 pub struct RpcDescribeContext {
     response: RpcDescribeResponse,
@@ -152,20 +170,13 @@ impl RpcCallMeta {
     #[must_use]
     pub fn describe_context(&self, auth: &AuthContext) -> RpcDescribeContext {
         RpcDescribeContext {
-            response: RpcDescribeResponse {
-                protocol: RPC_DESCRIBE_PROTOCOL_VERSION,
-                server: self.server.clone(),
-                transport: self.target,
-                principal: auth.principal.clone(),
-                role: auth.role,
-                permissions: auth.permissions,
-                commands: crate::permission::describe_commands(
-                    &self.commands,
-                    Authority::new(&self.provided),
-                    self.target,
-                    auth,
-                ),
-            },
+            response: describe(
+                &self.server,
+                &self.commands,
+                Authority::new(&self.provided),
+                self.target,
+                auth,
+            ),
         }
     }
 }
@@ -278,6 +289,17 @@ pub(crate) struct RegisteredCommand {
 }
 
 impl RegisteredCommand {
+    // This shell also binds native-only wrappers to the inventory. Refuse a
+    // mismatched declaration before exposing a handler through any transport.
+    fn validate_declaration(&self, entry: &CommandEntry) -> Result<(), SetupError> {
+        if self.metadata.kind != chimera_rpc_protocol::permission::ResourceKind::Command(entry.kind)
+            || (!entry.transport_neutral && !self.metadata.is_native_command())
+        {
+            return Err(SetupError::DeclarationMismatch { name: entry.name });
+        }
+        Ok(())
+    }
+
     pub(crate) fn metadata(&self) -> &ResourceMetadata {
         &self.metadata
     }
@@ -337,12 +359,7 @@ pub(crate) fn register_commands<'a>(
         let command = commands
             .get_mut(entry.name)
             .ok_or(SetupError::UndeclaredCommand { name: entry.name })?;
-        if command.metadata.kind
-            != chimera_rpc_protocol::permission::ResourceKind::Command(entry.kind)
-            || (!entry.transport_neutral && !command.metadata.is_native_command())
-        {
-            return Err(SetupError::DeclarationMismatch { name: entry.name });
-        }
+        command.validate_declaration(entry)?;
         if command.handler.replace(entry.handler).is_some() {
             return Err(SetupError::RegisterCommand { name: entry.name });
         }
@@ -400,20 +417,7 @@ impl UnifiedRpc {
     /// Return the canonical discovery snapshot for `target` and resolved `auth`.
     #[must_use]
     pub fn describe(&self, target: RpcTarget, auth: &AuthContext) -> RpcDescribeResponse {
-        RpcDescribeResponse {
-            protocol: RPC_DESCRIBE_PROTOCOL_VERSION,
-            server: self.server.clone(),
-            transport: target,
-            principal: auth.principal.clone(),
-            role: auth.role,
-            permissions: auth.permissions,
-            commands: crate::permission::describe_commands(
-                &self.commands,
-                self.authority(),
-                target,
-                auth,
-            ),
-        }
+        describe(&self.server, &self.commands, self.authority(), target, auth)
     }
 
     /// Admission for the capabilities this host provides.
@@ -448,11 +452,7 @@ impl UnifiedRpc {
         method: &str,
         auth: Option<&AuthContext>,
     ) -> Result<(), RpcError> {
-        let target = match transport {
-            RpcTransport::TauriIpc | RpcTransport::TauriProtocol => RpcTarget::Desktop,
-            RpcTransport::Http => RpcTarget::Http,
-            RpcTransport::Local => RpcTarget::Local,
-        };
+        let target = transport.target();
         if auth.is_none() {
             return Err(RpcError::unauthorized("authentication required"));
         }
@@ -481,11 +481,7 @@ impl UnifiedRpc {
         params: Value,
         admit_resource: impl FnOnce() -> Result<(), RpcError>,
     ) -> Result<Value, RpcError> {
-        let target = match transport {
-            RpcTransport::TauriIpc | RpcTransport::TauriProtocol => RpcTarget::Desktop,
-            RpcTransport::Http => RpcTarget::Http,
-            RpcTransport::Local => RpcTarget::Local,
-        };
+        let target = transport.target();
         dispatch_with_audit(invocation, || {
             let caller = caller.ok_or_else(|| RpcError::unauthorized("authentication required"))?;
             let command = self

@@ -543,3 +543,17 @@ with the following filters.
 
 - `idle_routes_share_dependencies_without_retaining_the_owner duplicate_installation_never_starts_a_listener shared_rpc_storage_uses_existing_owner_and_namespace migrated_native_commands_are_desktop_only typescript_bindings_are_fresh` passed five.
 - `desktop_local_socket_actor_reconciles_enabled_state_and_drains_on_shutdown duplicate_installation_never_starts_a_listener` passed two after adding the occupied DesktopRpc case. These use isolated data, a mock Tauri runtime and a local socket. No full desktop, HTTP server, agent, mobile, cross-platform or remote CI run.
+
+### Native RPC and shared registry after master 1d83762d (L2)
+
+Use ref 14b32ed567f3f9768c01167e67f9758da279625b. Map tauri unified_rpc/native
+and nyanpasu-rpc audit and registry directly to their Chimera counterparts.
+Share discovery and transport selection, retain original native plugin ACL,
+declared command kind validation, sensitive read checks and the extra logs
+permission on traffic operations. The desktop does not provide Ubus. No
+new remote surface or permissions. Revert the registry commit as a unit.
+
+Static review found no blocker. From backend use
+`cargo test --locked --offline -p chimera-rpc -p chimera --lib -- registry::tests:: migrated_native_commands_are_desktop_only native_icon_commands_require_linkage_presentation_and_write_permission`.
+Eight desktop and four RPC tests passed before adding the discovery equivalence assertion.
+The desktop discovery assertion passed on the targeted rerun.

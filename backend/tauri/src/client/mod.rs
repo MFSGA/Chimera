@@ -2776,7 +2776,8 @@ pub(crate) mod tests {
         .unwrap();
         let rpc = desktop.rpc();
         let owner = RpcCaller::desktop("main");
-        let description = rpc.describe(RpcTarget::Desktop, owner.auth());
+        let description = desktop.describe("main");
+        assert_eq!(description, rpc.describe(RpcTarget::Desktop, owner.auth()));
         assert!(!linked_command_names().any(|name| name == "simulate_crash"));
         for method in [
             "set_tray_icon",

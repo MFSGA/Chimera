@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chimera_rpc_protocol::{Principal, RpcOwner};
+use chimera_rpc_protocol::{Principal, RpcOwner, RpcTarget};
 use chimera_runtime_values::runtime::{CommitReceipt, MutationOutcome};
 
 /// The injected audit sink, invocation counter and instance key for remote owners.
@@ -92,6 +92,17 @@ pub enum RpcTransport {
     TauriProtocol,
     Http,
     Local,
+}
+
+impl RpcTransport {
+    /// The exposure a call over this transport is admitted against.
+    pub(crate) fn target(self) -> RpcTarget {
+        match self {
+            Self::TauriIpc | Self::TauriProtocol => RpcTarget::Desktop,
+            Self::Http => RpcTarget::Http,
+            Self::Local => RpcTarget::Local,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
