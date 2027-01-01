@@ -1423,3 +1423,18 @@ typescript_bindings_are_fresh). Independent review led to the above fixture
 and preflight fences and to distinguishing manual command priority from
 source notification deferral. Verified that case with MarkDirty. These
 fixtures do not exercise Windows, a real daemon, a real network or the UI.
+
+#### Endpoint admission for coexisting desktop instances
+
+Ref actor_v2/service_actor returns an endpoint after the protocol gate.
+Chimera's installed and development builds can share the daemon. Check
+the latest successful probe's config and data directories at all four
+endpoint creation sites before adoption, convergence or recovery, including
+the fresh probe after a daemon restart. Keep the wire fields intact.
+Remove this difference when IPC endpoints are instance-scoped. Independent
+review traced the production factory from setup through the desktop owner
+resolver. Locked offline chimera-core --lib filters
+startup_does_not_update_a_compatible_daemon_of_another_instance and
+recovery_retries_a_live_daemon_without_a_status_response passed. The first
+also exercises simulated restart with a foreign owner and subsequent
+same-instance recovery. No real daemon was probed or started.

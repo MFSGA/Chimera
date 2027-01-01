@@ -8,22 +8,39 @@
 
 use std::sync::Arc;
 
-use super::{endpoint::EndpointHandle, service_router::ServiceEndpointFactory};
+use super::{
+    endpoint::EndpointHandle,
+    service_router::{ServiceEndpointFactory, ServiceHostStatus},
+};
 
 /// Core-owned factory with an OS/IPC-specific endpoint constructor.
 pub struct IpcServiceEndpointFactory {
     make_endpoint: Arc<dyn Fn() -> EndpointHandle + Send + Sync>,
+    runtime_owned: fn(&ServiceHostStatus) -> bool,
 }
 
 impl IpcServiceEndpointFactory {
+    #[cfg(any(test, feature = "test-support"))]
     pub fn new(make_endpoint: impl Fn() -> EndpointHandle + Send + Sync + 'static) -> Self {
+        Self::for_instance(make_endpoint, |_| true)
+    }
+
+    pub fn for_instance(
+        make_endpoint: impl Fn() -> EndpointHandle + Send + Sync + 'static,
+        runtime_owned: fn(&ServiceHostStatus) -> bool,
+    ) -> Self {
         Self {
             make_endpoint: Arc::new(make_endpoint),
+            runtime_owned,
         }
     }
 }
 
 impl ServiceEndpointFactory for IpcServiceEndpointFactory {
+    fn runtime_owned(&self, status: &ServiceHostStatus) -> bool {
+        (self.runtime_owned)(status)
+    }
+
     fn endpoint(&self) -> EndpointHandle {
         (self.make_endpoint)()
     }

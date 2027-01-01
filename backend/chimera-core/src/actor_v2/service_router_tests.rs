@@ -261,6 +261,16 @@ impl ServiceProcessControl for FakeDaemon {
 }
 
 impl crate::actor_v2::service_router::ServiceEndpointFactory for FakeDaemon {
+    fn runtime_owned(&self, status: &ServiceHostStatus) -> bool {
+        status.server.as_ref().is_some_and(|server| {
+            server
+                .runtime_infos
+                .nyanpasu_config_dir
+                .as_os_str()
+                .is_empty()
+        })
+    }
+
     fn endpoint(&self) -> EndpointHandle {
         Arc::new(NullEndpoint)
     }
@@ -1525,6 +1535,16 @@ async fn startup_does_not_update_a_compatible_daemon_of_another_instance() {
         .unwrap();
     assert_eq!(daemon.updates.load(Ordering::SeqCst), 0);
     assert_eq!(client.status().phase, ServicePhase::Ready);
+    assert!(client.adopt_if_ready().await.is_err());
+    assert!(client.recover_endpoint().await.is_err());
+    assert!(client.ensure_ready().await.is_err());
+    assert_eq!(daemon.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(daemon.updates.load(Ordering::SeqCst), 0);
+    daemon.state.lock().unwrap().1 = false;
+    assert!(client.recover_endpoint().await.is_err());
+    assert_eq!(daemon.starts.load(Ordering::SeqCst), 1);
+    *daemon.installed_for.lock().unwrap() = "";
+    client.recover_endpoint().await.unwrap();
 }
 
 #[tokio::test]

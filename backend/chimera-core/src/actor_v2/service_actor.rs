@@ -40,6 +40,12 @@ use super::endpoint::EndpointHandle;
 /// Constructs a control endpoint after the daemon passes the application's version gate.
 pub trait ServiceEndpointFactory: Send + Sync + 'static {
     fn endpoint(&self) -> EndpointHandle;
+
+    /// A process-global IPC endpoint must belong to this installation.
+    /// In-process test endpoints have no shared daemon.
+    fn runtime_owned(&self, _status: &ServiceHostStatus) -> bool {
+        true
+    }
 }
 
 /// Which mutating command an elevated call belongs to. It names the helper
@@ -244,6 +250,20 @@ impl ServiceActorState {
         if let Some(observer) = &self.observer {
             observer.published(&self.status_tx.borrow())
         }
+    }
+
+    /// Use the same probe that passed the version gate, including the
+    /// post-start probe on recovery. Never adopt a different installation.
+    fn ready_endpoint(&self) -> Result<EndpointHandle, CoreError> {
+        let status = self.status_tx.borrow().clone();
+        if !self.endpoint_factory.runtime_owned(&status) {
+            return Err(CoreError::new(
+                CoreErrorKind::BackendUnavailable,
+                "Service belongs to a different application instance",
+                false,
+            ));
+        }
+        Ok(self.endpoint_factory.endpoint())
     }
 
     fn command_error(what: &str, error: ServiceCommandError) -> CoreError {
@@ -589,7 +609,7 @@ impl ServiceActorState {
             started.map_err(|error| Self::command_error("recovery start", error))?;
         }
         if phase == ServicePhase::Ready {
-            Ok(self.endpoint_factory.endpoint())
+            self.ready_endpoint()
         } else {
             Err(CoreError::new(
                 CoreErrorKind::BackendUnavailable,
@@ -629,7 +649,7 @@ impl ServiceActorState {
         let (_, compat, phase) = self.probe_and_publish().await;
         if self.management == ServiceHostManagement::ExternallyManaged {
             return match phase {
-                ServicePhase::Ready => Ok(self.endpoint_factory.endpoint()),
+                ServicePhase::Ready => self.ready_endpoint(),
                 ServicePhase::Incompatible => Err(CoreError::new(
                     CoreErrorKind::BackendUnavailable,
                     format!("daemon version gate failed closed: {compat:?}; upgrade required"),
@@ -662,7 +682,7 @@ impl ServiceActorState {
         }
         let (_, compat, phase) = self.probe_and_publish().await;
         match phase {
-            ServicePhase::Ready => Ok(self.endpoint_factory.endpoint()),
+            ServicePhase::Ready => self.ready_endpoint(),
             ServicePhase::Incompatible => Err(CoreError::new(
                 CoreErrorKind::BackendUnavailable,
                 format!("daemon version gate failed closed: {compat:?}; upgrade required"),
@@ -792,7 +812,7 @@ impl Actor for ServiceActor {
                 }
                 let (_, compat, phase) = state.probe_and_publish().await;
                 let result = if phase == ServicePhase::Ready {
-                    Ok(state.endpoint_factory.endpoint())
+                    state.ready_endpoint()
                 } else {
                     Err(CoreError::new(
                         CoreErrorKind::BackendUnavailable,
