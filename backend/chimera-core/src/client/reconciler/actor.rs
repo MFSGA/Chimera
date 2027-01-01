@@ -652,6 +652,8 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                         shutting_down = state.mailbox.shutting_down,
                         "ignoring runtime dirty signal while stopped or unavailable"
                     );
+                } else if state.mailbox.owner_unproven() {
+                    state.request_startup_recovery(&myself);
                 } else {
                     state.mark_runtime_dirty(&myself);
                 }

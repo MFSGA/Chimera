@@ -827,7 +827,9 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
     }
 
     pub fn request_runtime_rebuild(&self) {
-        if self.startup_recovery_needed() {
+        // A withdrawn ownership proof can also mean a latched worker panic.
+        // Let the mailbox distinguish that case from recoverable startup.
+        if !self.ownership.needs_recovery() && self.startup_recovery_needed() {
             self.request_startup_recovery();
             return;
         }
