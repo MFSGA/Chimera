@@ -228,6 +228,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
 
             Message::Completed { completion } => {
                 let WorkerCompletion {
+                    intent_round,
                     id,
                     workflow,
                     terminal,
@@ -282,22 +283,12 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                         #[cfg(not(any(test, feature = "test-support")))]
                         false,
                         shutdown,
+                        intent_round,
                         terminal,
                         || workflow.lifecycle().as_ref().effect_port_binding(),
                     )
                     .await
                     .expect("matched active lifecycle operation");
-                    let result = match result {
-                        Ok(()) => {
-                            round
-                                .persist_core_run_intent(
-                                    active.trigger,
-                                    state.intent_store.as_ref(),
-                                )
-                                .await
-                        }
-                        Err(error) => Err(error),
-                    };
                     let verified_running = round.verified_running;
                     state.runtime.service_release_debt.observe_preference(
                         lifecycle
@@ -572,7 +563,24 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                 reconcile_requested,
                 startup_recovery_required,
             } => {
-                let facts = state.source_dispatch_facts();
+                let mut facts = state.source_dispatch_facts();
+                facts.queued_checked =
+                    state
+                        .mailbox
+                        .pending
+                        .iter()
+                        .rev()
+                        .find_map(|request| match &request.command {
+                            Command::ApplyChecked {
+                                domain: pending,
+                                version,
+                                interrupt_mode,
+                                ..
+                            } if *pending == domain && request.response.reply.is_none() => {
+                                Some((*version, *interrupt_mode))
+                            }
+                            _ => None,
+                        });
                 let dispatch = state.runtime.dispatch_source_committed(
                     domain,
                     version,

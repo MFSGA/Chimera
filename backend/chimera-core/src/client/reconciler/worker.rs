@@ -61,6 +61,7 @@ pub struct WorkerTerminal {
 }
 
 pub struct WorkerCompletion<W> {
+    pub(super) intent_round: Option<Box<super::round::Round>>,
     pub id: OperationId,
     pub workflow: W,
     pub terminal: WorkerTerminal,
@@ -173,6 +174,7 @@ pub async fn execute_worker<C: Send + 'static, W: WorkerWorkflow<C>>(
     };
     let terminal = workflow.take_terminal();
     WorkerCompletion {
+        intent_round: None,
         id: plan.id,
         workflow,
         terminal,
@@ -197,18 +199,23 @@ pub async fn execute_worker<C: Send + 'static, W: WorkerWorkflow<C>>(
     }
 }
 
-pub fn spawn_worker<C: Send + 'static, W: WorkerWorkflow<C>, M: ractor::Message>(
+pub fn spawn_worker<
+    C: Send + 'static,
+    W: WorkerWorkflow<C>,
+    M: ractor::Message,
+    F: std::future::Future<Output = M> + Send + 'static,
+>(
     actor: &ActorRef<M>,
     workflow: W,
     command: C,
     plan: WorkerPlan,
-    completed: impl FnOnce(WorkerCompletion<W>) -> M + Send + 'static,
+    completed: impl FnOnce(WorkerCompletion<W>) -> F + Send + 'static,
 ) -> tokio::task::JoinHandle<()> {
     let actor = actor.clone();
     let id = plan.id;
     tokio::spawn(async move {
         let completion = execute_worker(workflow, command, plan).await;
-        if actor.cast(completed(completion)).is_err() {
+        if actor.cast(completed(completion).await).is_err() {
             tracing::error!(
                 %id,
                 "core lifecycle actor stopped before operation completion"

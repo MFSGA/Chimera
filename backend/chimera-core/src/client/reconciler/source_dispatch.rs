@@ -20,6 +20,9 @@ pub struct SourceDispatchFacts {
     pub startup_owner_unproven: bool,
     pub owner_transition_pending: bool,
     pub queue_full: bool,
+    /// A durable checked proposal still queued for this domain, and whether
+    /// its one-shot mode effect was requested.
+    pub queued_checked: Option<(chimera_state_engine::Version, bool)>,
     pub authority_available: bool,
 }
 
@@ -99,16 +102,29 @@ impl RuntimeReconcilerState {
         startup_recovery_required: bool,
         facts: SourceDispatchFacts,
     ) -> SourceDispatch {
+        // A source-only write (notably explicit Start intent) advances the
+        // same CAS fence as a runtime edit. The queued bytes must still be
+        // refused once superseded, but their runtime work cannot disappear.
+        let superseded = facts.queued_checked.filter(|(queued, _)| {
+            self.seen_sources.observed(domain) == Some(*queued) && **queued < *version
+        });
+        let reconcile_requested = reconcile_requested || superseded.is_some();
         self.seen_sources.observe_version(domain, version);
         let action = if reconcile_requested && self.running_and_available(facts) {
             self.request_latest_source(facts, startup_recovery_required, false)
         } else {
             SourceAction::None
         };
+        let degradation = superseded
+            .filter(|(_, mode)| *mode && self.running_and_available(facts))
+            .map(|(queued, _)| deferred_mode_effect_degradation(queued));
+        if let Some(issue) = &degradation {
+            self.connection_interruption_maintenance = Some(issue.message.clone());
+        }
         SourceDispatch {
             observe_source_only: !reconcile_requested || self.run_intent == RunIntent::Stopped,
             action,
-            degradation: None,
+            degradation,
         }
     }
 
@@ -221,6 +237,32 @@ impl RuntimeReconcilerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn source_only_intent_supersedes_a_queued_apply_without_losing_its_runtime_work() {
+        let mut state = RuntimeReconcilerState::default();
+        let domain = SourceDomain::Application;
+        let version = chimera_state_engine::Version::new;
+        state.seen_sources.observe_version(domain, version(2));
+        let facts = SourceDispatchFacts {
+            queued_checked: Some((version(2), false)),
+            ..Default::default()
+        };
+        let result = state.dispatch_source_committed(domain, version(3), false, false, facts);
+        assert!(matches!(result.action, SourceAction::MarkDirty));
+        assert!(state.source_dirty);
+        assert_eq!(state.seen_sources.version(domain), Some(3));
+        assert!(matches!(
+            state.admit(super::super::workflow::AdmissionCommand::Checked {
+                domain,
+                version: version(2),
+                has_target: true,
+            }),
+            super::super::workflow::RuntimeAdmission::RejectStaleChecked
+        ));
+        let duplicate = state.dispatch_source_committed(domain, version(3), false, false, facts);
+        assert!(matches!(duplicate.action, SourceAction::None));
+    }
+
     #[test]
     fn source_commit_retains_handoff_debt_until_owner_proven() {
         let mut state = RuntimeReconcilerState::default();

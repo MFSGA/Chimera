@@ -72,6 +72,53 @@ impl CompletionFence {
     }
 }
 
+impl<W> super::worker::WorkerCompletion<W> {
+    /// The Application owner can itself be waiting for a Checked ACK. Keep
+    /// the command active but its mailbox free while persisting run intent.
+    pub(super) async fn confirm_intent<P: Send + 'static>(
+        &mut self,
+        trigger: Trigger,
+        previously_uncertain: bool,
+        store: &dyn super::ports::CoreRunIntentStore,
+    ) where
+        W: super::actor_state::MailboxWorkflow<P>,
+    {
+        if !matches!(trigger, Trigger::Start | Trigger::Stop) || self.result.is_err() {
+            return;
+        }
+        // Explicit Start and Stop cannot be superseded by source notices.
+        // Other rounds take their final source fence in observe_completed.
+        let finish = async {
+            let round = Round::observe(
+                self.workflow.lifecycle().as_ref(),
+                self.terminal.connection_effect.take(),
+                &self.result,
+                trigger,
+                self.reconciled,
+                false,
+                false,
+                previously_uncertain || self.workflow_panicked || self.lower_outcome_uncertain,
+                self.terminal.prepared.as_ref(),
+            )
+            .await;
+            let result = round.persist_core_run_intent(trigger, store).await;
+            (round, result)
+        };
+        match chimera_panics::catch_recoverable_future(finish).await {
+            Ok((round, result)) => {
+                self.intent_round = Some(Box::new(round));
+                self.result = result;
+            }
+            Err(_) => {
+                let message = "core run intent confirmation panicked";
+                self.workflow.recover_worker_panic(message.into()).await;
+                self.workflow_panicked = true;
+                self.result = Err(anyhow::anyhow!(message));
+            }
+        }
+    }
+}
+
 /// The observed terminal of the same worker that owned the mailbox round.
 pub struct CompletedRound {
     pub active: super::mailbox::ActiveOperation,
@@ -98,6 +145,7 @@ pub async fn observe_completed<P, F>(
     reconciled: bool,
     service_observed: bool,
     shutdown: bool,
+    intent_round: Option<Box<Round>>,
     terminal: super::worker::WorkerTerminal,
     effect_port_binding: impl FnOnce() -> F,
 ) -> Option<CompletedRound>
@@ -141,18 +189,23 @@ where
     let active = mailbox.join_completed(id, shutdown).await;
     #[cfg(feature = "e2e")]
     tracing::warn!(target: "chimera::e2e_core_mailbox", stage = "completed_worker_joined", "CoreLifecycle completion stage");
-    let round = Round::observe(
-        host,
-        connection_effect,
-        &result,
-        active.trigger,
-        reconciled,
-        active.checked_apply,
-        source_advanced,
-        final_uncertain,
-        prepared_outcome.as_ref(),
-    )
-    .await;
+    let round = match intent_round {
+        Some(round) => *round,
+        None => {
+            Round::observe(
+                host,
+                connection_effect,
+                &result,
+                active.trigger,
+                reconciled,
+                active.checked_apply,
+                source_advanced,
+                final_uncertain,
+                prepared_outcome.as_ref(),
+            )
+            .await
+        }
+    };
     Some(CompletedRound {
         active,
         result,

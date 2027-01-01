@@ -165,7 +165,7 @@ impl<P> Mailbox<Command<P>> {
     /// Start a round on the existing worker and retain its JoinHandle in the
     /// same mailbox. A host phase observer is the only side effect supplied
     /// by the composition root; no separate command execution path exists.
-    pub fn launch_round<W, M>(
+    pub fn launch_round<W, M, F>(
         &mut self,
         actor: &ractor::ActorRef<M>,
         workflow: W,
@@ -174,10 +174,11 @@ impl<P> Mailbox<Command<P>> {
         reconciler: &tokio::sync::watch::Sender<super::status::ReconcilerStatus>,
         #[cfg(any(test, feature = "test-support"))] publish_legacy_service: bool,
         #[cfg(any(test, feature = "test-support"))] publish_phase: impl FnOnce(ServicePhase),
-        completed: impl FnOnce(WorkerCompletion<W>) -> M + Send + 'static,
+        completed: impl FnOnce(WorkerCompletion<W>, Trigger) -> F + Send + 'static,
     ) where
         P: Send + 'static,
         W: WorkerWorkflow<Command<P>>,
+        F: std::future::Future<Output = M> + Send + 'static,
         M: ractor::Message,
     {
         let observed_sources = runtime.start(request.response.id, reconciler);
@@ -204,7 +205,9 @@ impl<P> Mailbox<Command<P>> {
             }
             _ => None,
         };
-        let task = spawn_worker(actor, workflow, request.command, plan, completed);
+        let task = spawn_worker(actor, workflow, request.command, plan, move |completion| {
+            completed(completion, trigger)
+        });
         self.active = Some(ActiveOperation {
             handoff,
             response: request.response,

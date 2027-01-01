@@ -5897,6 +5897,101 @@ async fn service_handoff_lease_failure_is_visible_and_clears_after_retry() {
     client.shutdown().await.unwrap();
 }
 
+// Hold the actual Application mailbox at the mirror boundary. A synchronous
+// intent write in Completed cannot acknowledge a Checked message here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persisting_stop_intent_leaves_the_reconciler_free_to_acknowledge_checked() {
+    use chimera_config::application::{ChimeraAppConfig, CoreRunIntent, ReleaseChannel};
+    struct ParkIntent {
+        entered: Notify,
+        release: Mutex<bool>,
+        resume: Condvar,
+    }
+    impl crate::state::mirror::VergeLegacyBridge for ParkIntent {
+        fn prepare(
+            &self,
+            next: &ChimeraAppConfig,
+        ) -> anyhow::Result<Box<dyn crate::state::mirror::PreparedLegacyMirror>> {
+            if next.core_run_intent == CoreRunIntent::Stopped {
+                self.entered.notify_one();
+                let released = tokio::task::block_in_place(|| {
+                    *self
+                        .resume
+                        .wait_timeout_while(
+                            self.release.lock().unwrap(),
+                            Duration::from_secs(5),
+                            |released| !*released,
+                        )
+                        .unwrap()
+                        .0
+                });
+                anyhow::ensure!(released, "intent write was never released");
+            }
+            Ok(Box::new(crate::state::mirror::NoopPreparedLegacyMirror))
+        }
+        fn snapshot_legacy(&self) -> anyhow::Result<ChimeraAppConfig> {
+            Ok(ChimeraAppConfig::default())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mirror = Arc::new(ParkIntent {
+        entered: Notify::new(),
+        release: Mutex::new(false),
+        resume: Condvar::new(),
+    });
+    let application = ApplicationClient::new(
+        Utf8PathBuf::from_path_buf(dir.path().join("application.yaml")).unwrap(),
+        ChimeraAppConfig::default(),
+        mirror.clone(),
+        ReleaseChannel::Stable,
+    )
+    .await
+    .unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let client = spawn_startup_client_with_application_and_clash(
+        Arc::new(startup_owner_core(
+            events.clone(),
+            (CoreState::Stopped(None), 1),
+            Arc::new(AtomicBool::new(false)),
+        )),
+        Arc::new(RecordingService { events }),
+        application.clone(),
+        ClashConfigClient::legacy().unwrap(),
+    )
+    .await;
+    client.startup_reconcile().await.unwrap().result.unwrap();
+    let owner = client.shared_handle();
+    let stop = tokio::spawn(async move {
+        shared_unit(&owner, chimera_core::client::reconciler::Command::StopCore).await
+    });
+    tokio::time::timeout(Duration::from_secs(3), mirror.entered.notified())
+        .await
+        .unwrap();
+    let ack = tokio::time::timeout(
+        Duration::from_secs(2),
+        client.checked_candidate_for_domain(
+            SourceDomain::Application,
+            checked_runtime_fixture("while-saving-intent"),
+            checked_mihomo_spec(),
+        ),
+    )
+    .await;
+    assert!(
+        !stop.is_finished(),
+        "do not reply before the intent is durable"
+    );
+    *mirror.release.lock().unwrap() = true;
+    mirror.resume.notify_one();
+    stop.await.unwrap().unwrap();
+    ack.expect("the Application owner must be able to finish its checked write")
+        .unwrap();
+    assert_eq!(
+        application.snapshot().state.core_run_intent,
+        CoreRunIntent::Stopped
+    );
+    client.shutdown().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stop_core_intent_persists_across_restarts_and_resumes_only_on_explicit_start() {
     use chimera_config::application::{

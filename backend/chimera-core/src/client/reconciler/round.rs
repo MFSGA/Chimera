@@ -5,8 +5,8 @@ use super::{
     state::{RuntimeProgress, proven_selection_from_receipt},
 };
 
-/// One completed runtime round, observed only by the existing mailbox after
-/// the worker has joined. This object does not own or mutate a Core session.
+/// Observed terminal of the active operation. Start and Stop require
+/// observation on the worker before it records the confirmed intent.
 pub struct Round {
     pub verified_running: bool,
     verified_stopped: bool,
@@ -113,8 +113,7 @@ impl Round {
         }
     }
 
-    /// The shared mailbox confirms the owner after joining its worker. Save
-    /// the intent here, before settling the command or admitting another one.
+    /// Persist only a confirmed, explicit change before releasing the command.
     pub(super) async fn persist_core_run_intent(
         &self,
         trigger: Trigger,

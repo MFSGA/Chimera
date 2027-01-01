@@ -93,6 +93,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
             startup_owner_unproven: self.mailbox.owner_unproven(),
             owner_transition_pending: self.owner_transition_pending(),
             queue_full: self.mailbox.queue_full(),
+            queued_checked: None,
             authority_available: self.source_authority.is_some(),
         }
     }
@@ -490,6 +491,8 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         let publish_legacy_service = self.publishes_legacy_service_status();
         #[cfg(any(test, feature = "test-support"))]
         let service_status = &self.service_status;
+        let intent_store = self.intent_store.clone();
+        let uncertain = self.mailbox.uncertain;
         self.mailbox.launch_round(
             myself,
             workflow,
@@ -504,7 +507,12 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
                     watch.publish_phase(phase);
                 }
             },
-            |completion| Message::Completed { completion },
+            move |mut completion, trigger| async move {
+                completion
+                    .confirm_intent::<P>(trigger, uncertain, intent_store.as_ref())
+                    .await;
+                Message::Completed { completion }
+            },
         );
     }
 }

@@ -1519,3 +1519,27 @@ Cargo check --locked --offline -p chimera -p chimera-core --tests
 --lib -- sync::dirty::tests:: client::event_sink::tests:: passed (3).
 No remote sync, credentials or desktop session were used. Revert the
 notification change as a unit with its callers.
+
+#### Keep the runtime mailbox available during configuration writes
+
+Same L2 boundary. In ref client/reconciler/workflow.rs, the worker saves
+explicit Start/Stop intent before finishing. In Chimera the existing
+Checked request also waits for an exact-byte ACK, so waiting for the
+Application actor from Completed would let the two mailboxes wait for
+one another. Move the original proof and intent write to the active
+worker. Return its Round, join the worker and settle exactly once. Keep
+the final source fence in the mailbox for every other trigger.
+
+Independent review also identified a version race. A later source-only
+publication such as a saved Start intent supersedes pending checked bytes.
+Keep rejecting the old version, and request the latest committed target
+once when that queued work belongs to the same domain. Preserve outstanding
+mode-effect evidence. No automatic apply while stopped or closing.
+
+In backend, cargo test --locked --offline -p chimera --lib --all-features
+with stop_core_intent_persists_across_restarts and explicit_stop_intent_survives_profiles
+passed. The two-package all-features --lib filters persisting_stop_intent_leaves
+and source_only_intent_supersedes also passed. The first holds a temporary
+source mirror open during a real mailbox ACK. The second checks dispatch
+and stale rejection separately. Core and daemon are simulated. Revert
+dependent source-owner changes before restoring the previous timing.
