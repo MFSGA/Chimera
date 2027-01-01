@@ -253,6 +253,10 @@ describe('Mihomo MIPS controller settings', () => {
       );
       const controllerSelector =
         '[data-slot="mips-congestion-controller-selector-trigger"]';
+      // The embedded driver can concatenate the title and value without whitespace.
+      const controllerValue =
+        controllerSelector +
+        ' [data-slot="settings-card-content-item-label-description"]';
       const openControllerMenu = async () => {
         const trigger = await displayedElement(controllerSelector, 20000);
         await focusElement(trigger);
@@ -275,7 +279,7 @@ describe('Mihomo MIPS controller settings', () => {
       // Refresh only once this window has also rendered the confirmed choice.
       await browser.waitUntil(
         async () =>
-          /\bBBR\b/.test(await $(controllerSelector).getText()) &&
+          (await $(controllerValue).getText()).trim() === 'BBR' &&
           (await invoke<ClashConfig>('get_clash_config')).tun_mips
             ?.congestion_controller === 'bbr',
         {
@@ -298,11 +302,9 @@ describe('Mihomo MIPS controller settings', () => {
       await browser.keys(Key.Escape);
       await selectedBbr.waitForDisplayed({ reverse: true });
       await browser.refresh();
-      const restoredLabel = await $(
-        '[data-slot="mips-congestion-controller-selector-trigger"]',
-      );
+      const restoredLabel = await $(controllerValue);
       await restoredLabel.waitForDisplayed({ timeout: 20_000 });
-      assert.match(await restoredLabel.getText(), /\bBBR\b/);
+      assert.equal((await restoredLabel.getText()).trim(), 'BBR');
       await openControllerMenu();
       const defaultOption = await $(
         '//*[@role="menuitemcheckbox" and (contains(., "默认") or contains(., "預設") or contains(., "default"))]',
@@ -322,7 +324,7 @@ describe('Mihomo MIPS controller settings', () => {
       await defaultOption.waitForDisplayed({ reverse: true });
       await browser.waitUntil(
         async () =>
-          (await $(controllerSelector).getText()).includes(defaultLabel),
+          (await $(controllerValue).getText()).trim() === defaultLabel,
         {
           timeout: 20000,
           timeoutMsg:
