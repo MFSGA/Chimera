@@ -151,6 +151,8 @@ test('recover a switch below the viewport after scroll reset', async (t) => {
   const driver = fixture(t, [[element()], [below], [element()], [current]]);
   assert.equal(await stablePointerElement(selector), current);
   assert.equal(scrolls, 1);
+  assert.equal(driver.budget.length, 2);
+  assert.ok(driver.budget[1]! <= driver.budget[0]!);
   assert.equal(driver.searches(), 4);
 });
 

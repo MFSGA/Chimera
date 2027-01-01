@@ -68,65 +68,78 @@ async function currentElement(selector: string, options: WaitOptions) {
     if (history.length > 5) history.shift();
   };
   try {
-    const result = await browser.waitUntil(
-      async () => {
-        polls++;
-        try {
-          const { target, state } = await observe(selector, options);
-          record(state);
-          if (options.stableCenter) {
-            // A route transition may undo the initial scroll. Reposition only
-            // the current offscreen target, never retry a click or bypass an overlay.
+    const wait = (timeout: number, allowScroll: boolean) =>
+      browser.waitUntil(
+        async () => {
+          polls++;
+          try {
+            const { target, state } = await observe(selector, options);
+            record(state);
+            if (options.stableCenter) {
+              if (
+                allowScroll &&
+                target &&
+                state.center &&
+                state.outsideViewportY &&
+                !state.disabled
+              ) {
+                return { offscreen: target };
+              }
+              const previous = lastCenter;
+              lastCenter =
+                target && state.center && state.centerHit && !state.disabled
+                  ? state.center
+                  : null;
+              if (
+                !previous ||
+                !lastCenter ||
+                previous.x !== lastCenter.x ||
+                previous.y !== lastCenter.y
+              ) {
+                return false;
+              }
+            }
+            return target ? { target } : false;
+          } catch (error) {
             if (
-              target &&
-              state.center &&
-              state.outsideViewportY &&
-              !state.disabled
+              error instanceof Error &&
+              error.name === 'stale element reference'
             ) {
               lastCenter = null;
-              await browser.execute((node) => {
-                node.scrollIntoView({
-                  behavior: 'instant',
-                  block: 'center',
-                  inline: 'nearest',
-                });
-              }, target);
+              record({ stale: true });
               return false;
             }
-            const previous = lastCenter;
-            lastCenter =
-              target && state.center && state.centerHit && !state.disabled
-                ? state.center
-                : null;
-            if (
-              !previous ||
-              !lastCenter ||
-              previous.x !== lastCenter.x ||
-              previous.y !== lastCenter.y
-            ) {
-              return false;
-            }
+            // WDIO otherwise retries exceptions including lost sessions.
+            return { error };
           }
-          return target ? { target } : false;
-        } catch (error) {
-          if (
-            error instanceof Error &&
-            error.name === 'stale element reference'
-          ) {
-            lastCenter = null;
-            record({ stale: true });
-            return false;
-          }
-          // WDIO otherwise retries exceptions including lost sessions.
-          return { error };
-        }
-      },
-      {
-        timeout: options.timeout,
-        timeoutMsg: 'Current element did not settle.',
-      },
-    );
+        },
+        {
+          timeout,
+          timeoutMsg: 'Current element did not settle.',
+        },
+      );
+    let result = await wait(options.timeout, true);
+    if (result.offscreen) {
+      // A route transition may undo the initial scroll. Reposition once
+      // outside the read-only polls, then require two fresh center hits.
+      lastCenter = null;
+      await browser.execute((node) => {
+        node.scrollIntoView({
+          behavior: 'instant',
+          block: 'center',
+          inline: 'nearest',
+        });
+      }, result.offscreen);
+      const remaining = options.timeout - (Date.now() - start);
+      if (remaining <= 0) {
+        throw new Error('Pointer positioning deadline exceeded.');
+      }
+      result = await wait(remaining, false);
+    }
     if ('error' in result) throw result.error;
+    if ('offscreen' in result) {
+      throw new Error('Pointer target remained outside the viewport.');
+    }
     return result.target;
   } catch (cause) {
     // Report static slots only. Selectors can include fixture values and URLs.
