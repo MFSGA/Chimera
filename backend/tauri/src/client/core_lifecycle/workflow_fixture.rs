@@ -1,6 +1,6 @@
 use super::{CheckedConnectionEffect, Command};
 #[cfg(test)]
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::Arc;
 
 use chimera_config::application::ChimeraAppConfig;
 use chimera_core::{
@@ -146,8 +146,10 @@ impl CoreLifecycleWorkflow {
         self.progress.lock().set_selection(Some(selection));
     }
 
-    pub(in crate::client) fn startup_owner_unproven_handle(&self) -> Arc<AtomicBool> {
-        self.shared.startup_owner_unproven_handle()
+    pub(in crate::client) fn ownership(
+        &self,
+    ) -> chimera_core::client::core_lifecycle::SharedOwnership {
+        self.shared.ownership()
     }
 
     #[cfg(test)]

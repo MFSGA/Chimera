@@ -20,10 +20,7 @@ use ractor::{ActorRef, RpcReplyPort};
 #[cfg(any(test, feature = "test-support"))]
 use std::collections::VecDeque;
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
 
@@ -93,11 +90,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         SourceDispatchFacts {
             shutting_down: self.mailbox.shutting_down,
             uncertain: self.mailbox.uncertain,
-            startup_owner_unproven: self.mailbox.startup_owner_unproven
-                || self
-                    .mailbox
-                    .startup_owner_unproven_shared
-                    .load(Ordering::Acquire),
+            startup_owner_unproven: self.mailbox.owner_unproven(),
             owner_transition_pending: self.owner_transition_pending(),
             queue_full: self.mailbox.queue_full(),
             authority_available: self.source_authority.is_some(),
@@ -275,13 +268,13 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> RuntimeReconcilerMailbox<W, P> {
         if self.runtime.closing() {
             return;
         }
-        let startup_owner_unproven = self.mailbox.startup_owner_unproven_shared.clone();
+        let ownership = self.mailbox.ownership.clone();
         schedule_startup_recovery(
             myself.clone(),
             #[cfg(any(test, feature = "test-support"))]
             self.service.clone(),
             self.startup_recovery_pending.clone(),
-            move || startup_owner_unproven.load(Ordering::Acquire),
+            move || ownership.needs_recovery(),
             Message::Request,
             |succeeded| Message::StartupRecoveryFinished { succeeded },
         );

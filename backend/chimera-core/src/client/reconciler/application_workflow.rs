@@ -17,9 +17,9 @@ use crate::client::{
 };
 use chimera_config::profile::Profiles;
 use chimera_core_manager::OperationId;
-use std::sync::Arc;
 #[cfg(feature = "test-support")]
-use std::{collections::HashMap, sync::atomic::AtomicBool};
+use std::collections::HashMap;
+use std::sync::Arc;
 #[cfg(feature = "test-support")]
 use tokio::sync::Mutex;
 
@@ -27,7 +27,7 @@ use tokio::sync::Mutex;
 #[cfg(feature = "test-support")]
 #[async_trait::async_trait]
 pub trait ApplicationLifecycleHost: ApplicationCommandHost + ProfileRuntime {
-    fn startup_owner_unproven_handle(&self) -> Arc<AtomicBool>;
+    fn ownership(&self) -> crate::client::core_lifecycle::SharedOwnership;
     fn outcome_uncertain(&self) -> bool;
 }
 
@@ -204,8 +204,7 @@ impl<L: ApplicationLifecycleHost> ApplicationWorkflow<L> {
     }
 
     pub fn with_lifecycle(lifecycle: L) -> Self {
-        let startup =
-            StartupWorkflowState::with_owner_signal(lifecycle.startup_owner_unproven_handle());
+        let startup = StartupWorkflowState::with_ownership(lifecycle.ownership());
         let mut workflow = Self::new(
             Arc::new(Mutex::new(HashMap::new())),
             Arc::new(Mutex::new(None)),
@@ -353,8 +352,7 @@ pub struct NativeApplicationWorkflow {
 impl NativeApplicationWorkflow {
     pub fn new(lifecycle: Lifecycle, notifications: Arc<dyn CommitNotifications>) -> Self {
         let mut progress = super::workflow_progress::WorkflowProgress::new(Default::default());
-        progress.startup =
-            StartupWorkflowState::with_owner_signal(lifecycle.startup_owner_unproven_handle());
+        progress.startup = StartupWorkflowState::with_ownership(lifecycle.ownership());
         Self {
             lifecycle,
             progress,
@@ -407,6 +405,7 @@ impl super::worker::WorkerWorkflow<Command<ProxyHandle>> for NativeApplicationWo
         self.execute(operation_id, command).await
     }
     async fn recover_worker_panic(&mut self, message: String) {
+        self.lifecycle.mark_owner_unproven();
         self.progress.mark_recovery_required(message).await;
     }
     fn take_terminal(&self) -> super::worker::WorkerTerminal {
@@ -415,7 +414,6 @@ impl super::worker::WorkerWorkflow<Command<ProxyHandle>> for NativeApplicationWo
     fn observe_worker(&self) -> super::worker::WorkerEvidence {
         super::worker::WorkerEvidence {
             lower_outcome_uncertain: self.lifecycle.outcome_uncertain(),
-            startup_owner_unproven: self.progress.startup_owner_unproven(),
             #[cfg(any(test, feature = "test-support"))]
             service_restart_policy: self.lifecycle.service_restart_policy(),
         }

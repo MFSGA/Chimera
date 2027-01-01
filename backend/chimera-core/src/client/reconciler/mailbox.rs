@@ -9,14 +9,7 @@ use super::{
     workflow::RuntimeReconcilerState,
 };
 use ractor::{ActorRef, Message, RpcReplyPort};
-use std::{
-    collections::VecDeque,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
-};
+use std::{collections::VecDeque, time::Duration};
 
 pub use chimera_core_manager::OperationId;
 pub const MAX_PENDING: usize = 32;
@@ -147,8 +140,7 @@ pub struct Mailbox<C> {
     pub pending: VecDeque<Request<C>>,
     pub status: tokio::sync::watch::Sender<CoreLifecycleStatus>,
     pub uncertain: bool,
-    pub startup_owner_unproven: bool,
-    pub startup_owner_unproven_shared: Arc<AtomicBool>,
+    pub ownership: crate::client::core_lifecycle::SharedOwnership,
     pub shutting_down: bool,
     pub shutdown_result: Option<Option<String>>,
     pub shutdown_waiters: Vec<Response>,
@@ -157,15 +149,14 @@ pub struct Mailbox<C> {
 impl<C> Mailbox<C> {
     pub fn new(
         status: tokio::sync::watch::Sender<CoreLifecycleStatus>,
-        startup_owner_unproven_shared: Arc<AtomicBool>,
+        ownership: crate::client::core_lifecycle::SharedOwnership,
     ) -> Self {
         Self {
             active: None,
             pending: VecDeque::new(),
             status,
             uncertain: false,
-            startup_owner_unproven: false,
-            startup_owner_unproven_shared,
+            ownership,
             shutting_down: false,
             shutdown_result: None,
             shutdown_waiters: Vec::new(),
@@ -173,13 +164,7 @@ impl<C> Mailbox<C> {
     }
 
     pub fn owner_unproven(&self) -> bool {
-        self.startup_owner_unproven || self.startup_owner_unproven_shared.load(Ordering::Acquire)
-    }
-
-    pub fn set_owner_unproven(&mut self, unproven: bool) {
-        self.startup_owner_unproven = unproven;
-        self.startup_owner_unproven_shared
-            .store(unproven, Ordering::Release);
+        self.ownership.needs_recovery()
     }
 
     pub fn queue_full(&self) -> bool {
@@ -343,8 +328,7 @@ impl<C> Mailbox<C> {
     pub fn mark_worker_lost(&mut self) {
         self.shutting_down = true;
         self.uncertain = true;
-        self.startup_owner_unproven_shared
-            .store(true, Ordering::Release);
+        self.ownership.mark_unproven();
         self.status.send_modify(|status| {
             status.active = None;
             status.uncertain = true;
@@ -509,7 +493,7 @@ mod tests {
     fn mailbox() -> Mailbox<RequestKind> {
         Mailbox::new(
             tokio::sync::watch::channel(CoreLifecycleStatus::default()).0,
-            Arc::new(AtomicBool::new(false)),
+            Default::default(),
         )
     }
     fn request(id: u64, command: RequestKind) -> Request<RequestKind> {
@@ -559,8 +543,7 @@ mod tests {
             m.admit_request(RequestKind::SourceOnly),
             Err(AdmissionFailure::QueueFull)
         );
-        m.startup_owner_unproven_shared
-            .store(true, Ordering::Release);
+        m.ownership.mark_unproven();
         let refused = m.drain_refused(|kind| *kind, |_| true);
         assert_eq!(refused.len(), MAX_PENDING);
         assert!(
@@ -590,7 +573,7 @@ mod tests {
         ] {
             m.pending.push_back(request(id, kind));
         }
-        m.set_owner_unproven(true);
+        m.ownership.mark_unproven();
         let refused = m.drain_refused(|kind| *kind, |kind| *kind != RequestKind::StartupOwner);
         assert_eq!(
             refused

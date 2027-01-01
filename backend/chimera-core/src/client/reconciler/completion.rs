@@ -350,14 +350,24 @@ impl RuntimeReconcilerState {
         source_advanced: bool,
         uncertain: bool,
         shutting_down: bool,
-    ) -> bool {
-        if (retry_on_failure && failed || source_advanced) && !uncertain && !shutting_down {
-            if source_advanced {
-                self.source_dirty = true;
-            }
-            true
+        owner_unproven: bool,
+    ) -> RebuildAction {
+        if uncertain || shutting_down || self.closing() {
+            return RebuildAction::None;
+        }
+        if source_advanced {
+            self.source_dirty = true;
+        }
+        if retry_on_failure && failed && owner_unproven {
+            // A manual Service command can move the host and then fail.
+            // An ordinary dirty tick is inadmissible without an owner. The
+            // recovery command itself never requests this immediate retry.
+            return RebuildAction::RecoverStartup;
+        }
+        if retry_on_failure && failed || source_advanced {
+            RebuildAction::ScheduleRuntime
         } else {
-            false
+            RebuildAction::None
         }
     }
 
@@ -450,6 +460,28 @@ mod tests {
     }
 
     #[test]
+    fn failed_manual_service_handoff_recovers_without_a_new_source_or_readiness_event() {
+        let mut state = RuntimeReconcilerState::default();
+        assert_eq!(
+            state.retry_completed_source(true, true, false, false, false, true),
+            RebuildAction::RecoverStartup
+        );
+        assert_eq!(
+            state.retry_completed_source(false, true, false, false, false, true),
+            RebuildAction::None
+        );
+        assert_eq!(
+            state.retry_completed_source(true, true, false, true, false, true),
+            RebuildAction::None
+        );
+        assert_eq!(
+            state.retry_completed_source(true, true, false, false, true, true),
+            RebuildAction::None
+        );
+        assert!(!state.source_dirty);
+    }
+
+    #[test]
     fn handoff_continuation_waits_for_verified_owner_and_consumes_once() {
         let mut state = RuntimeReconcilerState::default();
         state.source_after_handoff = true;
@@ -492,8 +524,14 @@ mod tests {
         );
         assert!(state.service_handoff_maintenance.is_none());
         assert!(!state.source_dirty);
-        assert!(!state.retry_completed_source(true, true, true, true, false));
-        assert!(state.retry_completed_source(false, false, true, false, false));
+        assert_eq!(
+            state.retry_completed_source(true, true, true, true, false, false),
+            RebuildAction::None
+        );
+        assert_eq!(
+            state.retry_completed_source(false, false, true, false, false, false),
+            RebuildAction::ScheduleRuntime
+        );
         assert!(state.source_dirty);
     }
 }

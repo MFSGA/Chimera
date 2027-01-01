@@ -12,10 +12,6 @@ use crate::client::{convergence::ConvergenceHealth, core_lifecycle::status::Core
 use chimera_core_manager::CoreError;
 #[cfg(any(test, feature = "test-support"))]
 use chimera_core_manager::OperationId;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
 
 /// Ref S4 only permits a Service-to-Local recovery for a positively
 /// refused submission. Missing dependencies, source movement and unknown
@@ -90,30 +86,19 @@ pub use crate::client::reconciler::reestablish::{
     RuntimeEvidence, StartupObservation, StartupReport,
 };
 
-/// Startup state owned by ApplicationWorkflow. The owner signal is mirrored
-/// through an atomic only for the Service readiness observer outside the actor.
+#[derive(Default)]
 pub struct StartupWorkflowState {
     #[cfg(any(test, feature = "test-support"))]
     retry_target: Option<StartupRetryTarget>,
-    owner_unproven: Arc<AtomicBool>,
-}
-
-impl Default for StartupWorkflowState {
-    fn default() -> Self {
-        Self {
-            #[cfg(any(test, feature = "test-support"))]
-            retry_target: None,
-            owner_unproven: Arc::new(AtomicBool::new(false)),
-        }
-    }
+    ownership: crate::client::core_lifecycle::SharedOwnership,
 }
 
 impl StartupWorkflowState {
-    pub fn with_owner_signal(owner_unproven: Arc<AtomicBool>) -> Self {
+    pub fn with_ownership(ownership: crate::client::core_lifecycle::SharedOwnership) -> Self {
         Self {
             #[cfg(any(test, feature = "test-support"))]
             retry_target: None,
-            owner_unproven,
+            ownership,
         }
     }
 
@@ -128,15 +113,11 @@ impl StartupWorkflowState {
     }
 
     pub fn owner_unproven(&self) -> bool {
-        self.owner_unproven.load(Ordering::Acquire)
+        self.ownership.needs_recovery()
     }
 
     pub fn mark_owner_unproven(&self) {
-        self.owner_unproven.store(true, Ordering::Release);
-    }
-
-    pub fn mark_owner_proven(&self) {
-        self.owner_unproven.store(false, Ordering::Release);
+        self.ownership.mark_unproven();
     }
 }
 

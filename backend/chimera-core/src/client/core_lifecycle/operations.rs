@@ -674,8 +674,8 @@ impl crate::client::core_lifecycle::executor::LifecycleHost for CoreLifecycleWor
 impl crate::client::reconciler::application_workflow::ApplicationLifecycleHost
     for CoreLifecycleWorkflow
 {
-    fn startup_owner_unproven_handle(&self) -> Arc<std::sync::atomic::AtomicBool> {
-        CoreLifecycleWorkflow::startup_owner_unproven_handle(self)
+    fn ownership(&self) -> crate::client::core_lifecycle::SharedOwnership {
+        CoreLifecycleWorkflow::ownership(self)
     }
     fn outcome_uncertain(&self) -> bool {
         CoreLifecycleWorkflow::outcome_uncertain(self)

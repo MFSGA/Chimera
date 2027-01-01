@@ -1464,3 +1464,39 @@ Stop handback, Start/Restart readiness, owner change during recovery and
 receipt reuse passed as four chimera desktop fixtures. A final inspection
 also required retiring an unverified binding before any retry that may
 fail before submission. The broader ownership checks cover this final tree.
+
+#### One runtime ownership proof
+
+Map ref core_lifecycle/workflow::Ownership and reconciler/startup::converge
+to the workflow, committed_round and decision. The mailbox, startup retry,
+worker and observer share one proof. No completed worker copies a stale flag
+back. An absent initial observation cannot authorize the fast path or
+trigger a retry before startup. Startup and explicit service operations
+establish the selected host only after their respective ownership checks.
+On a failed manual handoff request recovery once, even without a new
+readiness notice. Worker loss and panic withdraw proof.
+
+The desktop still allows source notices during an outstanding worker, so
+the proof is shared with ingress. An established connected host with a
+verified receipt skips the second Service probe. Unlike ref, keep one fresh
+probe and reconfirm the receipt because a coexisting instance can change
+the daemon and deferred Profile retries need not call committed_run_type.
+A contradictory observation uses the full ownership plan. Remove the
+extra probe when the transport and ownership are instance-scoped.
+
+Locked offline chimera-core --lib filters capacity_and_owner_fences,
+lifecycle_panic_preserves_recovery, source_round_first_checks_s2,
+observer_ignores_repeated_probes, host_transition_hides_binding,
+queued_service_or_stop_precedes, reconciler::completion::tests::,
+the_health_check_probes_while_on and source_notification_does_not_reapply
+passed. The last two include a change of Core within one daemon and
+both planning paths. Desktop --lib --all-features filters
+source_owner_handoff_resumes_latest_committed_target_automatically,
+service_owner_change_during_recovery_blocks_local_apply,
+startup_does_not_mutate_or_handoff_unreadable_service_owner,
+ready_service_reconcile_failure_retires_owned_core_before_local_fallback,
+service_release_selects_local_before_one_prepared_core_apply and
+ref_service_actor_generation_drives_startup_recovery_not_legacy_watch passed.
+Independent review prompted the manual retry, fresh evidence and panic
+changes. Recompiled all-feature tests after those corrections. The tests
+are policy and fixture checks, not a running desktop or system daemon.

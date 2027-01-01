@@ -518,7 +518,7 @@ impl CoreLifecycleWorkflow {
                     .err()
                     .is_some_and(startup_failure_waits_for_dependency)
             {
-                self.mark_owner_proven();
+                self.mark_owner_proven(desired);
             }
             result
         } else {
@@ -533,7 +533,7 @@ impl CoreLifecycleWorkflow {
                     .await
                 {
                     Ok(true) => {
-                        self.mark_owner_proven();
+                        self.mark_owner_proven(desired);
                         return StartupReport {
                             operation_id,
                             observation: Some(StartupObservation {
@@ -621,11 +621,11 @@ impl CoreLifecycleWorkflow {
                         },
                     };
                 }
-                self.mark_owner_proven();
+                self.mark_owner_proven(desired);
                 return self.finish_startup_report(operation_id, observation, Ok(()));
             }
 
-            self.mark_owner_proven();
+            self.mark_owner_proven(desired);
             lifecycle
                 .startup_reconcile_application(
                     operation_id,
@@ -676,7 +676,7 @@ impl CoreLifecycleWorkflow {
                 match lifecycle.release_service_owner().await {
                     Ok(fresh_service) => {
                         lifecycle.record_service_failure(Some(service_ready_generation));
-                        self.mark_owner_proven();
+                        self.mark_owner_unproven();
                         result = lifecycle
                             .startup_reconcile_application_after_service_release(
                                 operation_id,
@@ -684,6 +684,9 @@ impl CoreLifecycleWorkflow {
                                 recovery_target.as_deref(),
                             )
                             .await;
+                        if result.is_ok() && !lifecycle.outcome_uncertain() {
+                            self.mark_owner_proven(ExecutionHost::Local);
+                        }
                         return self.finish_startup_report(
                             operation_id,
                             StartupObservation {

@@ -4,16 +4,13 @@
 use super::service_evidence::{
     service_followup_evidence_changed, startup_recovery_evidence_changed,
 };
+use crate::client::core_lifecycle::SharedOwnership;
 use crate::{
     actor_v2::{
         service_policy::ServicePhase, service_router::ServiceHostStatus as ActorServiceStatus,
         service_status::ServiceHostStatus,
     },
     client::core_lifecycle::ports::{CoreLifecyclePort, ServiceLifecyclePort},
-};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -61,14 +58,14 @@ pub fn project_actor_service_status_with_ownership(
 pub fn startup_recovery_needed(
     core: &dyn CoreLifecyclePort,
     service: &dyn ServiceLifecyclePort,
-    startup_owner_unproven: &AtomicBool,
+    ownership: &SharedOwnership,
     service_failed_generation: Option<u64>,
     #[cfg(any(test, feature = "test-support"))] legacy_status: Option<
         &watch::Receiver<ServiceHostStatus>,
     >,
 ) -> bool {
     !core.outcome_uncertain()
-        && (startup_owner_unproven.load(Ordering::Acquire) || {
+        && (ownership.needs_recovery() || {
             let Some(failed_generation) = service_failed_generation else {
                 return false;
             };
@@ -83,7 +80,7 @@ pub fn startup_recovery_needed(
 
 async fn observe_watch<T: Send + Sync>(
     mut updates: watch::Receiver<T>,
-    owner_unproven: &AtomicBool,
+    ownership: &SharedOwnership,
     shutdown: &CancellationToken,
     project: impl Fn(&T) -> ServiceHostStatus,
     followup: impl Fn() -> bool,
@@ -98,7 +95,7 @@ async fn observe_watch<T: Send + Sync>(
                 if changed.is_err() { break; }
                 let current = project(&updates.borrow_and_update());
                 let evidence_changed = startup_recovery_evidence_changed(
-                    &previous, &current, owner_unproven.load(Ordering::Acquire),
+                    &previous, &current, ownership.needs_recovery(),
                 );
                 let followup_changed = service_followup_evidence_changed(&previous, &current);
                 previous = current;
@@ -114,29 +111,21 @@ pub async fn observe_service(
     #[cfg(any(test, feature = "test-support"))] legacy_updates: Option<
         watch::Receiver<ServiceHostStatus>,
     >,
-    owner_unproven: Arc<AtomicBool>,
+    ownership: SharedOwnership,
     shutdown: CancellationToken,
     project: impl Fn(&ActorServiceStatus) -> ServiceHostStatus + Send,
     followup: impl Fn() -> bool + Send,
     recovery: impl Fn() + Send,
 ) {
     if let Some(updates) = actor_updates {
-        observe_watch(
-            updates,
-            &owner_unproven,
-            &shutdown,
-            project,
-            followup,
-            recovery,
-        )
-        .await;
+        observe_watch(updates, &ownership, &shutdown, project, followup, recovery).await;
         return;
     }
     #[cfg(any(test, feature = "test-support"))]
     if let Some(legacy_updates) = legacy_updates {
         observe_watch(
             legacy_updates,
-            &owner_unproven,
+            &ownership,
             &shutdown,
             Clone::clone,
             followup,
@@ -149,7 +138,10 @@ pub async fn observe_service(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     use std::time::Duration;
 
     #[tokio::test]
@@ -165,7 +157,7 @@ mod tests {
         let task = tokio::spawn(observe_service(
             None,
             Some(rx),
-            Arc::new(AtomicBool::new(false)),
+            SharedOwnership::default(),
             shutdown.clone(),
             |_| panic!("legacy watch cannot project a ref actor"),
             move || followup_tx.send(()).is_ok(),

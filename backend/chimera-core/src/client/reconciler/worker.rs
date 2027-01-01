@@ -42,7 +42,6 @@ pub struct WorkerPlan {
 
 pub struct WorkerEvidence {
     pub lower_outcome_uncertain: bool,
-    pub startup_owner_unproven: bool,
     #[cfg(any(test, feature = "test-support"))]
     pub service_restart_policy: ServiceRestartPolicySnapshot,
 }
@@ -68,7 +67,6 @@ pub struct WorkerCompletion<W> {
     pub result: anyhow::Result<()>,
     pub workflow_panicked: bool,
     pub lower_outcome_uncertain: bool,
-    pub startup_owner_unproven: bool,
     #[cfg(any(test, feature = "test-support"))]
     pub service_restart_policy: ServiceRestartPolicySnapshot,
     #[cfg(any(test, feature = "test-support"))]
@@ -153,7 +151,6 @@ pub async fn execute_worker<C: Send + 'static, W: WorkerWorkflow<C>>(
     }
     let WorkerEvidence {
         lower_outcome_uncertain,
-        startup_owner_unproven,
         #[cfg(any(test, feature = "test-support"))]
         service_restart_policy,
     } = workflow.observe_worker();
@@ -182,7 +179,6 @@ pub async fn execute_worker<C: Send + 'static, W: WorkerWorkflow<C>>(
         result,
         workflow_panicked,
         lower_outcome_uncertain,
-        startup_owner_unproven,
         #[cfg(any(test, feature = "test-support"))]
         service_restart_policy,
         #[cfg(any(test, feature = "test-support"))]
@@ -441,6 +437,7 @@ mod tests {
         operation_id: Option<OperationId>,
         probes: AtomicUsize,
         panic_reason: Option<String>,
+        ownership: crate::client::core_lifecycle::SharedOwnership,
         probe_panics: bool,
         terminal: parking_lot::Mutex<WorkerTerminal>,
     }
@@ -462,6 +459,7 @@ mod tests {
             }
         }
         async fn recover_worker_panic(&mut self, reason: String) {
+            self.ownership.mark_unproven();
             self.panic_reason = Some(reason);
         }
         fn take_terminal(&self) -> WorkerTerminal {
@@ -470,7 +468,6 @@ mod tests {
         fn observe_worker(&self) -> WorkerEvidence {
             WorkerEvidence {
                 lower_outcome_uncertain: self.panic_reason.is_some(),
-                startup_owner_unproven: self.panic_reason.is_some(),
                 service_restart_policy: ServiceRestartPolicySnapshot {
                     attempts: 2,
                     exhausted: false,
@@ -557,12 +554,15 @@ mod tests {
     async fn lifecycle_panic_preserves_recovery_evidence_and_skips_service_probe() {
         let mut p = plan();
         p.publish_legacy_service = true;
-        let completed = execute_worker(Fixture::default(), Command::Panic, p).await;
+        let fixture = Fixture::default();
+        let ownership = fixture.ownership.clone();
+        assert!(!ownership.needs_recovery());
+        let completed = execute_worker(fixture, Command::Panic, p).await;
         assert!(completed.result.is_err());
         assert!(
             completed.workflow_panicked
                 && completed.lower_outcome_uncertain
-                && completed.startup_owner_unproven
+                && ownership.needs_recovery()
         );
         assert!(!completed.request_runtime_rebuild);
         assert!(

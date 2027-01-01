@@ -5,7 +5,7 @@
 use super::{
     attempt::{CommittedTargetAdvanced, OwnershipTransitionPending, PlannedTargetRefused},
     decision::{same_core_status, service_prepared_owner_proven, stable_owner_facts},
-    plan::{AttemptOutcome, Conclusion, Step, Trigger},
+    plan::{AttemptOutcome, Conclusion, Ownership, Step, Trigger},
     service_evidence::ServiceEvidence as ObservedServiceEvidence,
     startup::CommittedRound,
 };
@@ -13,6 +13,40 @@ use chimera_contracts::execution_host::ExecutionHost;
 use chimera_ipc::api::status::CoreState;
 
 impl CoreLifecycleWorkflow {
+    /// Reuse a proven owner as in ref startup::converge. The two Chimera
+    /// instances may share a daemon, so contradictory fresh daemon evidence
+    /// or a changed running receipt still requires fresh S2 observations.
+    fn established_owner(
+        &self,
+        desired: ExecutionHost,
+        observed: &crate::client::core_lifecycle::status::CoreStatusSnapshot,
+        receipt: &crate::client::runtime::RuntimeApplyReceipt,
+        service: &ObservedServiceEvidence,
+    ) -> Option<Ownership> {
+        use crate::actor_v2::EndpointConnectivity;
+        let cached = self.router.as_ref()?.status();
+        let fast = self.ownership.get() == (Ownership::Established { host: desired })
+            && cached.host == desired
+            && cached.connectivity == EndpointConnectivity::Connected;
+        if !fast
+            || super::proof::host_for(observed.run_type) != desired
+            || receipt.controller_generation != Some(cached.generation)
+            || !receipt.confirms_projection(&cached)
+            || !same_core_status(
+                observed,
+                &crate::client::core_lifecycle::status::CoreStatusSnapshot::from_projection(cached)
+                    .ok()?,
+            )
+        {
+            return None;
+        }
+        match desired {
+            ExecutionHost::Service if !service_prepared_owner_proven(observed, service) => None,
+            ExecutionHost::Local if !service.proves_no_owned_core() => None,
+            _ => Some(Ownership::Established { host: desired }),
+        }
+    }
+
     /// Consume ref's stable S2/S3/S4 decision. A concrete Step::Apply,
     /// optionally after a verified S3 Stop, is explicit admission; a settled
     /// Idle/Owner/Refused can never fall through to legacy Core submission.
@@ -119,52 +153,53 @@ impl CoreLifecycleWorkflow {
                 false
             };
             let previous = self.progress.lock().attempt();
-            // Read the same ServiceActor-owned evidence as StartupWorkflow. Its
-            // epoch/readiness and the selected Core state form ONE ref Facts round
-            // instead of permitting S3 to bypass a pending S2 owner transition.
+            // The watch may predate an external Core start or a failed
+            // probe. Deferred Profile retries also enter here directly.
             let (service, service_generation) = self.service_evidence().await;
-            // Both selected Core and Service ownership must form one coherent
-            // S2/S3 Facts frame. Async probes can cross a daemon restart even if
-            // they return two individually valid Ready snapshots.
-            let resampled_core = self.core_status().await.ok();
-            let (resampled_service, resampled_generation) = self.service_evidence().await;
-            let final_core = self.core_status().await.ok();
-            let coherent = resampled_core.as_ref().is_some_and(|current| {
-                stable_owner_facts(
-                    &observed,
-                    current,
-                    &service,
-                    service_generation,
-                    &resampled_service,
-                    resampled_generation,
-                )
-            }) && final_core
-                .as_ref()
-                .is_some_and(|current| same_core_status(&observed, current));
-            if !coherent {
-                return Ok(CommittedRound::Settled(Err(
-                crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
-                    "Core or Service ownership changed while sampling the committed Facts round",
-                )
-                .into(),
-            )));
-            }
-            // The accepted receipt (or its absence) is part of the same
-            // S2/S3 Facts sample, including before the first S3 Stop.
-            match self.active_runtime_receipt().await {
-                Ok(current)
-                    if crate::client::reconciler::decision::same_active_receipt(
-                        receipt.as_ref(),
-                        current.as_ref(),
-                    ) => {}
-                _ => {
-                    return Ok(CommittedRound::Settled(Err(
-                    crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
-                        "the accepted Core receipt changed or became unreadable while sampling ownership",
+            let ownership = if canonical_session && verified && trigger != Trigger::Startup {
+                receipt
+                    .as_deref()
+                    .and_then(|receipt| self.established_owner(host, &observed, receipt, &service))
+                    .unwrap_or(Ownership::Unproven)
+            } else {
+                Ownership::Unproven
+            };
+            if ownership == Ownership::Unproven {
+                // Both selected Core and Service ownership must form one coherent
+                // S2/S3 Facts frame. Async probes can cross a daemon restart even if
+                // they return two individually valid Ready snapshots.
+                let resampled_core = self.core_status().await.ok();
+                let (resampled_service, resampled_generation) = self.service_evidence().await;
+                let final_core = self.core_status().await.ok();
+                let coherent = resampled_core.as_ref().is_some_and(|current| {
+                    stable_owner_facts(
+                        &observed,
+                        current,
+                        &service,
+                        service_generation,
+                        &resampled_service,
+                        resampled_generation,
                     )
-                    .into(),
-                )));
+                }) && final_core
+                    .as_ref()
+                    .is_some_and(|current| same_core_status(&observed, current));
+                if !coherent {
+                    return Ok(CommittedRound::Settled(Err(
+                        OwnershipTransitionPending::waiting(
+                            "Core or Service ownership changed while sampling the committed Facts round",
+                        ).into(),
+                    )));
                 }
+            }
+            // A new Service observation must never revive an obsolete receipt.
+            if !matches!(self.active_runtime_receipt().await,
+                Ok(current) if super::decision::same_active_receipt(receipt.as_ref(), current.as_ref()))
+            {
+                return Ok(CommittedRound::Settled(Err(
+                    OwnershipTransitionPending::waiting(
+                        "the accepted Core receipt changed or became unreadable while sampling ownership",
+                    ).into(),
+                )));
             }
             if host == ExecutionHost::Service
                 && matches!(service, ObservedServiceEvidence::ForeignCore { .. })
@@ -209,6 +244,7 @@ impl CoreLifecycleWorkflow {
                     _ => None,
                 });
             let step = crate::client::reconciler::decision::plan_committed_target(
+                ownership,
                 target,
                 host,
                 &observed,

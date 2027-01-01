@@ -224,6 +224,7 @@ impl CoreLifecycleWorkflow {
             // old combined host-handoff + inline-build path.
             self.select_local_after_confirmed_service_release(None)
                 .await?;
+            self.mark_owner_proven(ExecutionHost::Local);
             self.progress
                 .lock()
                 .stage(target.clone(), ExecutionHost::Local);

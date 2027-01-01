@@ -27,10 +27,7 @@ use ractor::{Actor, ActorProcessingErr, ActorRef};
 use std::collections::VecDeque;
 use std::{
     marker::PhantomData,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
 
@@ -60,7 +57,7 @@ pub struct RuntimeReconcilerArgs<W> {
     pub service: Arc<dyn ServiceLifecyclePort>,
     pub source_authority:
         Option<Arc<dyn crate::client::reconciler::authority::RuntimeSourceAuthority>>,
-    pub startup_owner_unproven_shared: Arc<AtomicBool>,
+    pub ownership: crate::client::core_lifecycle::SharedOwnership,
     pub startup_recovery_pending: Arc<AtomicBool>,
 }
 
@@ -132,7 +129,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
             .observe_preference(initial_app.enable_service_mode);
         Ok(RuntimeReconcilerMailbox {
             intent_store: args.intent_store,
-            mailbox: Mailbox::new(args.status, args.startup_owner_unproven_shared),
+            mailbox: Mailbox::new(args.status, args.ownership),
             timers: MailboxTimers::new(&myself, RECOVERY_INTERVAL, || Message::ServiceRecoveryTick),
             reconciler: args.reconciler,
             startup_report: None,
@@ -237,7 +234,6 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     result,
                     workflow_panicked,
                     lower_outcome_uncertain,
-                    startup_owner_unproven,
                     #[cfg(any(test, feature = "test-support"))]
                     service_restart_policy,
                     #[cfg(any(test, feature = "test-support"))]
@@ -347,7 +343,6 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                     ) {
                         state.publish_maintenance();
                     }
-                    state.mailbox.set_owner_unproven(startup_owner_unproven);
                     W::restore_pending_connection(state);
                     if let Some(ports) = runtime_binding
                         && let Some(application_workflow) = state.workflow.as_ref()
@@ -428,23 +423,22 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
 
                     #[cfg(feature = "e2e")]
                     tracing::warn!(target: "chimera::e2e_core_mailbox", stage = "completed_retry_settled", "CoreLifecycle completion stage");
-                    if state.runtime.retry_completed_source(
+                    match state.runtime.retry_completed_source(
                         retry_reconcile_on_failure,
                         failed,
                         source_advanced,
                         state.mailbox.uncertain,
                         state.mailbox.shutting_down,
+                        state.mailbox.owner_unproven(),
                     ) {
-                        state.mark_runtime_dirty(&myself);
+                        RebuildAction::None => {}
+                        RebuildAction::RecoverStartup => state.request_startup_recovery(&myself),
+                        RebuildAction::ScheduleRuntime => state.mark_runtime_dirty(&myself),
                     }
                     match rebuild_after_completion(
                         request_runtime_rebuild,
                         state.mailbox.shutting_down,
-                        state.mailbox.startup_owner_unproven
-                            || state
-                                .mailbox
-                                .startup_owner_unproven_shared
-                                .load(Ordering::Acquire),
+                        state.mailbox.owner_unproven(),
                         state.mailbox.uncertain,
                     ) {
                         RebuildAction::None => {}
@@ -480,11 +474,7 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                         failed,
                         verified_running,
                         state.mailbox.uncertain,
-                        state.mailbox.startup_owner_unproven
-                            || state
-                                .mailbox
-                                .startup_owner_unproven_shared
-                                .load(Ordering::Acquire),
+                        state.mailbox.owner_unproven(),
                         state.mailbox.shutting_down,
                     ) {
                         HandoffContinuation::None => {}

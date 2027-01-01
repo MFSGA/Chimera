@@ -1,7 +1,7 @@
 //! Shared lower lifecycle policy; it never owns an actor or Core receipt.
 pub mod workflow;
-pub use workflow::Ownership;
 pub(crate) use workflow::effective_host;
+pub use workflow::{Ownership, SharedOwnership};
 pub const RECOVERY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub mod ports;

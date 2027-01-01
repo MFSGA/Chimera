@@ -80,6 +80,7 @@ impl WorkerWorkflow<Command> for ApplicationWorkflow {
     }
 
     async fn recover_worker_panic(&mut self, message: String) {
+        self.lifecycle().ownership().mark_unproven();
         self.mark_recovery_required(message).await;
     }
 
@@ -90,7 +91,6 @@ impl WorkerWorkflow<Command> for ApplicationWorkflow {
     fn observe_worker(&self) -> WorkerEvidence {
         WorkerEvidence {
             lower_outcome_uncertain: self.lifecycle().outcome_uncertain(),
-            startup_owner_unproven: self.startup_owner_unproven(),
             service_restart_policy: self.lifecycle().service_restart_policy(),
         }
     }
@@ -679,8 +679,7 @@ impl RuntimeReconcilerClient {
             runtime_paths,
             service.clone(),
         );
-        let startup_state =
-            StartupWorkflowState::with_owner_signal(workflow.startup_owner_unproven_handle());
+        let startup_state = StartupWorkflowState::with_ownership(workflow.ownership());
         Self(Arc::new(ClientInner::Direct {
             handoff: Default::default(),
             workflow: tokio::sync::Mutex::new(workflow),

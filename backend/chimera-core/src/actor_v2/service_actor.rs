@@ -531,11 +531,15 @@ impl ServiceActorState {
                             (
                                 &s.runtime_infos.nyanpasu_config_dir,
                                 &s.runtime_infos.nyanpasu_data_dir,
+                                &s.core_infos.instance_id,
+                                &s.core_infos.detail,
                             )
                         }) == current.server.as_ref().map(|s| {
                             (
                                 &s.runtime_infos.nyanpasu_config_dir,
                                 &s.runtime_infos.nyanpasu_data_dir,
+                                &s.core_infos.instance_id,
+                                &s.core_infos.detail,
                             )
                         })
                 })

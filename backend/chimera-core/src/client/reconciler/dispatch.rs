@@ -657,7 +657,7 @@ mod tests {
     fn mailbox() -> Mailbox<Command<()>> {
         Mailbox::new(
             tokio::sync::watch::channel(CoreLifecycleStatus::default()).0,
-            Arc::new(AtomicBool::new(false)),
+            Default::default(),
         )
     }
 
@@ -869,11 +869,11 @@ mod tests {
         pending.store(true, Ordering::Release);
         assert!(!mailbox.owner_followup_allowed(&runtime, &pending));
         pending.store(false, Ordering::Release);
-        mailbox
-            .startup_owner_unproven_shared
-            .store(true, Ordering::Release);
+        mailbox.ownership.mark_unproven();
         assert!(!mailbox.owner_followup_allowed(&runtime, &pending));
-        mailbox.set_owner_unproven(false);
+        mailbox
+            .ownership
+            .establish(crate::actor_v2::endpoint::ExecutionHost::Local);
         assert!(mailbox.owner_followup_allowed(&runtime, &pending));
         mailbox.uncertain = true;
         assert!(!mailbox.owner_followup_allowed(&runtime, &pending));

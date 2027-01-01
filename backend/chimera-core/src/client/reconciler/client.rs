@@ -182,7 +182,7 @@ pub struct ActorClient<W, P> {
     pub service: Arc<dyn ServiceLifecyclePort>,
     pub core: Arc<dyn CoreLifecyclePort>,
     pub ports: Option<Arc<crate::client::ports::SessionPortResolver>>,
-    pub startup_owner_unproven: Arc<AtomicBool>,
+    pub ownership: crate::client::core_lifecycle::SharedOwnership,
     pub service_failed_generation: tokio::sync::watch::Receiver<Option<u64>>,
     pub startup_recovery_pending: Arc<AtomicBool>,
     /// The source verifier comes only from the composition root's
@@ -229,7 +229,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
         let core = lifecycle.core.clone();
         let service = lifecycle.service.clone();
         let source_authority = lifecycle.source_authority.clone();
-        let startup_owner_unproven = lifecycle.startup_owner_unproven_handle();
+        let ownership = lifecycle.ownership();
         let service_failed_generation = lifecycle.service_failures();
         let ports = lifecycle.ports.clone();
         let recovery_notify = lifecycle
@@ -251,7 +251,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
             !observe_service || has_service,
             "Service readiness observer has no status source"
         );
-        let startup_owner_unproven_signal = startup_owner_unproven.clone();
+        let ownership_signal = ownership.clone();
         let startup_recovery_pending = Arc::new(AtomicBool::new(false));
         let (status_tx, status) = tokio::sync::watch::channel(CoreLifecycleStatus::default());
         let (reconciler_tx, reconciler) = tokio::sync::watch::channel(ReconcilerStatus::default());
@@ -273,7 +273,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
                 service_status,
                 service: service.clone(),
                 source_authority: source_authority.clone(),
-                startup_owner_unproven_shared: startup_owner_unproven.clone(),
+                ownership: ownership.clone(),
                 startup_recovery_pending: startup_recovery_pending.clone(),
             },
         )
@@ -305,7 +305,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
             service,
             core,
             ports,
-            startup_owner_unproven,
+            ownership,
             service_failed_generation,
             startup_recovery_pending,
             source_authority,
@@ -317,7 +317,7 @@ impl<W: super::actor_state::MailboxWorkflow<P>, P: Send + 'static> ActorClient<W
                 service_actor_updates,
                 #[cfg(any(test, feature = "test-support"))]
                 service_status_rx,
-                startup_owner_unproven_signal,
+                ownership_signal,
                 recovery_shutdown,
                 project_service,
                 move || {
@@ -585,7 +585,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
 
     pub fn startup_recovery_needed(&self) -> bool {
         let Self {
-            startup_owner_unproven,
+            ownership,
             service_failed_generation,
             #[cfg(any(test, feature = "test-support"))]
             service_status,
@@ -596,7 +596,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         super::service_observer::startup_recovery_needed(
             core.as_ref(),
             service.as_ref(),
-            startup_owner_unproven,
+            ownership,
             *service_failed_generation.borrow(),
             #[cfg(any(test, feature = "test-support"))]
             service_status.as_ref(),
@@ -981,7 +981,7 @@ impl<W: Send + 'static, P: Send + 'static> Clone for ActorClient<W, P> {
             service: self.service.clone(),
             core: self.core.clone(),
             ports: self.ports.clone(),
-            startup_owner_unproven: self.startup_owner_unproven.clone(),
+            ownership: self.ownership.clone(),
             service_failed_generation: self.service_failed_generation.clone(),
             startup_recovery_pending: self.startup_recovery_pending.clone(),
             source_authority: self.source_authority.clone(),

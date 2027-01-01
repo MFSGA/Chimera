@@ -1266,6 +1266,22 @@ async fn the_health_check_probes_while_on_and_publishes_only_changes() {
         "a steady daemon is not republished"
     );
 
+    // A second Core can start without a daemon version or directory change.
+    daemon.set_detail(Some(CoreStateDetail::Running { epoch: 1, pid: 42 }));
+    check(&client);
+    assert!(client.command_settled().await.unwrap());
+    assert!(status.has_changed().unwrap());
+    assert!(matches!(
+        status
+            .borrow_and_update()
+            .server
+            .as_ref()
+            .unwrap()
+            .core_infos
+            .detail,
+        Some(CoreStateDetail::Running { epoch: 1, pid: 42 })
+    ));
+
     // Same version and phase, different installation. The desktop must
     // receive the new directory to withdraw the former ownership proof.
     *daemon.installed_for.lock().unwrap() = "other-installation";

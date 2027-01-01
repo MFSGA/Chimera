@@ -43,14 +43,14 @@ pub struct CoreLifecycleWorkflow {
     )>,
     pub(in crate::client) runtime_host:
         Option<Arc<crate::actor_v2::local_runtime::LocalRuntimeHost>>,
-    pub(super) router: Option<crate::actor_v2::CoreClient>,
+    pub(in crate::client) router: Option<crate::actor_v2::CoreClient>,
     pub(in crate::client) shared_core: Option<super::ports::SharedCore>,
     pub(in crate::client) candidates: Option<crate::client::reconciler::apply::CandidateContext>,
     runtime: Option<RuntimeSnapshotStore>,
     pub(in crate::client) ports: Option<Arc<crate::client::ports::SessionPortResolver>>,
     pub installer: Arc<dyn BinaryInstaller>,
     pub service: Arc<dyn ServiceLifecyclePort>,
-    startup_owner_unproven: Arc<AtomicBool>,
+    pub(in crate::client) ownership: SharedOwnership,
     service_failed: watch::Sender<Option<u64>>,
     #[cfg(any(test, feature = "test-support"))]
     pub service_status: Option<watch::Receiver<ServiceHostStatus>>,
@@ -571,7 +571,7 @@ impl CoreLifecycleWorkflow {
             core,
             installer,
             service,
-            startup_owner_unproven: Arc::new(AtomicBool::new(false)),
+            ownership: SharedOwnership::default(),
             service_failed: watch::Sender::new(None),
             #[cfg(any(test, feature = "test-support"))]
             service_status: None,
@@ -651,11 +651,11 @@ impl CoreLifecycleWorkflow {
     }
 
     pub(in crate::client) fn mark_owner_unproven(&self) {
-        self.startup_owner_unproven.store(true, Ordering::Release);
+        self.ownership.mark_unproven();
     }
 
-    pub(in crate::client) fn mark_owner_proven(&self) {
-        self.startup_owner_unproven.store(false, Ordering::Release);
+    pub(in crate::client) fn mark_owner_proven(&self, host: ExecutionHost) {
+        self.ownership.establish(host);
     }
 
     pub(in crate::client) async fn active_runtime_receipt(
@@ -680,12 +680,12 @@ impl CoreLifecycleWorkflow {
         #[cfg(not(any(test, feature = "test-support")))]
         anyhow::bail!("runtime baseline requires a connected Core owner")
     }
-    pub fn startup_owner_unproven_handle(&self) -> Arc<AtomicBool> {
-        self.startup_owner_unproven.clone()
+    pub fn ownership(&self) -> SharedOwnership {
+        self.ownership.clone()
     }
 
     pub fn startup_owner_unproven(&self) -> bool {
-        self.startup_owner_unproven.load(Ordering::Acquire)
+        self.ownership.needs_recovery()
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -814,6 +814,9 @@ impl CoreLifecycleWorkflow {
         // select_execution_host invalidates ports on a real host switch.
         // A reconnect on the same host keeps the previous binding for
         // instance and revision verification. Startup proves its own owner.
+        if report.completed() {
+            self.mark_owner_unproven();
+        }
         self.recovery.lock().follow_host(host, report);
     }
 
@@ -1128,6 +1131,30 @@ pub enum Ownership {
     Unproven,
     /// `host` owns the runtime, and the other host is proven not to hold one.
     Established { host: ExecutionHost },
+}
+
+/// One ownership proof for the workflow, admission and readiness observer.
+/// Before startup there is no observation to retry. That absence can never
+/// authorize skipping the ownership checks in a committed round.
+#[derive(Clone, Default)]
+pub struct SharedOwnership(Arc<parking_lot::Mutex<Option<Ownership>>>);
+
+impl SharedOwnership {
+    pub(in crate::client) fn get(&self) -> Ownership {
+        self.0.lock().unwrap_or(Ownership::Unproven)
+    }
+
+    pub fn needs_recovery(&self) -> bool {
+        *self.0.lock() == Some(Ownership::Unproven)
+    }
+
+    pub fn mark_unproven(&self) {
+        *self.0.lock() = Some(Ownership::Unproven);
+    }
+
+    pub(in crate::client) fn establish(&self, host: ExecutionHost) {
+        *self.0.lock() = Some(Ownership::Established { host });
+    }
 }
 
 /// The host the core should run on. `enable_service_mode` is a preference:

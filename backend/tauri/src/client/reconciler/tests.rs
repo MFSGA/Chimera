@@ -9416,7 +9416,7 @@ async fn source_commits_during_real_startup_recovery_lease_keep_latest_intent() 
     assert_eq!(core.submissions.load(AtomicOrdering::Acquire), 1);
 
     let ClientInner::Actor(ActorClient {
-        startup_owner_unproven,
+        ownership,
         startup_recovery_pending,
         ..
     }) = client.0.as_ref()
@@ -9424,7 +9424,7 @@ async fn source_commits_during_real_startup_recovery_lease_keep_latest_intent() 
         panic!("this test requires the actual actor entry");
     };
     let held_lease = gate.lock().await;
-    startup_owner_unproven.store(true, Ordering::Release);
+    ownership.mark_unproven();
     for version in 1_u64..=2 {
         let mut next = manager.snapshot().as_ref().clone();
         next.valid

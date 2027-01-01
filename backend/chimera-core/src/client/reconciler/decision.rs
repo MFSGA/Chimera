@@ -131,6 +131,7 @@ pub fn service_prepared_owner_proven(
 /// ownership Unproven; in a committed round Core facts are sampled only after
 /// the selected endpoint has supplied a stable observation.
 struct FactFrame {
+    ownership: Ownership,
     trigger: Trigger,
     recovering: bool,
     desired: ExecutionHost,
@@ -152,8 +153,8 @@ impl FactFrame {
             run: RunIntent::Running,
             desired_host: self.desired,
             owner: self.owner,
-            ownership: Ownership::Unproven,
-            service: Some(self.service),
+            ownership: self.ownership,
+            service: (self.ownership == Ownership::Unproven).then_some(self.service),
             core,
             target: target.to_owned(),
             applied: applied.map(ToOwned::to_owned),
@@ -171,6 +172,7 @@ pub fn plan_owner_boundary(
     recovering: bool,
 ) -> Step {
     FactFrame {
+        ownership: Ownership::Unproven,
         trigger: Trigger::ServiceReadiness,
         recovering,
         desired,
@@ -189,6 +191,7 @@ pub fn plan_owner_boundary(
 /// explicit step and must NOT be treated as permission to submit Core.
 #[allow(clippy::too_many_arguments)]
 pub fn plan_committed_target(
+    ownership: Ownership,
     target: &str,
     desired: ExecutionHost,
     observed: &CoreStatusSnapshot,
@@ -225,6 +228,7 @@ pub fn plan_committed_target(
     };
     Some(
         FactFrame {
+            ownership,
             trigger,
             recovering,
             desired,
@@ -282,6 +286,7 @@ mod tests {
             run_type: crate::client::core_lifecycle::status::RunType::Normal,
         };
         let planned = plan_committed_target(
+            Ownership::Unproven,
             "refused-target",
             ExecutionHost::Local,
             &current,
@@ -302,6 +307,7 @@ mod tests {
             Step::Idle(Conclusion::NotInEffect { cause: actual }) if Arc::ptr_eq(&actual, &refused)
         ));
         let retry = plan_committed_target(
+            Ownership::Unproven,
             "refused-target",
             ExecutionHost::Local,
             &current,
@@ -461,19 +467,28 @@ mod tests {
     fn source_notification_does_not_reapply_verified_committed_target() {
         let mut accepted = receipt();
         accepted.target = Some("same-target".into());
-        let step = plan_committed_target(
-            "same-target",
-            ExecutionHost::Local,
-            &running(crate::client::core_lifecycle::status::RunType::Normal),
-            absent(),
-            false,
-            Some(&accepted),
-            true,
-            None,
-            Trigger::SourceCommitted,
-        );
-        assert!(matches!(step, Some(Step::Idle(Conclusion::Converged))));
+        for ownership in [
+            Ownership::Unproven,
+            Ownership::Established {
+                host: ExecutionHost::Local,
+            },
+        ] {
+            let step = plan_committed_target(
+                ownership,
+                "same-target",
+                ExecutionHost::Local,
+                &running(crate::client::core_lifecycle::status::RunType::Normal),
+                absent(),
+                false,
+                Some(&accepted),
+                true,
+                None,
+                Trigger::SourceCommitted,
+            );
+            assert!(matches!(step, Some(Step::Idle(Conclusion::Converged))));
+        }
         let retry = plan_committed_target(
+            Ownership::Unproven,
             "same-target",
             ExecutionHost::Local,
             &running(crate::client::core_lifecycle::status::RunType::Normal),
@@ -493,6 +508,7 @@ mod tests {
         accepted.target = Some("old-target".into());
         let current = running(crate::client::core_lifecycle::status::RunType::Normal);
         let changed = plan_committed_target(
+            Ownership::Unproven,
             "new-target",
             ExecutionHost::Local,
             &current,
@@ -506,6 +522,7 @@ mod tests {
         assert!(matches!(changed, Some(Step::Apply)));
         accepted.target = None;
         let unbound = plan_committed_target(
+            Ownership::Unproven,
             "new-target",
             ExecutionHost::Local,
             &current,
@@ -536,6 +553,7 @@ mod tests {
         ] {
             assert!(matches!(
                 plan_committed_target(
+                    Ownership::Unproven,
                     "new-target",
                     ExecutionHost::Local,
                     &observed,
@@ -554,6 +572,7 @@ mod tests {
         for trigger in [Trigger::Startup, Trigger::CoreChanged] {
             assert!(matches!(
                 plan_committed_target(
+                    Ownership::Unproven,
                     "previous-target",
                     ExecutionHost::Local,
                     &observed,
@@ -570,6 +589,7 @@ mod tests {
         // Explicit Start keeps the upstream forced-reconcile semantics.
         assert!(matches!(
             plan_committed_target(
+                Ownership::Unproven,
                 "previous-target",
                 ExecutionHost::Local,
                 &observed,
@@ -585,6 +605,7 @@ mod tests {
         // Only an actually unverified running instance requires S3 retirement.
         assert!(matches!(
             plan_committed_target(
+                Ownership::Unproven,
                 "new-target",
                 ExecutionHost::Local,
                 &observed,
@@ -602,6 +623,7 @@ mod tests {
     #[test]
     fn unverified_accepted_receipt_demands_stop_before_new_apply() {
         let step = plan_committed_target(
+            Ownership::Unproven,
             "new-target",
             ExecutionHost::Local,
             &running(crate::client::core_lifecycle::status::RunType::Normal),
@@ -619,6 +641,7 @@ mod tests {
     fn source_round_first_checks_s2_before_s3_core_mutations() {
         let current = running(crate::client::core_lifecycle::status::RunType::Normal);
         let handoff = plan_committed_target(
+            Ownership::Unproven,
             "new",
             ExecutionHost::Service,
             &current,
@@ -637,6 +660,7 @@ mod tests {
             Some(Step::Owner(OwnerPlan::AdoptService))
         ));
         let second_owner = plan_committed_target(
+            Ownership::Unproven,
             "new",
             ExecutionHost::Local,
             &current,
@@ -655,6 +679,7 @@ mod tests {
             phase: ServicePhase::Unknown,
         };
         let wait = plan_committed_target(
+            Ownership::Unproven,
             "new",
             ExecutionHost::Local,
             &current,
@@ -673,6 +698,7 @@ mod tests {
         let current = running(crate::client::core_lifecycle::status::RunType::Normal);
         assert!(matches!(
             plan_committed_target(
+                Ownership::Unproven,
                 "next",
                 ExecutionHost::Local,
                 &current,
@@ -687,6 +713,7 @@ mod tests {
         ));
         assert!(matches!(
             plan_committed_target(
+                Ownership::Unproven,
                 "next",
                 ExecutionHost::Local,
                 &current,
@@ -701,6 +728,7 @@ mod tests {
         ));
         assert!(matches!(
             plan_committed_target(
+                Ownership::Unproven,
                 "next",
                 ExecutionHost::Local,
                 &current,
@@ -717,6 +745,7 @@ mod tests {
         unproven.state_changed_at = 0;
         assert!(
             plan_committed_target(
+                Ownership::Unproven,
                 "next",
                 ExecutionHost::Local,
                 &unproven,
@@ -735,6 +764,7 @@ mod tests {
     fn service_restart_after_user_stop_does_not_fall_back_to_local() {
         let restart = |reason: &str| {
             plan_committed_target(
+                Ownership::Unproven,
                 "target",
                 ExecutionHost::Service,
                 &CoreStatusSnapshot {
@@ -780,6 +810,7 @@ mod tests {
         };
         assert!(matches!(
             plan_committed_target(
+                Ownership::Unproven,
                 "target",
                 ExecutionHost::Service,
                 &stopped,

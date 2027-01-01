@@ -93,6 +93,7 @@ impl CoreLifecycleWorkflow {
         if let Some(generation) = service_generation {
             self.select_local_after_confirmed_service_release(Some(generation))
                 .await?;
+            self.mark_owner_proven(crate::actor_v2::endpoint::ExecutionHost::Local);
         }
         let app = &self.application.load().state;
         if !app.enable_service_mode || self.progress.lock().stopped(app) {
@@ -184,6 +185,7 @@ impl CoreLifecycleWorkflow {
             matches!(after.state, CoreState::Running) && after.run_type == RunType::Service,
             "core did not reach the Chimera Service host"
         );
+        self.mark_owner_proven(crate::actor_v2::endpoint::ExecutionHost::Service);
         Ok(())
     }
 }
