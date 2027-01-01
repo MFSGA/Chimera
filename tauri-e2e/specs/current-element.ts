@@ -26,6 +26,7 @@ function inspectTarget(node: Element | null, pathname: string | null) {
     exiting: Boolean(node.closest('[data-route-present="false"]')),
     disabled: node.matches(':disabled'),
     center: { x: cx, y: cy },
+    outsideViewportY: cy < 0 || cy >= innerHeight,
     centerHit: node.contains(document.elementFromPoint(cx, cy)),
   };
 }
@@ -74,6 +75,24 @@ async function currentElement(selector: string, options: WaitOptions) {
           const { target, state } = await observe(selector, options);
           record(state);
           if (options.stableCenter) {
+            // A route transition may undo the initial scroll. Reposition only
+            // the current offscreen target, never retry a click or bypass an overlay.
+            if (
+              target &&
+              state.center &&
+              state.outsideViewportY &&
+              !state.disabled
+            ) {
+              lastCenter = null;
+              await browser.execute((node) => {
+                node.scrollIntoView({
+                  behavior: 'instant',
+                  block: 'center',
+                  inline: 'nearest',
+                });
+              }, target);
+              return false;
+            }
             const previous = lastCenter;
             lastCenter =
               target && state.center && state.centerHit && !state.disabled

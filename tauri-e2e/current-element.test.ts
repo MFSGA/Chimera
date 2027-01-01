@@ -13,6 +13,7 @@ const timeoutError = new Error('fixture deadline');
 
 function element(
   overrides: Partial<{
+    scrollIntoView: (options: ScrollIntoViewOptions) => void;
     isConnected: boolean;
     inert: boolean;
     disabled: boolean;
@@ -52,6 +53,7 @@ function fixture(t: TestContext, rounds: Candidate[][], pathname = route) {
   const state = {
     $$: async () => rounds[searches++] ?? [],
     location: { pathname },
+    innerHeight: 629,
     document: {
       visibilityState: 'visible',
       querySelectorAll: (css: string) => {
@@ -132,6 +134,24 @@ test('a moving or obscured card cannot supply a pointer target until the hit is 
   ]);
   assert.equal(await stablePointerElement(selector), current);
   assert.equal(driver.searches(), 7);
+});
+
+// A route can reset the initial scroll. Reposition the live switch, then
+// require two fresh center hits without repeating a user action.
+test('recover a switch below the viewport after scroll reset', async (t) => {
+  let scrolls = 0;
+  const below = element({
+    getBoundingClientRect: () => ({ x: 1132, y: 3399, width: 56, height: 32 }),
+    contains: () => false,
+    scrollIntoView: () => {
+      scrolls++;
+    },
+  });
+  const current = element();
+  const driver = fixture(t, [[element()], [below], [element()], [current]]);
+  assert.equal(await stablePointerElement(selector), current);
+  assert.equal(scrolls, 1);
+  assert.equal(driver.searches(), 4);
 });
 
 test('a stale read breaks the stable pointer sequence', async (t) => {
