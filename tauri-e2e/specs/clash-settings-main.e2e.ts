@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Key } from 'webdriverio';
 import type { MutationOutcome } from '../../frontend/interface/src/ipc/bindings.js';
+import { captureFailure } from '../failure-evidence.js';
 import {
   clickableElement,
+  clickElement,
   displayedElement,
   focusElement,
 } from './interaction.js';
@@ -268,7 +270,7 @@ describe('Mihomo MIPS controller settings', () => {
         '//*[@role="menuitemcheckbox" and normalize-space()="BBR"]',
       );
       await bbrOption.waitForClickable({ timeout: 15_000 });
-      await bbrOption.click();
+      await clickElement(bbrOption);
       await browser.waitUntil(
         async () =>
           (await invoke<ClashConfig>('get_clash_config')).tun_mips
@@ -287,7 +289,19 @@ describe('Mihomo MIPS controller settings', () => {
         '//*[@role="menuitemcheckbox" and (contains(., "默认") or contains(., "預設") or contains(., "default"))]',
       );
       await defaultOption.waitForClickable({ timeout: 15_000 });
-      await defaultOption.click();
+      const defaultLabel = (await defaultOption.getText()).trim();
+      assert.match(defaultLabel, /^(内核默认|核心預設|Core default)$/i);
+      await clickElement(defaultOption);
+      await defaultOption.waitForDisplayed({ reverse: true });
+      await browser.waitUntil(
+        async () =>
+          (await $(controllerSelector).getText()).includes(defaultLabel),
+        {
+          timeout: 20000,
+          timeoutMsg:
+            'The controller selector did not return to the core default',
+        },
+      );
       await browser.waitUntil(
         async () =>
           (await invoke<ClashConfig>('get_clash_config')).tun_mips
@@ -297,6 +311,13 @@ describe('Mihomo MIPS controller settings', () => {
           timeoutMsg: 'Core default did not clear the stored MIPS controller',
         },
       );
+    } catch (error) {
+      await captureFailure(
+        process.env.CHIMERA_E2E_ARTIFACT_DIR,
+        'mips-before-restore',
+        error,
+      );
+      throw error;
     } finally {
       // Restore only fields changed by this test, using the same supported
       // typed mutations. Never delete another user's profiles or files.

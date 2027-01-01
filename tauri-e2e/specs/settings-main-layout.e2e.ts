@@ -413,7 +413,14 @@ describe('main settings reference layout', () => {
     const presets = await displayedElement(
       '[data-slot="input-select-content"]',
     );
-    assert.match(await presets.getText(), /\b16\b/);
+    const options = await presets.$$('[data-slot="input-select-option"]');
+    const sizes = await options.map(async (option) =>
+      (await option.getText()).trim(),
+    );
+    assert.ok(
+      sizes.some((size) => /^16\s+MiB(?:\s*默认)?$/.test(size)),
+      JSON.stringify(sizes),
+    );
     await browser.keys(Key.Escape);
     await presets.waitForDisplayed({ reverse: true });
   });

@@ -59,7 +59,8 @@ describe('main ref menubar', () => {
 
     assert.ok(state.viewport.width >= 1200, JSON.stringify(state, null, 2));
     assert.ok(state.viewport.height >= 600, JSON.stringify(state, null, 2));
-    assert.equal(state.borderRadius, '4px', JSON.stringify(state, null, 2));
+    // ref MenuSurface uses rounded-large (1rem at the default font size).
+    assert.equal(state.borderRadius, '16px', JSON.stringify(state, null, 2));
     assert.notEqual(
       state.backgroundColor,
       'rgba(0, 0, 0, 0)',

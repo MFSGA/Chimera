@@ -49,7 +49,7 @@ async function writeThemeMode(themeMode: ThemeMode) {
 
 describe('main ref input primitive', () => {
   const cardSelector = '[data-slot="external-controller-config-card"]';
-  const triggerSelector = `${cardSelector} [data-slot="modal-trigger"]`;
+  const triggerSelector = `${cardSelector} button[aria-haspopup="dialog"]`;
   const prepareDialog = useLayoutPopup(
     triggerSelector,
     '[data-slot="modal-content"], [data-slot="modal-overlay"]',
