@@ -1081,7 +1081,7 @@ mod tests {
         .await
         .expect("effects actor");
 
-        CommitNotifications::profiles_committed(&effects, Vec::new());
+        CommitNotifications::profiles_committed(&effects, Default::default(), Vec::new());
         tokio::time::timeout(Duration::from_secs(5), receiver.recv())
             .await
             .expect("effect began")
@@ -1125,14 +1125,14 @@ mod tests {
         .await
         .expect("tracked effects actor");
 
-        CommitNotifications::profiles_committed(&effects, Vec::new());
+        CommitNotifications::profiles_committed(&effects, Default::default(), Vec::new());
         tokio::time::timeout(Duration::from_secs(5), receiver.recv())
             .await
             .expect("effect began")
             .expect("effect owner is active");
         shutdown.cancel();
         tasks.close();
-        CommitNotifications::profiles_committed(&effects, Vec::new());
+        CommitNotifications::profiles_committed(&effects, Default::default(), Vec::new());
         assert!(effects.retry_now(EffectKind::Tray).is_err());
         assert!(!completed.load(std::sync::atomic::Ordering::SeqCst));
         assert!(!tasks.is_empty(), "the in-flight group must remain tracked");
@@ -1190,7 +1190,7 @@ mod tests {
         .unwrap();
         let mut desired = inputs();
         desired.app.language = chimera_config::application::I18nLanguage::Korean;
-        client.application_committed(desired.app, Vec::new());
+        client.application_committed(Default::default(), desired.app, Vec::new());
         let mut snapshots = client.subscribe();
         snapshots
             .wait_for(|s| {
@@ -1274,7 +1274,12 @@ mod tests {
 
         let mut latest = initial.clone();
         latest.app.enable_tray_text = true;
-        CommitNotifications::application_committed(&effects, latest.app.clone(), Vec::new());
+        CommitNotifications::application_committed(
+            &effects,
+            Default::default(),
+            latest.app.clone(),
+            Vec::new(),
+        );
         let config_plan = tokio::time::timeout(Duration::from_secs(5), receiver.recv())
             .await
             .expect("application commit effect plan")
@@ -1287,7 +1292,7 @@ mod tests {
             )]
         );
 
-        CommitNotifications::profiles_committed(&effects, Vec::new());
+        CommitNotifications::profiles_committed(&effects, Default::default(), Vec::new());
         let profile_plan = tokio::time::timeout(Duration::from_secs(5), receiver.recv())
             .await
             .expect("profile commit effect plan")
@@ -1315,7 +1320,7 @@ mod tests {
         .unwrap();
         let mut latest = initial;
         latest.clash.enable_tun_mode = true;
-        CommitNotifications::clash_committed(&effects, latest.clash.clone());
+        CommitNotifications::clash_committed(&effects, Default::default(), latest.clash.clone());
         let _ = tokio::time::timeout(Duration::from_secs(5), receiver.recv())
             .await
             .unwrap()
@@ -1444,7 +1449,12 @@ mod tests {
 }
 
 impl CommitNotifications for EffectsClient {
-    fn application_committed(&self, fields: ApplicationEffectFields, requested: Vec<EffectKind>) {
+    fn application_committed(
+        &self,
+        _: crate::state::mutation::ports::Attribution,
+        fields: ApplicationEffectFields,
+        requested: Vec<EffectKind>,
+    ) {
         self.publish(
             Slice::Application(Box::new(fields)),
             false,
@@ -1453,11 +1463,19 @@ impl CommitNotifications for EffectsClient {
         );
     }
 
-    fn clash_committed(&self, fields: ClashEffectFields) {
+    fn clash_committed(
+        &self,
+        _: crate::state::mutation::ports::Attribution,
+        fields: ClashEffectFields,
+    ) {
         self.publish(Slice::Clash(fields), false, false, Vec::new());
     }
 
-    fn profiles_committed(&self, _: Vec<chimera_config::profile::ProfileId>) {
+    fn profiles_committed(
+        &self,
+        _: crate::state::mutation::ports::Attribution,
+        _: Vec<chimera_config::profile::ProfileId>,
+    ) {
         self.publish(Slice::Profiles, true, false, Vec::new());
     }
 

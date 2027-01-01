@@ -5,15 +5,9 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use chimera_config::profile::ProfileId;
-use chimera_config::runtime::executor::ResolvedPortBindings;
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, Runtime};
 
-use super::effects::{
-    plan::{ApplicationEffectFields, ClashEffectFields, EffectKind},
-    ports::CommitNotifications,
-};
 use crate::core::handle::{Handle, Message};
 
 pub use chimera_core::client::event_sink::StateChanged;
@@ -86,31 +80,6 @@ impl chimera_core::client::event_sink::UiEventSink for SharedUiEventSink {
             }
             other => self.0.state_changed(other),
         }
-    }
-}
-
-/// Every committed domain change notifies the UI independently of the caller.
-pub(crate) struct UiCommitNotifications(pub Arc<dyn UiEventSink>);
-
-impl CommitNotifications for UiCommitNotifications {
-    fn application_committed(&self, _: ApplicationEffectFields, _: Vec<EffectKind>) {
-        self.0.state_changed(StateChanged::NyanpasuConfig);
-    }
-
-    fn clash_committed(&self, _: ClashEffectFields) {
-        self.0.state_changed(StateChanged::ClashConfig);
-    }
-
-    fn profiles_committed(&self, files: Vec<ProfileId>) {
-        self.0.state_changed(StateChanged::Profiles { files });
-    }
-
-    fn runtime_bound(&self, _: Option<ResolvedPortBindings>, _: bool) {
-        self.0.state_changed(StateChanged::ClashConfig);
-    }
-
-    fn publish_full(&self, _: Option<ResolvedPortBindings>) {
-        self.0.state_changed(StateChanged::ClashConfig);
     }
 }
 

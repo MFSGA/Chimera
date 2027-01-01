@@ -1500,3 +1500,22 @@ ref_service_actor_generation_drives_startup_recovery_not_legacy_watch passed.
 Independent review prompted the manual retry, fresh evidence and panic
 changes. Recompiled all-feature tests after those corrections. The tests
 are policy and fixture checks, not a running desktop or system daemon.
+
+#### Attribute configuration notifications at the source
+
+Same L2 scope and baseline. Port nyanpasu-core/src/client/event_sink.rs,
+the CommitNotifications section of client/effects/{actor,ports}.rs and
+sync/dirty.rs to chimera-core. The Application, Clash and Profiles owners
+supply Attribution through the effects and UI fan-out. A sync-origin
+document still refreshes both UIs, without triggering a new sync. Replace
+the inline broadcast loop in client/sync.rs with sync_on_change. The
+existing StateChanged wire names, runtime transform event, desktop sink
+and explicit effects shutdown remain. The Profiles Replace handler scopes
+its origin over the existing in-task commit until that owner takes it
+explicitly. File-only profile transfers are a separate boundary.
+
+Cargo check --locked --offline -p chimera -p chimera-core --tests
+--all-features passed. Cargo test --locked --offline -p chimera-core
+--lib -- sync::dirty::tests:: client::event_sink::tests:: passed (3).
+No remote sync, credentials or desktop session were used. Revert the
+notification change as a unit with its callers.

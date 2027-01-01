@@ -4,7 +4,7 @@
 //! fan-out to actor clients and adapters stays inside the executor. There is no
 //! lookup API here, so this is not a service locator.
 
-use chimera_config::{application::LoggingLevel, profile::ProfileId};
+use chimera_config::{application::LoggingLevel, runtime::executor::ResolvedPortBindings};
 use chimera_runtime_values::configuration::EffectFailureCode;
 use snafu::Snafu;
 
@@ -159,82 +159,117 @@ mod tests {
 }
 
 /// Post-commit notification only: never a source-transaction vote.
+///
+/// One method per slice of [`ApplicationEffectInputs`], and each slice has
+/// exactly one sender: the serial owner of that domain. Nobody reads or
+/// forwards a sibling's slice; the effects owner combines them.
+///
+/// [`ApplicationEffectInputs`]: super::plan::ApplicationEffectInputs
 pub trait CommitNotifications: Send + Sync + 'static {
+    /// The application owner, once its commit has settled. `requested` names
+    /// the owners the request asked for even when their inputs did not move.
     fn application_committed(
         &self,
+        attribution: crate::state::mutation::ports::Attribution,
         fields: super::plan::ApplicationEffectFields,
-        requested: Vec<super::plan::EffectKind>,
+        requested: Vec<chimera_runtime_values::configuration::EffectKind>,
     );
 
-    fn clash_committed(&self, fields: super::plan::ClashEffectFields);
-
-    fn profiles_committed(&self, files: Vec<ProfileId>);
-
-    fn runtime_bound(
+    /// The clash config owner, once its commit has settled.
+    fn clash_committed(
         &self,
-        ports: Option<chimera_config::runtime::executor::ResolvedPortBindings>,
-        refresh: bool,
+        attribution: crate::state::mutation::ports::Attribution,
+        fields: super::plan::ClashEffectFields,
     );
 
-    fn publish_full(&self, ports: Option<chimera_config::runtime::executor::ResolvedPortBindings>);
+    /// The profiles owner. No effect reads the profiles, so a commit only asks
+    /// the tray for a partial refresh. `files` names the profiles whose file
+    /// content the commit may have changed or removed.
+    fn profiles_committed(
+        &self,
+        attribution: crate::state::mutation::ports::Attribution,
+        files: Vec<chimera_config::profile::ProfileId>,
+    );
+
+    /// The Runtime, after a mutation's Confirm or Cancel, a lifecycle command
+    /// or a recovery: the ports the core is bound to now. `refresh` asks the
+    /// tray for a partial refresh even when nothing it reads moved.
+    fn runtime_bound(&self, ports: Option<ResolvedPortBindings>, refresh: bool);
+
+    /// Hands every owner its complete desired value and rebuilds the tray.
+    /// StartupReconcile sends it once (T10 §1.9), with the ports it bound.
+    fn publish_full(&self, ports: Option<ResolvedPortBindings>);
 }
 
-/// The same post-commit notification reaches the effects owner and the UI.
+/// Tells both receivers about every commit, the first one first.
 impl<A: CommitNotifications, B: CommitNotifications> CommitNotifications for (A, B) {
     fn application_committed(
         &self,
+        attribution: crate::state::mutation::ports::Attribution,
         fields: super::plan::ApplicationEffectFields,
-        requested: Vec<super::plan::EffectKind>,
+        requested: Vec<chimera_runtime_values::configuration::EffectKind>,
     ) {
         self.0
-            .application_committed(fields.clone(), requested.clone());
-        self.1.application_committed(fields, requested);
+            .application_committed(attribution, fields.clone(), requested.clone());
+        self.1.application_committed(attribution, fields, requested);
     }
 
-    fn clash_committed(&self, fields: super::plan::ClashEffectFields) {
-        self.0.clash_committed(fields.clone());
-        self.1.clash_committed(fields);
-    }
-
-    fn profiles_committed(&self, files: Vec<ProfileId>) {
-        self.0.profiles_committed(files.clone());
-        self.1.profiles_committed(files);
-    }
-
-    fn runtime_bound(
+    fn clash_committed(
         &self,
-        ports: Option<chimera_config::runtime::executor::ResolvedPortBindings>,
-        refresh: bool,
+        attribution: crate::state::mutation::ports::Attribution,
+        fields: super::plan::ClashEffectFields,
     ) {
+        self.0.clash_committed(attribution, fields.clone());
+        self.1.clash_committed(attribution, fields);
+    }
+
+    fn profiles_committed(
+        &self,
+        attribution: crate::state::mutation::ports::Attribution,
+        files: Vec<chimera_config::profile::ProfileId>,
+    ) {
+        self.0.profiles_committed(attribution, files.clone());
+        self.1.profiles_committed(attribution, files);
+    }
+
+    fn runtime_bound(&self, ports: Option<ResolvedPortBindings>, refresh: bool) {
         self.0.runtime_bound(ports.clone(), refresh);
         self.1.runtime_bound(ports, refresh);
     }
 
-    fn publish_full(&self, ports: Option<chimera_config::runtime::executor::ResolvedPortBindings>) {
+    fn publish_full(&self, ports: Option<ResolvedPortBindings>) {
         self.0.publish_full(ports.clone());
         self.1.publish_full(ports);
     }
 }
 
-pub struct NoopCommitNotifications;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) struct NoopCommitNotifications;
+#[cfg(any(test, feature = "test-support"))]
 impl CommitNotifications for NoopCommitNotifications {
     fn application_committed(
         &self,
+        _: crate::state::mutation::ports::Attribution,
         _: super::plan::ApplicationEffectFields,
-        _: Vec<super::plan::EffectKind>,
+        _: Vec<chimera_runtime_values::configuration::EffectKind>,
     ) {
     }
 
-    fn clash_committed(&self, _: super::plan::ClashEffectFields) {}
-
-    fn profiles_committed(&self, _: Vec<ProfileId>) {}
-
-    fn runtime_bound(
+    fn clash_committed(
         &self,
-        _: Option<chimera_config::runtime::executor::ResolvedPortBindings>,
-        _: bool,
+        _: crate::state::mutation::ports::Attribution,
+        _: super::plan::ClashEffectFields,
     ) {
     }
 
-    fn publish_full(&self, _: Option<chimera_config::runtime::executor::ResolvedPortBindings>) {}
+    fn profiles_committed(
+        &self,
+        _: crate::state::mutation::ports::Attribution,
+        _: Vec<chimera_config::profile::ProfileId>,
+    ) {
+    }
+
+    fn runtime_bound(&self, _: Option<ResolvedPortBindings>, _: bool) {}
+
+    fn publish_full(&self, _: Option<ResolvedPortBindings>) {}
 }

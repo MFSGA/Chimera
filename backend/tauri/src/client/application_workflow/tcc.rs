@@ -171,7 +171,7 @@ impl ApplicationWorkflow {
         if matches!(&decision, DecisionOutcome::Committed)
             && let Some(notifications) = &self.notifications
         {
-            notifications.profiles_committed(Vec::new());
+            notifications.profiles_committed(Default::default(), Vec::new());
         }
 
         let request_runtime_rebuild = matches!(
@@ -1586,17 +1586,26 @@ mod tests {
     impl crate::client::effects::ports::CommitNotifications for RecordingCommitNotifications {
         fn application_committed(
             &self,
+            _: chimera_core::state::mutation::ports::Attribution,
             _: crate::client::effects::plan::ApplicationEffectFields,
             _: Vec<crate::client::effects::plan::EffectKind>,
         ) {
             unreachable!("profile mutation does not publish application fields")
         }
 
-        fn clash_committed(&self, _: crate::client::effects::plan::ClashEffectFields) {
+        fn clash_committed(
+            &self,
+            _: chimera_core::state::mutation::ports::Attribution,
+            _: crate::client::effects::plan::ClashEffectFields,
+        ) {
             unreachable!("profile mutation does not publish Clash fields")
         }
 
-        fn profiles_committed(&self, _: Vec<chimera_config::profile::ProfileId>) {
+        fn profiles_committed(
+            &self,
+            _: chimera_core::state::mutation::ports::Attribution,
+            _: Vec<chimera_config::profile::ProfileId>,
+        ) {
             self.profiles.fetch_add(1, Ordering::SeqCst);
         }
 

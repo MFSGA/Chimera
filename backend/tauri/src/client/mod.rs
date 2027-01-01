@@ -477,7 +477,9 @@ impl ChimeraClient {
                 window,
                 configuration_mutations: configuration_mutations.clone(),
                 ui_sink: Arc::new(event_sink::SharedUiEventSink(ui_sink.clone())),
-                notifications: event_sink::UiCommitNotifications(ui_sink.clone()),
+                notifications: chimera_core::client::event_sink::UiCommitNotifications(Arc::new(
+                    event_sink::SharedUiEventSink(ui_sink.clone()),
+                )),
                 spawn_reconciler,
                 sync_adapters,
                 direct_egress,

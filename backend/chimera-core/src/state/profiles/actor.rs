@@ -2493,18 +2493,22 @@ impl Actor for ProfilesActor {
                     }));
                     return Ok(());
                 }
-                let result = Self::run_state_write(&myself, state, move |profiles| {
-                    // Client-supplied documents must not reset the server-owned
-                    // materialization recovery generation; state writes bump once.
-                    profiles.current = next.current;
-                    profiles.global_transforms = next.global_transforms;
-                    profiles.valid = next.valid;
-                    profiles.folders = next.folders;
-                    profiles.proxy_group_layouts = next.proxy_group_layouts;
-                    profiles.items = next.items;
-                    Ok(AffectsRule::Always)
-                })
-                .await;
+                let result = crate::state::mutation::ports::ATTRIBUTION
+                    .scope(
+                        by,
+                        Self::run_state_write(&myself, state, move |profiles| {
+                            // Client-supplied documents must not reset the server-owned
+                            // materialization recovery generation; state writes bump once.
+                            profiles.current = next.current;
+                            profiles.global_transforms = next.global_transforms;
+                            profiles.valid = next.valid;
+                            profiles.folders = next.folders;
+                            profiles.proxy_group_layouts = next.proxy_group_layouts;
+                            profiles.items = next.items;
+                            Ok(AffectsRule::Always)
+                        }),
+                    )
+                    .await;
                 state.mutations.profile_outcome(
                     by,
                     state.manager.snapshot_handle().load().version,

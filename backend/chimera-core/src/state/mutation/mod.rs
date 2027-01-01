@@ -250,7 +250,8 @@ impl ProfileMutationPort for MutationCoordinator {
             mutation::ConfigDomain,
             runtime::{CommitReceipt, RuntimeCommitStatus},
         };
-        self.effects().profiles_committed(files);
+        self.effects()
+            .profiles_committed(ports::Attribution::current(), files);
         if let Ok(gate) = self.runtime_gate() {
             if reaches_runtime {
                 gate.committed(ConfigDomain::Profiles, crate::state::Version::new(version));

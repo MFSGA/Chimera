@@ -188,7 +188,7 @@ impl ClashConfigActor {
                 state
                     .mutations
                     .effects()
-                    .clash_committed((&snapshot.state).into());
+                    .clash_committed(attribution, (&snapshot.state).into());
 
                 Ok(snapshot)
             }

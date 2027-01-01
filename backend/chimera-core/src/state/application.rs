@@ -233,10 +233,11 @@ impl ApplicationActor {
                 } else {
                     gate.source_only_committed(ConfigDomain::Application, snapshot.version);
                 }
-                state
-                    .mutations
-                    .effects()
-                    .application_committed((&snapshot.state).into(), requested);
+                state.mutations.effects().application_committed(
+                    attribution,
+                    (&snapshot.state).into(),
+                    requested,
+                );
                 state.settings_changes.send_replace(snapshot.state.clone());
                 Ok(snapshot)
             }

@@ -185,7 +185,7 @@ impl MutationCoordinator {
         files: Vec<chimera_config::profile::ProfileId>,
     ) -> CommitReceipt {
         if let Some(notifications) = &self.notifications {
-            notifications.profiles_committed(files);
+            notifications.profiles_committed(Default::default(), files);
         }
         match self.connection.borrow().clone() {
             Connection::Ready(workflow) => {

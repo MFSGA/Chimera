@@ -99,7 +99,9 @@ impl ChimeraClient {
         };
         let notifications: Arc<dyn super::effects::ports::CommitNotifications> = Arc::new((
             self.inner.effects.clone(),
-            super::event_sink::UiCommitNotifications(self.inner.ui_sink.clone()),
+            chimera_core::client::event_sink::UiCommitNotifications(Arc::new(
+                super::event_sink::SharedUiEventSink(self.inner.ui_sink.clone()),
+            )),
         ));
         let persist_legacy_mirror: Arc<dyn Fn() -> anyhow::Result<()> + Send + Sync> =
             Arc::new(persist_legacy_application_mirror);
@@ -195,6 +197,7 @@ impl ChimeraClient {
             if !report.route.native() {
                 super::effects::ports::CommitNotifications::application_committed(
                     &self.inner.effects,
+                    Default::default(),
                     fields,
                     Vec::new(),
                 );
@@ -281,6 +284,7 @@ impl ChimeraClient {
             if report.checked_version.is_none() {
                 super::effects::ports::CommitNotifications::clash_committed(
                     &self.inner.effects,
+                    Default::default(),
                     inputs.clash,
                 );
             }
@@ -794,6 +798,7 @@ async fn patch_legacy_uncoordinated(client: &ChimeraClient, patch: IVerge) -> Re
             let inputs = super::effects::plan::ApplicationEffectInputs::project(&app, &clash, None);
             super::effects::ports::CommitNotifications::application_committed(
                 &client.inner.effects,
+                Default::default(),
                 inputs.app,
                 requested_effects(&plan),
             );
@@ -805,6 +810,7 @@ async fn patch_legacy_uncoordinated(client: &ChimeraClient, patch: IVerge) -> Re
             let inputs = super::effects::plan::ApplicationEffectInputs::project(&app, &clash, None);
             super::effects::ports::CommitNotifications::clash_committed(
                 &client.inner.effects,
+                Default::default(),
                 inputs.clash,
             );
         }

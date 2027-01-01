@@ -99,6 +99,7 @@ impl StaleProxyAction<'_> {
                 )
                 .app;
                 notifications.application_committed(
+                    Default::default(),
                     fields,
                     vec![crate::client::effects::plan::EffectKind::SystemProxy],
                 );
@@ -141,6 +142,7 @@ impl StaleProxyAction<'_> {
         )
         .app;
         notifications.application_committed(
+            Default::default(),
             fields,
             vec![crate::client::effects::plan::EffectKind::SystemProxy],
         );

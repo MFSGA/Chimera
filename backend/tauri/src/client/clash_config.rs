@@ -262,6 +262,7 @@ impl ChimeraClient {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         super::effects::ports::CommitNotifications::clash_committed(
             &self.inner.effects,
+            Default::default(),
             (&self.clash_config_owner().snapshot().state).into(),
         );
         Ok(report)
