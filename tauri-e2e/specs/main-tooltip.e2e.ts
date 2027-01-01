@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readAppMessageCatalog } from './app-message-catalog.js';
-import { clickableElement, displayedElement } from './interaction.js';
+import { stablePointerElement } from './current-element.js';
+import { displayedElement } from './interaction.js';
 import { useMainLayoutWindow } from './main-window.js';
 
 const targetPath = '/main/connections';
@@ -15,7 +16,7 @@ describe('main tooltip reference surface', () => {
   });
 
   it('keeps ref padding on the animated inner surface', async () => {
-    const tooltipTrigger = await clickableElement(
+    const tooltipTrigger = await stablePointerElement(
       '[data-slot="connections-column-settings"]',
     );
     const target = await browser.execute((element) => {
@@ -78,7 +79,7 @@ describe('main tooltip reference surface', () => {
     await pointer
       .move({ origin: 'viewport', x: safeX, y: safeY, duration: 0 })
       .pause(100)
-      .move({ origin: 'viewport', x: target.x, y: target.y, duration: 200 })
+      .move({ origin: tooltipTrigger, duration: 200 })
       .pause(250)
       .perform();
 

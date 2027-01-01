@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { clickElement, displayedElement } from './interaction.js';
+import { captureFailure } from '../failure-evidence.js';
+import { clickStableElement, displayedElement } from './interaction.js';
 import { openMainRoute } from './main-window.js';
 import { markE2eStep } from './step-diagnostics.js';
 
@@ -41,7 +42,7 @@ async function setChecked(expected: boolean) {
 
   if (current !== expected) {
     markE2eStep('animation', 'click visible setting switch');
-    await clickElement(toggle);
+    await clickStableElement(toggle, settingSelector);
   }
 
   markE2eStep('animation', 'verify visible setting switch');
@@ -68,6 +69,13 @@ describe('Chimera lighten-animation preference', () => {
       await openMainRoute('/main/dashboard');
       await openSettings();
       assert.equal(await isChecked(), changed);
+    } catch (error) {
+      await captureFailure(
+        process.env.CHIMERA_E2E_ARTIFACT_DIR,
+        'animation-before-restore',
+        error,
+      );
+      throw error;
     } finally {
       markE2eStep('animation', 'restore original setting');
       await setChecked(original);
