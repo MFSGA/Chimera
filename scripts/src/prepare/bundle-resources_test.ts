@@ -75,7 +75,9 @@ async function fixture(t: TestContext, target: string) {
       'windows/installer-hooks.nsh',
     );
   for (const file of files) await put(file);
-  const options = { target, skillsDir };
+  const coreCompatFile = path.join(root, 'core-compat.json');
+  await copyFile(path.join(WORKSPACE_ROOT, 'core-compat.json'), coreCompatFile);
+  const options = { target, skillsDir, coreCompatFile };
   await checkBundleResources(root, options);
   return { root, tauri, options, config, put };
 }
@@ -113,6 +115,26 @@ test('Linux ARM64 rejects a missing or misdirected skills mount even if files ex
   await assert.rejects(
     checkBundleResources(root, options),
     /Cross\.toml must mount CHIMERA_SKILLS_DIR/,
+  );
+});
+
+test('Linux ARM64 requires the repository policy both on disk and in the cross container', async (t) => {
+  const { root, options } = await fixture(t, 'aarch64-unknown-linux-gnu');
+  for (const coreCompatFile of [undefined, root]) {
+    await assert.rejects(
+      checkBundleResources(root, { ...options, coreCompatFile }),
+      /CHIMERA_CORE_COMPAT_FILE/,
+    );
+  }
+  await writeFile(options.coreCompatFile, '');
+  await assert.rejects(checkBundleResources(root, options), /non-empty file/);
+  await writeFile(
+    path.join(root, 'backend/Cross.toml'),
+    '[target.aarch64-unknown-linux-gnu.env]\nvolumes = ["CHIMERA_SKILLS_DIR"]\n',
+  );
+  await assert.rejects(
+    checkBundleResources(root, options),
+    /must mount CHIMERA_CORE_COMPAT_FILE/,
   );
 });
 

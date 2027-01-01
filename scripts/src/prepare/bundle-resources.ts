@@ -42,9 +42,13 @@ interface BundleOptions {
   nightly?: boolean;
   fixedWebview?: boolean;
   skillsDir?: string;
+  coreCompatFile?: string;
 }
 
-async function checkCrossMount(root: string, skillsDir?: string) {
+async function checkCrossMount(
+  root: string,
+  { skillsDir, coreCompatFile }: BundleOptions,
+) {
   const config = parseToml(
     await readFile(path.join(root, 'backend/Cross.toml'), 'utf8'),
   );
@@ -69,6 +73,27 @@ async function checkCrossMount(root: string, skillsDir?: string) {
     throw new Error(
       'CHIMERA_SKILLS_DIR must point to the repository skills directory',
     );
+  }
+  if (
+    !mount.data.target[crossTarget].env.volumes.includes(
+      'CHIMERA_CORE_COMPAT_FILE',
+    )
+  ) {
+    throw new Error(
+      'backend/Cross.toml must mount CHIMERA_CORE_COMPAT_FILE for Linux ARM64',
+    );
+  }
+  if (
+    !coreCompatFile ||
+    path.resolve(coreCompatFile) !== path.join(root, 'core-compat.json')
+  ) {
+    throw new Error(
+      'CHIMERA_CORE_COMPAT_FILE must point to the repository core-compat.json',
+    );
+  }
+  const policy = await stat(coreCompatFile);
+  if (!policy.isFile() || policy.size === 0) {
+    throw new Error('core-compat.json must be a non-empty file');
   }
 }
 
@@ -123,7 +148,7 @@ export async function checkBundleResources(
   ) {
     throw new Error(`Unsupported bundle target: ${target}`);
   }
-  if (target === crossTarget) await checkCrossMount(root, options.skillsDir);
+  if (target === crossTarget) await checkCrossMount(root, options);
 
   const tauri = path.join(root, 'backend/tauri');
   const { files, bundle } = await platformFiles(tauri, options);
@@ -181,6 +206,7 @@ if (import.meta.main) {
     nightly: values.nightly,
     fixedWebview: values['fixed-webview'],
     skillsDir: process.env.CHIMERA_SKILLS_DIR,
+    coreCompatFile: process.env.CHIMERA_CORE_COMPAT_FILE,
   });
   console.log(`Bundle resources verified for ${target}`);
 }

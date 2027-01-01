@@ -56,6 +56,8 @@ jobs:
       BUILD_ARCH: ${{ inputs.arch }}
       # Both CLI preparation and Tauri packaging can run cross from backend/.
       CHIMERA_SKILLS_DIR: ${{ github.workspace }}/skills
+      # chimera-contracts embeds the policy from outside the Cargo workspace.
+      CHIMERA_CORE_COMPAT_FILE: ${{ github.workspace }}/core-compat.json
 
     steps:
       - name: Checkout repository
@@ -126,6 +128,10 @@ jobs:
             "x86_64")
               pnpm prepare:check ;;
             "aarch64")
+              test -f "$CHIMERA_CORE_COMPAT_FILE" && test -s "$CHIMERA_CORE_COMPAT_FILE" || {
+                echo "::error::Missing or empty core-compat.json for Linux ARM64"
+                exit 1
+              }
               pnpm prepare:check --arch arm64 --sidecar-host aarch64-unknown-linux-gnu ;;
             *)
               echo "Unsupported build architecture: ${BUILD_ARCH}" >&2

@@ -316,7 +316,7 @@ test('stable and developer builds verify the right target and options before inv
   }
 });
 
-test('the Linux check and cross build inherit the repository skills directory', () => {
+test('Linux cross steps inherit the repository skills directory and Core policy', () => {
   const job = workflow('deps-build-linux').jobs.build;
   const github = { workspace: '/home/runner/work/Chimera/Chimera' };
   const steps: Step[] = job.steps;
@@ -331,6 +331,10 @@ test('the Linux check and cross build inherit the repository skills directory', 
     assert.equal(
       render(env.CHIMERA_SKILLS_DIR, { github }),
       github.workspace + '/skills',
+    );
+    assert.equal(
+      render(env.CHIMERA_CORE_COMPAT_FILE, { github }),
+      github.workspace + '/core-compat.json',
     );
   }
 });
