@@ -271,19 +271,38 @@ describe('Mihomo MIPS controller settings', () => {
       );
       await bbrOption.waitForClickable({ timeout: 15_000 });
       await clickElement(bbrOption);
+      // The source is durable before the owner has finished applying it.
+      // Refresh only once this window has also rendered the confirmed choice.
       await browser.waitUntil(
         async () =>
+          /\bBBR\b/.test(await $(controllerSelector).getText()) &&
           (await invoke<ClashConfig>('get_clash_config')).tun_mips
             ?.congestion_controller === 'bbr',
-        { timeout: 20_000, timeoutMsg: 'BBR selection did not persist' },
+        {
+          timeout: 20_000,
+          timeoutMsg: 'BBR was not both displayed and persisted',
+        },
       );
 
+      // Items stay disabled while the mutation is still pending.
+      await openControllerMenu();
+      const selectedBbr = await $(
+        '//*[@role="menuitemcheckbox" and normalize-space()="BBR"]',
+      );
+      await browser.waitUntil(
+        async () =>
+          (await selectedBbr.getAttribute('aria-checked')) === 'true' &&
+          (await selectedBbr.getAttribute('aria-disabled')) !== 'true',
+        { timeout: 15_000, timeoutMsg: 'BBR selection was still pending' },
+      );
+      await browser.keys(Key.Escape);
+      await selectedBbr.waitForDisplayed({ reverse: true });
       await browser.refresh();
       const restoredLabel = await $(
         '[data-slot="mips-congestion-controller-selector-trigger"]',
       );
       await restoredLabel.waitForDisplayed({ timeout: 20_000 });
-      assert.match(await restoredLabel.getText(), /BBR/);
+      assert.match(await restoredLabel.getText(), /\bBBR\b/);
       await openControllerMenu();
       const defaultOption = await $(
         '//*[@role="menuitemcheckbox" and (contains(., "默认") or contains(., "預設") or contains(., "default"))]',
@@ -291,7 +310,15 @@ describe('Mihomo MIPS controller settings', () => {
       await defaultOption.waitForClickable({ timeout: 15_000 });
       const defaultLabel = (await defaultOption.getText()).trim();
       assert.match(defaultLabel, /^(内核默认|核心預設|Core default)$/i);
-      await clickElement(defaultOption);
+      // The ref menu puts the core default first. Activate it by keyboard
+      // only after the focused, unchecked item is visibly the intended one.
+      assert.equal(await defaultOption.getAttribute('aria-checked'), 'false');
+      await browser.waitUntil(() => defaultOption.isFocused(), {
+        timeout: 15000,
+        timeoutMsg:
+          'Opening the menu did not focus the core default controller',
+      });
+      await browser.keys(Key.Enter);
       await defaultOption.waitForDisplayed({ reverse: true });
       await browser.waitUntil(
         async () =>
@@ -312,6 +339,10 @@ describe('Mihomo MIPS controller settings', () => {
         },
       );
     } catch (error) {
+      const storedController = await invoke<ClashConfig>('get_clash_config')
+        .then((config) => config.tun_mips?.congestion_controller ?? 'default')
+        .catch(() => 'unavailable');
+      console.error('MIPS controller before restore:', storedController);
       await captureFailure(
         process.env.CHIMERA_E2E_ARTIFACT_DIR,
         'mips-before-restore',
