@@ -1804,3 +1804,14 @@ At `febb0b1f8`, [Renovate finished successfully](https://github.com/MFSGA/Chimer
 
 - `shared_rpc_configuration_respects_field_scope_and_preserves_commit_receipt` 在默认栈单独运行时溢出，同一二进制在 8 MiB 栈上通过。LLDB 显示 Direct 测试替身在 RPC 和配置提交的调用栈内继续轮询生命周期执行器。生产端使用独立工作任务，未确认生产端存在同样问题。
 - 在工作流替身中用 `Box::pin` 将执行器 future 放到堆上。默认栈复跑原 RPC 测试及两项切换内核测试，3 项通过。后续保留字段权限、提交回执和运行时应用失败断言，在默认栈验证，增大栈仅用于诊断。
+
+### 2027-01-01 · 生命周期恢复、生成绑定与 Windows 窗口就绪
+
+- ddd3ed67 的 CI 53069759125 在 Ubuntu 和 Windows 都出现两项失败。本地复现了生命周期 panic 后完成记录从 3 增到 4，以及 StateChanged 文档缺失。重建请求现在先经过邮箱的不确定状态检查，保留可恢复的交接。用 update_typescript_bindings 重新生成绑定。复跑原两项和交接、停止相关测试通过。
+- 同一提交的定时 E2E 53070591823 有四项失败。对照截图、HTML 及 ref，菜单采用 16px 圆角，设置卡片的对话框按钮复用外层插槽，日志容量选项的文字会连在一起。分别检查菜单几何、可见对话框按钮和单项容量。MIPS 截图已在清理后恢复为 gVisor，无法确定原始失败原因。改用指针操作，清理前取证，并同时核对可见标签与配置值。配置单测覆盖显式 null，仍需 Windows hermetic 验证。
+- b799508b 的 Windows smoke 53113067334 在正文为空时失败。after-test 截图空白，HTML 的根节点仅有 toast-viewport。通知容器可以先于路由挂载。保留原超时和正文断言，同时等待可见的设置入口。测试工具单测不能代替真实窗口验证。
+
+### 2027-01-01 · Linux ARM64 交叉编译所需的仓库文件
+
+- d64a3d1b 开发构建 53102394286 的任务 164438067392 在准备 CLI 时无法读取 core-compat.json。ref 和本项目都从 Cargo 工作区上层嵌入此文件。cross 0.2.5 仅配置了 skills 额外挂载，宿主检出文件不足以证明容器能读取它。
+- 按 ref 的 skills 挂载方式单独传入策略文件，准备前检查文件，验证 Cross.toml 及准备、资源检查和打包三步的路径。保留现有策略内容、签名及发布权限。工作流和资源测试各 11 项通过，实际 ARM64 产物仍需构建验证。
