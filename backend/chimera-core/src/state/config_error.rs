@@ -92,7 +92,7 @@ impl ConfigError {
         let source = Box::new(error.clone()) as chimera_contracts::BoxedCause;
         let errors = vec![error.clone()];
 
-        let source = if matches!(error.as_ref(), RuntimeError::CheckUnavailable { .. }) {
+        let source = if !matches!(error.as_ref(), RuntimeError::CoreRejectedConfig { .. }) {
             CommitAborted::RuntimeFailed { errors, source }
         } else {
             CommitAborted::RuntimeRefused { errors, source }

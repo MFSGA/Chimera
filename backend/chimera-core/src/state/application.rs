@@ -1,20 +1,27 @@
-use crate::state::mutation::{MutationCoordinator, ports::CheckedReceipt};
-use chimera_contracts::mutation::ConfigDomain;
-use std::sync::Arc;
-use tokio_util::sync::CancellationToken;
-
-use anyhow::Context as _;
-use chimera_config::application::{ChimeraAppConfig, ChimeraAppConfigPatch, ReleaseChannel};
-use chimera_core_manager::OperationId;
-use chimera_state_engine::{PersistentStateManager, ReplaceIfVersionResult, Version};
-use ractor::{Actor, ActorProcessingErr, ActorRef, RpcReplyPort};
-use struct_patch::Patch;
-
 use super::{
     ConditionalReplaceResult,
     mirror::{PreparedTypedReplace, VergeLegacyBridge},
-    mutation::impact,
 };
+use crate::state::{
+    config_error::{ConfigError, LeaveNightlyChannelSnafu, ShuttingDownSnafu},
+    mutation::{
+        DomainChange, MutationCoordinator, impact,
+        ports::{CheckOptions, CheckedReceipt, RuntimeCandidate},
+    },
+};
+use anyhow::Context as _;
+use chimera_core_manager::OperationId;
+use chimera_runtime_values::mutation::ConfigDomain;
+use std::sync::Arc;
+
+use chimera_config::application::{ChimeraAppConfig, ChimeraAppConfigPatch, ReleaseChannel};
+use chimera_state_engine::{
+    PersistentStateManager, ReplaceIfVersionResult, Version, VersionedState,
+};
+use ractor::{Actor, ActorProcessingErr, ActorRef, RpcReplyPort};
+use snafu::ensure;
+use struct_patch::Patch;
+use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Clone)]
 pub struct ApplicationSnapshot {
@@ -27,9 +34,7 @@ pub struct ApplicationSnapshot {
 }
 
 impl ApplicationSnapshot {
-    pub fn from_versioned(
-        versioned: &chimera_state_engine::VersionedState<ChimeraAppConfig>,
-    ) -> Self {
+    pub fn from_versioned(versioned: &VersionedState<ChimeraAppConfig>) -> Self {
         Self {
             reaches_runtime: false,
             operation_id: None,
@@ -55,28 +60,22 @@ pub struct ApplicationActorState {
     bridge: Arc<dyn VergeLegacyBridge>,
     build_channel: ReleaseChannel,
     settings_changes: tokio::sync::watch::Sender<ChimeraAppConfig>,
+    outcomes: crate::state::mutation::ports::OwnerOutcomes,
 }
 
 #[derive(Debug)]
 #[allow(dead_code)]
 pub enum ApplicationActorMessage {
-    CommitNative {
-        attribution: crate::state::mutation::ports::Attribution,
-        expected_version: chimera_state_engine::Version,
-        prepared: PreparedTypedReplace<ChimeraAppConfig>,
-        receipt: Option<CheckedReceipt>,
-        requested: Vec<crate::client::effects::plan::EffectKind>,
-        reply: RpcReplyPort<anyhow::Result<ApplicationSnapshot>>,
-    },
-    Get(RpcReplyPort<anyhow::Result<ApplicationSnapshot>>),
-    Patch {
-        patch: ChimeraAppConfigPatch,
-        reply: RpcReplyPort<anyhow::Result<ApplicationSnapshot>>,
-    },
-    Replace {
+    ReplaceRequested {
         state: ChimeraAppConfig,
-        reply: RpcReplyPort<anyhow::Result<ApplicationSnapshot>>,
+        expected: Version,
+        options: CheckOptions,
+        requested: Vec<chimera_runtime_values::configuration::EffectKind>,
+        attribution: crate::state::mutation::ports::Attribution,
+        reply: RpcReplyPort<Result<ApplicationSnapshot, ConfigError>>,
     },
+    #[cfg(test)]
+    Get(RpcReplyPort<anyhow::Result<ApplicationSnapshot>>),
     PrepareReplace {
         state: ChimeraAppConfig,
         reply: RpcReplyPort<anyhow::Result<PreparedTypedReplace<ChimeraAppConfig>>>,
@@ -85,6 +84,22 @@ pub enum ApplicationActorMessage {
         expected_version: chimera_state_engine::Version,
         prepared: PreparedTypedReplace<ChimeraAppConfig>,
         reply: RpcReplyPort<anyhow::Result<ConditionalReplaceResult<ApplicationSnapshot>>>,
+    },
+    Patch {
+        patch: ChimeraAppConfigPatch,
+        attribution: crate::state::mutation::ports::Attribution,
+        reply: RpcReplyPort<Result<ApplicationSnapshot, ConfigError>>,
+    },
+    Validate {
+        state: ChimeraAppConfig,
+        expected: Version,
+        reply: RpcReplyPort<Result<(), ConfigError>>,
+    },
+    Replace {
+        state: ChimeraAppConfig,
+        expected: Option<Version>,
+        attribution: crate::state::mutation::ports::Attribution,
+        reply: RpcReplyPort<Result<ApplicationSnapshot, ConfigError>>,
     },
 }
 
@@ -109,15 +124,11 @@ pub fn validate_network_automation_policy(candidate: &ChimeraAppConfig) -> anyho
 }
 
 impl ApplicationActor {
-    fn snapshot(state: &ApplicationActorState) -> ApplicationSnapshot {
-        ApplicationSnapshot::from_versioned(&state.manager.snapshot_handle().load())
-    }
-
     fn prepare_replace(
         state: &ApplicationActorState,
         mut next: ChimeraAppConfig,
     ) -> anyhow::Result<PreparedTypedReplace<ChimeraAppConfig>> {
-        Self::validate_release_channel(state, &mut next)?;
+        Self::validate_channel(state, &mut next)?;
         validate_network_automation_policy(&next)?;
         chimera_config::application::validate_update_sources(&next.update_sources)
             .map_err(anyhow::Error::msg)
@@ -127,139 +138,6 @@ impl ApplicationActor {
             .prepare(&next)
             .context("failed to prepare legacy application mirror")?;
         Ok(PreparedTypedReplace::new(next, mirror))
-    }
-
-    fn validate_release_channel(
-        state: &ApplicationActorState,
-        next: &mut ChimeraAppConfig,
-    ) -> anyhow::Result<()> {
-        let current = state.manager.snapshot_handle().load();
-        next.release_channel = next
-            .release_channel
-            .or(current.state.release_channel)
-            .or(Some(state.build_channel));
-        if state.build_channel == ReleaseChannel::Nightly
-            && next.release_channel != Some(ReleaseChannel::Nightly)
-        {
-            anyhow::bail!(
-                "cannot switch from the nightly release channel to {:?}",
-                next.release_channel
-            );
-        }
-        Ok(())
-    }
-
-    async fn commit(
-        state: &mut ApplicationActorState,
-        next: ChimeraAppConfig,
-    ) -> anyhow::Result<ApplicationSnapshot> {
-        let (next, mirror) = Self::prepare_replace(state, next)?.into_parts();
-        let current = state.manager.snapshot_handle().load();
-        let reaches_runtime = impact::reaches_runtime(&current.state, &next, &[]);
-        let version = current.version;
-        drop(current);
-        match state
-            .manager
-            .replace_if_version(version, next)
-            .await
-            .context("failed to persist application config")?
-        {
-            ReplaceIfVersionResult::Replaced => {
-                mirror.apply();
-                let mut snapshot = Self::snapshot(state);
-                snapshot.reaches_runtime = reaches_runtime;
-                snapshot.operation_id = reaches_runtime.then(OperationId::generate);
-                state.settings_changes.send_replace(snapshot.state.clone());
-                Ok(snapshot)
-            }
-            ReplaceIfVersionResult::Conflict { actual_version } => anyhow::bail!(
-                "application config version conflict: expected {}, actual {}",
-                *version.as_ref(),
-                *actual_version.as_ref()
-            ),
-        }
-    }
-
-    /// Durable source settlement. Candidate admission runs outside this mailbox
-    /// so a legacy lifecycle command awaiting a source CAS cannot deadlock it.
-    async fn commit_native(
-        state: &mut ApplicationActorState,
-        attribution: crate::state::mutation::ports::Attribution,
-        expected_version: chimera_state_engine::Version,
-        prepared: PreparedTypedReplace<ChimeraAppConfig>,
-        receipt: Option<CheckedReceipt>,
-        requested: Vec<crate::client::effects::plan::EffectKind>,
-    ) -> anyhow::Result<ApplicationSnapshot> {
-        state.mutations.ensure_ready()?;
-        anyhow::ensure!(
-            !state.shutdown.is_cancelled(),
-            "application owner is shutting down"
-        );
-        let current = state.manager.snapshot_handle().load();
-        if current.version != expected_version {
-            let error = crate::state::config_error::ConfigError::VersionConflict {
-                domain: ConfigDomain::Application,
-                expected: *expected_version,
-                actual: *current.version.as_ref(),
-                candidate_snapshot_id: None,
-            };
-            drop(current);
-            return Err(CheckedReceipt::failed(receipt, error).await);
-        }
-        let (next, mirror) = prepared.into_parts();
-        let reaches_runtime = impact::reaches_runtime(&current.state, &next, &[]);
-        anyhow::ensure!(
-            !reaches_runtime || receipt.is_some(),
-            "runtime input changed without a checked proposal"
-        );
-        let settings: Vec<_> =
-            crate::state::mutation::ports::TraySetting::changed_application(&current.state, &next)
-                .collect();
-        let version = current.version;
-        drop(current);
-        let gate = state.mutations.runtime_gate().map_err(anyhow::Error::new)?;
-        let result = state.manager.replace_if_version(version, next).await;
-        match result {
-            Ok(ReplaceIfVersionResult::Replaced) => {
-                mirror.apply();
-                let mut snapshot = Self::snapshot(state);
-                state
-                    .mutations
-                    .committed(attribution, settings, *snapshot.version);
-                snapshot.reaches_runtime = reaches_runtime || receipt.is_some();
-                snapshot.operation_id = snapshot.reaches_runtime.then(OperationId::generate);
-                if let Some(receipt) = receipt {
-                    receipt.committed(snapshot.version);
-                } else {
-                    gate.source_only_committed(ConfigDomain::Application, snapshot.version);
-                }
-                state.mutations.effects().application_committed(
-                    attribution,
-                    (&snapshot.state).into(),
-                    requested,
-                );
-                state.settings_changes.send_replace(snapshot.state.clone());
-                Ok(snapshot)
-            }
-            result => {
-                let error = match result {
-                    Ok(ReplaceIfVersionResult::Conflict { actual_version }) => {
-                        crate::state::config_error::ConfigError::VersionConflict {
-                            domain: ConfigDomain::Application,
-                            expected: *expected_version,
-                            actual: *actual_version.as_ref(),
-                            candidate_snapshot_id: None,
-                        }
-                    }
-                    Err(error) => crate::state::config_error::ConfigError::commit_failure(
-                        ConfigDomain::Application,
-                        error,
-                    ),
-                    Ok(ReplaceIfVersionResult::Replaced) => unreachable!(),
-                };
-                Err(CheckedReceipt::failed(receipt, error).await)
-            }
-        }
     }
 
     async fn replace_prepared_if_version(
@@ -293,6 +171,201 @@ impl ApplicationActor {
             }
         }
     }
+    async fn patch(
+        state: &mut ApplicationActorState,
+        patch: ChimeraAppConfigPatch,
+        attribution: crate::state::mutation::ports::Attribution,
+    ) -> Result<ApplicationSnapshot, ConfigError> {
+        let mut next = state.manager.snapshot_handle().load().state.clone();
+        let requested = crate::client::effects::plan::requested_owners(&patch);
+        next.apply(patch);
+        Self::commit(state, next, requested, attribution, CheckOptions::default()).await
+    }
+
+    /// Decides `next` and reports the outcome before anyone hears of it,
+    /// so the record follows this owner's order whatever its callers do.
+    async fn commit(
+        state: &mut ApplicationActorState,
+        next: ChimeraAppConfig,
+        requested: Vec<chimera_runtime_values::configuration::EffectKind>,
+        attribution: crate::state::mutation::ports::Attribution,
+        options: CheckOptions,
+    ) -> Result<ApplicationSnapshot, ConfigError> {
+        let before = state.manager.snapshot_handle().load().state.clone();
+        let result = Self::decide(state, next, requested, attribution, options).await;
+        if state.mutations.ensure_ready().is_ok() {
+            let record = state.mutations.outcomes();
+            match &result {
+                Ok(snapshot) => state.outcomes.committed(
+                    record.as_ref(),
+                    attribution,
+                    crate::state::mutation::ports::TraySetting::changed_application(
+                        &before,
+                        &snapshot.state,
+                    ),
+                    snapshot.version,
+                ),
+                Err(error) => state.outcomes.failed(
+                    record.as_ref(),
+                    attribution,
+                    state.manager.snapshot_handle().load().version,
+                    &std::io::Error::other("background configuration change refused"),
+                    error.candidate_snapshot_id(),
+                ),
+            }
+        }
+        result
+    }
+
+    fn snapshot(state: &ApplicationActorState) -> ApplicationSnapshot {
+        ApplicationSnapshot::from_versioned(&state.manager.snapshot_handle().load())
+    }
+
+    fn validate_channel(
+        state: &ApplicationActorState,
+        next: &mut ChimeraAppConfig,
+    ) -> Result<(), ConfigError> {
+        use chimera_config::application::ReleaseChannel as Channel;
+        let current = state.manager.snapshot_handle().load();
+        next.release_channel = next.release_channel.or(current.state.release_channel);
+        // A Nightly preference saved by a nightly build does not bind a stable
+        // or beta build installed over it.
+        if let (Channel::Nightly, Some(to)) = (state.build_channel, next.release_channel) {
+            ensure!(to == Channel::Nightly, LeaveNightlyChannelSnafu { to });
+        }
+        Ok(())
+    }
+
+    async fn validate(
+        state: &ApplicationActorState,
+        next: &mut ChimeraAppConfig,
+        options: CheckOptions,
+    ) -> Result<Option<CheckedReceipt>, ConfigError> {
+        state.mutations.ensure_ready()?;
+        Self::validate_channel(state, next)?;
+        next.core_logs
+            .validate()
+            .map_err(|reason| ConfigError::InvalidCoreLogs {
+                reason: reason.into(),
+            })?;
+        chimera_config::application::validate_update_sources(&next.update_sources).map_err(
+            |reason| ConfigError::InvalidUpdateSources {
+                reason: reason.into(),
+            },
+        )?;
+        chimera_config::application::validate_public_ip_probe_sources(
+            &next.stun_servers,
+            &next.ip_lookup_providers,
+        )
+        .map_err(|reason| ConfigError::InvalidPublicIpProbeSources {
+            reason: reason.into(),
+        })?;
+        next.remote_access
+            .validate()
+            .map_err(|reason| ConfigError::InvalidRemoteAccess { reason })?;
+        next.network_automation.validate().map_err(|source| {
+            ConfigError::InvalidNetworkAutomation {
+                reason: source.to_string(),
+            }
+        })?;
+        let current = state.manager.snapshot_handle().load();
+        if !options.force && !impact::reaches_runtime(&current.state, next, &[]) {
+            return Ok(None);
+        }
+        let gate = state.mutations.runtime();
+        let candidate = RuntimeCandidate {
+            background: None,
+            change: DomainChange::Application {
+                candidate: Arc::new(next.clone()),
+            },
+            staged: Default::default(),
+        };
+        let domain = ConfigDomain::Application;
+        let receipt = if options.reconcile
+            || current.state.core != next.core
+            || current.state.enable_service_mode
+            || next.enable_service_mode
+        {
+            CheckedReceipt::for_reconcile(gate, domain, candidate).await?
+        } else {
+            CheckedReceipt::check(gate, domain, candidate, options.interrupt_mode).await?
+        };
+        Ok(Some(receipt))
+    }
+
+    async fn decide(
+        state: &mut ApplicationActorState,
+        mut next: ChimeraAppConfig,
+        requested: Vec<chimera_runtime_values::configuration::EffectKind>,
+        attribution: crate::state::mutation::ports::Attribution,
+        options: CheckOptions,
+    ) -> Result<ApplicationSnapshot, ConfigError> {
+        let version = state.manager.snapshot_handle().load().version;
+        let receipt = Self::validate(state, &mut next, options).await?;
+        let reaches_runtime = receipt.is_some();
+        let operation_id = reaches_runtime.then(OperationId::generate);
+        let domain = ConfigDomain::Application;
+        let mirror = match state
+            .bridge
+            .prepare(&next)
+            .context("failed to prepare legacy application mirror")
+        {
+            Ok(mirror) => mirror,
+            Err(error) => {
+                return Err(CheckedReceipt::failed(
+                    receipt,
+                    ConfigError::Commit {
+                        domain,
+                        source: chimera_runtime_values::mutation::CommitAborted::write_failed(
+                            error.into_boxed_dyn_error(),
+                        ),
+                    },
+                )
+                .await);
+            }
+        };
+        if state.shutdown.is_cancelled() {
+            return ShuttingDownSnafu { domain }.fail();
+        }
+        match state.manager.replace_if_version(version, next).await {
+            Ok(ReplaceIfVersionResult::Replaced) => {
+                mirror.apply();
+                let mut snapshot = Self::snapshot(state);
+                state.mutations.effects().application_committed(
+                    attribution,
+                    (&snapshot.state).into(),
+                    requested,
+                );
+                state.settings_changes.send_replace(snapshot.state.clone());
+                snapshot.reaches_runtime = reaches_runtime;
+                snapshot.operation_id = operation_id;
+                if let Some(receipt) = receipt {
+                    receipt.committed(snapshot.version);
+                } else {
+                    state
+                        .mutations
+                        .runtime()
+                        .source_only_committed(domain, snapshot.version);
+                }
+                Ok(snapshot)
+            }
+            Ok(ReplaceIfVersionResult::Conflict { actual_version }) => Err(CheckedReceipt::failed(
+                receipt,
+                ConfigError::VersionConflict {
+                    domain,
+                    expected: *version.as_ref(),
+                    actual: *actual_version.as_ref(),
+                    candidate_snapshot_id: None,
+                },
+            )
+            .await),
+            Err(error) => Err(CheckedReceipt::failed(
+                receipt,
+                ConfigError::commit_failure(domain, error),
+            )
+            .await),
+        }
+    }
 }
 
 impl Actor for ApplicationActor {
@@ -306,12 +379,13 @@ impl Actor for ApplicationActor {
         args: Self::Arguments,
     ) -> Result<Self::State, ActorProcessingErr> {
         Ok(ApplicationActorState {
-            mutations: args.mutations,
-            shutdown: args.shutdown,
-            manager: args.manager,
             bridge: args.bridge,
+            mutations: args.mutations,
+            manager: args.manager,
             build_channel: args.build_channel,
+            shutdown: args.shutdown,
             settings_changes: args.settings_changes,
+            outcomes: Default::default(),
         })
     }
 
@@ -322,52 +396,132 @@ impl Actor for ApplicationActor {
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
         match message {
-            ApplicationActorMessage::CommitNative {
-                attribution,
-                expected_version,
-                prepared,
-                receipt,
-                requested,
+            ApplicationActorMessage::Validate {
+                state: mut next,
+                expected,
                 reply,
             } => {
-                let _ = reply.send(
-                    Self::commit_native(
+                let actual = state.manager.snapshot_handle().load().version;
+                let result = if state.shutdown.is_cancelled() {
+                    ShuttingDownSnafu {
+                        domain: ConfigDomain::Application,
+                    }
+                    .fail()
+                } else if actual != expected {
+                    Err(ConfigError::VersionConflict {
+                        domain: ConfigDomain::Application,
+                        expected: *expected.as_ref(),
+                        actual: *actual.as_ref(),
+                        candidate_snapshot_id: None,
+                    })
+                } else {
+                    Self::validate(
                         state,
-                        attribution,
-                        expected_version,
-                        prepared,
-                        receipt,
-                        requested,
+                        &mut next,
+                        CheckOptions {
+                            reconcile: true,
+                            ..Default::default()
+                        },
                     )
-                    .await,
+                    .await
+                    .map(drop)
+                };
+                let _ = reply.send(result);
+            }
+            ApplicationActorMessage::ReplaceRequested { reply, .. }
+            | ApplicationActorMessage::Patch { reply, .. }
+            | ApplicationActorMessage::Replace { reply, .. }
+                if state.shutdown.is_cancelled() =>
+            {
+                let _ = reply.send(
+                    ShuttingDownSnafu {
+                        domain: ConfigDomain::Application,
+                    }
+                    .fail(),
                 );
             }
+            #[cfg(test)]
             ApplicationActorMessage::Get(reply) => {
                 let _ = reply.send(Ok(Self::snapshot(state)));
             }
-            ApplicationActorMessage::Patch { patch, reply } => {
-                let result = async {
-                    let mut next = state.manager.snapshot_handle().load().state.clone();
-                    next.apply(patch);
-                    Self::commit(state, next).await
-                }
-                .await;
+            ApplicationActorMessage::ReplaceRequested {
+                state: next,
+                expected,
+                options,
+                requested,
+                attribution,
+                reply,
+            } => {
+                let actual = state.manager.snapshot_handle().load().version;
+                let result = if actual != expected {
+                    Err(ConfigError::VersionConflict {
+                        domain: ConfigDomain::Application,
+                        expected: *expected.as_ref(),
+                        actual: *actual.as_ref(),
+                        candidate_snapshot_id: None,
+                    })
+                } else {
+                    Self::commit(state, next, requested, attribution, options).await
+                };
                 let _ = reply.send(result);
             }
-            ApplicationActorMessage::Replace { state: next, reply } => {
-                let _ = reply.send(Self::commit(state, next).await);
-            }
             ApplicationActorMessage::PrepareReplace { state: next, reply } => {
-                let _ = reply.send(Self::prepare_replace(state, next));
+                let _ = reply.send(if state.shutdown.is_cancelled() {
+                    Err(ConfigError::ShuttingDown {
+                        domain: ConfigDomain::Application,
+                    }
+                    .into())
+                } else {
+                    Self::prepare_replace(state, next)
+                });
             }
             ApplicationActorMessage::ReplacePreparedIfVersion {
                 expected_version,
                 prepared,
                 reply,
             } => {
-                let _ = reply.send(
-                    Self::replace_prepared_if_version(state, expected_version, prepared).await,
-                );
+                let _ = reply.send(if state.shutdown.is_cancelled() {
+                    Err(ConfigError::ShuttingDown {
+                        domain: ConfigDomain::Application,
+                    }
+                    .into())
+                } else {
+                    Self::replace_prepared_if_version(state, expected_version, prepared).await
+                });
+            }
+            ApplicationActorMessage::Patch {
+                patch,
+                attribution,
+                reply,
+            } => {
+                let _ = reply.send(Self::patch(state, patch, attribution).await);
+            }
+            ApplicationActorMessage::Replace {
+                state: next,
+                expected,
+                attribution,
+                reply,
+            } => {
+                let actual = state.manager.snapshot_handle().load().version;
+                let result = match expected {
+                    Some(expected) if expected != actual => Err(ConfigError::VersionConflict {
+                        domain: ConfigDomain::Application,
+                        expected: *expected.as_ref(),
+                        actual: *actual.as_ref(),
+                        candidate_snapshot_id: None,
+                    }),
+                    _ => {
+                        Self::commit(
+                            state,
+                            next,
+                            Default::default(),
+                            attribution,
+                            CheckOptions::default(),
+                        )
+                        .await
+                    }
+                };
+                let _ = reply.send(result);
             }
         }
         Ok(())
@@ -382,7 +536,7 @@ mod tests {
     use ractor::rpc::CallResult;
     use tempfile::tempdir;
 
-    struct NoopVergeMirror;
+    pub(super) struct NoopVergeMirror;
 
     impl VergeLegacyBridge for NoopVergeMirror {
         fn prepare(
@@ -490,12 +644,16 @@ mod tests {
         patch.network_automation = Some(policy);
         match actor
             .call(
-                |reply| ApplicationActorMessage::Patch { patch, reply },
+                |reply| ApplicationActorMessage::Patch {
+                    attribution: Default::default(),
+                    patch,
+                    reply,
+                },
                 None,
             )
             .await?
         {
-            CallResult::Success(result) => result,
+            CallResult::Success(result) => result.map_err(Into::into),
             other => anyhow::bail!("network policy actor reply failed: {other:?}"),
         }
     }
@@ -666,6 +824,7 @@ mod tests {
         let ui = match actor
             .call(
                 |reply| ApplicationActorMessage::Patch {
+                    attribution: Default::default(),
                     patch: ui_patch,
                     reply,
                 },
@@ -686,6 +845,7 @@ mod tests {
         let runtime = match actor
             .call(
                 |reply| ApplicationActorMessage::Patch {
+                    attribution: Default::default(),
                     patch: runtime_patch,
                     reply,
                 },
@@ -728,6 +888,7 @@ mod tests {
         match actor
             .call(
                 |reply| ApplicationActorMessage::Patch {
+                    attribution: Default::default(),
                     patch: initial_patch,
                     reply,
                 },
@@ -758,7 +919,11 @@ mod tests {
         patch.language = Some(chimera_config::application::I18nLanguage::Japanese);
         let result = actor
             .call(
-                |reply| ApplicationActorMessage::Patch { patch, reply },
+                |reply| ApplicationActorMessage::Patch {
+                    attribution: Default::default(),
+                    patch,
+                    reply,
+                },
                 None,
             )
             .await
@@ -766,7 +931,13 @@ mod tests {
         match result {
             CallResult::Success(result) => {
                 let error = result.expect_err("a missing config directory must reject the write");
-                assert!(error.to_string().contains("persist application config"));
+                assert!(matches!(
+                    error,
+                    super::ConfigError::Commit {
+                        domain: super::ConfigDomain::Application,
+                        source: chimera_runtime_values::mutation::CommitAborted::WriteConfig { .. }
+                    }
+                ));
             }
             CallResult::SenderError => panic!("application actor reply dropped"),
             CallResult::Timeout => panic!("application actor call timed out"),
@@ -799,7 +970,11 @@ mod tests {
         patch.enable_system_proxy = Some(true);
         let result = actor
             .call(
-                |reply| ApplicationActorMessage::Patch { patch, reply },
+                |reply| ApplicationActorMessage::Patch {
+                    attribution: Default::default(),
+                    patch,
+                    reply,
+                },
                 None,
             )
             .await
@@ -807,7 +982,11 @@ mod tests {
         match result {
             CallResult::Success(result) => {
                 let error = result.expect_err("mirror prepare must reject the mutation");
-                assert!(error.to_string().contains("application mirror"));
+                assert!(
+                    snafu::Report::from_error(error)
+                        .to_string()
+                        .contains("application mirror")
+                );
             }
             CallResult::SenderError => panic!("application actor reply dropped"),
             CallResult::Timeout => panic!("application actor call timed out"),
@@ -831,6 +1010,7 @@ mod tests {
         match actor
             .call(
                 |reply| ApplicationActorMessage::Patch {
+                    attribution: Default::default(),
                     patch: initial_patch,
                     reply,
                 },
@@ -855,19 +1035,21 @@ mod tests {
         patch.update_sources = Some(Vec::new());
         let result = actor
             .call(
-                |reply| ApplicationActorMessage::Patch { patch, reply },
+                |reply| ApplicationActorMessage::Patch {
+                    attribution: Default::default(),
+                    patch,
+                    reply,
+                },
                 None,
             )
             .await
             .expect("actor call should complete");
         match result {
             CallResult::Success(result) => {
-                assert!(
-                    result
-                        .expect_err("empty source list must be rejected")
-                        .to_string()
-                        .contains("invalid application update sources")
-                );
+                assert!(matches!(
+                    result,
+                    Err(super::ConfigError::InvalidUpdateSources { .. })
+                ));
             }
             CallResult::SenderError => panic!("application actor reply dropped"),
             CallResult::Timeout => panic!("application actor call timed out"),
@@ -894,7 +1076,11 @@ mod tests {
             patch.release_channel = Some(Some(channel));
             let result = actor
                 .call(
-                    |reply| ApplicationActorMessage::Patch { patch, reply },
+                    |reply| ApplicationActorMessage::Patch {
+                        attribution: Default::default(),
+                        patch,
+                        reply,
+                    },
                     None,
                 )
                 .await
@@ -911,6 +1097,8 @@ mod tests {
             let result = actor
                 .call(
                     |reply| ApplicationActorMessage::Replace {
+                        attribution: Default::default(),
+                        expected: None,
                         state: replacement,
                         reply,
                     },
@@ -929,6 +1117,7 @@ mod tests {
         let result = actor
             .call(
                 |reply| ApplicationActorMessage::Patch {
+                    attribution: Default::default(),
                     patch: clear_patch,
                     reply,
                 },
@@ -941,3 +1130,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod mutation_tests;

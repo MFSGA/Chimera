@@ -6,12 +6,17 @@ use crate::state::{
     },
     mirror::{PreparedTypedReplace, VergeLegacyBridge},
 };
+use crate::state::{
+    config_error::{ConfigError, OwnerStoppedSnafu},
+    mutation::ports::{Attribution, CheckOptions},
+};
 use anyhow::Context as _;
 use camino::Utf8PathBuf;
 use chimera_config::application::{ChimeraAppConfig, ChimeraAppConfigPatch, ReleaseChannel};
-use chimera_state_engine::{PersistentStateManagerSetup, StateSnapshot};
+use chimera_runtime_values::mutation::ConfigDomain;
+use chimera_state_engine::{PersistentStateManagerSetup, StateSnapshot, Version};
 use ractor::{Actor, ActorRef, RpcReplyPort, rpc::CallResult};
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 #[cfg(any(test, feature = "test-support"))]
 use struct_patch::Patch;
 #[derive(Clone)]
@@ -58,6 +63,7 @@ impl ApplicationClient {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn new(
         config_path: Utf8PathBuf,
         seed: ChimeraAppConfig,
@@ -69,7 +75,7 @@ impl ApplicationClient {
             seed,
             bridge,
             build_channel,
-            crate::state::mutation::MutationCoordinator::pending(),
+            crate::state::mutation::MutationCoordinator::isolated(),
             tokio_util::sync::CancellationToken::new(),
         )
         .await
@@ -134,6 +140,17 @@ impl ApplicationClient {
                 .await
                 .context("failed to normalize installed release channel")?;
         }
+        Self::from_manager(mutations, manager, build_channel, bridge, shutdown).await
+    }
+
+    /// Takes ownership of an already loaded document before spawning its actor.
+    pub(crate) async fn from_manager(
+        mutations: crate::state::mutation::MutationCoordinator,
+        manager: chimera_state_engine::PersistentStateManager<ChimeraAppConfig>,
+        build_channel: ReleaseChannel,
+        bridge: Arc<dyn VergeLegacyBridge>,
+        shutdown: tokio_util::sync::CancellationToken,
+    ) -> anyhow::Result<Self> {
         let snapshot = manager.snapshot_handle();
         crate::state::application::validate_network_automation_policy(&snapshot.load().state)
             .context("invalid persisted network automation policy")?;
@@ -272,10 +289,19 @@ impl ApplicationClient {
         Ok(self.snapshot())
     }
 
-    pub async fn patch_typed(
+    pub async fn patch(
         &self,
         patch: ChimeraAppConfigPatch,
-    ) -> anyhow::Result<ApplicationSnapshot> {
+    ) -> Result<ApplicationSnapshot, ConfigError> {
+        self.patch_for(patch, Attribution::default()).await
+    }
+
+    /// [`Self::patch`] on behalf of `attribution`.
+    pub(crate) async fn patch_for(
+        &self,
+        patch: ChimeraAppConfigPatch,
+        attribution: Attribution,
+    ) -> Result<ApplicationSnapshot, ConfigError> {
         #[cfg(any(test, feature = "test-support"))]
         if let ApplicationFixture::Static {
             state,
@@ -286,11 +312,25 @@ impl ApplicationClient {
             let next_version = source
                 .1
                 .checked_add(1)
-                .context("test application version overflow")?;
+                .expect("test application version overflow");
             let before = source.0.clone();
             let mut candidate = before.clone();
             candidate.apply(patch);
-            crate::state::application::validate_network_automation_policy(&candidate)?;
+            candidate
+                .remote_access
+                .validate()
+                .map_err(|reason| ConfigError::InvalidRemoteAccess { reason })?;
+            candidate
+                .core_logs
+                .validate()
+                .map_err(|reason| ConfigError::InvalidCoreLogs {
+                    reason: reason.into(),
+                })?;
+            candidate.network_automation.validate().map_err(|error| {
+                ConfigError::InvalidNetworkAutomation {
+                    reason: error.to_string(),
+                }
+            })?;
             let reaches_runtime =
                 crate::state::mutation::impact::reaches_runtime(&before, &candidate, &[]);
             source.0 = candidate.clone();
@@ -307,108 +347,109 @@ impl ApplicationClient {
         }
 
         self.call(
-            |reply| ApplicationActorMessage::Patch { patch, reply },
+            |reply| ApplicationActorMessage::Patch {
+                patch,
+                attribution,
+                reply,
+            },
             None,
         )
         .await
     }
 
+    pub async fn replace(
+        &self,
+        state: ChimeraAppConfig,
+    ) -> Result<ApplicationSnapshot, ConfigError> {
+        self.replace_for(state, None, Attribution::default()).await
+    }
+
+    /// Replace on behalf of the caller, optionally requiring its source version.
     pub(crate) async fn replace_for(
         &self,
-        next: ChimeraAppConfig,
-        expected: crate::state::Version,
-        by: crate::state::mutation::ports::Attribution,
-    ) -> anyhow::Result<ApplicationSnapshot> {
-        let result = crate::state::mutation::ports::ATTRIBUTION
-            .scope(
-                by,
-                self.commit_native(expected, next, false, false, Vec::new()),
-            )
-            .await;
-        match result {
-            Err(error) if self.snapshot().version != expected => {
-                Err(error.context(super::sync::VersionConflict))
+        state: ChimeraAppConfig,
+        expected: Option<Version>,
+        attribution: Attribution,
+    ) -> Result<ApplicationSnapshot, ConfigError> {
+        self.call(
+            |reply| ApplicationActorMessage::Replace {
+                state,
+                expected,
+                attribution,
+                reply,
+            },
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn validate_sync(
+        &self,
+        state: ChimeraAppConfig,
+        expected: Version,
+    ) -> Result<(), ConfigError> {
+        self.call(
+            |reply| ApplicationActorMessage::Validate {
+                state,
+                expected,
+                reply,
+            },
+            None,
+        )
+        .await
+    }
+
+    async fn call<F, T: Send + 'static>(
+        &self,
+        make: F,
+        timeout: Option<std::time::Duration>,
+    ) -> Result<T, ConfigError>
+    where
+        F: FnOnce(RpcReplyPort<Result<T, ConfigError>>) -> ApplicationActorMessage,
+    {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let actor_ref = &self.inner.actor_ref;
+        #[cfg(any(test, feature = "test-support"))]
+        let actor_ref = match self.inner.as_ref() {
+            ApplicationFixture::Actor(inner) => &inner.actor_ref,
+            ApplicationFixture::Static { .. } => {
+                return OwnerStoppedSnafu {
+                    domain: ConfigDomain::Application,
+                }
+                .fail();
             }
-            other => other,
+        };
+        match actor_ref.call(make, timeout).await {
+            Ok(CallResult::Success(result)) => result,
+            Ok(CallResult::SenderError) | Err(_) => OwnerStoppedSnafu {
+                domain: ConfigDomain::Application,
+            }
+            .fail(),
+            Ok(CallResult::Timeout) => {
+                unreachable!("application config calls are made without a timeout")
+            }
         }
     }
 
-    pub async fn commit_native(
+    pub(super) async fn replace_requested(
         &self,
-        expected_version: chimera_state_engine::Version,
-        candidate: ChimeraAppConfig,
-        force_check: bool,
-        interrupt_mode: bool,
+        expected: chimera_state_engine::Version,
+        state: ChimeraAppConfig,
+        options: CheckOptions,
         requested: Vec<crate::client::effects::plan::EffectKind>,
-    ) -> anyhow::Result<ApplicationSnapshot> {
-        use crate::state::mutation::{DomainChange, RuntimeCandidate, ports::CheckedReceipt};
-        self.mutations.ensure_ready()?;
-        let before = self.snapshot();
-        if before.version != expected_version {
-            return Err(crate::state::config_error::ConfigError::VersionConflict {
-                domain: chimera_contracts::mutation::ConfigDomain::Application,
-                expected: *expected_version,
-                actual: *before.version,
-                candidate_snapshot_id: None,
-            }
-            .into());
-        }
-        let prepared = self.prepare_replace(candidate).await?;
-        let reaches_runtime =
-            crate::state::mutation::impact::reaches_runtime(&before.state, prepared.state(), &[]);
-        let result = async {
-            let receipt = if reaches_runtime || force_check {
-                Some(
-                    CheckedReceipt::check(
-                        self.mutations.runtime_gate().map_err(anyhow::Error::new)?,
-                        chimera_contracts::mutation::ConfigDomain::Application,
-                        RuntimeCandidate {
-                            background: None,
-                            change: DomainChange::Application {
-                                candidate: Arc::new(prepared.state().clone()),
-                            },
-                            staged: Default::default(),
-                        },
-                        interrupt_mode,
-                    )
-                    .await?,
-                )
-            } else {
-                None
-            };
-            #[cfg(not(any(test, feature = "test-support")))]
-            let actor_ref = &self.inner.actor_ref;
-            #[cfg(any(test, feature = "test-support"))]
-            let actor_ref = match self.inner.as_ref() {
-                ApplicationFixture::Actor(inner) => &inner.actor_ref,
-                ApplicationFixture::Static { .. } => {
-                    anyhow::bail!("native commits require the persistent source owner")
-                }
-            };
-
-            match actor_ref
-                .call(
-                    |reply| ApplicationActorMessage::CommitNative {
-                        attribution: crate::state::mutation::ports::Attribution::current(),
-                        expected_version,
-                        prepared,
-                        receipt,
-                        requested,
-                        reply,
-                    },
-                    None,
-                )
-                .await?
-            {
-                CallResult::Success(result) => result,
-                _ => anyhow::bail!("checked application source owner did not reply"),
-            }
-        }
-        .await;
-        if let Err(error) = &result {
-            self.mutations.refused(*expected_version, error);
-        }
-        result
+    ) -> Result<ApplicationSnapshot, ConfigError> {
+        self.call(
+            |reply| ApplicationActorMessage::ReplaceRequested {
+                expected,
+                state,
+                options,
+                requested,
+                attribution: Attribution::current(),
+                reply,
+            },
+            None,
+        )
+        .await
     }
 
     pub async fn prepare_replace(
@@ -496,31 +537,6 @@ impl ApplicationClient {
             )
             .await?
         {
-            CallResult::Success(result) => result,
-            CallResult::SenderError => anyhow::bail!("application actor reply dropped"),
-            CallResult::Timeout => anyhow::bail!("application actor call timed out"),
-        }
-    }
-
-    async fn call<F>(
-        &self,
-        make: F,
-        timeout: Option<Duration>,
-    ) -> anyhow::Result<ApplicationSnapshot>
-    where
-        F: FnOnce(RpcReplyPort<anyhow::Result<ApplicationSnapshot>>) -> ApplicationActorMessage,
-    {
-        #[cfg(not(any(test, feature = "test-support")))]
-        let actor_ref = &self.inner.actor_ref;
-        #[cfg(any(test, feature = "test-support"))]
-        let actor_ref = match self.inner.as_ref() {
-            ApplicationFixture::Actor(inner) => &inner.actor_ref,
-            ApplicationFixture::Static { .. } => {
-                anyhow::bail!("application actor is unavailable in the static test backend")
-            }
-        };
-
-        match actor_ref.call(make, timeout).await? {
             CallResult::Success(result) => result,
             CallResult::SenderError => anyhow::bail!("application actor reply dropped"),
             CallResult::Timeout => anyhow::bail!("application actor call timed out"),

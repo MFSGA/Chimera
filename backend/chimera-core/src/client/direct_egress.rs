@@ -90,7 +90,7 @@ mod tests {
             probe(&cache, &unused_probe, None).await,
             DirectEgress::Disabled
         );
-        app.patch_typed(ChimeraAppConfigPatch {
+        app.patch(ChimeraAppConfigPatch {
             enable_local_ip_probe: Some(true),
             ip_lookup_providers: Some(vec![IpLookupProvider::Ipify]),
             ..Default::default()
@@ -112,7 +112,7 @@ mod tests {
         mock.expect_ipv6().once().returning(|_| None);
         let result = probe(&cache, &mock, None).await;
         assert_eq!(cache.addresses().ipv4, Some("203.0.113.7".parse().unwrap()));
-        app.patch_typed(ChimeraAppConfigPatch {
+        app.patch(ChimeraAppConfigPatch {
             enable_local_ip_probe: Some(false),
             ..Default::default()
         })
@@ -120,7 +120,7 @@ mod tests {
         .unwrap();
         assert!(!cache.allows_lookup(IpLookupProvider::Ipify));
         assert!(cache.addresses().ipv4.is_none());
-        app.patch_typed(ChimeraAppConfigPatch {
+        app.patch(ChimeraAppConfigPatch {
             enable_local_ip_probe: Some(true),
             ..Default::default()
         })

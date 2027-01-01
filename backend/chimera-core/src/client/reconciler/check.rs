@@ -595,6 +595,19 @@ impl RuntimeGate for CandidateCheck {
         self.check_pass(candidate).await.map(drop)
     }
 
+    async fn validate_for_reconcile(
+        &self,
+        candidate: RuntimeCandidate,
+    ) -> Result<CheckPass, Arc<RuntimeError>> {
+        let source = candidate.background.as_ref().map(CandidateSource::profile);
+        let (_, prepared, _) = self.validate(candidate).await?;
+        Ok(self.prechecked(&prepared, source))
+    }
+
+    fn committed_for_reconcile(&self, domain: ConfigDomain, version: Version) {
+        self.workflow.source_requires_reconcile(domain, version);
+    }
+
     async fn check_pass_with_receipt(
         &self,
         candidate: RuntimeCandidate,

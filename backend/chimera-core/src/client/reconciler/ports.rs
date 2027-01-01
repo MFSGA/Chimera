@@ -145,5 +145,5 @@ pub(in crate::client) trait CoreRunIntentStore: Send + Sync + 'static {
     async fn persist(
         &self,
         intent: chimera_config::application::CoreRunIntent,
-    ) -> anyhow::Result<()>;
+    ) -> Result<(), crate::state::config_error::ConfigError>;
 }

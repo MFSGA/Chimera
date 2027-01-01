@@ -161,7 +161,7 @@ mod tests {
         settings.local_socket.enabled = true;
         let mut patch = ChimeraAppConfig::new_empty_patch();
         patch.remote_access = Some(settings);
-        let snapshot = client.application().patch_typed(patch).await.unwrap();
+        let snapshot = client.application().patch(patch).await.unwrap();
         assert!(snapshot.state.remote_access.local_socket.enabled);
     }
 

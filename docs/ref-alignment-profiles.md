@@ -1543,3 +1543,31 @@ and source_only_intent_supersedes also passed. The first holds a temporary
 source mirror open during a real mailbox ACK. The second checks dispatch
 and stale rejection separately. Core and daemon are simulated. Revert
 dependent source-owner changes before restoring the previous timing.
+
+#### Move typed configuration transactions to the source owners
+
+Same L2 scope, reference and rollback order. Port ref nyanpasu-core/src
+state/{application,clash_config}.rs, the matching client methods, the
+mutation receipt protocol, client/core_run_intent.rs, the sync apply paths
+and the hotkey settlement call in client/effects/actor.rs. The owners now
+validate, prepare, commit, publish and release checked proposals. Both
+desktop UIs and the agent still use the same requests. Sync writes pass
+their version and attribution explicitly. Preserve the Chimera mirrors,
+policy validation and channel rules. Leave out validation for fields
+absent from the Chimera schema. No stored format or authorization change.
+
+ReplaceRequested carries the expected source version, requested effects and
+whether a host change needs validation followed by a fresh plan. That last
+case cannot submit bytes prepared for the previous Core. Remove this extra
+message when the preflight and preparation share the upstream snapshot.
+Old prepared paths for special desktop commands are still separate here.
+A hotkey save now waits on the published effect once. Independent review
+also covered explicit Effects shutdown, which must release pending readers
+after draining the fixture port even if Completed is no longer consumed.
+
+Offline locked checks passed for chimera --lib and the two packages
+--tests --all-features. In chimera-core --lib the state::application and
+state::clash_config actor and receipt filters passed (14), as did the two
+mutation_tests modules (12) and the two effects shutdown filters (2).
+These use isolated sources and fake host effects. No real registration,
+Service, remote synchronization or desktop E2E was exercised.

@@ -2244,7 +2244,7 @@ async fn stale_proxy_lifecycle_conflict_keeps_latest_preference_without_stale_ro
     disable_started.await.unwrap();
 
     application
-        .patch_typed(ChimeraAppConfigPatch {
+        .patch(ChimeraAppConfigPatch {
             enable_system_proxy: Some(false),
             ..Default::default()
         })
@@ -3932,7 +3932,7 @@ impl CoreLifecyclePort for ServiceModeRecordingCore {
             .swap(false, AtomicOrdering::AcqRel)
         {
             self.application
-                .patch_typed(ChimeraAppConfigPatch {
+                .patch(ChimeraAppConfigPatch {
                     core: Some(ClashCore::ClashRsAlpha),
                     enable_builtin_enhanced: Some(false),
                     ..Default::default()
@@ -8975,7 +8975,7 @@ async fn leaving_service_mode(
     let client =
         spawn_prepared_client_with_application(core, service, profiles, application.clone()).await;
     application
-        .patch_typed(ChimeraAppConfigPatch {
+        .patch(ChimeraAppConfigPatch {
             enable_service_mode: Some(false),
             ..Default::default()
         })

@@ -6,15 +6,25 @@ use crate::state::{
     },
     mirror::{ClashLegacyBridge, PreparedTypedReplace},
 };
+use crate::state::{
+    config_error::{ConfigError, OwnerStoppedSnafu},
+    mutation::ports::{Attribution, CheckOptions},
+};
 use anyhow::{Context as _, Result};
 use camino::Utf8PathBuf;
-use chimera_config::clash::config::ClashConfig;
+use chimera_config::{
+    application::ChimeraAppConfig,
+    clash::config::{
+        ClashConfig, ClashConfigPatch, TransparentProxyMode, overrides::ClashGuardOverridesPatch,
+    },
+};
+use chimera_runtime_values::mutation::ConfigDomain;
 use chimera_state_engine::{PersistentStateManagerSetup, StateSnapshot};
-use ractor::{Actor, ActorRef, rpc::CallResult};
+use ractor::{Actor, ActorRef, RpcReplyPort, rpc::CallResult};
 use std::sync::Arc;
+use struct_patch::Patch as _;
 #[derive(Clone)]
 pub struct ClashConfigClient {
-    pub(super) mutations: crate::state::mutation::MutationCoordinator,
     #[cfg(not(any(test, feature = "test-support")))]
     inner: Arc<ClashConfigClientInner>,
     #[cfg(any(test, feature = "test-support"))]
@@ -49,6 +59,7 @@ impl ClashConfigClient {
         }))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn new(
         config_path: Utf8PathBuf,
         seed: ClashConfig,
@@ -58,7 +69,7 @@ impl ClashConfigClient {
             config_path,
             seed,
             bridge,
-            crate::state::mutation::MutationCoordinator::pending(),
+            crate::state::mutation::MutationCoordinator::isolated(),
             tokio_util::sync::CancellationToken::new(),
         )
         .await
@@ -86,12 +97,23 @@ impl ClashConfigClient {
         } else {
             setup.from_state(seed)
         };
+        Self::from_manager(mutations, manager, bridge, shutdown).await
+    }
+
+    /// Takes ownership of an already loaded document before spawning its actor.
+    pub(crate) async fn from_manager(
+        mutations: crate::state::mutation::MutationCoordinator,
+        manager: chimera_state_engine::PersistentStateManager<ClashConfig>,
+
+        bridge: Arc<dyn ClashLegacyBridge>,
+        shutdown: tokio_util::sync::CancellationToken,
+    ) -> anyhow::Result<Self> {
         let snapshot = manager.snapshot_handle();
         let (actor_ref, _handle) = Actor::spawn(
             None,
             ClashConfigActor,
             ClashConfigActorArgs {
-                mutations: mutations.clone(),
+                mutations,
                 shutdown,
                 manager,
                 bridge: bridge.clone(),
@@ -105,7 +127,6 @@ impl ClashConfigClient {
             snapshot,
         };
         let client = Self {
-            mutations,
             #[cfg(not(any(test, feature = "test-support")))]
             inner: Arc::new(inner),
             #[cfg(any(test, feature = "test-support"))]
@@ -121,7 +142,6 @@ impl ClashConfigClient {
     #[cfg(any(test, feature = "test-support"))]
     fn with_state(state: ClashConfigFixture) -> Self {
         Self {
-            mutations: crate::state::mutation::MutationCoordinator::pending(),
             inner: Arc::new(state),
         }
     }
@@ -196,102 +216,160 @@ impl ClashConfigClient {
             }
         }
     }
+    pub async fn patch(&self, patch: ClashConfigPatch) -> Result<ClashConfigSnapshot, ConfigError> {
+        self.patch_for(patch, Attribution::default()).await
+    }
+
+    /// [`Self::patch`] on behalf of `attribution`.
+    pub(crate) async fn patch_for(
+        &self,
+        patch: ClashConfigPatch,
+        attribution: Attribution,
+    ) -> Result<ClashConfigSnapshot, ConfigError> {
+        self.call(
+            |reply| ClashConfigActorMessage::Patch {
+                patch,
+                attribution,
+                reply,
+            },
+            None,
+        )
+        .await
+    }
+
+    /// Patches after checking what only both configs together can decide:
+    /// transparent capture against the selected core and service mode.
+    pub(crate) async fn patch_validated(
+        &self,
+        application: &ChimeraAppConfig,
+        patch: ClashConfigPatch,
+        attribution: Attribution,
+    ) -> Result<ClashConfigSnapshot, ConfigError> {
+        let mut candidate = self.snapshot().state;
+        candidate.apply(patch.clone());
+        candidate
+            .validate_transparent_proxy(application.core, cfg!(target_os = "linux"))
+            .map_err(|source| ConfigError::InvalidTransparentProxy { source })?;
+        if candidate.transparent_proxy.mode != TransparentProxyMode::Disabled
+            && !application.enable_service_mode
+        {
+            return Err(ConfigError::TransparentProxyRequiresServiceMode);
+        }
+        self.patch_for(patch, attribution).await
+    }
+
+    pub async fn patch_overrides(
+        &self,
+        patch: ClashGuardOverridesPatch,
+    ) -> Result<ClashConfigSnapshot, ConfigError> {
+        self.patch_overrides_for(patch, Attribution::default())
+            .await
+    }
+
+    /// [`Self::patch_overrides`] on behalf of `attribution`.
+    pub(crate) async fn patch_overrides_for(
+        &self,
+        patch: ClashGuardOverridesPatch,
+        attribution: Attribution,
+    ) -> Result<ClashConfigSnapshot, ConfigError> {
+        self.call(
+            |reply| ClashConfigActorMessage::PatchOverrides {
+                patch,
+                attribution,
+                reply,
+            },
+            None,
+        )
+        .await
+    }
+
+    pub async fn replace(&self, state: ClashConfig) -> Result<ClashConfigSnapshot, ConfigError> {
+        self.replace_for(state, None, Attribution::default()).await
+    }
+
     pub(crate) async fn replace_for(
         &self,
-        next: ClashConfig,
-        expected: crate::state::Version,
-        by: crate::state::mutation::ports::Attribution,
-    ) -> anyhow::Result<ClashConfigSnapshot> {
-        let result = crate::state::mutation::ports::ATTRIBUTION
-            .scope(
-                by,
-                self.commit_native(expected, next, false, false, Vec::new()),
-            )
-            .await;
-        match result {
-            Err(error) if self.snapshot().version != expected => {
-                Err(error.context(super::sync::VersionConflict))
+        state: ClashConfig,
+        expected: Option<chimera_state_engine::Version>,
+        attribution: Attribution,
+    ) -> Result<ClashConfigSnapshot, ConfigError> {
+        self.call(
+            |reply| ClashConfigActorMessage::Replace {
+                state,
+                expected,
+                attribution,
+                reply,
+            },
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn validate_sync(
+        &self,
+        state: ClashConfig,
+        expected: chimera_state_engine::Version,
+    ) -> Result<(), ConfigError> {
+        self.call(
+            |reply| ClashConfigActorMessage::Validate {
+                state,
+                expected,
+                reply,
+            },
+            None,
+        )
+        .await
+    }
+
+    async fn call<F, T: Send + 'static>(
+        &self,
+        make: F,
+        timeout: Option<std::time::Duration>,
+    ) -> Result<T, ConfigError>
+    where
+        F: FnOnce(RpcReplyPort<Result<T, ConfigError>>) -> ClashConfigActorMessage,
+    {
+        #[cfg(not(any(test, feature = "test-support")))]
+        let actor_ref = &self.inner.actor_ref;
+        #[cfg(any(test, feature = "test-support"))]
+        let actor_ref = match self.inner.as_ref() {
+            ClashConfigFixture::Actor(inner) => &inner.actor_ref,
+            ClashConfigFixture::Static { .. } => {
+                return OwnerStoppedSnafu {
+                    domain: ConfigDomain::Clash,
+                }
+                .fail();
             }
-            other => other,
+        };
+        match actor_ref.call(make, timeout).await {
+            Ok(CallResult::Success(result)) => result,
+            Ok(CallResult::SenderError) | Err(_) => OwnerStoppedSnafu {
+                domain: ConfigDomain::Clash,
+            }
+            .fail(),
+            Ok(CallResult::Timeout) => {
+                unreachable!("clash config calls are made without a timeout")
+            }
         }
     }
 
-    pub async fn commit_native(
+    pub(super) async fn replace_requested(
         &self,
-        expected_version: chimera_state_engine::Version,
-        candidate: ClashConfig,
-        force_check: bool,
-        interrupt_mode: bool,
-        requested: Vec<crate::client::effects::plan::EffectKind>,
-    ) -> anyhow::Result<ClashConfigSnapshot> {
-        use crate::state::mutation::{DomainChange, RuntimeCandidate, ports::CheckedReceipt};
-        self.mutations.ensure_ready()?;
-        let before = self.snapshot();
-        if before.version != expected_version {
-            return Err(crate::state::config_error::ConfigError::VersionConflict {
-                domain: chimera_contracts::mutation::ConfigDomain::Clash,
-                expected: *expected_version,
-                actual: *before.version,
-                candidate_snapshot_id: None,
-            }
-            .into());
-        }
-        let prepared = self.prepare_replace(candidate).await?;
-        let reaches_runtime =
-            crate::state::mutation::impact::reaches_runtime(&before.state, prepared.state(), &[]);
-        let result = async {
-            let receipt = if reaches_runtime || force_check {
-                Some(
-                    CheckedReceipt::check(
-                        self.mutations.runtime_gate().map_err(anyhow::Error::new)?,
-                        chimera_contracts::mutation::ConfigDomain::Clash,
-                        RuntimeCandidate {
-                            background: None,
-                            change: DomainChange::Clash {
-                                candidate: Arc::new(prepared.state().clone()),
-                            },
-                            staged: Default::default(),
-                        },
-                        interrupt_mode,
-                    )
-                    .await?,
-                )
-            } else {
-                None
-            };
-            #[cfg(not(any(test, feature = "test-support")))]
-            let actor_ref = &self.inner.actor_ref;
-            #[cfg(any(test, feature = "test-support"))]
-            let actor_ref = match self.inner.as_ref() {
-                ClashConfigFixture::Actor(inner) => &inner.actor_ref,
-                ClashConfigFixture::Static { .. } => {
-                    anyhow::bail!("native commits require the persistent source owner")
-                }
-            };
-
-            match actor_ref
-                .call(
-                    |reply| ClashConfigActorMessage::CommitNative {
-                        attribution: crate::state::mutation::ports::Attribution::current(),
-                        expected_version,
-                        prepared,
-                        receipt,
-                        requested,
-                        reply,
-                    },
-                    None,
-                )
-                .await?
-            {
-                CallResult::Success(result) => result,
-                _ => anyhow::bail!("checked clash_config source owner did not reply"),
-            }
-        }
-        .await;
-        if let Err(error) = &result {
-            self.mutations.refused(*expected_version, error);
-        }
-        result
+        expected: chimera_state_engine::Version,
+        state: ClashConfig,
+        options: CheckOptions,
+    ) -> Result<ClashConfigSnapshot, ConfigError> {
+        self.call(
+            |reply| ClashConfigActorMessage::ReplaceRequested {
+                expected,
+                state,
+                options,
+                attribution: Attribution::current(),
+                reply,
+            },
+            None,
+        )
+        .await
     }
 
     pub async fn prepare_replace(

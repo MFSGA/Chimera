@@ -281,6 +281,20 @@ pub trait RuntimeGate: Send + Sync + 'static {
     ) -> Result<CheckPass, std::sync::Arc<chimera_contracts::runtime_error::RuntimeError>> {
         self.check(candidate).await.map(|()| CheckPass::default())
     }
+    /// Check a candidate without reserving an apply on the current host.
+    async fn validate_for_reconcile(
+        &self,
+        candidate: RuntimeCandidate,
+    ) -> Result<CheckPass, std::sync::Arc<chimera_contracts::runtime_error::RuntimeError>> {
+        self.check_pass(candidate).await
+    }
+    fn committed_for_reconcile(
+        &self,
+        domain: chimera_contracts::mutation::ConfigDomain,
+        version: chimera_state_engine::Version,
+    ) {
+        self.committed(domain, version);
+    }
     async fn check_pass_with_receipt(
         &self,
         candidate: RuntimeCandidate,
@@ -332,8 +346,17 @@ pub trait RuntimeGate: Send + Sync + 'static {
     );
 }
 
-/// Owned checked proposal. Transferred into the committing source mailbox;
-/// cancellation or failed persistence discards exactly this proposal.
+/// Intent from the desktop command that a before/after comparison cannot recover.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CheckOptions {
+    pub force: bool,
+    pub interrupt_mode: bool,
+    /// Re-observe the host after publication instead of applying to its predecessor.
+    pub reconcile: bool,
+}
+
+/// One source-owned check. A checked apply reserves its precise proposal;
+/// host transitions keep only diagnostic evidence until a fresh plan.
 pub struct CheckedReceipt {
     gate: std::sync::Arc<dyn RuntimeGate>,
     domain: chimera_contracts::mutation::ConfigDomain,
@@ -355,25 +378,12 @@ impl CheckedReceipt {
         domain: chimera_contracts::mutation::ConfigDomain,
         candidate: RuntimeCandidate,
         interrupt_mode: bool,
-    ) -> anyhow::Result<Self> {
+    ) -> Result<Self, crate::state::config_error::ConfigError> {
         let (receipt, pass) = gate
             .check_pass_with_receipt(candidate, interrupt_mode)
             .await
             .map_err(|error| {
-                use chimera_runtime_values::runtime_error::RuntimeError;
-                // A transport or shutdown failure is not a core refusal.
-                if matches!(
-                    error.as_ref(),
-                    RuntimeError::CoreRejectedConfig { .. } | RuntimeError::CheckUnavailable { .. }
-                ) {
-                    let failure = crate::state::config_error::ConfigError::runtime_check_failure(
-                        domain,
-                        error.clone(),
-                    );
-                    anyhow::Error::new(error).context(failure)
-                } else {
-                    anyhow::Error::new(error)
-                }
+                crate::state::config_error::ConfigError::runtime_check_failure(domain, error)
             })?;
         Ok(Self {
             gate,
@@ -383,22 +393,43 @@ impl CheckedReceipt {
         })
     }
 
+    pub(crate) async fn for_reconcile(
+        gate: std::sync::Arc<dyn RuntimeGate>,
+        domain: chimera_contracts::mutation::ConfigDomain,
+        candidate: RuntimeCandidate,
+    ) -> Result<Self, crate::state::config_error::ConfigError> {
+        let pass = gate
+            .validate_for_reconcile(candidate)
+            .await
+            .map_err(|error| {
+                crate::state::config_error::ConfigError::runtime_check_failure(domain, error)
+            })?;
+        Ok(Self {
+            gate,
+            domain,
+            receipt: None,
+            pass,
+        })
+    }
+
     pub(crate) async fn failed(
         receipt: Option<Self>,
         error: crate::state::config_error::ConfigError,
-    ) -> anyhow::Error {
+    ) -> crate::state::config_error::ConfigError {
         let Some(mut receipt) = receipt else {
-            return error.into();
+            return error;
         };
         let pass = std::mem::take(&mut receipt.pass);
         drop(receipt);
-        pass.keep_for(error).await.into()
+        pass.keep_for(error).await
     }
 
     pub(crate) fn committed(mut self, version: crate::state::Version) {
         if let Some(receipt) = self.receipt.take() {
             self.gate
                 .committed_with_receipt(self.domain, version, receipt);
+        } else {
+            self.gate.committed_for_reconcile(self.domain, version);
         }
     }
 }

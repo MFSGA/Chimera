@@ -72,17 +72,21 @@ pub struct EffectStatus {
 /// normal result of concurrency and `Unsupported` is a platform fact, so
 /// neither reaches the caller as a degradation.
 pub fn degradation_of(status: &EffectStatus) -> Option<Degradation> {
+    degradation_for(status.kind, &status.health)
+}
+
+pub fn degradation_for(kind: EffectKind, health: &EffectHealth) -> Option<Degradation> {
     let EffectHealth::Degraded {
         code,
         message,
         retryable,
-    } = &status.health
+    } = health
     else {
         return None;
     };
 
     Some(Degradation {
-        phase: phase_of(status.kind),
+        phase: phase_of(kind),
         code: (*code).to_owned(),
         message: message.clone(),
         retryable: *retryable,

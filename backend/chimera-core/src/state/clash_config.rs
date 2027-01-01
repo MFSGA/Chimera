@@ -1,20 +1,30 @@
-use crate::state::mutation::{MutationCoordinator, ports::CheckedReceipt};
-use chimera_contracts::mutation::ConfigDomain;
-use std::sync::Arc;
-use tokio_util::sync::CancellationToken;
-
-use anyhow::Context as _;
-use chimera_config::clash::config::{ClashConfig, ClashConfigPatch};
-use chimera_core_manager::OperationId;
-use chimera_state_engine::{PersistentStateManager, ReplaceIfVersionResult, Version};
-use ractor::{Actor, ActorProcessingErr, ActorRef, RpcReplyPort};
-use struct_patch::Patch;
-
 use super::{
     ConditionalReplaceResult,
     mirror::{ClashLegacyBridge, PreparedTypedReplace},
-    mutation::impact,
 };
+use crate::state::{
+    config_error::{ConfigError, ShuttingDownSnafu},
+    mutation::{
+        DomainChange, MutationCoordinator, impact,
+        ports::{
+            Attribution, CheckOptions, CheckedReceipt, OwnerOutcomes, RuntimeCandidate, TraySetting,
+        },
+    },
+};
+use anyhow::Context as _;
+use chimera_core_manager::OperationId;
+use chimera_runtime_values::mutation::ConfigDomain;
+use std::sync::Arc;
+
+use chimera_config::clash::config::{
+    ClashConfig, ClashConfigPatch, overrides::ClashGuardOverridesPatch,
+};
+use chimera_state_engine::{
+    PersistentStateManager, ReplaceIfVersionResult, Version, VersionedState,
+};
+use ractor::{Actor, ActorProcessingErr, ActorRef, RpcReplyPort};
+use struct_patch::Patch;
+use tokio_util::sync::CancellationToken;
 
 /// Snapshot of the saved Clash configuration domain, not live Clash runtime API state.
 #[derive(Debug, Clone)]
@@ -28,7 +38,7 @@ pub struct ClashConfigSnapshot {
 }
 
 impl ClashConfigSnapshot {
-    pub fn from_versioned(versioned: &chimera_state_engine::VersionedState<ClashConfig>) -> Self {
+    pub fn from_versioned(versioned: &VersionedState<ClashConfig>) -> Self {
         Self {
             reaches_runtime: false,
             operation_id: None,
@@ -50,28 +60,21 @@ pub struct ClashConfigActorState {
     shutdown: CancellationToken,
     manager: PersistentStateManager<ClashConfig>,
     bridge: Arc<dyn ClashLegacyBridge>,
+    outcomes: crate::state::mutation::ports::OwnerOutcomes,
 }
 
 #[derive(Debug)]
 #[allow(dead_code)]
 pub enum ClashConfigActorMessage {
-    CommitNative {
-        attribution: crate::state::mutation::ports::Attribution,
-        expected_version: chimera_state_engine::Version,
-        prepared: PreparedTypedReplace<ClashConfig>,
-        receipt: Option<CheckedReceipt>,
-        requested: Vec<crate::client::effects::plan::EffectKind>,
-        reply: RpcReplyPort<anyhow::Result<ClashConfigSnapshot>>,
-    },
-    Get(RpcReplyPort<anyhow::Result<ClashConfigSnapshot>>),
-    Patch {
-        patch: ClashConfigPatch,
-        reply: RpcReplyPort<anyhow::Result<ClashConfigSnapshot>>,
-    },
-    Replace {
+    ReplaceRequested {
         state: ClashConfig,
-        reply: RpcReplyPort<anyhow::Result<ClashConfigSnapshot>>,
+        expected: Version,
+        options: CheckOptions,
+        attribution: crate::state::mutation::ports::Attribution,
+        reply: RpcReplyPort<Result<ClashConfigSnapshot, ConfigError>>,
     },
+    #[cfg(test)]
+    Get(RpcReplyPort<anyhow::Result<ClashConfigSnapshot>>),
     PrepareReplace {
         state: ClashConfig,
         reply: RpcReplyPort<anyhow::Result<PreparedTypedReplace<ClashConfig>>>,
@@ -81,16 +84,33 @@ pub enum ClashConfigActorMessage {
         prepared: PreparedTypedReplace<ClashConfig>,
         reply: RpcReplyPort<anyhow::Result<ConditionalReplaceResult<ClashConfigSnapshot>>>,
     },
+    Patch {
+        patch: ClashConfigPatch,
+        attribution: Attribution,
+        reply: RpcReplyPort<Result<ClashConfigSnapshot, ConfigError>>,
+    },
+    PatchOverrides {
+        patch: ClashGuardOverridesPatch,
+        attribution: Attribution,
+        reply: RpcReplyPort<Result<ClashConfigSnapshot, ConfigError>>,
+    },
+    Validate {
+        state: ClashConfig,
+        expected: chimera_state_engine::Version,
+        reply: RpcReplyPort<Result<(), ConfigError>>,
+    },
+    Replace {
+        state: ClashConfig,
+        expected: Option<chimera_state_engine::Version>,
+        attribution: Attribution,
+        reply: RpcReplyPort<Result<ClashConfigSnapshot, ConfigError>>,
+    },
 }
 
 /// Actor-owned persistent Clash configuration. Runtime Clash API state stays in the core/API path.
 pub struct ClashConfigActor;
 
 impl ClashConfigActor {
-    fn snapshot(state: &ClashConfigActorState) -> ClashConfigSnapshot {
-        ClashConfigSnapshot::from_versioned(&state.manager.snapshot_handle().load())
-    }
-
     fn prepare_replace(
         state: &ClashConfigActorState,
         next: ClashConfig,
@@ -100,117 +120,6 @@ impl ClashConfigActor {
             .prepare(&next)
             .context("failed to prepare legacy clash mirror")?;
         Ok(PreparedTypedReplace::new(next, mirror))
-    }
-
-    async fn commit(
-        state: &mut ClashConfigActorState,
-        next: ClashConfig,
-    ) -> anyhow::Result<ClashConfigSnapshot> {
-        let (next, mirror) = Self::prepare_replace(state, next)?.into_parts();
-        let current = state.manager.snapshot_handle().load();
-        let reaches_runtime = impact::reaches_runtime(&current.state, &next, &[]);
-        let version = current.version;
-        drop(current);
-        match state
-            .manager
-            .replace_if_version(version, next)
-            .await
-            .context("failed to persist clash config")?
-        {
-            ReplaceIfVersionResult::Replaced => {
-                mirror.apply();
-                let mut snapshot = Self::snapshot(state);
-                snapshot.reaches_runtime = reaches_runtime;
-                snapshot.operation_id = reaches_runtime.then(OperationId::generate);
-                Ok(snapshot)
-            }
-            ReplaceIfVersionResult::Conflict { actual_version } => anyhow::bail!(
-                "clash config version conflict: expected {}, actual {}",
-                *version.as_ref(),
-                *actual_version.as_ref()
-            ),
-        }
-    }
-
-    /// Durable source settlement. Candidate admission runs outside this mailbox
-    /// so a legacy lifecycle command awaiting a source CAS cannot deadlock it.
-    async fn commit_native(
-        state: &mut ClashConfigActorState,
-        attribution: crate::state::mutation::ports::Attribution,
-        expected_version: chimera_state_engine::Version,
-        prepared: PreparedTypedReplace<ClashConfig>,
-        receipt: Option<CheckedReceipt>,
-        _requested: Vec<crate::client::effects::plan::EffectKind>,
-    ) -> anyhow::Result<ClashConfigSnapshot> {
-        state.mutations.ensure_ready()?;
-        anyhow::ensure!(
-            !state.shutdown.is_cancelled(),
-            "clash_config owner is shutting down"
-        );
-        let current = state.manager.snapshot_handle().load();
-        if current.version != expected_version {
-            let error = crate::state::config_error::ConfigError::VersionConflict {
-                domain: ConfigDomain::Clash,
-                expected: *expected_version,
-                actual: *current.version.as_ref(),
-                candidate_snapshot_id: None,
-            };
-            drop(current);
-            return Err(CheckedReceipt::failed(receipt, error).await);
-        }
-        let (next, mirror) = prepared.into_parts();
-        let reaches_runtime = impact::reaches_runtime(&current.state, &next, &[]);
-        anyhow::ensure!(
-            !reaches_runtime || receipt.is_some(),
-            "runtime input changed without a checked proposal"
-        );
-        let settings: Vec<_> =
-            crate::state::mutation::ports::TraySetting::changed_clash(&current.state, &next)
-                .collect();
-        let version = current.version;
-        drop(current);
-        let gate = state.mutations.runtime_gate().map_err(anyhow::Error::new)?;
-        let result = state.manager.replace_if_version(version, next).await;
-        match result {
-            Ok(ReplaceIfVersionResult::Replaced) => {
-                mirror.apply();
-                let mut snapshot = Self::snapshot(state);
-                state
-                    .mutations
-                    .committed(attribution, settings, *snapshot.version);
-                snapshot.reaches_runtime = reaches_runtime || receipt.is_some();
-                snapshot.operation_id = snapshot.reaches_runtime.then(OperationId::generate);
-                if let Some(receipt) = receipt {
-                    receipt.committed(snapshot.version);
-                } else {
-                    gate.source_only_committed(ConfigDomain::Clash, snapshot.version);
-                }
-                state
-                    .mutations
-                    .effects()
-                    .clash_committed(attribution, (&snapshot.state).into());
-
-                Ok(snapshot)
-            }
-            result => {
-                let error = match result {
-                    Ok(ReplaceIfVersionResult::Conflict { actual_version }) => {
-                        crate::state::config_error::ConfigError::VersionConflict {
-                            domain: ConfigDomain::Clash,
-                            expected: *expected_version,
-                            actual: *actual_version.as_ref(),
-                            candidate_snapshot_id: None,
-                        }
-                    }
-                    Err(error) => crate::state::config_error::ConfigError::commit_failure(
-                        ConfigDomain::Clash,
-                        error,
-                    ),
-                    Ok(ReplaceIfVersionResult::Replaced) => unreachable!(),
-                };
-                Err(CheckedReceipt::failed(receipt, error).await)
-            }
-        }
     }
 
     async fn replace_prepared_if_version(
@@ -242,6 +151,148 @@ impl ClashConfigActor {
             }
         }
     }
+    async fn patch(
+        state: &mut ClashConfigActorState,
+        patch: ClashConfigPatch,
+        attribution: Attribution,
+    ) -> Result<ClashConfigSnapshot, ConfigError> {
+        let mut next = state.manager.snapshot_handle().load().state.clone();
+        next.apply(patch);
+        Self::commit(state, next, attribution, CheckOptions::default()).await
+    }
+
+    /// Decides `next` and reports the outcome before anyone hears of it,
+    /// so the record follows this owner's order whatever its callers do.
+    async fn commit(
+        state: &mut ClashConfigActorState,
+        next: ClashConfig,
+        attribution: Attribution,
+        options: CheckOptions,
+    ) -> Result<ClashConfigSnapshot, ConfigError> {
+        let before = state.manager.snapshot_handle().load().state.clone();
+        let result = Self::decide(state, next, attribution, options).await;
+        if state.mutations.ensure_ready().is_ok() {
+            let record = state.mutations.outcomes();
+            match &result {
+                Ok(snapshot) => state.outcomes.committed(
+                    record.as_ref(),
+                    attribution,
+                    TraySetting::changed_clash(&before, &snapshot.state),
+                    snapshot.version,
+                ),
+                Err(error) => state.outcomes.failed(
+                    record.as_ref(),
+                    attribution,
+                    state.manager.snapshot_handle().load().version,
+                    &std::io::Error::other("background configuration change refused"),
+                    error.candidate_snapshot_id(),
+                ),
+            }
+        }
+        result
+    }
+
+    fn snapshot(state: &ClashConfigActorState) -> ClashConfigSnapshot {
+        ClashConfigSnapshot::from_versioned(&state.manager.snapshot_handle().load())
+    }
+
+    async fn validate(
+        state: &ClashConfigActorState,
+        next: &ClashConfig,
+        options: CheckOptions,
+    ) -> Result<Option<CheckedReceipt>, ConfigError> {
+        state.mutations.ensure_ready()?;
+        let current = state.manager.snapshot_handle().load();
+        if !options.force && !impact::reaches_runtime(&current.state, next, &[]) {
+            return Ok(None);
+        }
+        let gate = state.mutations.runtime();
+        let candidate = RuntimeCandidate {
+            background: None,
+            change: DomainChange::Clash {
+                candidate: Arc::new(next.clone()),
+            },
+            staged: Default::default(),
+        };
+        let domain = ConfigDomain::Clash;
+        let receipt = if options.reconcile {
+            CheckedReceipt::for_reconcile(gate, domain, candidate).await?
+        } else {
+            CheckedReceipt::check(gate, domain, candidate, options.interrupt_mode).await?
+        };
+        Ok(Some(receipt))
+    }
+
+    async fn decide(
+        state: &mut ClashConfigActorState,
+        next: ClashConfig,
+        attribution: crate::state::mutation::ports::Attribution,
+        options: CheckOptions,
+    ) -> Result<ClashConfigSnapshot, ConfigError> {
+        let version = state.manager.snapshot_handle().load().version;
+        let receipt = Self::validate(state, &next, options).await?;
+        let reaches_runtime = receipt.is_some();
+        let operation_id = reaches_runtime.then(OperationId::generate);
+        let domain = ConfigDomain::Clash;
+        let mirror = match state
+            .bridge
+            .prepare(&next)
+            .context("failed to prepare legacy clash mirror")
+        {
+            Ok(mirror) => mirror,
+            Err(error) => {
+                return Err(CheckedReceipt::failed(
+                    receipt,
+                    ConfigError::Commit {
+                        domain,
+                        source: chimera_runtime_values::mutation::CommitAborted::write_failed(
+                            error.into_boxed_dyn_error(),
+                        ),
+                    },
+                )
+                .await);
+            }
+        };
+        if state.shutdown.is_cancelled() {
+            return ShuttingDownSnafu { domain }.fail();
+        }
+        match state.manager.replace_if_version(version, next).await {
+            Ok(ReplaceIfVersionResult::Replaced) => {
+                mirror.apply();
+                let mut snapshot = Self::snapshot(state);
+                state
+                    .mutations
+                    .effects()
+                    .clash_committed(attribution, (&snapshot.state).into());
+                snapshot.reaches_runtime = reaches_runtime;
+                snapshot.operation_id = operation_id;
+                if let Some(receipt) = receipt {
+                    receipt.committed(snapshot.version);
+                } else {
+                    state
+                        .mutations
+                        .runtime()
+                        .source_only_committed(domain, snapshot.version);
+                }
+                Ok(snapshot)
+            }
+            Ok(ReplaceIfVersionResult::Conflict { actual_version }) => Err(CheckedReceipt::failed(
+                receipt,
+                ConfigError::VersionConflict {
+                    domain,
+                    expected: *version.as_ref(),
+                    actual: *actual_version.as_ref(),
+                    candidate_snapshot_id: None,
+                },
+            )
+            .await),
+            Err(error) => Err(CheckedReceipt::failed(
+                receipt,
+                ConfigError::commit_failure(domain, error),
+            )
+            .await),
+        }
+    }
 }
 
 impl Actor for ClashConfigActor {
@@ -255,10 +306,11 @@ impl Actor for ClashConfigActor {
         args: Self::Arguments,
     ) -> Result<Self::State, ActorProcessingErr> {
         Ok(ClashConfigActorState {
-            mutations: args.mutations,
-            shutdown: args.shutdown,
-            manager: args.manager,
             bridge: args.bridge,
+            mutations: args.mutations,
+            manager: args.manager,
+            shutdown: args.shutdown,
+            outcomes: OwnerOutcomes::default(),
         })
     }
 
@@ -269,52 +321,133 @@ impl Actor for ClashConfigActor {
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
         match message {
-            ClashConfigActorMessage::CommitNative {
-                attribution,
-                expected_version,
-                prepared,
-                receipt,
-                requested,
+            ClashConfigActorMessage::Validate {
+                state: next,
+                expected,
                 reply,
             } => {
-                let _ = reply.send(
-                    Self::commit_native(
+                let actual = state.manager.snapshot_handle().load().version;
+                let result = if state.shutdown.is_cancelled() {
+                    ShuttingDownSnafu {
+                        domain: ConfigDomain::Clash,
+                    }
+                    .fail()
+                } else if actual != expected {
+                    Err(ConfigError::VersionConflict {
+                        domain: ConfigDomain::Clash,
+                        expected: *expected.as_ref(),
+                        actual: *actual.as_ref(),
+                        candidate_snapshot_id: None,
+                    })
+                } else {
+                    Self::validate(
                         state,
-                        attribution,
-                        expected_version,
-                        prepared,
-                        receipt,
-                        requested,
+                        &next,
+                        CheckOptions {
+                            reconcile: true,
+                            ..Default::default()
+                        },
                     )
-                    .await,
+                    .await
+                    .map(drop)
+                };
+                let _ = reply.send(result);
+            }
+            ClashConfigActorMessage::ReplaceRequested { reply, .. }
+            | ClashConfigActorMessage::Patch { reply, .. }
+            | ClashConfigActorMessage::PatchOverrides { reply, .. }
+            | ClashConfigActorMessage::Replace { reply, .. }
+                if state.shutdown.is_cancelled() =>
+            {
+                let _ = reply.send(
+                    ShuttingDownSnafu {
+                        domain: ConfigDomain::Clash,
+                    }
+                    .fail(),
                 );
             }
+            #[cfg(test)]
             ClashConfigActorMessage::Get(reply) => {
                 let _ = reply.send(Ok(Self::snapshot(state)));
             }
-            ClashConfigActorMessage::Patch { patch, reply } => {
-                let result = async {
-                    let mut next = state.manager.snapshot_handle().load().state.clone();
-                    next.apply(patch);
-                    Self::commit(state, next).await
-                }
-                .await;
+            ClashConfigActorMessage::ReplaceRequested {
+                state: next,
+                expected,
+                options,
+                attribution,
+                reply,
+            } => {
+                let actual = state.manager.snapshot_handle().load().version;
+                let result = if actual != expected {
+                    Err(ConfigError::VersionConflict {
+                        domain: ConfigDomain::Clash,
+                        expected: *expected.as_ref(),
+                        actual: *actual.as_ref(),
+                        candidate_snapshot_id: None,
+                    })
+                } else {
+                    Self::commit(state, next, attribution, options).await
+                };
                 let _ = reply.send(result);
             }
-            ClashConfigActorMessage::Replace { state: next, reply } => {
-                let _ = reply.send(Self::commit(state, next).await);
-            }
             ClashConfigActorMessage::PrepareReplace { state: next, reply } => {
-                let _ = reply.send(Self::prepare_replace(state, next));
+                let _ = reply.send(if state.shutdown.is_cancelled() {
+                    Err(ConfigError::ShuttingDown {
+                        domain: ConfigDomain::Clash,
+                    }
+                    .into())
+                } else {
+                    Self::prepare_replace(state, next)
+                });
             }
             ClashConfigActorMessage::ReplacePreparedIfVersion {
                 expected_version,
                 prepared,
                 reply,
             } => {
-                let _ = reply.send(
-                    Self::replace_prepared_if_version(state, expected_version, prepared).await,
-                );
+                let _ = reply.send(if state.shutdown.is_cancelled() {
+                    Err(ConfigError::ShuttingDown {
+                        domain: ConfigDomain::Clash,
+                    }
+                    .into())
+                } else {
+                    Self::replace_prepared_if_version(state, expected_version, prepared).await
+                });
+            }
+            ClashConfigActorMessage::Patch {
+                patch,
+                attribution,
+                reply,
+            } => {
+                let _ = reply.send(Self::patch(state, patch, attribution).await);
+            }
+            ClashConfigActorMessage::PatchOverrides {
+                patch,
+                attribution,
+                reply,
+            } => {
+                let mut next = state.manager.snapshot_handle().load().state.clone();
+                next.overrides.apply(patch);
+                let _ = reply
+                    .send(Self::commit(state, next, attribution, CheckOptions::default()).await);
+            }
+            ClashConfigActorMessage::Replace {
+                state: next,
+                expected,
+                attribution,
+                reply,
+            } => {
+                let actual = state.manager.snapshot_handle().load().version;
+                let result = match expected {
+                    Some(expected) if expected != actual => Err(ConfigError::VersionConflict {
+                        domain: ConfigDomain::Clash,
+                        expected: *expected.as_ref(),
+                        actual: *actual.as_ref(),
+                        candidate_snapshot_id: None,
+                    }),
+                    _ => Self::commit(state, next, attribution, CheckOptions::default()).await,
+                };
+                let _ = reply.send(result);
             }
         }
         Ok(())
@@ -330,7 +463,7 @@ mod tests {
     use struct_patch::Patch;
     use tempfile::tempdir;
 
-    struct NoopClashMirror;
+    pub(super) struct NoopClashMirror;
 
     impl ClashLegacyBridge for NoopClashMirror {
         fn prepare(&self, _snap: &ClashConfig) -> anyhow::Result<Box<dyn PreparedLegacyMirror>> {
@@ -402,6 +535,7 @@ mod tests {
         let ui = match actor
             .call(
                 |reply| ClashConfigActorMessage::Patch {
+                    attribution: Default::default(),
                     patch: ui_patch,
                     reply,
                 },
@@ -422,6 +556,7 @@ mod tests {
         let runtime = match actor
             .call(
                 |reply| ClashConfigActorMessage::Patch {
+                    attribution: Default::default(),
                     patch: runtime_patch,
                     reply,
                 },
@@ -460,7 +595,11 @@ mod tests {
         patch.enable_tun_mode = Some(true);
         let err = match actor
             .call(
-                |reply| ClashConfigActorMessage::Patch { patch, reply },
+                |reply| ClashConfigActorMessage::Patch {
+                    attribution: Default::default(),
+                    patch,
+                    reply,
+                },
                 None,
             )
             .await
@@ -472,8 +611,9 @@ mod tests {
             CallResult::Timeout => panic!("clash config actor call timed out"),
         };
         assert!(
-            err.to_string().contains("legacy clash mirror")
-                || err.to_string().contains("injected clash mirror failure"),
+            snafu::Report::from_error(&err)
+                .to_string()
+                .contains("legacy clash mirror"),
             "unexpected error: {err:#}"
         );
 
@@ -496,7 +636,11 @@ mod tests {
         patch.enable_tun_mode = Some(true);
         let _ = actor
             .call(
-                |reply| ClashConfigActorMessage::Patch { patch, reply },
+                |reply| ClashConfigActorMessage::Patch {
+                    attribution: Default::default(),
+                    patch,
+                    reply,
+                },
                 None,
             )
             .await;
@@ -508,3 +652,6 @@ mod tests {
         assert_eq!(after.state.enable_tun_mode, before.state.enable_tun_mode);
     }
 }
+
+#[cfg(test)]
+mod mutation_tests;

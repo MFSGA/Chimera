@@ -203,10 +203,7 @@ impl ChimeraClient {
                 );
             }
             if reconcile_hotkeys {
-                let status = self.reconcile_hotkeys().await;
-                if let Some(degradation) = super::effects::status::degradation_of(&status) {
-                    report.degradations.push(degradation);
-                }
+                report.degradations.extend(self.hotkey_degradation().await);
             }
             report
         };

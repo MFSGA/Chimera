@@ -75,11 +75,13 @@ impl State {
             })?;
         let mut patch = ChimeraAppConfig::new_empty_patch();
         patch.remote_access = Some(config);
-        let snapshot = self
-            .application
-            .patch_typed(patch)
-            .await
-            .map_err(|source| SetRemoteAccessError::Client { source })?;
+        let snapshot =
+            self.application
+                .patch(patch)
+                .await
+                .map_err(|source| SetRemoteAccessError::Client {
+                    source: source.into(),
+                })?;
         // The section is no runtime input (pinned by the impact tests), so no reconciler round
         // has to settle before the outcome is reported.
         Ok(reconciler::status::outcome(

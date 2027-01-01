@@ -55,12 +55,14 @@ impl ClashConfigClient {
         Save: FnOnce() -> Result<()>,
     {
         let snapshot = self
-            .commit_native(
+            .replace_requested(
                 before.version,
                 next,
-                force_check,
-                interrupt_mode,
-                Vec::new(),
+                crate::state::mutation::ports::CheckOptions {
+                    force: force_check,
+                    interrupt_mode,
+                    ..Default::default()
+                },
             )
             .await?;
         let mut degradations = Vec::new();

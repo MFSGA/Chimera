@@ -4,10 +4,7 @@ pub mod ports;
 use self::ports::{HotkeyAction, HotkeyBindings, HotkeyParseError};
 use super::{
     ChimeraClient,
-    effects::{
-        plan::{ApplicationEffectInputs, EffectKind},
-        status::{EffectHealth, EffectRevision, EffectStatus},
-    },
+    effects::{plan::EffectKind, status::EffectHealth},
 };
 use anyhow::Result;
 
@@ -49,20 +46,14 @@ impl ChimeraClient {
     ) -> Result<super::MutationOutcome<()>> {
         let _guard = self.inner.hotkey_mutation.lock().await;
         validate_bindings(&hotkeys, self.inner.accelerators.as_ref())?;
-        let snapshot = self
-            .inner
+        self.inner
             .shared
             .application()
-            .patch_typed(chimera_config::application::ChimeraAppConfigPatch {
+            .patch(chimera_config::application::ChimeraAppConfigPatch {
                 hotkeys: Some(hotkeys),
                 ..Default::default()
             })
             .await?;
-        self.inner.shared.runtime_reconciler().source_committed(
-            crate::client::reconciler::committed::SourceDomain::Application,
-            snapshot.version,
-            false,
-        );
         let mut degradations = Vec::new();
         if let Err(error) = crate::config::core::Config::verge().data().save_file() {
             degradations.push(super::Degradation {
@@ -72,37 +63,27 @@ impl ChimeraClient {
                 retryable: false,
             });
         }
-        crate::core::handle::Handle::refresh_verge();
-
-        let status = self.reconcile_hotkeys().await;
-        degradations.extend(super::effects::status::degradation_of(&status));
+        degradations.extend(self.hotkey_degradation().await);
         Ok(super::MutationOutcome::from_parts((), degradations))
     }
 
-    /// Runs a full hotkey reconcile through the shared application effect actor.
-    pub(crate) async fn reconcile_hotkeys(&self) -> EffectStatus {
-        let application = self.app_config_snapshot();
-        let inputs = self
-            .get_clash_config()
+    /// The Application owner already published this slice. Observe that
+    /// revision instead of enqueuing a second shortcut registration.
+    pub(super) async fn hotkey_degradation(&self) -> Option<super::Degradation> {
+        let health = self
+            .inner
+            .effects
+            .settled(EffectKind::Hotkeys)
             .await
-            .map(|clash| ApplicationEffectInputs::project(&application, &clash, None));
-        let status = match inputs {
-            Ok(inputs) => self.inner.effects.reconcile_hotkeys(inputs).await,
-            Err(error) => EffectStatus {
-                kind: EffectKind::Hotkeys,
-                desired_revision: EffectRevision::default(),
-                applied_revision: EffectRevision::default(),
-                health: EffectHealth::Degraded {
-                    code: "hotkey_config_read_failed",
-                    message: format!("{error:#}"),
-                    retryable: false,
-                },
-            },
-        };
-        if let EffectHealth::Degraded { code, message, .. } = &status.health {
+            .unwrap_or_else(|error| EffectHealth::Degraded {
+                code: "hotkey_effect_wait_failed",
+                message: error.to_string(),
+                retryable: true,
+            });
+        if let EffectHealth::Degraded { code, message, .. } = &health {
             tracing::warn!(%code, %message, "saved global shortcuts did not fully register");
         }
-        status
+        super::effects::status::degradation_for(EffectKind::Hotkeys, &health)
     }
 
     /// Compose the reference dispatcher with the desktop transaction and window ports.

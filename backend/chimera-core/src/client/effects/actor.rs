@@ -100,10 +100,6 @@ enum Message {
         full: bool,
         requested: Vec<EffectKind>,
     },
-    ReconcileHotkeys {
-        inputs: Box<ApplicationEffectInputs>,
-        reply: RpcReplyPort<EffectStatus>,
-    },
     ReconcileEffect {
         kind: EffectKind,
         reply: RpcReplyPort<EffectStatus>,
@@ -117,7 +113,6 @@ enum Message {
     Tick(tokio::time::Instant),
     RetryNow(EffectKind),
     Shutdown(RpcReplyPort<Vec<EffectStatus>>),
-    #[cfg(any(test, feature = "test-support"))]
     Barrier(RpcReplyPort<()>),
     #[cfg(test)]
     RetryDeadline(RpcReplyPort<Option<(tokio::time::Instant, tokio::task::Id)>>),
@@ -284,56 +279,6 @@ impl State {
         if binding_ready {
             self.retry(EffectKind::ProxyGuard, false);
         }
-    }
-
-    fn enqueue_hotkeys(&mut self, inputs: ApplicationEffectInputs) -> EffectRevision {
-        self.desired.app.hotkeys = inputs.app.hotkeys;
-        let effect = ApplicationEffectPlan::full(&self.desired)
-            .effects()
-            .iter()
-            .find(|effect| effect.kind() == EffectKind::Hotkeys)
-            .cloned()
-            .expect("a full application effect plan contains hotkeys");
-
-        self.revision += 1;
-        let revision = EffectRevision::new(self.revision);
-        let superseded: Vec<_> = self
-            .waiters
-            .keys()
-            .filter(|(kind, previous)| *kind == EffectKind::Hotkeys && *previous < revision)
-            .copied()
-            .collect();
-        let applied_revision = self
-            .entries
-            .get(&EffectKind::Hotkeys)
-            .map(|entry| entry.status.applied_revision)
-            .unwrap_or_default();
-        for key in superseded {
-            if let Some(replies) = self.waiters.remove(&key) {
-                let status = EffectStatus {
-                    kind: EffectKind::Hotkeys,
-                    desired_revision: key.1,
-                    applied_revision,
-                    health: EffectHealth::Superseded,
-                };
-                for reply in replies {
-                    let _ = reply.send(status.clone());
-                }
-            }
-        }
-
-        let entry = self
-            .entries
-            .entry(EffectKind::Hotkeys)
-            .or_insert_with(|| Entry::new(EffectKind::Hotkeys));
-        entry.budget = RetryBudget::default();
-        entry.automatic = false;
-        entry.next = None;
-        entry.health = ConvergenceHealth::Pending;
-        entry.status.desired_revision = revision;
-        entry.status.health = EffectHealth::Pending;
-        self.pending.insert(EffectKind::Hotkeys, effect);
-        revision
     }
 
     fn retry(&mut self, kind: EffectKind, automatic: bool) {
@@ -529,29 +474,6 @@ impl Actor for EffectsActor {
                 state.drive(&myself);
             }
             Message::Publish { .. } => {}
-            Message::ReconcileHotkeys { inputs, reply }
-                if !state.closed && !state.shutdown.is_cancelled() =>
-            {
-                let revision = state.enqueue_hotkeys(*inputs);
-                state
-                    .waiters
-                    .entry((EffectKind::Hotkeys, revision))
-                    .or_default()
-                    .push(reply);
-                state.drive(&myself);
-            }
-            Message::ReconcileHotkeys { reply, .. } => {
-                let _ = reply.send(EffectStatus {
-                    kind: EffectKind::Hotkeys,
-                    desired_revision: EffectRevision::default(),
-                    applied_revision: EffectRevision::default(),
-                    health: EffectHealth::Degraded {
-                        code: "effects_shut_down",
-                        message: "the application effect actor is shutting down".into(),
-                        retryable: false,
-                    },
-                });
-            }
             Message::ReconcileEffect { kind, reply }
                 if !state.closed && !state.shutdown.is_cancelled() =>
             {
@@ -725,18 +647,26 @@ impl Actor for EffectsActor {
                 // would allow a late apply to race the following shutdown.
                 // The ref owner instead waits for in-flight groups to settle.
                 state.drain_active().await;
+                // Explicit shutdown drains the worker here, so a queued
+                // Completed cannot finish pending status-watch readers.
+                let interrupted = EffectHealth::Degraded {
+                    code: "effects_shut_down",
+                    message: "the application effect actor shut down before the effect settled"
+                        .into(),
+                    retryable: false,
+                };
+                for entry in state.entries.values_mut() {
+                    if entry.health == ConvergenceHealth::Pending {
+                        entry.health = ConvergenceHealth::Blocked;
+                        entry.status.health = interrupted.clone();
+                    }
+                }
                 for ((kind, revision), replies) in std::mem::take(&mut state.waiters) {
                     let status = EffectStatus {
                         kind,
                         desired_revision: revision,
                         applied_revision: EffectRevision::default(),
-                        health: EffectHealth::Degraded {
-                            code: "effects_shut_down",
-                            message:
-                                "the application effect actor shut down before the effect settled"
-                                    .into(),
-                            retryable: false,
-                        },
+                        health: interrupted.clone(),
                     };
                     for reply in replies {
                         let _ = reply.send(status.clone());
@@ -754,7 +684,6 @@ impl Actor for EffectsActor {
                         .map(|(at, timer)| (*at, timer.id())),
                 );
             }
-            #[cfg(any(test, feature = "test-support"))]
             Message::Barrier(reply) => {
                 let _ = reply.send(());
             }
@@ -866,30 +795,34 @@ impl EffectsClient {
             .ok()
             .context(EffectsStoppedSnafu)
     }
-    pub async fn reconcile_hotkeys(&self, inputs: ApplicationEffectInputs) -> EffectStatus {
-        match self
-            .actor
-            .call(
-                |reply| Message::ReconcileHotkeys {
-                    inputs: Box::new(inputs),
-                    reply,
-                },
-                Some(Duration::from_secs(20)),
-            )
+
+    /// How `kind` ended for what is committed so far. An effect no commit asked
+    /// for yet is healthy.
+    pub async fn settled(&self, kind: EffectKind) -> Result<EffectHealth, EffectsError> {
+        // The commits reach the actor before this does, and mark what they
+        // change as pending.
+        self.actor
+            .call(Message::Barrier, None)
             .await
-        {
-            Ok(CallResult::Success(status)) => status,
-            other => EffectStatus {
-                kind: EffectKind::Hotkeys,
-                desired_revision: EffectRevision::default(),
-                applied_revision: EffectRevision::default(),
-                health: EffectHealth::Degraded {
-                    code: "hotkey_effect_wait_failed",
-                    message: format!("the shared effect actor did not settle hotkeys: {other:?}"),
-                    retryable: true,
-                },
-            },
-        }
+            .ok()
+            .and_then(|reply| reply.success_or(()).ok())
+            .context(EffectsStoppedSnafu)?;
+        let mut status = self.status.clone();
+        let find = |snapshot: &EffectsSnapshot| {
+            snapshot
+                .effects
+                .iter()
+                .find(|progress| progress.status.kind == kind)
+                .map(|progress| (progress.health, progress.status.health.clone()))
+        };
+        let settled = status
+            .wait_for(|snapshot| {
+                find(snapshot).is_none_or(|(health, _)| health != ConvergenceHealth::Pending)
+            })
+            .await
+            .ok()
+            .context(EffectsStoppedSnafu)?;
+        Ok(find(&settled).map_or(EffectHealth::Healthy, |(_, health)| health))
     }
 
     /// Reconciles one already-published effect and waits for its owner. This
@@ -1086,6 +1019,7 @@ mod tests {
             .await
             .expect("effect began")
             .expect("effect owner is active");
+        let observer = effects.clone();
         let stopping = tokio::spawn(async move { effects.shutdown().await });
         tokio::task::yield_now().await;
         assert!(!completed.load(std::sync::atomic::Ordering::SeqCst));
@@ -1099,6 +1033,20 @@ mod tests {
             .expect("shutdown settled")
             .expect("shutdown task returned");
         assert!(reported.is_empty(), "effect port shutdown completed");
+        let health =
+            tokio::time::timeout(Duration::from_secs(5), observer.settled(EffectKind::Tray))
+                .await
+                .expect("shutdown releases settlement readers")
+                .expect("owner still answers after explicit shutdown");
+        assert!(matches!(
+            health,
+            EffectHealth::Healthy
+                | EffectHealth::Degraded {
+                    code: "effects_shut_down",
+                    retryable: false,
+                    ..
+                }
+        ));
         assert!(completed.load(std::sync::atomic::Ordering::SeqCst));
     }
 

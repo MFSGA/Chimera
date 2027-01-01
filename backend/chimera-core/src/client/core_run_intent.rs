@@ -22,13 +22,13 @@ impl CoreRunIntentStore for ApplicationCoreRunIntentStore {
     async fn persist(
         &self,
         intent: chimera_config::application::CoreRunIntent,
-    ) -> anyhow::Result<()> {
-        if self.application.load().state.core_run_intent == intent {
+    ) -> Result<(), crate::state::config_error::ConfigError> {
+        if self.application.snapshot().state.core_run_intent == intent {
             return Ok(());
         }
         let mut patch = chimera_config::application::ChimeraAppConfig::new_empty_patch();
         patch.core_run_intent = Some(intent);
-        self.application.patch_typed(patch).await?;
+        self.application.patch(patch).await?;
         Ok(())
     }
 }

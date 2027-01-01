@@ -119,7 +119,7 @@ impl ChimeraClient {
                 self.application().snapshot(),
             )
         } else {
-            let snapshot = self.application().patch_typed(patch).await?;
+            let snapshot = self.application().patch(patch).await?;
             (Vec::new(), None, snapshot)
         };
         if notified_version.is_none() {
@@ -160,14 +160,17 @@ impl ChimeraClient {
             "legacy application transaction requires host workflow"
         );
         self.application()
-            .commit_native(
+            .replace_requested(
                 expected_version,
                 candidate,
-                route.native_checked,
-                false,
+                crate::state::mutation::ports::CheckOptions {
+                    force: route.native_checked,
+                    ..Default::default()
+                },
                 super::effects::plan::requested_owners(patch),
             )
             .await
+            .map_err(Into::into)
     }
 
     pub async fn expected_system_proxy_port(&self) -> anyhow::Result<Option<u16>> {

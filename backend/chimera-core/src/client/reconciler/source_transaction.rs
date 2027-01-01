@@ -34,7 +34,7 @@ impl CoreLifecycleWorkflow {
             service_connected,
         ) && !(canonical && patch.enable_service_mode.is_some())
         {
-            self.application.patch_typed(patch).await?;
+            self.application.patch(patch).await?;
             return Ok(ApplicationPatchCommit::Settled(ApplicationPatchResult {
                 degradations: Vec::new(),
                 notified_version: None,

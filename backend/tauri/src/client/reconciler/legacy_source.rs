@@ -43,7 +43,7 @@ impl CoreLifecycleWorkflow {
 
         if let Err(error) = async {
             self.application
-                .patch_typed(chimera_config::application::ChimeraAppConfigPatch {
+                .patch(chimera_config::application::ChimeraAppConfigPatch {
                     core: Some(candidate_app.core),
                     ..Default::default()
                 })

@@ -199,9 +199,9 @@ impl PortableStatePort for OwnerStatePort {
         // The owner reports how the change ended, in its own order.
         let by = Attribution::from(BackgroundChangeOrigin::SyncApplication);
         Ok(
-            match self.application.replace_for(next, expected, by).await {
+            match self.application.replace_for(next, Some(expected), by).await {
                 Ok(_) => ApplyOutcome::Committed { deferred: false },
-                Err(error) => outcome_from_owner(&error),
+                Err(error) => outcome_from_config(&error),
             },
         )
     }
@@ -223,10 +223,12 @@ impl PortableStatePort for OwnerStatePort {
         })?;
         // The owner reports how the change ended, in its own order.
         let by = Attribution::from(BackgroundChangeOrigin::SyncClash);
-        Ok(match self.clash.replace_for(next, expected, by).await {
-            Ok(_) => ApplyOutcome::Committed { deferred: false },
-            Err(error) => outcome_from_owner(&error),
-        })
+        Ok(
+            match self.clash.replace_for(next, Some(expected), by).await {
+                Ok(_) => ApplyOutcome::Committed { deferred: false },
+                Err(error) => outcome_from_config(&error),
+            },
+        )
     }
 
     async fn apply_profiles(
@@ -355,34 +357,6 @@ fn outcome_from_config(error: &crate::state::config_error::ConfigError) -> Apply
         },
     }
 }
-
-fn outcome_from_owner(error: &anyhow::Error) -> ApplyOutcome {
-    if let Some(error) = error.downcast_ref::<crate::state::config_error::ConfigError>() {
-        return outcome_from_config(error);
-    }
-
-    use chimera_contracts::runtime_error::RuntimeError;
-    if error.is::<VersionConflict>() {
-        return ApplyOutcome::VersionConflict;
-    }
-    let cause = error
-        .downcast_ref::<Arc<RuntimeError>>()
-        .map(Arc::as_ref)
-        .or_else(|| error.downcast_ref::<RuntimeError>());
-    if matches!(cause, Some(RuntimeError::CoreRejectedConfig { .. })) {
-        ApplyOutcome::Refused {
-            reason: error.to_string(),
-        }
-    } else {
-        ApplyOutcome::Unavailable {
-            reason: error.to_string(),
-        }
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("configuration changed during sync")]
-pub(crate) struct VersionConflict;
 
 /// A committed-versus-aborted outcome from the profiles owner.
 fn outcome_from_profiles(error: &crate::state::profiles::ProfilesError) -> ApplyOutcome {

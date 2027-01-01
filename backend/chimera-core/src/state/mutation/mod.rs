@@ -65,28 +65,6 @@ pub struct MutationCoordinator(
 );
 
 impl MutationCoordinator {
-    pub(crate) fn refused(&self, version: u64, error: &anyhow::Error) {
-        let id = error
-            .downcast_ref::<Arc<chimera_contracts::runtime_error::RuntimeError>>()
-            .map(Arc::as_ref)
-            .or_else(|| error.downcast_ref::<chimera_contracts::runtime_error::RuntimeError>())
-            .and_then(|e| e.candidate_snapshot_id())
-            .or_else(|| {
-                error
-                    .downcast_ref::<crate::state::config_error::ConfigError>()
-                    .and_then(|e| e.candidate_snapshot_id())
-            });
-        // Detailed status also feeds sensitive RPC events. Keep the original
-        // error on the transaction, never copy nested paths or URLs into this row.
-        let diagnostic = std::io::Error::other("background configuration change refused");
-        self.2.lock().unwrap_or_else(|e| e.into_inner()).failed(
-            self.outcomes().as_ref(),
-            ports::Attribution::current(),
-            crate::state::Version::new(version),
-            &diagnostic,
-            id,
-        );
-    }
     pub(crate) fn committed(
         &self,
         by: ports::Attribution,
@@ -208,6 +186,21 @@ impl ports::RuntimeGate for IsolatedRuntimeGate {
     ) -> Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>> {
         Ok(())
     }
+    async fn check_with_receipt(
+        &self,
+        _: ports::RuntimeCandidate,
+        _: bool,
+    ) -> Result<String, Arc<chimera_contracts::runtime_error::RuntimeError>> {
+        Ok(chimera_core_manager::OperationId::generate().to_string())
+    }
+    fn committed_with_receipt(
+        &self,
+        _: chimera_contracts::mutation::ConfigDomain,
+        _: crate::state::Version,
+        _: String,
+    ) {
+    }
+    fn abort_with_receipt(&self, _: chimera_contracts::mutation::ConfigDomain, _: String) {}
     fn committed(&self, _: chimera_contracts::mutation::ConfigDomain, _: crate::state::Version) {}
 }
 
