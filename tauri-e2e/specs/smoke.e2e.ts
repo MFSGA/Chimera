@@ -53,12 +53,16 @@ async function assertConnectSourcesAreAvailable(windowName: string) {
 describe('Chimera desktop smoke test', () => {
   before(async () => {
     await browser.waitUntil(
+      // The toast viewport mounts before the route and can be the only
+      // child of #root. Wait for the visible control used by this flow.
       async () =>
+        (await $('[data-testid="sidebar-route-settings"]').isDisplayed()) &&
         browser.execute(() => {
           const root = document.getElementById('root');
           return (
             document.readyState === 'complete' &&
-            (root?.childElementCount ?? 0) > 0
+            (root?.childElementCount ?? 0) > 0 &&
+            (root?.innerText.trim().length ?? 0) > 0
           );
         }),
       { timeout: 30_000, timeoutMsg: 'The Chimera frontend did not render.' },
