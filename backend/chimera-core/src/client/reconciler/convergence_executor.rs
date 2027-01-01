@@ -422,7 +422,6 @@ impl CoreLifecycleWorkflow {
                 Some(target),
             )
             .await;
-        self.refresh_service_recovery_host().await;
         if !self
             .startup_target_identity()
             .await

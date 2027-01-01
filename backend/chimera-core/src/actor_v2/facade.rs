@@ -358,6 +358,7 @@ impl CoreFacade {
         &mut self,
         target: EndpointHandle,
         source_released: bool,
+        stopped_service: Option<ControllerGeneration>,
     ) -> Result<HandoffReport, HostChangeFailure> {
         self.begin(PendingAction::Handoff {
             target: target.host(),
@@ -367,7 +368,10 @@ impl CoreFacade {
             error,
             handoff_started: false,
         })?;
-        let result = self.core.change_host_from(target, source_released).await;
+        let result = self
+            .core
+            .change_host_observed(target, source_released, stopped_service)
+            .await;
         if !matches!(&result, Err(error) if error.kind == Some(CoreErrorKind::Internal)) {
             self.finish();
         }
@@ -603,7 +607,17 @@ impl CoreFacade {
                 })?
             }
         };
-        self.handoff(target, source_released).await
+        self.handoff(target, source_released, None).await
+    }
+
+    /// Stop or fallback already proved release. Keep the generation fence
+    /// and the same pending-action evidence as any other host change.
+    pub(crate) async fn select_local_after_confirmed_service_release(
+        &mut self,
+        stopped_service: Option<ControllerGeneration>,
+    ) -> Result<HandoffReport, HostChangeFailure> {
+        self.handoff(self.core.initial_endpoint(), true, stopped_service)
+            .await
     }
 
     /// Move to the Service host only if the daemon is already `Ready`, never
@@ -618,7 +632,7 @@ impl CoreFacade {
                 error,
                 handoff_started: false,
             })?;
-        self.handoff(target, false).await
+        self.handoff(target, false, None).await
     }
 
     /// Re-adopt the same Service owner after a transport failure. Ordinary
@@ -640,7 +654,7 @@ impl CoreFacade {
                 false,
             ));
         }
-        self.handoff(endpoint, false)
+        self.handoff(endpoint, false, None)
             .await
             .map_err(|failure| failure.error)
     }

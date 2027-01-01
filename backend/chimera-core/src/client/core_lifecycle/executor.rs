@@ -177,6 +177,5 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
     if prepared_selection_candidate && result.is_err() {
         host.progress.lock().invalidate_selection();
     }
-    host.refresh_service_recovery_host().await;
     result.map(|()| service_reconnected)
 }

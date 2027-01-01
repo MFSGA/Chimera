@@ -155,13 +155,13 @@ impl LocalOperationRegistry {
     }
 }
 
-pub async fn run_in_place_mutation<F>(
+pub async fn run_in_place_mutation<T, F>(
     outcome_uncertain: Arc<AtomicBool>,
     operation: &'static str,
     future: F,
-) -> anyhow::Result<()>
+) -> anyhow::Result<T>
 where
-    F: Future<Output = anyhow::Result<()>>,
+    F: Future<Output = anyhow::Result<T>>,
 {
     if outcome_uncertain.load(Ordering::Acquire) {
         anyhow::bail!(

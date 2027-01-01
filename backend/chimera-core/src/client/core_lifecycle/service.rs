@@ -151,11 +151,24 @@ impl CoreLifecycleWorkflow {
                 return Ok(());
             }
         }
-        if local || self.recovery_incomplete() {
-            self.adopt_ready_service().await?;
-        }
+        let adopted =
+            (local || self.recovery_incomplete()) && self.adopt_ready_service().await?.completed();
+        let unconfirmed = if adopted {
+            let receipt = self.active_runtime_receipt().await;
+            if !matches!(&receipt, Ok(Some(_)))
+                && let Some(ports) = &self.ports
+            {
+                ports.invalidate();
+            }
+            receipt?.is_none()
+        } else {
+            false
+        };
         let before = self.core_status().await?;
-        if !matches!(before.state, CoreState::Running) || before.run_type != RunType::Service {
+        if unconfirmed
+            || !matches!(before.state, CoreState::Running)
+            || before.run_type != RunType::Service
+        {
             self.reconcile_with_trigger(operation_id, Trigger::ServiceOperation)
                 .await?;
         }

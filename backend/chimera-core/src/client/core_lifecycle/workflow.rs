@@ -1,5 +1,5 @@
 //! Ref lifecycle decisions shared by the desktop owner and Core adapters.
-use crate::actor_v2::{endpoint::ExecutionHost, service_policy::ServicePhase};
+use crate::actor_v2::{HandoffReport, endpoint::ExecutionHost, service_policy::ServicePhase};
 use chimera_core_manager::CoreKind;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -810,25 +810,11 @@ impl CoreLifecycleWorkflow {
         )
     }
 
-    fn follow_host(&self, host: ExecutionHost) {
-        // The runtime host invalidates the old port binding as part of
-        // select_execution_host. An observer can run after the new apply.
-        self.recovery.lock().follow_host(host);
-    }
-
-    pub async fn refresh_service_recovery_host(&self) {
-        if let Some(core) = &self.router {
-            self.follow_host(core.status().host);
-            return;
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        if let Ok(status) = self.core_status().await {
-            self.follow_host(if status.run_type == super::status::RunType::Service {
-                ExecutionHost::Service
-            } else {
-                ExecutionHost::Local
-            });
-        }
+    fn follow_host(&self, host: ExecutionHost, report: &HandoffReport) {
+        // select_execution_host invalidates ports on a real host switch.
+        // A reconnect on the same host keeps the previous binding for
+        // instance and revision verification. Startup proves its own owner.
+        self.recovery.lock().follow_host(host, report);
     }
 
     pub(super) fn recovery_incomplete(&self) -> bool {
@@ -937,9 +923,7 @@ impl CoreLifecycleWorkflow {
             .map_err(|error| {
                 format!("could not acquire the Service transition lease: {error:#}")
             })?;
-        let result = self.release_service_owner().await;
-        self.refresh_service_recovery_host().await;
-        result
+        self.release_service_owner().await
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -955,44 +939,22 @@ impl CoreLifecycleWorkflow {
         &self,
         stopped_service: Option<u64>,
     ) -> anyhow::Result<()> {
-        let (Some(runtime), Some(router), Some((operations, uncertain))) = (
-            self.runtime_host.clone(),
-            self.router.clone(),
-            self.operations.as_ref(),
-        ) else {
-            #[cfg(any(test, feature = "test-support"))]
+        #[cfg(any(test, feature = "test-support"))]
+        if self.shared_core.is_none() {
             return self
                 .core
                 .select_local_after_confirmed_service_release()
                 .await;
-            #[cfg(not(any(test, feature = "test-support")))]
-            anyhow::bail!("Core host missing after Service release");
-        };
-        operations
-            .run(
-                uncertain,
-                || self.outcome_uncertain(),
-                || {
-                    if let Some(ports) = &self.ports {
-                        ports.invalidate();
-                    }
-                },
-                "confirmed Service release to Local selection",
-                async move {
-                    let target = Arc::new(runtime.local_endpoint());
-                    runtime.begin_execution_transition(ExecutionHost::Local);
-                    router
-                        .change_host_observed(target, true, stopped_service)
-                        .await?;
-                    runtime.select_execution_host(ExecutionHost::Local)
-                },
-            )
-            .await?;
-        self.follow_host(ExecutionHost::Local);
+        }
+        self.handoff(ExecutionHost::Local, async |core| {
+            core.select_local_after_confirmed_service_release(stopped_service)
+                .await
+        })
+        .await?;
         Ok(())
     }
 
-    pub async fn adopt_ready_service(&self) -> anyhow::Result<()> {
+    pub async fn adopt_ready_service(&self) -> anyhow::Result<HandoffReport> {
         self.move_execution_host(ExecutionHost::Service, false)
             .await
     }
@@ -1001,54 +963,70 @@ impl CoreLifecycleWorkflow {
         &self,
         host: ExecutionHost,
         converge: bool,
-    ) -> anyhow::Result<()> {
-        let (Some(shared), Some(local_runtime), Some((operations, uncertain))) = (
-            self.shared_core.clone(),
-            self.runtime_host.clone(),
-            self.operations.as_ref(),
-        ) else {
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                self.core.move_execution_host(host, converge).await?;
-                self.follow_host(host);
-                return Ok(());
+    ) -> anyhow::Result<HandoffReport> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.shared_core.is_none() {
+            self.core.move_execution_host(host, converge).await?;
+            return Ok(HandoffReport::NoChange);
+        }
+        self.handoff(host, async |core| {
+            if host == ExecutionHost::Service && !converge {
+                core.adopt_service_host().await
+            } else {
+                core.change_execution_host(host).await
             }
-            #[cfg(not(any(test, feature = "test-support")))]
+        })
+        .await
+    }
+
+    /// All endpoint changes share the Core facade's unresolved-action fence.
+    /// A proven stop may also carry the generation of the retired daemon.
+    async fn handoff(
+        &self,
+        host: ExecutionHost,
+        change: impl AsyncFnOnce(
+            &mut crate::actor_v2::facade::CoreFacade,
+        )
+            -> Result<HandoffReport, crate::actor_v2::facade::HostChangeFailure>,
+    ) -> anyhow::Result<HandoffReport> {
+        let (Some(shared), Some(runtime), Some((_, uncertain))) =
+            (&self.shared_core, &self.runtime_host, &self.operations)
+        else {
             anyhow::bail!("Core execution host is unavailable");
         };
-        operations
-            .run(
-                uncertain,
-                || self.outcome_uncertain(),
-                || {
-                    if let Some(ports) = &self.ports {
-                        ports.invalidate();
+        anyhow::ensure!(
+            !self.outcome_uncertain(),
+            "a previous Core action is unresolved"
+        );
+        let result = crate::actor_v2::local_operations::run_in_place_mutation(
+            uncertain.clone(),
+            "execution host selection",
+            async {
+                let mut core = shared.lock().await;
+                core.consume_settled_action()
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+                let began = runtime.begin_execution_transition(host);
+                let report = change(&mut core).await;
+                let report = report.map_err(|failure| {
+                    if began && !failure.handoff_started {
+                        runtime.cancel_execution_transition();
                     }
-                },
-                "startup execution host selection",
-                async move {
-                    let mut core = shared.lock().await;
-                    core.consume_settled_action()
-                        .await
-                        .map_err(anyhow::Error::msg)?;
-                    let began = local_runtime.begin_execution_transition(host);
-                    let report = if host == ExecutionHost::Service && !converge {
-                        core.adopt_service_host().await
-                    } else {
-                        core.change_execution_host(host).await
-                    };
-                    if let Err(failure) = report {
-                        if began && !failure.handoff_started {
-                            local_runtime.cancel_execution_transition();
-                        }
-                        return Err(failure.error.into());
-                    }
-                    local_runtime.select_execution_host(host)
-                },
-            )
-            .await?;
-        self.follow_host(host);
-        Ok(())
+                    failure.error
+                })?;
+                runtime.select_execution_host(host)?;
+                self.follow_host(host, &report);
+                Ok(report)
+            },
+        )
+        .await;
+        if result.is_err() && self.outcome_uncertain() {
+            self.mark_owner_unproven();
+            if let Some(ports) = &self.ports {
+                ports.invalidate();
+            }
+        }
+        result
     }
 
     pub(in crate::client) async fn retire_unreceipted(&self) -> anyhow::Result<()> {
@@ -1190,8 +1168,6 @@ pub struct ServiceRecovery {
     /// otherwise fire the next one immediately. This is what makes the
     /// interval a floor between attempts rather than between their starts.
     next_attempt: Option<tokio::time::Instant>,
-    // Last observed host distinguishes repeated status notices from handoffs.
-    owner: Option<ExecutionHost>,
 }
 
 /// The connection attempts allowed before explicit service selection re-arms recovery.
@@ -1219,11 +1195,10 @@ impl ServiceRecovery {
         !self.suppressed && self.attempts < RECOVERY_BUDGET
     }
 
-    pub fn follow_host(&mut self, host: ExecutionHost) {
-        if self.owner == Some(host) {
+    fn follow_host(&mut self, host: ExecutionHost, report: &HandoffReport) {
+        if !report.completed() {
             return;
         }
-        self.owner = Some(host);
         match host {
             ExecutionHost::Service => self.rearm(),
             ExecutionHost::Local => self.suppress(),
@@ -1316,12 +1291,19 @@ mod tests {
     #[test]
     fn ref_recovery_budget_does_not_rearm_on_same_host_or_success() {
         let mut recovery = ServiceRecovery::default();
-        recovery.follow_host(ExecutionHost::Service);
+        recovery.suppress();
+        recovery.follow_host(
+            ExecutionHost::Service,
+            &HandoffReport::Completed {
+                generation: 1,
+                interrupted_running: false,
+            },
+        );
         for _ in 0..RECOVERY_BUDGET {
             assert!(recovery.begin(true, false));
         }
         recovery.finish_attempt(false, false);
-        recovery.follow_host(ExecutionHost::Service);
+        recovery.follow_host(ExecutionHost::Service, &HandoffReport::NoChange);
         assert!(!recovery.armed());
         recovery.rearm();
         assert!(recovery.armed());

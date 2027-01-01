@@ -1438,3 +1438,29 @@ startup_does_not_update_a_compatible_daemon_of_another_instance and
 recovery_retries_a_live_daemon_without_a_status_response passed. The first
 also exercises simulated restart with a foreign owner and subsequent
 same-instance recovery. No real daemon was probed or started.
+
+#### Handoff report and recovery policy
+
+Use the CoreFacade pending handoff and its HandoffReport in
+client/core_lifecycle/workflow. Retire the second host field and the
+post-command status refreshes in the startup and committed executors.
+Only a completed handoff or an explicit
+Service start or selection, may re-arm the connection budget. Reconnection
+success and NoChange do not. Keep the shutdown guard, retry floor, the
+independent OS start budget and the generation check for an observed stop.
+Chimera retains a cancellation guard while the shared runtime owner can
+outlive a worker. A startup handoff still needs to verify the selected
+instance before unlocking ordinary commands. Remove the extra guard once
+the facade is the exclusive owner of all local runtime operations.
+
+All-feature checks compiled. Offline chimera-core --lib filters
+ref_recovery_budget_does_not_rearm, a_handoff_stays_pending_only_without_a_reply
+and prepare_service_host_does_not_transfer_core_ownership passed.
+Review traced the generation and cancellation paths and caught an early
+startup admission in the draft. The final admission stays in startup_executor.
+A same-host re-adoption retains the prior binding only for strict live
+instance and revision checks. Reconcile when no matching receipt remains.
+Stop handback, Start/Restart readiness, owner change during recovery and
+receipt reuse passed as four chimera desktop fixtures. A final inspection
+also required retiring an unverified binding before any retry that may
+fail before submission. The broader ownership checks cover this final tree.

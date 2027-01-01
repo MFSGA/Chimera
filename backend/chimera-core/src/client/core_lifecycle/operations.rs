@@ -356,7 +356,7 @@ impl CoreLifecycleWorkflow {
         } else {
             RunType::Normal
         };
-        let result = if let Some(result) = self
+        if let Some(result) = self
             .try_startup_prepared_selected(operation_id, &app, selected)
             .await
         {
@@ -371,9 +371,7 @@ impl CoreLifecycleWorkflow {
         } else {
             #[cfg(any(test, feature = "test-support"))]
             if self.allow_legacy_fixture {
-                let result = self.reconcile_application(app, service_connected).await;
-                self.refresh_service_recovery_host().await;
-                return result;
+                return self.reconcile_application(app, service_connected).await;
             }
             Err(
                 crate::client::reconciler::attempt::OwnershipTransitionPending::waiting(
@@ -381,9 +379,7 @@ impl CoreLifecycleWorkflow {
                 )
                 .into(),
             )
-        };
-        self.refresh_service_recovery_host().await;
-        result
+        }
     }
 
     pub async fn startup_reconcile_application_after_service_release(
@@ -392,11 +388,8 @@ impl CoreLifecycleWorkflow {
         app: ChimeraAppConfig,
         expected_target: Option<&str>,
     ) -> anyhow::Result<()> {
-        let result = self
-            .reconcile_application_after_service_release(operation_id, app, expected_target)
-            .await;
-        self.refresh_service_recovery_host().await;
-        result
+        self.reconcile_application_after_service_release(operation_id, app, expected_target)
+            .await
     }
 }
 
@@ -485,7 +478,6 @@ impl CoreLifecycleWorkflow {
             "Local Core changed while retiring the Service daemon"
         );
 
-        self.refresh_service_recovery_host().await;
         Ok(())
     }
 }

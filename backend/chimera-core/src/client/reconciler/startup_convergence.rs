@@ -147,7 +147,6 @@ impl CoreLifecycleWorkflow {
         if result.is_err() {
             self.progress.lock().invalidate_selection();
         }
-        self.refresh_service_recovery_host().await;
         Some(result)
     }
 }
