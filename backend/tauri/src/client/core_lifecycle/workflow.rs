@@ -1,3 +1,4 @@
+#[cfg(test)]
 pub(in crate::client) use crate::client::reconciler::legacy_source::ApplicationPatchResult;
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

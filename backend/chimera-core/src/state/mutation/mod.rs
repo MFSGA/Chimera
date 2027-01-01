@@ -111,6 +111,11 @@ impl MutationCoordinator {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn is_isolated(&self) -> bool {
+        matches!(*self.0.borrow(), Connection::Isolated)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn isolated() -> Self {
         Self(
             watch::channel(Connection::Isolated).0,

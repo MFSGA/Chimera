@@ -1,7 +1,10 @@
 //! Shared application candidate admission and runtime effect-port proofs.
-//! Host preflight and legacy service handoff remain in the desktop composition.
+//! The desktop supplies platform preflight and legacy mirror persistence.
 use super::{ChimeraClient, reconciler::reestablish::KnownRuntimeState};
-use crate::state::{application::ApplicationSnapshot, mutation::impact};
+use crate::state::{
+    application::ApplicationSnapshot,
+    mutation::{impact, ports::CheckOptions},
+};
 use anyhow::Result;
 use chimera_config::application::{ChimeraAppConfig, ChimeraAppConfigPatch};
 use struct_patch::Patch as _;
@@ -13,7 +16,7 @@ use chimera_contracts::runtime::MutationOutcome;
 /// commits have already published their notification; legacy ones have not.
 pub struct ApplicationCommitReport {
     pub snapshot: ApplicationSnapshot,
-    pub route: ApplicationPatchRoute,
+    requires_reconcile: bool,
     pub notified_version: Option<u64>,
     pub degradations: Vec<Degradation>,
 }
@@ -26,7 +29,7 @@ impl ChimeraClient {
         let receipt = application_commit_receipt(
             &report.snapshot,
             report.notified_version,
-            report.route.requires_reconcile,
+            report.requires_reconcile,
             &report.degradations,
         );
         self.configuration_outcome(
@@ -92,45 +95,32 @@ impl ChimeraClient {
             self.get_clash_config().await?.enable_tun_mode,
             None,
         )?;
-        let route = application_patch_route(
-            &patch,
-            &before.state,
-            &candidate,
-            service_connected,
-            checked_gate_ready,
-        );
-        let reconciler = &self.inner.reconciler;
-        // An isolated read-only host must fail before committing any source.
+        let options =
+            application_check_options(&patch, &before.state, &candidate, service_connected);
+        let requires_reconcile = options.force;
         #[cfg(any(test, feature = "test-support"))]
         anyhow::ensure!(
-            reconciler.lifecycle().is_some(),
+            self.inner.reconciler.lifecycle().is_some(),
             "runtime reconciler is not connected"
         );
-        let (mut degradations, notified_version, snapshot) = if route.native() {
+        let (mut degradations, notified_version, snapshot) = if checked_gate_ready {
             let snapshot = self
-                .commit_native_application_candidate(before.version, candidate, route, &patch)
+                .application()
+                .replace_requested(
+                    before.version,
+                    candidate,
+                    options,
+                    super::effects::plan::requested_owners(&patch),
+                )
                 .await?;
             (Vec::new(), Some(*snapshot.version), snapshot)
-        } else if route.requires_reconcile {
-            let report = reconciler.patch_application_config(patch).await?;
-            (
-                report.degradations,
-                report.notified_version,
-                self.application().snapshot(),
-            )
         } else {
-            let snapshot = self.application().patch(patch).await?;
-            (Vec::new(), None, snapshot)
+            #[cfg(not(any(test, feature = "test-support")))]
+            anyhow::bail!("Application requires the installed production CandidateCheck");
+            #[cfg(any(test, feature = "test-support"))]
+            self.patch_fixture_application(patch, requires_reconcile)
+                .await?
         };
-        if notified_version.is_none() {
-            reconciler.source_committed(
-                super::reconciler::committed::SourceDomain::Application,
-                snapshot.version,
-                degradations
-                    .iter()
-                    .any(|item| item.code == "application_runtime_deferred" && item.retryable),
-            );
-        }
         if let Err(error) = save_legacy() {
             degradations.push(Degradation {
                 phase: DegradationPhase::LegacyMirror,
@@ -141,36 +131,45 @@ impl ChimeraClient {
         }
         Ok(ApplicationCommitReport {
             snapshot,
-            route,
+            requires_reconcile,
             notified_version,
             degradations,
         })
     }
 
-    /// The existing source actor owns CAS, check admission and committed notices.
-    pub async fn commit_native_application_candidate(
+    // Older isolated test hosts cannot connect a runtime gate to their
+    // source owners. Only they need the synthetic command and notice.
+    #[cfg(any(test, feature = "test-support"))]
+    async fn patch_fixture_application(
         &self,
-        expected_version: chimera_state_engine::Version,
-        candidate: ChimeraAppConfig,
-        route: ApplicationPatchRoute,
-        patch: &ChimeraAppConfigPatch,
-    ) -> Result<ApplicationSnapshot> {
+        patch: ChimeraAppConfigPatch,
+        requires_reconcile: bool,
+    ) -> Result<(Vec<Degradation>, Option<u64>, ApplicationSnapshot)> {
         anyhow::ensure!(
-            route.native(),
-            "legacy application transaction requires host workflow"
+            self.application().mutations.is_isolated(),
+            "only isolated fixture sources support the legacy application command"
         );
-        self.application()
-            .replace_requested(
-                expected_version,
-                candidate,
-                crate::state::mutation::ports::CheckOptions {
-                    force: route.native_checked,
-                    ..Default::default()
-                },
-                super::effects::plan::requested_owners(patch),
+        let reconciler = &self.inner.reconciler;
+        let (degradations, notified_version, snapshot) = if requires_reconcile {
+            let report = reconciler.patch_application_config(patch).await?;
+            (
+                report.degradations,
+                report.notified_version,
+                self.application().snapshot(),
             )
-            .await
-            .map_err(Into::into)
+        } else {
+            (Vec::new(), None, self.application().patch(patch).await?)
+        };
+        if notified_version.is_none() {
+            reconciler.source_committed(
+                super::reconciler::committed::SourceDomain::Application,
+                snapshot.version,
+                degradations
+                    .iter()
+                    .any(|item| item.code == "application_runtime_deferred" && item.retryable),
+            );
+        }
+        Ok((degradations, notified_version, snapshot))
     }
 
     pub async fn expected_system_proxy_port(&self) -> anyhow::Result<Option<u16>> {
@@ -282,42 +281,24 @@ pub fn resolved_effect_port_binding(
 }
 
 /// Exact route decision for the current checked owner and the legacy handoff.
-#[derive(Debug, Clone, Copy)]
-pub struct ApplicationPatchRoute {
-    pub requires_reconcile: bool,
-    native_checked: bool,
-    native_source_only: bool,
-}
-
-impl ApplicationPatchRoute {
-    pub fn native(&self) -> bool {
-        self.native_checked || self.native_source_only
-    }
-}
-
-pub fn application_patch_route(
+fn application_check_options(
     patch: &ChimeraAppConfigPatch,
     before: &ChimeraAppConfig,
     candidate: &ChimeraAppConfig,
     service_connected: bool,
-    checked_gate_ready: bool,
-) -> ApplicationPatchRoute {
-    let requires_reconcile = impact::application_patch_requires_reconcile(patch, service_connected)
-        || patch.enable_service_mode.is_some();
-    ApplicationPatchRoute {
-        requires_reconcile,
-        native_checked: checked_gate_ready
-            && checked_application_patch_eligible(patch, before, service_connected),
-        native_source_only: checked_gate_ready
-            && !requires_reconcile
-            && !impact::reaches_runtime(before, candidate, &[]),
+) -> CheckOptions {
+    let force = impact::application_patch_requires_reconcile(patch, service_connected)
+        || patch.enable_service_mode.is_some()
+        || impact::reaches_runtime(before, candidate, &[]);
+    CheckOptions {
+        force,
+        reconcile: force && !checked_application_patch_eligible(patch, before, service_connected),
+        ..Default::default()
     }
 }
 
-/// Use ref checked-source handoff only for an isolated local-host runtime
-/// enhancement patch. Core/Service ownership and other application settings
-/// may carry separate effects; admitting a combined patch would skip their
-/// legacy postcommit workflow after publishing CheckedSourceCommitted.
+/// All commits use the source owner. Only a stable local enhancement
+/// can reuse exact checked bytes without re-evaluating host ownership.
 pub fn checked_application_patch_eligible(
     patch: &ChimeraAppConfigPatch,
     previous: &ChimeraAppConfig,
@@ -546,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn route_keeps_service_preference_and_combined_changes_with_legacy_owner() {
+    fn service_and_combined_patches_replan_after_the_source_commit() {
         let before = ChimeraAppConfig::default();
         let service_patch = ChimeraAppConfigPatch {
             enable_service_mode: Some(true),
@@ -554,19 +535,23 @@ mod tests {
         };
         let mut candidate = before.clone();
         candidate.apply(service_patch.clone());
-        let route = application_patch_route(&service_patch, &before, &candidate, false, true);
-        assert!(route.requires_reconcile);
-        assert!(!route.native());
+        let route = application_check_options(&service_patch, &before, &candidate, false);
+        assert!(route.force && route.reconcile);
+        let combined = ChimeraAppConfigPatch {
+            enable_builtin_enhanced: Some(!before.enable_builtin_enhanced),
+            ..service_patch
+        };
+        candidate.apply(combined.clone());
+        let route = application_check_options(&combined, &before, &candidate, true);
+        assert!(route.force && route.reconcile);
         let source_patch = ChimeraAppConfigPatch {
             release_channel: Some(Some(chimera_config::application::ReleaseChannel::Stable)),
             ..Default::default()
         };
         let mut candidate = before.clone();
         candidate.apply(source_patch.clone());
-        assert!(application_patch_route(&source_patch, &before, &candidate, false, true).native());
-        assert!(
-            !application_patch_route(&source_patch, &before, &candidate, false, false).native()
-        );
+        let route = application_check_options(&source_patch, &before, &candidate, false);
+        assert!(!route.force && !route.reconcile);
     }
 }
 

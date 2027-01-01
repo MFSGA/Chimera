@@ -3,6 +3,7 @@
 //! command queue or independent Core controller.
 use super::{CoreLifecycleWorkflow, command::Command};
 use crate::client::reconciler::plan::Trigger;
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::Ordering;
 
 #[async_trait::async_trait]
@@ -111,6 +112,7 @@ pub async fn execute<H: LifecycleHost + ?Sized>(
             host.core.stop().await
         }
         Command::StopCore => host.core.stop().await,
+        #[cfg(any(test, feature = "test-support"))]
         Command::PatchApplicationConfig {
             patch,
             service_connected,

@@ -3,13 +3,17 @@
 use super::ports::FixtureTransition;
 use super::ports::PreparedCoreBinary;
 use crate::client::reconciler::{plan::Trigger, workflow::AdmissionCommand};
+#[cfg(any(test, feature = "test-support"))]
 use chimera_config::application::ChimeraAppConfigPatch;
 #[cfg(any(test, feature = "test-support"))]
 use chimera_config::application::ClashCore;
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::Arc;
+#[cfg(any(test, feature = "test-support"))]
+use std::sync::atomic::AtomicBool;
 
 /// The Source commit is final even when the runtime is still pending in the
 /// checked Core mailbox. Never report pending checked work as an inline apply.
+#[cfg(any(test, feature = "test-support"))]
 pub struct ApplicationPatchResult {
     pub degradations: Vec<crate::client::mutation_outcome::Degradation>,
     /// Durable CAS version already delivered to the sole Reconciler.
@@ -23,6 +27,7 @@ pub enum Command<P> {
     /// Explicit user intent, distinct from automatic reconciliation.
     StartCore,
     StopCore,
+    #[cfg(any(test, feature = "test-support"))]
     PatchApplicationConfig {
         patch: ChimeraAppConfigPatch,
         service_connected: bool,

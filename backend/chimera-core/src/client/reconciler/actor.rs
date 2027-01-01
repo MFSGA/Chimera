@@ -197,10 +197,19 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                 let _ = reply.send(result);
             }
             Message::Checked { checked, reply } => {
-                // Unlike a bare cast, this acknowledgement proves that the
-                // owner actually retained the exact document and digest.
-                // Do not let a closed or uncertain owner authorize a commit.
-                let facts = state.source_dispatch_facts();
+                // Both admission paths reject a closed or uncertain mailbox.
+                // Only direct submissions retain checked bytes. A recoverable
+                // startup owner re-plans from its new committed target.
+                let mut facts = state.source_dispatch_facts();
+                if checked.is_none()
+                    && !facts.startup_owner_unproven
+                    && state
+                        .workflow
+                        .as_ref()
+                        .is_some_and(|workflow| workflow.progress().has_unresolved_attempt())
+                {
+                    facts.uncertain = true;
+                }
                 let result = state.runtime.admit_checked_candidate(checked, facts);
                 let _ = reply.send(result);
             }
@@ -208,16 +217,19 @@ impl<W: MailboxWorkflow<P>, P: Send + 'static> Actor for RuntimeReconcilerActor<
                 if matches!(&request.command, Command::ServiceEndpointDown(..)) {
                     state.service_recovery_inflight = true;
                 }
+                #[cfg(any(test, feature = "test-support"))]
                 let service_connected =
                     matches!(&request.command, Command::PatchApplicationConfig { .. })
                         && state
                             .service
                             .actor_status()
                             .is_some_and(|status| status.is_ready());
-                match state
-                    .runtime
-                    .request(&mut state.mailbox, request, service_connected)
-                {
+                match state.runtime.request(
+                    &mut state.mailbox,
+                    request,
+                    #[cfg(any(test, feature = "test-support"))]
+                    service_connected,
+                ) {
                     RequestAdmission::Accepted => {}
                     RequestAdmission::Close => state.close(),
                     RequestAdmission::Reject(request, reason) => {

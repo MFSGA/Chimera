@@ -28,6 +28,11 @@ use crate::{
 /// product and can later pair it with a committed source version.
 #[async_trait::async_trait]
 pub trait CheckedCandidatePort: Send + Sync + 'static {
+    /// Check owner availability without offering a product that could be
+    /// submitted to the current endpoint during an ownership change.
+    async fn admit_reconcile(&self) -> Result<(), Arc<RuntimeError>> {
+        Err(Arc::new(RuntimeError::ShuttingDown))
+    }
     /// Admission is acknowledged by the sole runtime owner before source commit.
     /// An enqueued-but-unhandled message is not proof of ownership.
     async fn checked(
@@ -601,6 +606,7 @@ impl RuntimeGate for CandidateCheck {
     ) -> Result<CheckPass, Arc<RuntimeError>> {
         let source = candidate.background.as_ref().map(CandidateSource::profile);
         let (_, prepared, _) = self.validate(candidate).await?;
+        self.workflow.admit_reconcile().await?;
         Ok(self.prechecked(&prepared, source))
     }
 
@@ -772,6 +778,14 @@ mod tests {
 
     #[async_trait::async_trait]
     impl CheckedCandidatePort for RecordingInbox {
+        async fn admit_reconcile(&self) -> Result<(), Arc<RuntimeError>> {
+            if self.reject {
+                Err(Arc::new(RuntimeError::ShuttingDown))
+            } else {
+                Ok(())
+            }
+        }
+
         async fn checked(
             &self,
             domain: ConfigDomain,
@@ -1389,6 +1403,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn host_change_requires_owner_admission_even_after_validation() {
+        let (gate, _, validator, inbox) = gate(RuntimeCheckOutcome::Passed, true).await;
+        let candidate = RuntimeCandidate {
+            background: None,
+            change: DomainChange::Application {
+                candidate: Arc::new(ChimeraAppConfig {
+                    enable_service_mode: true,
+                    ..Default::default()
+                }),
+            },
+            staged: Default::default(),
+        };
+        let result = gate.validate_for_reconcile(candidate).await;
+        assert!(matches!(result, Err(error) if matches!(&*error, RuntimeError::ShuttingDown)));
+        assert_eq!(validator.checked.lock().unwrap().len(), 1);
+        assert!(inbox.checked.lock().unwrap().is_empty());
+        assert!(inbox.reconcile.lock().unwrap().is_empty());
+        assert!(inbox.committed.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn application_host_change_publishes_only_fresh_reconcile_after_validation() {
         let (gate, builder, validator, inbox) = gate(RuntimeCheckOutcome::Passed, false).await;
         let candidate = RuntimeCandidate {
@@ -1401,7 +1436,7 @@ mod tests {
             },
             staged: Default::default(),
         };
-        gate.validate_only(candidate).await.unwrap();
+        gate.validate_for_reconcile(candidate).await.unwrap();
         assert_eq!(builder.prepared.lock().unwrap().len(), 1);
         assert_eq!(validator.checked.lock().unwrap().len(), 1);
         assert!(inbox.checked.lock().unwrap().is_empty());

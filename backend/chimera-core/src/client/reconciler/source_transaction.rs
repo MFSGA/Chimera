@@ -1,20 +1,26 @@
-//! Compatibility transaction on the existing committed Application and Clash owners.
-//! The canonical candidate gate and source CAS remain authoritative.
+//! Committed source identity and target capture for startup and reconciliation.
+//! The pre-owner Application command is available only to isolated fixtures.
+#[cfg(any(test, feature = "test-support"))]
 use super::committed::SourceVersions;
 use super::{inputs::RuntimeInputs, source_capture::SourceCapture};
+use crate::client::core_lifecycle::CoreLifecycleWorkflow;
+#[cfg(any(test, feature = "test-support"))]
 use crate::client::{
     application_operations::checked_application_patch_eligible,
-    core_lifecycle::{CoreLifecycleWorkflow, command::ApplicationPatchResult},
+    core_lifecycle::command::ApplicationPatchResult,
 };
-use chimera_config::application::{ChimeraAppConfig, ChimeraAppConfigPatch};
+use chimera_config::application::ChimeraAppConfig;
+#[cfg(any(test, feature = "test-support"))]
+use chimera_config::application::ChimeraAppConfigPatch;
 use chimera_profile_io::content_source::FsProfileContentSource;
 use std::sync::Arc;
+#[cfg(any(test, feature = "test-support"))]
 use struct_patch::Patch;
 
+#[cfg(any(test, feature = "test-support"))]
 pub enum ApplicationPatchCommit {
     Settled(ApplicationPatchResult),
     /// Used only by the existing isolated compatibility tests.
-    #[cfg(any(test, feature = "test-support"))]
     LegacyFixture {
         committed_version: u64,
         expected_sources: SourceVersions,
@@ -23,6 +29,7 @@ pub enum ApplicationPatchCommit {
 }
 
 impl CoreLifecycleWorkflow {
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn commit_application_patch(
         &self,
         patch: ChimeraAppConfigPatch,
@@ -50,7 +57,6 @@ impl CoreLifecycleWorkflow {
         // Unlike the old single-domain fence, ref reconciles the complete
         // committed runtime target. Track Clash and Profiles as well so an
         // overlapping domain commit cannot be claimed as a successful Apply.
-        #[cfg(any(test, feature = "test-support"))]
         let expected_sources = self
             .allow_legacy_fixture
             .then(|| self.committed_runtime_source_versions());
@@ -141,31 +147,23 @@ impl CoreLifecycleWorkflow {
             }));
         }
 
-        #[cfg(not(any(test, feature = "test-support")))]
-        {
-            anyhow::bail!("Application runtime commit requires the canonical Reconciler")
+        anyhow::ensure!(
+            self.allow_legacy_fixture,
+            "Application runtime commit requires the canonical Reconciler"
+        );
+        // The normal source notice is already gated by RunIntent. This
+        // compatibility path has an inline apply and must honor it too.
+        if self.progress.lock().stopped(&candidate) {
+            return Ok(ApplicationPatchCommit::Settled(ApplicationPatchResult {
+                degradations: Vec::new(),
+                notified_version: None,
+            }));
         }
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            anyhow::ensure!(
-                self.allow_legacy_fixture,
-                "Application runtime commit requires the canonical Reconciler"
-            );
-            // The normal source notice is already gated by RunIntent. This
-            // compatibility path has an inline apply and must honor it too.
-            if self.progress.lock().stopped(&candidate) {
-                return Ok(ApplicationPatchCommit::Settled(ApplicationPatchResult {
-                    degradations: Vec::new(),
-                    notified_version: None,
-                }));
-            }
-            Ok(ApplicationPatchCommit::LegacyFixture {
-                committed_version: *committed_version,
-                expected_sources: expected_sources
-                    .expect("legacy fixture source fence was captured"),
-                candidate,
-            })
-        }
+        Ok(ApplicationPatchCommit::LegacyFixture {
+            committed_version: *committed_version,
+            expected_sources: expected_sources.expect("legacy fixture source fence was captured"),
+            candidate,
+        })
     }
 
     pub fn startup_source_identity(

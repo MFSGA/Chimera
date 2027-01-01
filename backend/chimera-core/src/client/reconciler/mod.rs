@@ -403,14 +403,12 @@ impl RuntimeReconcilerClient {
         owner.source_committed(domain, version, reconcile_requested)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) async fn patch_application_config(
         &self,
         patch: chimera_config::application::ChimeraAppConfigPatch,
     ) -> anyhow::Result<super::core_lifecycle::command::ApplicationPatchResult> {
-        #[cfg(any(test, feature = "test-support"))]
-        return self.commands()?.patch_application_config(patch).await;
-        #[cfg(not(any(test, feature = "test-support")))]
-        self.0.lifecycle.patch_application_config(patch).await
+        self.commands()?.patch_application_config(patch).await
     }
 
     pub async fn reconcile_core(&self) -> anyhow::Result<()> {

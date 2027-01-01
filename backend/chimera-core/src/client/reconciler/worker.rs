@@ -29,6 +29,7 @@ pub struct WorkerPlan {
     pub shutdown: bool,
     pub deferred_retry: Option<String>,
     pub reconciled: bool,
+    #[cfg(any(test, feature = "test-support"))]
     pub runtime_converged: Option<Arc<AtomicBool>>,
     #[cfg(any(test, feature = "test-support"))]
     pub service_mutation: bool,
@@ -191,6 +192,9 @@ pub async fn execute_worker<C: Send + 'static, W: WorkerWorkflow<C>>(
         shutdown: plan.shutdown,
         request_runtime_rebuild,
         deferred_retry: plan.deferred_retry,
+        #[cfg(not(any(test, feature = "test-support")))]
+        reconciled: plan.reconciled,
+        #[cfg(any(test, feature = "test-support"))]
         reconciled: plan.reconciled
             && plan
                 .runtime_converged

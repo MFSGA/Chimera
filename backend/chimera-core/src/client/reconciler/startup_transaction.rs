@@ -225,6 +225,7 @@ impl WorkflowProgress {
         update_reestablish_target(lifecycle, report, false, cause, &mut self.deferred).await;
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn reschedule_startup_retry_after_committed_config_patch(
         &mut self,
         lifecycle: &CoreLifecycleWorkflow,

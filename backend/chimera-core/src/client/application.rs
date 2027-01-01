@@ -55,7 +55,7 @@ impl ApplicationClient {
     pub fn static_state(state: ChimeraAppConfig) -> Self {
         let (settings_changes, _) = tokio::sync::watch::channel(state.clone());
         Self {
-            mutations: crate::state::mutation::MutationCoordinator::pending(),
+            mutations: crate::state::mutation::MutationCoordinator::isolated(),
             inner: Arc::new(ApplicationFixture::Static {
                 state: parking_lot::RwLock::new((state, 0)),
                 settings_changes,

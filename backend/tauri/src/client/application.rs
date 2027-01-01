@@ -191,10 +191,11 @@ impl ChimeraClient {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let report = {
             let mut report = report;
-            let fields =
-                super::effects::plan::ApplicationEffectFields::from(&report.snapshot.state);
             self.publish_runtime_port_binding().await;
-            if !report.route.native() {
+            #[cfg(test)]
+            if self.inner.checked_gate.is_none() {
+                let fields =
+                    super::effects::plan::ApplicationEffectFields::from(&report.snapshot.state);
                 super::effects::ports::CommitNotifications::application_committed(
                     &self.inner.effects,
                     Default::default(),
@@ -207,7 +208,8 @@ impl ChimeraClient {
             }
             report
         };
-        if !report.route.native() {
+        #[cfg(test)]
+        if self.inner.checked_gate.is_none() {
             self.inner.ui_sink.refresh_verge();
         }
         Ok(self.inner.shared.application_outcome(report).await)

@@ -193,6 +193,12 @@ pub fn candidate_gate_with_ports(
 impl<W: Send + 'static, P: Send + 'static> CheckedCandidatePort
     for super::client::ActorClient<W, P>
 {
+    async fn admit_reconcile(
+        &self,
+    ) -> Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>> {
+        self.admit_checked_inner(None).await
+    }
+
     async fn checked(
         &self,
         domain: chimera_contracts::mutation::ConfigDomain,

@@ -320,6 +320,7 @@ fn recovery_command_allowed<P>(
     use super::workflow_progress::RecoveryCommand;
     let command = match command {
         Command::CacheStartupUnsettled { .. } => RecoveryCommand::SourceOnly,
+        #[cfg(any(test, feature = "test-support"))]
         Command::PatchApplicationConfig {
             patch,
             service_connected,
@@ -457,7 +458,9 @@ impl super::actor_state::MailboxWorkflow<ProxyHandle> for NativeApplicationWorkf
         #[cfg(any(test, feature = "test-support"))]
         if matches!(
             command,
-            Command::ProfileMutation(_) | Command::SelectCore(_)
+            Command::ProfileMutation(_)
+                | Command::SelectCore(_)
+                | Command::PatchApplicationConfig { .. }
         ) {
             anyhow::bail!("test-only command in production reconciler");
         }

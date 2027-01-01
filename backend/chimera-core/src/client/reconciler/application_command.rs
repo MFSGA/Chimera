@@ -119,19 +119,12 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
             anyhow::bail!(reason)
         }
         command => {
-            let source_only_patch = matches!(
-                &command,
-                Command::PatchApplicationConfig {
-                    patch,
-                    service_connected,
-                    ..
-                } if !crate::state::mutation::impact::
-                    application_patch_requires_reconcile(patch, *service_connected)
-            );
-            let preserve_unresolved_attempt = progress.begin_lifecycle_attempt(
-                operation_id,
-                source_only_patch || matches!(&command, Command::Shutdown),
-            );
+            let preserve = matches!(&command, Command::Shutdown);
+            #[cfg(any(test, feature = "test-support"))]
+            let preserve = preserve || super::dispatch::is_source_only_application_patch(&command);
+            let preserve_unresolved_attempt =
+                progress.begin_lifecycle_attempt(operation_id, preserve);
+            #[cfg(any(test, feature = "test-support"))]
             let refresh_startup_retry_identity =
                 matches!(&command, Command::PatchApplicationConfig { .. });
 
@@ -143,6 +136,7 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
                 | Command::RetryDeferredProfiles { .. } => true,
                 #[cfg(any(test, feature = "test-support"))]
                 Command::SelectCore(_) | Command::ReconcileProfiles { .. } => true,
+                #[cfg(any(test, feature = "test-support"))]
                 Command::PatchApplicationConfig {
                     patch,
                     service_connected,
@@ -160,7 +154,9 @@ pub async fn execute_application_command<H: ApplicationCommandHost>(
                 progress
                     .refresh_startup_retry_target_after_reconcile(lifecycle.as_ref(), &result)
                     .await;
-            } else if refresh_startup_retry_identity && result.is_ok() {
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            if !refresh_startup_target && refresh_startup_retry_identity && result.is_ok() {
                 progress
                     .reschedule_startup_retry_after_committed_config_patch(lifecycle.as_ref())
                     .await;

@@ -1,5 +1,6 @@
 //! Shared CoreLifecycle execution over the existing source and host ports.
 //! Production and fixture callers use one state and one convergence implementation.
+#[cfg(any(test, feature = "test-support"))]
 use super::command::ApplicationPatchResult;
 #[cfg(feature = "test-support")]
 use super::status::CoreStatusSnapshot;
@@ -7,7 +8,9 @@ use super::{CoreLifecycleWorkflow, status::RunType};
 use crate::client::reconciler::{
     inputs::RuntimeInputs, plan::Trigger, release::ReleaseObservation,
 };
-use chimera_config::application::{ChimeraAppConfig, ChimeraAppConfigPatch};
+use chimera_config::application::ChimeraAppConfig;
+#[cfg(any(test, feature = "test-support"))]
+use chimera_config::application::ChimeraAppConfigPatch;
 
 use std::sync::Arc;
 impl CoreLifecycleWorkflow {
@@ -67,6 +70,7 @@ impl CoreLifecycleWorkflow {
     /// Snapshot every committed source version before the legacy validation
     /// starts, without sending an RPC to a source writer blocked on this
     /// CoreLifecycle actor.
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn patch_application_config_with_result(
         &self,
         patch: ChimeraAppConfigPatch,
@@ -78,7 +82,6 @@ impl CoreLifecycleWorkflow {
             .await?
         {
             ApplicationPatchCommit::Settled(result) => Ok(result),
-            #[cfg(any(test, feature = "test-support"))]
             ApplicationPatchCommit::LegacyFixture {
                 committed_version,
                 expected_sources,
@@ -130,6 +133,7 @@ impl CoreLifecycleWorkflow {
     /// Independent ref-style advisory check. The document and managed bytes
     /// are frozen under the ProfileContentReader fence. An unsupported or
     /// unavailable checker is not proof that the candidate is valid.
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn check_application_candidate(
         &self,
         app: ChimeraAppConfig,
@@ -168,33 +172,26 @@ impl CoreLifecycleWorkflow {
                 .map(|()| None)
                 .map_err(anyhow::Error::new);
         }
-        #[cfg(not(any(test, feature = "test-support")))]
-        {
-            anyhow::bail!("Application preflight requires the installed production CandidateCheck")
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            anyhow::ensure!(
-                self.allow_legacy_fixture,
-                "Application preflight requires the installed production CandidateCheck"
-            );
-            // Isolated legacy workflow tests have no canonical runtime session.
-            crate::client::reconciler::legacy_check::check_domain_candidate(
-                self.core.as_ref(),
-                self.application.snapshot().state,
-                self.clash.snapshot().state,
-                self.profiles
-                    .as_ref()
-                    .expect("checked Profiles availability"),
-                self.content_reader.as_ref(),
-                candidate,
-                service_connected,
-                self.profiles_dir.as_ref(),
-            )
-            .await
-            .map(|()| None)
-            .map_err(anyhow::Error::new)
-        }
+        anyhow::ensure!(
+            self.allow_legacy_fixture,
+            "Application preflight requires the installed production CandidateCheck"
+        );
+        // Isolated legacy workflow tests have no canonical runtime session.
+        crate::client::reconciler::legacy_check::check_domain_candidate(
+            self.core.as_ref(),
+            self.application.snapshot().state,
+            self.clash.snapshot().state,
+            self.profiles
+                .as_ref()
+                .expect("checked Profiles availability"),
+            self.content_reader.as_ref(),
+            candidate,
+            service_connected,
+            self.profiles_dir.as_ref(),
+        )
+        .await
+        .map(|()| None)
+        .map_err(anyhow::Error::new)
     }
 
     #[cfg(any(test, feature = "test-support"))]

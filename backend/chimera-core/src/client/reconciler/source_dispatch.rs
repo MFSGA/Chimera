@@ -45,13 +45,17 @@ pub struct SourceDispatch {
 impl RuntimeReconcilerState {
     pub fn admit_checked_candidate(
         &mut self,
-        checked: CheckedRuntimeCandidate,
+        checked: Option<CheckedRuntimeCandidate>,
         facts: SourceDispatchFacts,
     ) -> Result<(), Arc<RuntimeError>> {
         if self.closing() || facts.shutting_down || facts.uncertain {
             Err(Arc::new(RuntimeError::ShuttingDown))
-        } else {
+        } else if let Some(checked) = checked {
             self.checked.accept(checked)
+        } else {
+            // Stopped intent saves without running. A recoverable owner
+            // will re-establish itself from the committed source notice.
+            Ok(())
         }
     }
 

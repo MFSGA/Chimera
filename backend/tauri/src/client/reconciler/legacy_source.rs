@@ -1,6 +1,7 @@
 //! Isolated legacy select-core fixture. Production source operations are shared.
 #[cfg(test)]
 use crate::{client::core_lifecycle::CoreLifecycleWorkflow, config::chimera::ClashCore};
+#[cfg(test)]
 pub use chimera_core::client::core_lifecycle::command::ApplicationPatchResult;
 #[cfg(test)]
 use std::sync::Arc;

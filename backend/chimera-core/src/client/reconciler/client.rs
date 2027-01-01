@@ -31,7 +31,9 @@ pub enum Message<W, P> {
     /// Pinned ref RuntimeReconciler::Message::Checked, kept in the existing
     /// single CoreLifecycle mailbox until its prepared-apply path is ported.
     Checked {
-        checked: CheckedRuntimeCandidate,
+        // A fresh ownership plan needs admission but must leave no
+        // transferable proposal for the previous owner.
+        checked: Option<CheckedRuntimeCandidate>,
         reply: RpcReplyPort<Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>>>,
     },
     /// A checked candidate was never persisted; revoke its domain before
@@ -638,23 +640,25 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
         request: Option<String>,
         interrupt_mode: bool,
     ) -> Result<(), Arc<chimera_contracts::runtime_error::RuntimeError>> {
+        self.admit_checked_inner(Some(CheckedRuntimeCandidate {
+            domain,
+            request,
+            interrupt_mode,
+            prepared,
+            core_spec,
+        }))
+        .await
+    }
+
+    pub(super) async fn admit_checked_inner(
+        &self,
+        checked: Option<CheckedRuntimeCandidate>,
+    ) -> Result<(), Arc<RuntimeError>> {
         let Self { actor_ref, .. } = self;
 
         let operation_id = chimera_core_manager::OperationId::generate();
         match actor_ref
-            .call(
-                |reply| Message::Checked {
-                    checked: CheckedRuntimeCandidate {
-                        domain,
-                        request,
-                        interrupt_mode,
-                        prepared,
-                        core_spec,
-                    },
-                    reply,
-                },
-                None,
-            )
+            .call(|reply| Message::Checked { checked, reply }, None)
             .await
         {
             Ok(CallResult::Success(result)) => result,
@@ -931,6 +935,7 @@ impl<W: Send + 'static, P: Send + 'static> ActorClient<W, P> {
             .map_err(|_| anyhow::anyhow!("connection interruption result was not delivered"))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn patch_application_config(
         &self,
         patch: chimera_config::application::ChimeraAppConfigPatch,

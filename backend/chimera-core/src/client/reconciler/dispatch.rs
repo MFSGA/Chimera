@@ -18,6 +18,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn is_source_only_application_patch<P>(command: &Command<P>) -> bool {
     matches!(
         command,
@@ -34,9 +35,11 @@ pub fn is_source_only_application_patch<P>(command: &Command<P>) -> bool {
 }
 
 pub fn request_kind<P>(command: &Command<P>) -> RequestKind {
-    if matches!(command, Command::CacheStartupUnsettled { .. })
-        || is_source_only_application_patch(command)
-    {
+    #[cfg(any(test, feature = "test-support"))]
+    if is_source_only_application_patch(command) {
+        return RequestKind::SourceOnly;
+    }
+    if matches!(command, Command::CacheStartupUnsettled { .. }) {
         RequestKind::SourceOnly
     } else if matches!(
         command,
@@ -63,8 +66,8 @@ impl RuntimeReconcilerState {
     pub fn request<P>(
         &mut self,
         mailbox: &mut Mailbox<Command<P>>,
-        mut request: Request<Command<P>>,
-        service_connected: bool,
+        request: Request<Command<P>>,
+        #[cfg(any(test, feature = "test-support"))] service_connected: bool,
     ) -> RequestAdmission<P> {
         if self.closing()
             && matches!(
@@ -79,6 +82,9 @@ impl RuntimeReconcilerState {
         {
             return RequestAdmission::Reject(request, AdmissionFailure::Closing);
         }
+        #[cfg(any(test, feature = "test-support"))]
+        let mut request = request;
+        #[cfg(any(test, feature = "test-support"))]
         if let Command::PatchApplicationConfig {
             service_connected: patch_service_connected,
             ..
@@ -247,12 +253,14 @@ pub fn prepare_round<P>(
     );
     let shutdown = matches!(&request.command, Command::Shutdown);
     let deferred_retry = request.deferred_retry.clone();
+    #[cfg(any(test, feature = "test-support"))]
     let runtime_converged = match &request.command {
         Command::PatchApplicationConfig {
             runtime_converged, ..
         } => Some(Arc::clone(runtime_converged)),
         _ => None,
     };
+    #[cfg(any(test, feature = "test-support"))]
     let application_runtime_reconcile = matches!(
         &request.command,
         Command::PatchApplicationConfig {
@@ -279,9 +287,10 @@ pub fn prepare_round<P>(
             | Command::RetryDeferredProfiles { .. }
             | Command::RecoverCore
             | Command::ReplaceCoreBinary(..)
-    ) || application_runtime_reconcile;
+    );
     #[cfg(any(test, feature = "test-support"))]
     let reconciled = reconciled
+        || application_runtime_reconcile
         || matches!(
             &request.command,
             Command::SelectCore(_) | Command::ReconcileProfiles { .. }
@@ -324,6 +333,7 @@ pub fn prepare_round<P>(
         shutdown,
         deferred_retry,
         reconciled,
+        #[cfg(any(test, feature = "test-support"))]
         runtime_converged,
         #[cfg(any(test, feature = "test-support"))]
         service_mutation,

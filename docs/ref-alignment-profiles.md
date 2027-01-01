@@ -1571,3 +1571,24 @@ state::clash_config actor and receipt filters passed (14), as did the two
 mutation_tests modules (12) and the two effects shutdown filters (2).
 These use isolated sources and fake host effects. No real registration,
 Service, remote synchronization or desktop E2E was exercised.
+
+#### Retire the production Application patch command
+
+Same L2 scope and rollback order. Follow ref client/mod.rs application
+admission and state/application.rs. The live desktop now sends every
+Application patch to the typed source owner. For host changes, ask the
+runtime mailbox for admission without caching executable bytes. An
+uncertain or closing mailbox refuses the proposal before persistence.
+Recoverable startup ownership still uses a fresh committed target. Keep
+the exact version fence across platform preflight and legacy mirror
+publication. The former command requires an isolated source and the
+native workflow rejects it even with Cargo test-support unification.
+
+Review covered the fixture and mailbox bypasses. Both were closed. The
+static dual-window fixture now declares itself isolated. The two-package
+locked offline all-feature library filters covered source replanning,
+Service preference, startup retry, Core selection, host change refusal
+and acceptance and the Stop intent ACK. The desktop mock test
+a_committed_switch_wakes_the_new_window_if_the_queue_is_not_empty passed.
+Raw Clash overrides and the cross-domain legacy rollback transaction
+still have dedicated paths. No desktop or daemon was launched.
