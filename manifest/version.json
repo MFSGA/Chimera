@@ -2,12 +2,12 @@
   "manifest_version": 1,
   "latest": {
     "mihomo": "v1.19.36",
-    "mihomo_alpha": "alpha-65f9593",
+    "mihomo_alpha": "alpha-5b0deda",
     "clash_rs": "v0.14.1",
     "chimera_client": "v0.34.0",
-    "chimera_client_alpha": "0.34.0-alpha+sha.a234670",
+    "chimera_client_alpha": "0.34.0-alpha+sha.e9a80be",
     "clash_premium": "2023-09-05-gdcc8d87",
-    "clash_rs_alpha": "0.14.1-alpha+sha.0b623aa"
+    "clash_rs_alpha": "0.14.1-alpha+sha.7879b5b"
   },
   "arch_template": {
     "mihomo": {
@@ -67,5 +67,5 @@
       "darwin-x64": "clash-rs-x86_64-apple-darwin"
     }
   },
-  "updated_at": "2027-01-01T02:42:18.596Z"
+  "updated_at": "2027-01-02T02:40:49.509Z"
 }
